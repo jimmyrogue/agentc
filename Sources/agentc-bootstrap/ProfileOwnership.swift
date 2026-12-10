@@ -113,6 +113,11 @@
           "Profile ownership not settled (\(report.status)); the host is handling it")
         exit(75)
       }
+      #if canImport(Musl)
+        let mntDetach: Int32 = 2
+        _ = umount2(controlDirectory, mntDetach)
+        _ = rmdir(controlDirectory)
+      #endif
     }
 
     // MARK: - Deciding what to do

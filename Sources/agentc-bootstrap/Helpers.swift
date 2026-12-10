@@ -38,6 +38,7 @@
       let uid = pw.pointee.pw_uid
       let gid = pw.pointee.pw_gid
       let home = String(cString: pw.pointee.pw_dir)
+      let shell = String(cString: pw.pointee.pw_shell)
 
       guard initgroups(username, gid) == 0 else {
         throw BootstrapError.privilegeDropFailed(
@@ -55,7 +56,15 @@
       setenv("HOME", home, 1)
       setenv("USER", username, 1)
       setenv("LOGNAME", username, 1)
-      setenv("SHELL", "/bin/bash", 1)
+      setenv("SHELL", shell.isEmpty ? "/bin/sh" : shell, 1)
+
+      var cwdBuffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+      if cwdBuffer.withUnsafeMutableBufferPointer({
+        getcwd($0.baseAddress, $0.count) != nil
+      }) {
+        let cwd = cwdBuffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        setenv("PWD", cwd, 1)
+      }
     }
   }
 
@@ -74,6 +83,22 @@
     static func envVar(_ name: String) -> String? {
       guard let ptr = getenv(name) else { return nil }
       return String(cString: ptr)
+    }
+
+    static func scrubInternalEnvironment() {
+      guard var cursor = environ else { return }
+      var names: [String] = []
+      while let entryPtr = cursor.pointee {
+        let entry = String(cString: entryPtr)
+        let name = entry.firstIndex(of: "=").map { entry[..<$0] } ?? entry[...]
+        if name.hasPrefix("AGENTC_") {
+          names.append(String(name))
+        }
+        cursor = cursor.advanced(by: 1)
+      }
+      for name in names {
+        _ = unsetenv(name)
+      }
     }
 
     /// Check if a command exists on PATH.

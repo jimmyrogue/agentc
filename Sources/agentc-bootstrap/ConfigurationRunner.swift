@@ -14,8 +14,15 @@
     /// Process agent configurations and exec the entrypoint. Does not return on success.
     static func run(arguments: [String]) throws {
       let configurationsDir = "/agent-isolation/agents"
+      let rawConfigurations = Helpers.envVar("AGENTC_CONFIGURATIONS") ?? "claude"
+      let isVerbose = Helpers.envVar("AGENTC_VERBOSE") == "1"
+      let isEntrypointOverride = Helpers.envVar("AGENTC_ENTRYPOINT_OVERRIDE") == "1"
+      _ = Diagnostics.isEnabled
+      _ = bootstrapLogger
+      Helpers.scrubInternalEnvironment()
+
       let requested =
-        (Helpers.envVar("AGENTC_CONFIGURATIONS") ?? "claude")
+        rawConfigurations
         .split(separator: ",")
         .map { trimmingWhitespace($0) }
         .filter { !$0.isEmpty }
@@ -55,7 +62,7 @@
         // lacks the execute bit (e.g. read-only mount from git checkout).
         let prepareScript = "\(configDir)/prepare.sh"
         if access(prepareScript, F_OK) == 0 {
-          if Helpers.envVar("AGENTC_VERBOSE") == "1" {
+          if isVerbose {
             bootstrapLogger.debug("==> Running prepare.sh for configuration '\(configName)'...")
           }
           try Diagnostics.span(
@@ -81,7 +88,7 @@
       setenv("PATH", path, 1)
 
       // Entrypoint override (e.g. from "agentc sh" dispatch).
-      if Helpers.envVar("AGENTC_ENTRYPOINT_OVERRIDE") == "1" {
+      if isEntrypointOverride {
         guard !arguments.isEmpty else {
           throw BootstrapError.execFailed(
             "entrypoint override requested but no arguments provided")

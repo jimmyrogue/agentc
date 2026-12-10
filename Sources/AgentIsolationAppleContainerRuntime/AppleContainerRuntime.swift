@@ -344,7 +344,18 @@
           containerConfig.cpus = configuration.cpuCount
           containerConfig.memoryInBytes = UInt64(configuration.memoryLimitMiB).mib()
 
-          containerConfig.hosts = .default
+          let guestHostname = "dev"
+          containerConfig.hostname = guestHostname
+          containerConfig.hosts = Hosts(entries: [
+            .init(ipAddress: "127.0.0.1", hostnames: ["localhost", guestHostname]),
+            .init(
+              ipAddress: "::1",
+              hostnames: ["localhost", "ip6-localhost", "ip6-loopback", guestHostname]),
+            .ipv6LocalNet(),
+            .ipv6MulticastPrefix(),
+            .ipv6AllNodes(),
+            .ipv6AllRouters(),
+          ])
           containerConfig.useInit = true
 
           if let socksInterface {

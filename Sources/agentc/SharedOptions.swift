@@ -229,13 +229,66 @@ struct SharedOptions: ParsableArguments {
 // MARK: - Project Settings
 
 extension SharedOptions {
-  /// Load project settings from `--agentc-folder` or by searching upward from CWD.
-  func loadProjectSettings() throws -> ProjectSettings? {
-    if let folder = agentcFolder, !folder.isEmpty {
-      return try ProjectSettings.loadValidated(fromFolder: URL(fileURLWithPath: folder))
+  private static func resolvePath(_ path: String, relativeTo base: URL) -> URL {
+    let combined = path.hasPrefix("/") ? path : base.appendingPathComponent(path).path
+    var components: [Substring] = []
+    for component in combined.split(separator: "/", omittingEmptySubsequences: true) {
+      switch component {
+      case ".":
+        continue
+      case "..":
+        if !components.isEmpty { components.removeLast() }
+      default:
+        components.append(component)
+      }
     }
-    let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-    return try ProjectSettings.findValidated(from: cwd)
+    let normalized = components.isEmpty ? "/" : "/" + components.joined(separator: "/")
+    return URL(fileURLWithPath: normalized)
+  }
+
+  private static func canonicalPath(_ url: URL) -> String {
+    let resolved = url.resolvingSymlinksInPath().standardizedFileURL.path
+    #if os(macOS)
+      for prefix in ["/tmp", "/var", "/etc"] {
+        if resolved == prefix || resolved.hasPrefix(prefix + "/") {
+          return "/private" + resolved
+        }
+      }
+    #endif
+    return resolved
+  }
+
+  private static func isUsableProjectRoot(_ projectRoot: URL, homeDirectory: URL) -> Bool {
+    let canonicalRoot = canonicalPath(projectRoot)
+    return canonicalRoot != "/" && canonicalRoot != canonicalPath(homeDirectory)
+  }
+
+  func loadLocatedProjectSettings(
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+  ) throws -> ProjectSettings.Located? {
+    if let folder = agentcFolder, !folder.isEmpty {
+      let folderURL = Self.resolvePath(folder, relativeTo: currentDirectory)
+      guard let settings = try ProjectSettings.loadValidated(fromFolder: folderURL) else {
+        return nil
+      }
+      return ProjectSettings.Located(
+        settings: settings,
+        projectRoot: folderURL.deletingLastPathComponent()
+      )
+    }
+    let startDir: URL
+    if let workspace, !workspace.isEmpty {
+      startDir = Self.resolvePath(workspace, relativeTo: currentDirectory)
+    } else {
+      startDir = Self.resolvePath(currentDirectory.path, relativeTo: currentDirectory)
+    }
+    return try ProjectSettings.findLocatedValidated(from: startDir)
+  }
+
+  func loadProjectSettings(
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+  ) throws -> ProjectSettings? {
+    try loadLocatedProjectSettings(currentDirectory: currentDirectory)?.settings
   }
 }
 
@@ -261,12 +314,41 @@ extension SharedOptions {
     ConfigurationsManager.resolveDirectory(explicit: configurationsDir)
   }
 
-  /// Resolve workspace URL.
-  func resolveWorkspace() -> URL {
+  func resolveWorkspaceAndSubdirectory(
+    located: ProjectSettings.Located? = nil,
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+    homeDirectory: URL = MigrationCheck.homeDir
+  ) -> (workspace: URL, workingSubdirectory: String?) {
     if let ws = workspace, !ws.isEmpty {
-      return URL(fileURLWithPath: ws)
+      return (Self.resolvePath(ws, relativeTo: currentDirectory), nil)
     }
-    return URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    if agentcFolder == nil || agentcFolder?.isEmpty == true,
+      let projectRoot = located?.projectRoot,
+      Self.isUsableProjectRoot(projectRoot, homeDirectory: homeDirectory)
+    {
+      let canonicalRoot = Self.canonicalPath(projectRoot)
+      let canonicalCwd = Self.canonicalPath(currentDirectory)
+      let prefix = canonicalRoot + "/"
+      if canonicalCwd.hasPrefix(prefix) {
+        let relativeSubpath = String(canonicalCwd.dropFirst(prefix.count))
+        if !relativeSubpath.isEmpty {
+          return (projectRoot, relativeSubpath)
+        }
+      }
+    }
+    return (currentDirectory, nil)
+  }
+
+  func resolveWorkspace(
+    located: ProjectSettings.Located? = nil,
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+    homeDirectory: URL = MigrationCheck.homeDir
+  ) -> URL {
+    resolveWorkspaceAndSubdirectory(
+      located: located,
+      currentDirectory: currentDirectory,
+      homeDirectory: homeDirectory
+    ).workspace
   }
 
   /// Resolve host-backed mount destinations. CLI flag → project settings → workspace.
@@ -327,21 +409,36 @@ extension SharedOptions {
   /// and only when its recorded digest still matches. A user-supplied `--bootstrap`
   /// script and an image's own entrypoint declare nothing. Host bridging additionally
   /// permits an explicit CLI assertion via --bootstrap-host-bridge.
-  func resolveBootstrapMode(projectSettings: ProjectSettings? = nil) async throws
+  func resolveBootstrapMode(
+    projectSettings: ProjectSettings? = nil,
+    projectRoot: URL? = nil,
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+    homeDirectory: URL = MigrationCheck.homeDir
+  ) async throws
     -> ResolvedBootstrap
   {
     if respectImageEntrypoint {
       return ResolvedBootstrap(mode: .imageDefault, capabilities: [])
     }
     if let path = bootstrapScript, !path.isEmpty {
-      return ResolvedBootstrap(mode: .file(URL(fileURLWithPath: path)), capabilities: [])
+      return ResolvedBootstrap(
+        mode: .file(Self.resolvePath(path, relativeTo: currentDirectory)),
+        capabilities: [])
     }
     if let agent = projectSettings?.agent {
       if agent.respectImageEntrypoint == true {
         return ResolvedBootstrap(mode: .imageDefault, capabilities: [])
       }
       if let path = agent.bootstrap, !path.isEmpty {
-        return ResolvedBootstrap(mode: .file(URL(fileURLWithPath: path)), capabilities: [])
+        let settingsBase: URL
+        if let projectRoot, Self.isUsableProjectRoot(projectRoot, homeDirectory: homeDirectory) {
+          settingsBase = projectRoot
+        } else {
+          settingsBase = currentDirectory
+        }
+        return ResolvedBootstrap(
+          mode: .file(Self.resolvePath(path, relativeTo: settingsBase)),
+          capabilities: [])
       }
     }
     let binary = try await BootstrapManager.resolveBootstrapBinary(verbose: verbose)
@@ -389,10 +486,21 @@ extension SharedOptions {
 
   /// Resolve additional host mounts.
   /// When both CLI flags and project settings specify mounts, both sets are mounted.
-  func resolveAdditionalMounts(projectSettings: ProjectSettings? = nil) -> [URL] {
-    var result = additionalMount.map { URL(fileURLWithPath: $0) }
+  func resolveAdditionalMounts(
+    projectSettings: ProjectSettings? = nil,
+    projectRoot: URL? = nil,
+    currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+    homeDirectory: URL = MigrationCheck.homeDir
+  ) -> [URL] {
+    var result = additionalMount.map { Self.resolvePath($0, relativeTo: currentDirectory) }
     if let extras = projectSettings?.agent?.additionalMounts {
-      result.append(contentsOf: extras.map { URL(fileURLWithPath: $0) })
+      let settingsBase: URL
+      if let projectRoot, Self.isUsableProjectRoot(projectRoot, homeDirectory: homeDirectory) {
+        settingsBase = projectRoot
+      } else {
+        settingsBase = currentDirectory
+      }
+      result.append(contentsOf: extras.map { Self.resolvePath($0, relativeTo: settingsBase) })
     }
     return result
   }

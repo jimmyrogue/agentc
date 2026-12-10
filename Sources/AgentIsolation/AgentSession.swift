@@ -479,7 +479,7 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
         .init(
           hostPath: AgentIsolationPathUtils.resolveSymlinksWithPlatformConsiderations(tempDir).path,
           containerPath: "/entrypoint-bootstrap",
-          isReadOnly: config.mcpRelayBootstrap != nil
+          isReadOnly: true
         ))
     }
 
@@ -592,10 +592,24 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
       }
     }
 
+    let workingDirectory: String
+    if let rawSubdir = config.workingSubdirectory, !rawSubdir.contains("\0") {
+      let components = rawSubdir
+        .trimmingCharacters(in: .init(charactersIn: "/"))
+        .split(separator: "/", omittingEmptySubsequences: true)
+      if !components.isEmpty, !components.contains("."), !components.contains("..") {
+        workingDirectory = "\(wsContainerPath)/\(components.joined(separator: "/"))"
+      } else {
+        workingDirectory = wsContainerPath
+      }
+    } else {
+      workingDirectory = wsContainerPath
+    }
+
     var containerConfig = ContainerConfiguration(
       entrypoint: entrypoint,
       overridesImageEntrypoint: overridesEntrypoint,
-      workingDirectory: wsContainerPath,
+      workingDirectory: workingDirectory,
       environment: environment,
       mounts: mounts,
       io: io,

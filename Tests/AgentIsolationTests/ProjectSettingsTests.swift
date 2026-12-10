@@ -376,4 +376,41 @@ struct ProjectSettingsSearchTests {
     let settings = ProjectSettings.find(from: child)
     #expect(settings?.agent?.image == "child-boite")
   }
+
+  @Test("findLocatedValidated returns ancestor projectRoot from nested subdirectory")
+  func findLocatedValidatedReturnsAncestorProjectRoot() throws {
+    let base = makeTempDir()
+    let subdir = base.appendingPathComponent("Time_sentinel_iOS/Sources")
+    try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+
+    try writeSettings(
+      """
+      { "agent": { "image": "monorepo:dev", "excludes": ["DerivedData"] } }
+      """,
+      at: base, folderName: ".agentc")
+
+    let located = try #require(try ProjectSettings.findLocatedValidated(from: subdir))
+    #expect(located.projectRoot.path == base.standardizedFileURL.path)
+    #expect(try ProjectSettings.findLocatedValidated(from: base) == located)
+    #expect(located.settings.agent?.image == "monorepo:dev")
+    #expect(located.settings.agent?.excludes == ["DerivedData"])
+
+    let unvalidated = try #require(ProjectSettings.findLocated(from: subdir))
+    #expect(unvalidated == located)
+  }
+
+  @Test("findLocatedValidated rejects malformed ancestor settings")
+  func findLocatedValidatedRejectsMalformedAncestor() throws {
+    let base = makeTempDir()
+    let subdir = base.appendingPathComponent("Time_sentinel_iOS")
+    try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+
+    try writeSettings("not valid json {{{", at: base, folderName: ".agentc")
+
+    #expect(throws: SOCKS5Proxy.ConfigurationError.self) {
+      _ = try ProjectSettings.findLocatedValidated(from: subdir)
+    }
+  }
 }

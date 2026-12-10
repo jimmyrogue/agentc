@@ -59,9 +59,13 @@ struct InitCommand: AsyncParsableCommand, LoggedCommand {
     // immediately via a trivial entrypoint.
     if !skipContainerInit {
       logger.info("Initializing container environment...")
+      var initOptions = options
+      if initOptions.workspace == nil || initOptions.workspace?.isEmpty == true {
+        initOptions.workspace = targetDir.path
+      }
       do {
         let exitCode = try await SessionRunner.run(
-          options: options,
+          options: initOptions,
           configurationsPositional: nil,
           allocateTTY: false,
           arguments: [],

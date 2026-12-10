@@ -67,6 +67,8 @@ public struct IsolationConfig: Sendable {
   /// Its destination is controlled by ``mountPathScheme``.
   public var workspace: URL
 
+  public var workingSubdirectory: String?
+
   /// Controls how destinations are chosen for the workspace and additional host mounts.
   public var mountPathScheme: MountPathScheme
 
@@ -176,6 +178,7 @@ public struct IsolationConfig: Sendable {
     image: String,
     profileHomeDir: URL,
     workspace: URL,
+    workingSubdirectory: String? = nil,
     mountPathScheme: MountPathScheme = .workspace,
     excludeFolders: [String] = [],
     configurationsDir: URL,
@@ -200,6 +203,7 @@ public struct IsolationConfig: Sendable {
     self.image = image
     self.profileHomeDir = profileHomeDir
     self.workspace = workspace
+    self.workingSubdirectory = workingSubdirectory
     self.mountPathScheme = mountPathScheme
     self.excludeFolders = excludeFolders
     self.configurationsDir = configurationsDir

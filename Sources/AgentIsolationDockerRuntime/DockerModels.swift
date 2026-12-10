@@ -53,6 +53,7 @@ struct DockerPullProgress: Codable, Sendable {
 // MARK: - Container Types
 
 struct DockerCreateContainerRequest: Codable, Sendable {
+  var Hostname: String? = nil
   var Image: String
   var Entrypoint: [String]?
   var Cmd: [String]?

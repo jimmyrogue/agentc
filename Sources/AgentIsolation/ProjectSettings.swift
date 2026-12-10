@@ -10,6 +10,16 @@
 /// for `agentc` invocations within the project tree.  All fields are optional;
 /// only the values you specify take effect.
 public struct ProjectSettings: Codable, Sendable, Equatable {
+  public struct Located: Sendable, Equatable {
+    public var settings: ProjectSettings
+    public var projectRoot: URL
+
+    public init(settings: ProjectSettings, projectRoot: URL) {
+      self.settings = settings
+      self.projectRoot = URL(fileURLWithPath: projectRoot.path, isDirectory: true)
+    }
+  }
+
   public var agent: AgentSettings?
   public var docker: DockerSettings?
 
@@ -106,18 +116,22 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
   /// CLI policy loading must not silently discard a malformed network policy.
   /// Unlike the legacy best-effort discovery API, the first present file wins,
   /// and unreadable or malformed files fail instead of disabling restrictions.
-  public static func findValidated(from startDir: URL) throws -> ProjectSettings? {
+  public static func findLocatedValidated(from startDir: URL) throws -> Located? {
     var dir = startDir.standardizedFileURL
     while true {
       for folderName in folderNames {
         if let settings = try loadValidated(fromFolder: dir.appendingPathComponent(folderName)) {
-          return settings
+          return Located(settings: settings, projectRoot: dir)
         }
       }
       let parent = dir.deletingLastPathComponent()
       if parent.path == dir.path { return nil }
       dir = parent
     }
+  }
+
+  public static func findValidated(from startDir: URL) throws -> ProjectSettings? {
+    try findLocatedValidated(from: startDir)?.settings
   }
 
   public static func loadValidated(fromFolder folder: URL) throws -> ProjectSettings? {
@@ -147,7 +161,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
   /// At each directory level, checks for `settings.json` inside the candidate
   /// folders (in priority order).  Returns the first successfully decoded
   /// settings, or `nil` if the filesystem root is reached without a match.
-  public static func find(from startDir: URL) -> ProjectSettings? {
+  public static func findLocated(from startDir: URL) -> Located? {
     var dir = startDir.standardizedFileURL
     while true {
       for folderName in folderNames {
@@ -156,7 +170,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
           .appendingPathComponent(folderName)
           .appendingPathComponent("settings.json")
         if let settings = load(from: settingsURL) {
-          return settings
+          return Located(settings: settings, projectRoot: dir)
         }
       }
       let parent = dir.deletingLastPathComponent()
@@ -164,6 +178,10 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       dir = parent
     }
     return nil
+  }
+
+  public static func find(from startDir: URL) -> ProjectSettings? {
+    findLocated(from: startDir)?.settings
   }
 
   /// Loads settings from a specific folder (e.g. the path given via `--agentc-folder`).

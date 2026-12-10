@@ -284,6 +284,58 @@ struct AgentSessionTests {
     #expect(workDir!.hasPrefix("/workspace/"))
   }
 
+  @Test("Working subdirectory sets container cwd beneath mounted workspace root")
+  func setsWorkingSubdirectory() async throws {
+    let base = URL(fileURLWithPath: "/tmp/agentc-subdir-wd-\(UUID().uuidString)")
+    let monorepo = base.appendingPathComponent("Time_sentinel_monorepo")
+    let subproject = monorepo.appendingPathComponent("Time_sentinel_iOS")
+    try FileManager.default.createDirectory(at: subproject, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+
+    for scheme in [MountPathScheme.workspace, .host] {
+      let runtime = MockRuntime(config: .init(storagePath: "/tmp"))
+      let config = IsolationConfig(
+        image: "test:latest",
+        profileHomeDir: base.appendingPathComponent("profile-\(scheme.rawValue)/home"),
+        workspace: monorepo,
+        workingSubdirectory: "Time_sentinel_iOS",
+        mountPathScheme: scheme,
+        configurationsDir: base,
+        configurations: [],
+        arguments: ["pwd"]
+      )
+      let session = AgentSession(config: config, runtime: runtime)
+      try await session.start()
+      _ = try await session.wait()
+
+      let containerConfig = try #require(runtime.lastContainerConfiguration)
+      let expectedMount = AgentIsolationPathUtils.containerMountPath(for: monorepo, scheme: scheme)
+      #expect(containerConfig.mounts.contains { $0.containerPath == expectedMount })
+      #expect(containerConfig.workingDirectory == "\(expectedMount)/Time_sentinel_iOS")
+    }
+
+    for invalid in ["..", "../escape", "a/../b", "."] {
+      let runtime = MockRuntime(config: .init(storagePath: "/tmp"))
+      let config = IsolationConfig(
+        image: "test:latest",
+        profileHomeDir: base.appendingPathComponent("profile-invalid/home"),
+        workspace: monorepo,
+        workingSubdirectory: invalid,
+        configurationsDir: base,
+        configurations: [],
+        arguments: ["pwd"]
+      )
+      let session = AgentSession(config: config, runtime: runtime)
+      try await session.start()
+      _ = try await session.wait()
+
+      let containerConfig = try #require(runtime.lastContainerConfiguration)
+      let expectedMount = AgentIsolationPathUtils.containerMountPath(
+        for: monorepo, scheme: .workspace)
+      #expect(containerConfig.workingDirectory == expectedMount)
+    }
+  }
+
   @Test("Host scheme preserves workspace destination and working directory")
   func hostSchemeWorkspace() async throws {
     let runtime = MockRuntime(config: .init(storagePath: "/tmp"))
@@ -537,6 +589,7 @@ struct AgentSessionTests {
     let mounts = runtime.lastContainerConfiguration!.mounts
     let bootstrapMount = mounts.first { $0.containerPath == "/entrypoint-bootstrap" }
     #expect(bootstrapMount != nil)
+    #expect(bootstrapMount?.isReadOnly == true)
 
     #expect(runtime.lastContainerConfiguration!.overridesImageEntrypoint == true)
   }

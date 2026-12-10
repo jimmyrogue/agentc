@@ -495,7 +495,7 @@ final class ACPProxy {
 
   private func nextID() -> String {
     sequence += 1
-    return "agentc-\(sequence)"
+    return "req-\(sequence)"
   }
 
   private func reject(_ id: Data?, _ reason: String, code: Int = -32602) throws {

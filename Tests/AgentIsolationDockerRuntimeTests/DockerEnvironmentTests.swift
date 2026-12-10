@@ -149,6 +149,15 @@
       #expect(request.Entrypoint == ["/entrypoint-bootstrap/bootstrap"])
       #expect(request.Cmd == nil)
     }
+
+    @Test("Create request sets neutral guest hostname matching Apple runtime")
+    func setsGuestHostname() throws {
+      let created = request(environment: [:])
+      #expect(created.Hostname == "dev")
+      let data = try JSONEncoder().encode(created)
+      let decoded = try JSONDecoder().decode(DockerCreateContainerRequest.self, from: data)
+      #expect(decoded.Hostname == "dev")
+    }
   }
 
   // MARK: - Environment Integration Tests

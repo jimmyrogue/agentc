@@ -57,7 +57,7 @@ private func lastKey(_ harness: Harness, _ backend: String) throws -> String {
   let data = try #require(harness.raw[backend]?.last)
   // The key is near one end; the payload in between is never searched.
   let text = String(decoding: data.prefix(64) + data.suffix(200), as: UTF8.self)
-  let match = try #require(text.range(of: #""agentc-\d+""#, options: [.regularExpression, .backwards]))
+  let match = try #require(text.range(of: #""req-\d+""#, options: [.regularExpression, .backwards]))
   return String(text[match])
 }
 
@@ -429,12 +429,12 @@ struct ACPTransferTests {
       return ACPOutbound(
         body: frame.body,
         edits: [
-          .init(range: try #require(envelope.idRange), replacement: Data(#""agentc-9""#.utf8)),
+          .init(range: try #require(envelope.idRange), replacement: Data(#""req-9""#.utf8)),
           .init(range: try #require(envelope.paramsSessionRange), replacement: Data(#""native""#.utf8)),
         ], permit: permit)
     }
     let expected = Data(
-      (#"{"jsonrpc":"2.0","id":"agentc-9","params":{"sessionId":"native","blob":"\#(blob)"},"method":"m"}"#
+      (#"{"jsonrpc":"2.0","id":"req-9","params":{"sessionId":"native","blob":"\#(blob)"},"method":"m"}"#
         + "\n").utf8)
     #expect(try spooled(1).materialize() == expected)
     #expect(try spooled(1).count == expected.count)
@@ -816,10 +816,10 @@ private enum ACPBenchmark {
     func line(_ text: String) -> Data { Data((text + "\n").utf8) }
     let capabilities = #"{"protocolVersion":1,"agentCapabilities":{},"authMethods":[]}"#
     try proxy.receiveClient(line(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}"#))
-    try proxy.receiveBackend("discovery", data: line(#"{"jsonrpc":"2.0","id":"agentc-1","result":\#(capabilities)}"#))
+    try proxy.receiveBackend("discovery", data: line(#"{"jsonrpc":"2.0","id":"req-1","result":\#(capabilities)}"#))
     try proxy.receiveClient(line(#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"\#(root.path)"}}"#))
-    try proxy.receiveBackend(root.path, data: line(#"{"jsonrpc":"2.0","id":"agentc-2","result":\#(capabilities)}"#))
-    try proxy.receiveBackend(root.path, data: line(#"{"jsonrpc":"2.0","id":"agentc-3","result":{"sessionId":"native"}}"#))
+    try proxy.receiveBackend(root.path, data: line(#"{"jsonrpc":"2.0","id":"req-2","result":\#(capabilities)}"#))
+    try proxy.receiveBackend(root.path, data: line(#"{"jsonrpc":"2.0","id":"req-3","result":{"sessionId":"native"}}"#))
     let external = ACPProxy.sessionID(workspace: root.path, native: "native")
 
     // Three image blocks, then the routing fields.
@@ -830,8 +830,8 @@ private enum ACPBenchmark {
     let blocksPerImage = total / 3 / block.count
     var report = Report()
     let sent = head.count + 3 * (open.count + blocksPerImage * block.count + 2) + 2 + tail.count
-    // id 7 -> "agentc-4"; the external session id -> "native".
-    report.expectedBytes = sent - 1 + 10 - external.utf8.count + 6
+    // id 7 -> "req-4"; the external session id -> "native".
+    report.expectedBytes = sent - 1 + 7 - external.utf8.count + 6
 
     let gate = ACPGate(limits: limits)
     let inbound = Locked<[ACPInbound]>([])

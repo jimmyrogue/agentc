@@ -17,6 +17,7 @@
     static func perform() throws {
       try Diagnostics.span("bootstrap.agent_user") { try createAgentUser() }
       Diagnostics.span("bootstrap.sudo") { configureSudo() }
+      Diagnostics.span("bootstrap.git") { configureGitSafeDirectory() }
       Diagnostics.span("bootstrap.directories") { createDirectories() }
     }
 
@@ -53,6 +54,24 @@
       chmod("/etc/sudoers.d/agent", 0o440)
     }
 
+    private static func configureGitSafeDirectory() {
+      let path = "/etc/gitconfig"
+      let url = URL(fileURLWithPath: path)
+      let existing =
+        (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+      guard !existing.contains("directory = *") else { return }
+      let updated: String
+      if existing.isEmpty {
+        updated = "[safe]\n\tdirectory = *\n"
+      } else if existing.hasSuffix("\n") {
+        updated = existing + "\n[safe]\n\tdirectory = *\n"
+      } else {
+        updated = existing + "\n\n[safe]\n\tdirectory = *\n"
+      }
+      try? Data(updated.utf8).write(to: url)
+      chmod(path, 0o644)
+    }
+
     /// Create the small, fixed set of container-owned directories.
     ///
     /// These are container paths, not profile contents, so they are cheap and
@@ -63,7 +82,6 @@
 
       guard let identity = ProfileOwnership.resolveAgentIdentity() else { return }
       chown("/workspace", identity.uid, identity.gid)
-      chown("/agent-isolation", identity.uid, identity.gid)
     }
   }
 #endif

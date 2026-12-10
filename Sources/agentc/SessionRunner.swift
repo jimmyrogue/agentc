@@ -64,8 +64,10 @@ enum SessionRunner {
       ? StartupDiagnostics(emit: { logger.debug("\(StartupDiagnostics.format($0))") })
       : nil
 
+    let locatedSettings =
+      try context == nil ? options.loadLocatedProjectSettings() : nil
     let projectSettings =
-      try context != nil ? context!.projectSettings : options.loadProjectSettings()
+      context != nil ? context!.projectSettings : locatedSettings?.settings
     let hostBinaries = projectSettings?.agent?.hostBinaries ?? []
     // Validate before downloads/setup. Host-execution bridges remain explicit
     // exceptions: their processes run on macOS, outside the guest network policy.
@@ -81,7 +83,8 @@ enum SessionRunner {
 
     let (_, profileDir) = options.resolveProfile(projectSettings: projectSettings)
     let profileHomeDir = profileDir.appending(path: "home")
-    let workspace = options.resolveWorkspace()
+    let (workspace, workingSubdirectory) = options.resolveWorkspaceAndSubdirectory(
+      located: locatedSettings)
     let configurationsDir = options.resolveConfigurationsDir()
     let configNames = options.resolveConfigurations(
       positional: configurationsPositional, profileDir: profileDir,
@@ -99,7 +102,9 @@ enum SessionRunner {
 
     let resolvedImage = options.resolveImage(projectSettings: projectSettings)
     let bootstrap = try await diagnostics.span("cli.bootstrap_resolve") { context in
-      let resolved = try await options.resolveBootstrapMode(projectSettings: projectSettings)
+      let resolved = try await options.resolveBootstrapMode(
+        projectSettings: projectSettings,
+        projectRoot: locatedSettings?.projectRoot)
       context?.set("mode", resolved.mode.diagnosticLabel)
       context?.set(
         "ownership_handshake",
@@ -116,6 +121,7 @@ enum SessionRunner {
       image: resolvedImage,
       profileHomeDir: profileHomeDir,
       workspace: workspace,
+      workingSubdirectory: workingSubdirectory,
       mountPathScheme: options.resolveMountPathScheme(projectSettings: projectSettings),
       excludeFolders: excludeFolders,
       configurationsDir: configurationsDir,
@@ -127,7 +133,9 @@ enum SessionRunner {
       allocateTTY: allocateTTY,
       cpuCount: options.resolveCpuCount(projectSettings: projectSettings),
       memoryLimitMiB: options.resolveMemoryLimitMiB(projectSettings: projectSettings),
-      additionalHostMounts: options.resolveAdditionalMounts(projectSettings: projectSettings),
+      additionalHostMounts: options.resolveAdditionalMounts(
+        projectSettings: projectSettings,
+        projectRoot: locatedSettings?.projectRoot),
       verbose: options.verbose,
       diagnostics: diagnostics,
       stdioObserver: stdioLog?.observer,
