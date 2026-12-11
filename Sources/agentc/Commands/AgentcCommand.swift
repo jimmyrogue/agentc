@@ -3,6 +3,7 @@ import Dispatch
 
 #if os(macOS)
   import Darwin
+  import Foundation
   import SOCKSNetwork
 #elseif canImport(Glibc)
   import Glibc
@@ -27,6 +28,21 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
       // Run native AppKit/WKWebView windows on the raw main thread before dispatchMain(),
       // because calling NSApplication.run() inside a DispatchQueue.main block deadlocks
       // subsequent main-queue callbacks used by WebKit XPC.
+      let rawArgs = Array(CommandLine.arguments.dropFirst())
+      let isAppBundleLaunch =
+        Bundle.main.bundleURL.pathExtension == "app"
+        && (rawArgs.isEmpty || rawArgs.allSatisfy { $0.hasPrefix("-psn_") })
+      if isAppBundleLaunch {
+        do {
+          let uiCommand = try UICommand.parse([])
+          try AgentcLogging.bootstrap(options: uiCommand.logging)
+          try uiCommand.runNativeWindowOnMainThread()
+          return
+        } catch {
+          exit(withError: error)
+        }
+      }
+
       if let uiCommand = try? parseAsRoot() as? UICommand, uiCommand.usesNativeWindow {
         do {
           try AgentcLogging.bootstrap(options: uiCommand.logging)

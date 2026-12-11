@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+# Package agentc as a standalone macOS .app bundle (dist/agentc.app).
+#
+# Usage:
+#   ./build-app.sh [--debug] [--install] [--skip-build]
+#
+# Options:
+#   --debug       Build debug binary instead of release
+#   --install     Install the signed bundle to /Applications/agentc.app
+#   --skip-build  Reuse the existing ./agentc binary instead of running ./build.sh
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "Error: build-app.sh is only supported on macOS" >&2
+    exit 1
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENTITLEMENTS="${SCRIPT_DIR}/signing/agentc.entitlements"
+BUILD_FLAGS=()
+INSTALL=false
+SKIP_BUILD=false
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --debug)
+            BUILD_FLAGS+=(--debug)
+            shift
+            ;;
+        --install)
+            INSTALL=true
+            shift
+            ;;
+        --skip-build)
+            SKIP_BUILD=true
+            shift
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ "${SKIP_BUILD}" == false ]]; then
+    "${SCRIPT_DIR}/build.sh" ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}
+fi
+
+BINARY_SRC="${SCRIPT_DIR}/agentc"
+if [[ ! -x "${BINARY_SRC}" ]]; then
+    echo "Error: ${BINARY_SRC} not found or not executable" >&2
+    exit 1
+fi
+
+APP_NAME="agentc"
+DIST_DIR="${SCRIPT_DIR}/dist"
+APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
+CONTENTS_DIR="${APP_BUNDLE}/Contents"
+MACOS_DIR="${CONTENTS_DIR}/MacOS"
+RESOURCES_DIR="${CONTENTS_DIR}/Resources"
+
+VERSION="${BUILD_VERSION:-0.1.0}"
+VERSION="${VERSION#v}"
+GIT_SHA="$(git -C "${SCRIPT_DIR}" rev-parse --short HEAD 2>/dev/null || echo "dev")"
+
+rm -rf "${APP_BUNDLE}"
+mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+
+cp "${BINARY_SRC}" "${MACOS_DIR}/${APP_NAME}"
+chmod +x "${MACOS_DIR}/${APP_NAME}"
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
+ICONSET_DIR="${TMP_DIR}/AppIcon.iconset"
+mkdir -p "${ICONSET_DIR}"
+
+echo "Generating AppIcon.icns..."
+swift - "${ICONSET_DIR}" <<'SWIFT'
+import AppKit
+import Foundation
+
+let outDir = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+
+func renderIcon(px: Int) -> Data {
+  let size = NSSize(width: px, height: px)
+  let rep = NSBitmapImageRep(
+    bitmapDataPlanes: nil,
+    pixelsWide: px,
+    pixelsHigh: px,
+    bitsPerSample: 8,
+    samplesPerPixel: 4,
+    hasAlpha: true,
+    isPlanar: false,
+    colorSpaceName: .deviceRGB,
+    bytesPerRow: 0,
+    bitsPerPixel: 0
+  )!
+  rep.size = size
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+  let rect = NSRect(origin: .zero, size: size)
+  let ctx = NSGraphicsContext.current!.cgContext
+
+  let inset = CGFloat(px) * (20.0 / 256.0)
+  let box = rect.insetBy(dx: inset, dy: inset)
+  let cornerRadius = box.width * 0.225
+  let path = NSBezierPath(roundedRect: box, xRadius: cornerRadius, yRadius: cornerRadius)
+
+  ctx.saveGState()
+  let shadow = NSShadow()
+  shadow.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.28)
+  shadow.shadowOffset = NSSize(width: 0, height: -CGFloat(px) * (5.0 / 256.0))
+  shadow.shadowBlurRadius = CGFloat(px) * (12.0 / 256.0)
+  shadow.set()
+  NSColor(calibratedRed: 0.11, green: 0.11, blue: 0.13, alpha: 1).setFill()
+  path.fill()
+  ctx.restoreGState()
+
+  ctx.saveGState()
+  path.addClip()
+  let gradient = NSGradient(
+    starting: NSColor(calibratedRed: 0.165, green: 0.165, blue: 0.195, alpha: 1),
+    ending: NSColor(calibratedRed: 0.085, green: 0.085, blue: 0.102, alpha: 1)
+  )
+  gradient?.draw(in: box, angle: -90)
+  ctx.restoreGState()
+
+  let strokeWidth = max(1.0, CGFloat(px) * (1.5 / 256.0))
+  let strokeRect = box.insetBy(dx: strokeWidth / 2, dy: strokeWidth / 2)
+  let strokePath = NSBezierPath(
+    roundedRect: strokeRect,
+    xRadius: max(1, cornerRadius - strokeWidth / 2),
+    yRadius: max(1, cornerRadius - strokeWidth / 2)
+  )
+  NSColor(calibratedWhite: 1, alpha: 0.13).setStroke()
+  strokePath.lineWidth = strokeWidth
+  strokePath.stroke()
+
+  let fontSize = CGFloat(px) * (108.0 / 256.0)
+  let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .bold)
+  let attrs: [NSAttributedString.Key: Any] = [
+    .font: font,
+    .foregroundColor: NSColor.white,
+    .kern: -CGFloat(px) * (4.0 / 256.0),
+  ]
+  let label = NSAttributedString(string: "ac", attributes: attrs)
+  let textSize = label.size()
+  let textOrigin = NSPoint(
+    x: box.midX - textSize.width / 2,
+    y: box.midY - textSize.height / 2 + CGFloat(px) * (2.0 / 256.0)
+  )
+  label.draw(at: textOrigin)
+  NSGraphicsContext.restoreGraphicsState()
+  return rep.representation(using: .png, properties: [:])!
+}
+
+let specs: [(String, Int)] = [
+  ("icon_16x16.png", 16),
+  ("icon_16x16@2x.png", 32),
+  ("icon_32x32.png", 32),
+  ("icon_32x32@2x.png", 64),
+  ("icon_128x128.png", 128),
+  ("icon_128x128@2x.png", 256),
+  ("icon_256x256.png", 256),
+  ("icon_256x256@2x.png", 512),
+  ("icon_512x512.png", 512),
+  ("icon_512x512@2x.png", 1024),
+]
+
+for (name, px) in specs {
+  try renderIcon(px: px).write(to: outDir.appendingPathComponent(name))
+}
+SWIFT
+
+iconutil -c icns "${ICONSET_DIR}" -o "${RESOURCES_DIR}/AppIcon.icns"
+
+cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>agentc</string>
+  <key>CFBundleExecutable</key>
+  <string>agentc</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>sb.lao.agentc</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>agentc</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${GIT_SHA}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>15.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+
+echo "Signing ${APP_BUNDLE}..."
+codesign --sign - --entitlements "${ENTITLEMENTS}" --force --deep "${APP_BUNDLE}"
+codesign --verify --deep --strict "${APP_BUNDLE}"
+echo "Done → ${APP_BUNDLE}"
+
+if [[ "${INSTALL}" == true ]]; then
+    TARGET="/Applications/${APP_NAME}.app"
+    echo "Installing to ${TARGET}..."
+    rm -rf "${TARGET}"
+    cp -R "${APP_BUNDLE}" "${TARGET}"
+    codesign --verify --deep --strict "${TARGET}"
+    echo "Installed → ${TARGET}"
+fi

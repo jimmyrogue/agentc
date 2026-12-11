@@ -96,8 +96,12 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     if let workspace, !workspace.isEmpty {
       workspaceURL = URL(fileURLWithPath: workspace).standardizedFileURL
     } else {
-      workspaceURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        .standardizedFileURL
+      let cwd = FileManager.default.currentDirectoryPath
+      if cwd == "/" || cwd.isEmpty {
+        workspaceURL = Self.resolveDefaultAppWorkspace()
+      } else {
+        workspaceURL = URL(fileURLWithPath: cwd).standardizedFileURL
+      }
     }
 
     let config = UIServiceConfig(
@@ -114,6 +118,22 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     let service = UIService(config: config)
     let server = try UIServer.start(port: port, service: service)
     return (server, service)
+  }
+
+  private static func resolveDefaultAppWorkspace() -> URL {
+    let stateFile = MigrationCheck.homeDir.appendingPathComponent(".agentc/ui-state.json")
+    if let data = try? Data(contentsOf: stateFile),
+      let persisted = try? JSONDecoder().decode(UIPersistedState.self, from: data)
+    {
+      let fm = FileManager.default
+      for candidate in persisted.recentWorkspaces {
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: candidate, isDirectory: &isDir), isDir.boolValue {
+          return URL(fileURLWithPath: candidate).standardizedFileURL
+        }
+      }
+    }
+    return MigrationCheck.homeDir
   }
 
   mutating func run() async throws {

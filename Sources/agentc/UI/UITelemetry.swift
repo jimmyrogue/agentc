@@ -257,7 +257,7 @@ enum UITelemetry {
 
     // 2. Host telemetry events (MCP proxy + SOCKS network/DNS + session events)
     for event in store.loadEvents(since: sinceDate, limit: 600) {
-      if let activeFilter, let ws = event.workspacePath, !ws.isEmpty, !matchesWorkspace(ws) {
+      if activeFilter != nil, let ws = event.workspacePath, !ws.isEmpty, !matchesWorkspace(ws) {
         continue
       }
       let wsName = event.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
