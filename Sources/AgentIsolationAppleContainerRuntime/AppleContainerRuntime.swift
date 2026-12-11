@@ -344,9 +344,9 @@
           containerConfig.cpus = configuration.cpuCount
           containerConfig.memoryInBytes = UInt64(configuration.memoryLimitMiB).mib()
 
-          let guestHostname = "dev"
+          let guestHostname = configuration.hostname
           containerConfig.hostname = guestHostname
-          containerConfig.hosts = Hosts(entries: [
+          var hostEntries: [Hosts.Entry] = [
             .init(ipAddress: "127.0.0.1", hostnames: ["localhost", guestHostname]),
             .init(
               ipAddress: "::1",
@@ -355,7 +355,12 @@
             .ipv6MulticastPrefix(),
             .ipv6AllNodes(),
             .ipv6AllRouters(),
-          ])
+          ]
+          if socksInterface != nil, self.hostMCPPort != nil {
+            hostEntries.append(
+              .init(ipAddress: SOCKSNetworkInterface.gateway, hostnames: ["mcp.internal"]))
+          }
+          containerConfig.hosts = Hosts(entries: hostEntries)
           containerConfig.useInit = true
 
           if let socksInterface {

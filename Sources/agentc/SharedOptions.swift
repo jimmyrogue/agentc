@@ -54,6 +54,11 @@ struct SharedOptions: ParsableArguments {
     help: "Container image reference (default: ghcr.io/laosb/claudec:latest).")
   var image: String?
 
+  @Option(
+    name: .long,
+    help: "Hostname inside the container (default: dev).")
+  var hostname: String?
+
   @Flag(
     name: .long,
     inversion: .prefixedNo,
@@ -459,6 +464,14 @@ extension SharedOptions {
   /// Resolve image reference. CLI flag → project settings → default.
   func resolveImage(projectSettings: ProjectSettings? = nil) -> String {
     image ?? projectSettings?.agent?.image ?? "ghcr.io/laosb/claudec:latest"
+  }
+
+  /// Resolve container hostname. CLI flag → project settings → default ("dev").
+  func resolveHostname(projectSettings: ProjectSettings? = nil) throws -> String {
+    guard let raw = hostname ?? projectSettings?.agent?.hostname else {
+      return GuestHostname.defaultValue
+    }
+    return try GuestHostname.validate(raw)
   }
 
   /// Resolve the explicit Docker runtime. CLI flag → project settings → nil (auto-select).

@@ -608,6 +608,7 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
 
     var containerConfig = ContainerConfiguration(
       entrypoint: entrypoint,
+      hostname: config.hostname,
       overridesImageEntrypoint: overridesEntrypoint,
       workingDirectory: workingDirectory,
       environment: environment,

@@ -155,6 +155,7 @@ public struct ContainerRuntimeConfiguration: Sendable {
 
 public struct ContainerConfiguration: Sendable {
   public var entrypoint: [String]
+  public var hostname: String
   /// When true, `entrypoint` replaces the container image's built-in entrypoint.
   /// When false, `entrypoint` is passed as command/arguments to the image's entrypoint.
   public var overridesImageEntrypoint: Bool
@@ -184,6 +185,7 @@ public struct ContainerConfiguration: Sendable {
 
   public init(
     entrypoint: [String],
+    hostname: String = GuestHostname.defaultValue,
     overridesImageEntrypoint: Bool = false,
     workingDirectory: String? = nil,
     environment: [String: String] = [:],
@@ -195,6 +197,7 @@ public struct ContainerConfiguration: Sendable {
     memoryLimitMiB: Int = 1536
   ) {
     self.entrypoint = entrypoint
+    self.hostname = hostname
     self.overridesImageEntrypoint = overridesImageEntrypoint
     self.workingDirectory = workingDirectory
     self.environment = environment

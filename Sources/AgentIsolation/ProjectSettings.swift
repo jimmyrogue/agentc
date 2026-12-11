@@ -45,6 +45,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
 
   public struct AgentSettings: Codable, Sendable, Equatable {
     public var image: String?
+    public var hostname: String?
     public var profile: String?
     public var mountPathScheme: MountPathScheme?
     public var excludes: [String]?
@@ -60,7 +61,23 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     public var bootstrap: String?
     public var respectImageEntrypoint: Bool?
     public var hostBinaries: [HostBinaryMapping]?
+    public var mcpProxy: MCPProxySettings?
     public var acp: ACPSettings?
+
+    public struct MCPProxySettings: Codable, Sendable, Equatable {
+      /// Localhost HTTP MCP upstream URL on the host (e.g. "http://127.0.0.1:3425").
+      public var upstream: String
+      /// Localhost port exposed to the container via `mcp.internal:<port>` (default: 3426).
+      public var port: UInt16?
+      /// Neutral hostname substituted for the real host machine name in MCP responses.
+      public var aliasHostname: String?
+
+      public init(upstream: String, port: UInt16? = nil, aliasHostname: String? = nil) {
+        self.upstream = upstream
+        self.port = port
+        self.aliasHostname = aliasHostname
+      }
+    }
 
     public struct ACPSettings: Codable, Sendable, Equatable {
       /// Opt in to running client-provided stdio MCP commands outside the container.
@@ -73,6 +90,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
 
     public init(
       image: String? = nil,
+      hostname: String? = nil,
       profile: String? = nil,
       mountPathScheme: MountPathScheme? = nil,
       excludes: [String]? = nil,
@@ -88,9 +106,11 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       bootstrap: String? = nil,
       respectImageEntrypoint: Bool? = nil,
       hostBinaries: [HostBinaryMapping]? = nil,
+      mcpProxy: MCPProxySettings? = nil,
       acp: ACPSettings? = nil
     ) {
       self.image = image
+      self.hostname = hostname
       self.profile = profile
       self.mountPathScheme = mountPathScheme
       self.excludes = excludes
@@ -106,6 +126,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.bootstrap = bootstrap
       self.respectImageEntrypoint = respectImageEntrypoint
       self.hostBinaries = hostBinaries
+      self.mcpProxy = mcpProxy
       self.acp = acp
     }
   }

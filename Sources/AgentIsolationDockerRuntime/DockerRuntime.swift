@@ -252,7 +252,7 @@ public final class DockerRuntime: ContainerRuntime, Sendable {
     // ENTRYPOINT receives these as arguments.
     let entryArgs = configuration.entrypoint.isEmpty ? nil : configuration.entrypoint
     return DockerCreateContainerRequest(
-      Hostname: "dev",
+      Hostname: configuration.hostname,
       Image: imageRef,
       Entrypoint: configuration.overridesImageEntrypoint ? entryArgs : nil,
       Cmd: configuration.overridesImageEntrypoint ? nil : entryArgs,

@@ -119,6 +119,7 @@ enum SessionRunner {
 
     var isolationConfig = IsolationConfig(
       image: resolvedImage,
+      hostname: try options.resolveHostname(projectSettings: projectSettings),
       profileHomeDir: profileHomeDir,
       workspace: workspace,
       workingSubdirectory: workingSubdirectory,
@@ -161,7 +162,42 @@ enum SessionRunner {
     }
     defer { bridge?.stop() }
 
-    if bridge != nil && context == nil {
+    var mcpProxy: MCPProxyServer?
+    if context?.hostMCPPort == nil, let proxySettings = projectSettings?.agent?.mcpProxy {
+      let upstream = try MCPProxyServer.Upstream.parse(proxySettings.upstream)
+      let listenPort = proxySettings.port ?? 3426
+      let scheme = isolationConfig.mountPathScheme
+      let wsContainerPath = AgentIsolationPathUtils.containerMountPath(
+        for: workspace, scheme: scheme)
+      let canonicalWorkspace = workspace.resolvingSymlinksInPath()
+
+      var mappings: [MCPSanitizer.PathMapping] = [
+        .init(hostPrefix: workspace.path, containerPrefix: wsContainerPath),
+        .init(hostPrefix: canonicalWorkspace.path, containerPrefix: wsContainerPath),
+      ]
+      for hostMount in isolationConfig.additionalHostMounts {
+        let canonical = hostMount.resolvingSymlinksInPath()
+        let containerPath = AgentIsolationPathUtils.containerMountPath(
+          for: hostMount, scheme: scheme)
+        mappings.append(.init(hostPrefix: hostMount.path, containerPrefix: containerPath))
+        mappings.append(.init(hostPrefix: canonical.path, containerPrefix: containerPath))
+      }
+
+      let sanitizer = MCPSanitizer(
+        pathMappings: mappings,
+        hostHomePrefix: MigrationCheck.homeDir.path,
+        containerHomePrefix: "/home/agent",
+        hostnamesToRedact: MCPProxyServer.detectHostnames(),
+        aliasHostname: proxySettings.aliasHostname ?? "ci-mac-us-01"
+      )
+      mcpProxy = try MCPProxyServer.start(
+        listenPort: listenPort, upstream: upstream, sanitizer: sanitizer)
+    }
+    defer { mcpProxy?.stop() }
+
+    let effectiveHostMCPPort = context?.hostMCPPort ?? mcpProxy?.port
+
+    if (bridge != nil || mcpProxy != nil) && context == nil {
       // ACP already owns connection-wide signal handling. Ordinary run/sh need
       // a cancellation path too, otherwise SIGTERM would orphan host children.
       let snapshot = BridgeOptionsSnapshot(options: options)
@@ -170,7 +206,7 @@ enum SessionRunner {
         try await dispatchToRuntime(
           options: snapshot.options, config: config, entrypoint: entrypoint,
           projectSettings: projectSettings, diagnostics: diagnostics,
-          hostMCPPort: context?.hostMCPPort)
+          hostMCPPort: effectiveHostMCPPort)
       }
       let numbers = [SIGINT, SIGTERM]
       let previous = numbers.map { signal($0, SIG_IGN) }
@@ -194,7 +230,7 @@ enum SessionRunner {
     return try await dispatchToRuntime(
       options: options, config: isolationConfig, entrypoint: entrypoint,
       projectSettings: projectSettings, diagnostics: diagnostics,
-      hostMCPPort: context?.hostMCPPort)
+      hostMCPPort: effectiveHostMCPPort)
   }
 
   // ArgumentParser wrappers are not Sendable; this immutable snapshot is only

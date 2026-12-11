@@ -380,7 +380,7 @@ struct ProjectSettingsSearchTests {
   @Test("findLocatedValidated returns ancestor projectRoot from nested subdirectory")
   func findLocatedValidatedReturnsAncestorProjectRoot() throws {
     let base = makeTempDir()
-    let subdir = base.appendingPathComponent("Time_sentinel_iOS/Sources")
+    let subdir = base.appendingPathComponent("SampleApp/Sources")
     try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: base) }
 
@@ -403,7 +403,7 @@ struct ProjectSettingsSearchTests {
   @Test("findLocatedValidated rejects malformed ancestor settings")
   func findLocatedValidatedRejectsMalformedAncestor() throws {
     let base = makeTempDir()
-    let subdir = base.appendingPathComponent("Time_sentinel_iOS")
+    let subdir = base.appendingPathComponent("SampleApp")
     try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: base) }
 
@@ -411,6 +411,29 @@ struct ProjectSettingsSearchTests {
 
     #expect(throws: SOCKS5Proxy.ConfigurationError.self) {
       _ = try ProjectSettings.findLocatedValidated(from: subdir)
+    }
+  }
+
+  @Test("Decodes custom hostname and validates RFC 1123 hostnames")
+  func decodesAndValidatesHostname() throws {
+    let base = makeTempDir()
+    defer { try? FileManager.default.removeItem(at: base) }
+
+    try writeSettings(
+      """
+      { "agent": { "hostname": "dev-box-01" } }
+      """,
+      at: base, folderName: ".agentc")
+
+    let settings = try #require(try ProjectSettings.findValidated(from: base))
+    #expect(settings.agent?.hostname == "dev-box-01")
+    #expect(try GuestHostname.validate("dev-box-01") == "dev-box-01")
+    #expect(try GuestHostname.validate("dev.us-east1.internal") == "dev.us-east1.internal")
+
+    for invalid in ["", "   ", "-bad", "bad-", ".bad", "bad.", "bad..host", "bad host", "bad_host"] {
+      #expect(throws: GuestHostname.ValidationError.self) {
+        _ = try GuestHostname.validate(invalid)
+      }
     }
   }
 }

@@ -55,10 +55,63 @@ public enum MountPathScheme: String, Codable, Sendable {
   case host
 }
 
+public enum GuestHostname {
+  public static let defaultValue = "dev"
+
+  public struct ValidationError: Error, LocalizedError, CustomStringConvertible, Equatable {
+    public let message: String
+
+    public init(_ message: String) {
+      self.message = message
+    }
+
+    public var description: String { message }
+    public var errorDescription: String? { message }
+  }
+
+  public static func validate(_ raw: String) throws -> String {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, value.utf8.count <= 253 else {
+      throw ValidationError("Invalid hostname '\(raw)': must be 1 to 253 ASCII characters.")
+    }
+    guard !value.hasPrefix("."), !value.hasSuffix(".") else {
+      throw ValidationError("Invalid hostname '\(raw)': cannot start or end with '.'.")
+    }
+    let labels = value.split(separator: ".", omittingEmptySubsequences: false)
+    for label in labels {
+      guard !label.isEmpty, label.utf8.count <= 63 else {
+        throw ValidationError("Invalid hostname '\(raw)': each label must be 1 to 63 characters.")
+      }
+      guard let first = label.unicodeScalars.first, let last = label.unicodeScalars.last,
+        isASCIIAlphanumeric(first), isASCIIAlphanumeric(last)
+      else {
+        throw ValidationError(
+          "Invalid hostname '\(raw)': labels must start and end with an ASCII letter or digit.")
+      }
+      for scalar in label.unicodeScalars {
+        guard isASCIIAlphanumeric(scalar) || scalar == "-" else {
+          throw ValidationError(
+            "Invalid hostname '\(raw)': only ASCII letters, digits, hyphens, and dots are allowed.")
+        }
+      }
+    }
+    return value
+  }
+
+  private static func isASCIIAlphanumeric(_ scalar: UnicodeScalar) -> Bool {
+    (scalar >= "a" && scalar <= "z")
+      || (scalar >= "A" && scalar <= "Z")
+      || (scalar >= "0" && scalar <= "9")
+  }
+}
+
 /// Configuration for running an isolated agent container session.
 public struct IsolationConfig: Sendable {
   /// Container image reference (e.g. "ghcr.io/laosb/claudec:latest").
   public var image: String
+
+  /// Hostname assigned to the container (default: "dev").
+  public var hostname: String
 
   /// Host directory to mount as /home/agent inside the container.
   public var profileHomeDir: URL
@@ -176,6 +229,7 @@ public struct IsolationConfig: Sendable {
 
   public init(
     image: String,
+    hostname: String = GuestHostname.defaultValue,
     profileHomeDir: URL,
     workspace: URL,
     workingSubdirectory: String? = nil,
@@ -201,6 +255,7 @@ public struct IsolationConfig: Sendable {
     profileOwnershipFastPathOptIn: Bool = false
   ) {
     self.image = image
+    self.hostname = hostname
     self.profileHomeDir = profileHomeDir
     self.workspace = workspace
     self.workingSubdirectory = workingSubdirectory
