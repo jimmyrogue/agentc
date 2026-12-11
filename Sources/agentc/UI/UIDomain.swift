@@ -1,0 +1,1663 @@
+import AgentIsolation
+import NIOHTTP1
+import Subprocess
+import Synchronization
+
+#if canImport(System)
+  import System
+#else
+  import SystemPackage
+#endif
+
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
+struct UIServiceConfig: Sendable {
+  let workspace: URL
+  let profilesDir: URL
+  let configurationsDir: URL
+  let runtime: RuntimeChoice?
+  let dockerEndpoint: String?
+  let storagePath: String?
+  let uiStateFile: URL
+  let isNativeWindow: Bool
+  let pickWorkspaceFolder: (@Sendable () async -> URL?)?
+
+  init(
+    workspace: URL,
+    profilesDir: URL,
+    configurationsDir: URL,
+    runtime: RuntimeChoice?,
+    dockerEndpoint: String?,
+    storagePath: String?,
+    uiStateFile: URL = MigrationCheck.homeDir.appendingPathComponent(".agentc/ui-state.json"),
+    isNativeWindow: Bool = false,
+    pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil
+  ) {
+    self.workspace = workspace
+    self.profilesDir = profilesDir
+    self.configurationsDir = configurationsDir
+    self.runtime = runtime
+    self.dockerEndpoint = dockerEndpoint
+    self.storagePath = storagePath
+    self.uiStateFile = uiStateFile
+    self.isNativeWindow = isNativeWindow
+    self.pickWorkspaceFolder = pickWorkspaceFolder
+  }
+}
+
+struct UIPersistedState: Codable, Sendable, Equatable {
+  var recentWorkspaces: [String]
+  var preferredTerminal: String?
+
+  init(recentWorkspaces: [String] = [], preferredTerminal: String? = nil) {
+    self.recentWorkspaces = recentWorkspaces
+    self.preferredTerminal = preferredTerminal
+  }
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.recentWorkspaces =
+      try container.decodeIfPresent([String].self, forKey: .recentWorkspaces) ?? []
+    self.preferredTerminal = try container.decodeIfPresent(
+      String.self, forKey: .preferredTerminal)
+  }
+}
+
+enum UIRoute: Equatable, Sendable {
+  case index
+  case overview
+  case listWorkspaces
+  case selectWorkspace
+  case pickWorkspace
+  case listTerminals
+  case selectTerminal
+  case listProfiles
+  case createProfile
+  case deleteProfile(String)
+  case getConfigs
+  case updateConfigs
+  case listImages
+  case deleteImage
+  case getProject(workspace: String?)
+  case saveProject
+  case launch
+  case reveal
+
+  enum RouteMatch: Equatable, Sendable {
+    case matched(UIRoute)
+    case methodNotAllowed
+    case notFound
+  }
+
+  var requiresAuth: Bool {
+    switch self {
+    case .index:
+      return false
+    case .overview, .listWorkspaces, .selectWorkspace, .pickWorkspace,
+      .listTerminals, .selectTerminal,
+      .listProfiles, .createProfile, .deleteProfile,
+      .getConfigs, .updateConfigs,
+      .listImages, .deleteImage,
+      .getProject, .saveProject,
+      .launch, .reveal:
+      return true
+    }
+  }
+
+  static func parse(method: HTTPMethod, uri: String) -> RouteMatch {
+    let path: String
+    let queryString: String?
+    if let qIndex = uri.firstIndex(of: "?") {
+      path = String(uri[..<qIndex])
+      queryString = String(uri[uri.index(after: qIndex)...])
+    } else {
+      path = uri
+      queryString = nil
+    }
+
+    switch path {
+    case "/":
+      return method == .GET ? .matched(.index) : .methodNotAllowed
+    case "/api/overview":
+      return method == .GET ? .matched(.overview) : .methodNotAllowed
+    case "/api/workspaces":
+      return method == .GET ? .matched(.listWorkspaces) : .methodNotAllowed
+    case "/api/workspaces/select":
+      return method == .POST ? .matched(.selectWorkspace) : .methodNotAllowed
+    case "/api/workspaces/pick":
+      return method == .POST ? .matched(.pickWorkspace) : .methodNotAllowed
+    case "/api/terminals":
+      return method == .GET ? .matched(.listTerminals) : .methodNotAllowed
+    case "/api/terminals/select":
+      return method == .POST ? .matched(.selectTerminal) : .methodNotAllowed
+    case "/api/profiles":
+      switch method {
+      case .GET:
+        return .matched(.listProfiles)
+      case .POST:
+        return .matched(.createProfile)
+      default:
+        return .methodNotAllowed
+      }
+    case "/api/configs":
+      return method == .GET ? .matched(.getConfigs) : .methodNotAllowed
+    case "/api/configs/update":
+      return method == .POST ? .matched(.updateConfigs) : .methodNotAllowed
+    case "/api/images":
+      switch method {
+      case .GET:
+        return .matched(.listImages)
+      case .DELETE:
+        return .matched(.deleteImage)
+      default:
+        return .methodNotAllowed
+      }
+    case "/api/project":
+      switch method {
+      case .GET:
+        let workspacePath = extractQueryParam(named: "path", from: queryString)
+        return .matched(.getProject(workspace: workspacePath))
+      case .PUT:
+        return .matched(.saveProject)
+      default:
+        return .methodNotAllowed
+      }
+    case "/api/launch":
+      return method == .POST ? .matched(.launch) : .methodNotAllowed
+    case "/api/reveal":
+      return method == .POST ? .matched(.reveal) : .methodNotAllowed
+    default:
+      let profilesPrefix = "/api/profiles/"
+      if path.hasPrefix(profilesPrefix) {
+        let rawSegment = String(path.dropFirst(profilesPrefix.count))
+        guard !rawSegment.isEmpty, !rawSegment.contains("/") else {
+          return .notFound
+        }
+        guard let decoded = rawSegment.removingPercentEncoding, !decoded.isEmpty else {
+          return .notFound
+        }
+        return method == .DELETE ? .matched(.deleteProfile(decoded)) : .methodNotAllowed
+      }
+      return .notFound
+    }
+  }
+
+  private static func extractQueryParam(named name: String, from query: String?) -> String? {
+    guard let query, !query.isEmpty else { return nil }
+    var components = URLComponents()
+    components.percentEncodedQuery = query
+    guard let value = components.queryItems?.first(where: { $0.name == name })?.value,
+      !value.isEmpty
+    else {
+      return nil
+    }
+    return value
+  }
+}
+
+struct TerminalOption: Codable, Sendable, Equatable {
+  let id: String
+  let name: String
+  let installed: Bool
+  let recommended: Bool
+}
+
+struct SelectTerminalRequest: Codable, Sendable, Equatable {
+  let id: String
+}
+
+struct TerminalsResponse: Codable, Sendable, Equatable {
+  let terminals: [TerminalOption]
+  let selectedTerminal: String
+}
+
+struct OverviewResponse: Codable, Sendable, Equatable {
+  let version: String
+  let gitSHA: String
+  let runtime: String
+  let workspacePath: String
+  let profilesDir: String
+  let configurationsDir: String
+  let profileCount: Int
+  let configurationCount: Int
+  let imageCount: Int?
+  let imageManagementSupported: Bool
+  let hasProjectSettings: Bool
+  let commandPreview: String
+  let canPickFolder: Bool
+  let canLaunchTerminal: Bool
+  let canRevealInFinder: Bool
+  let isNativeWindow: Bool
+  let terminals: [TerminalOption]
+  let selectedTerminal: String
+}
+
+struct WorkspacesResponse: Codable, Sendable, Equatable {
+  let currentWorkspace: String
+  let recentWorkspaces: [String]
+  let canPickFolder: Bool
+}
+
+struct SelectWorkspaceRequest: Codable, Sendable, Equatable {
+  let path: String
+}
+
+struct CreateProfileRequest: Codable, Sendable, Equatable {
+  let name: String
+}
+
+struct LaunchRequest: Codable, Sendable, Equatable {
+  let mode: String
+  let configurations: String?
+  let terminal: String?
+
+  init(mode: String, configurations: String? = nil, terminal: String? = nil) {
+    self.mode = mode
+    self.configurations = configurations
+    self.terminal = terminal
+  }
+}
+
+struct LaunchResponse: Codable, Sendable, Equatable {
+  let launched: Bool
+  let command: String
+  let message: String
+  let terminalId: String
+  let copyOnly: Bool
+}
+
+struct RevealRequest: Codable, Sendable, Equatable {
+  let path: String
+}
+
+struct RevealResponse: Codable, Sendable, Equatable {
+  let revealed: Bool
+  let path: String
+}
+
+struct ConfigurationItem: Codable, Sendable, Equatable {
+  let name: String
+  let dependsOn: [String]
+  let additionalMounts: [String]
+  let hasEntrypoint: Bool
+  let isInteractiveAgent: Bool
+}
+
+struct ProfileItem: Codable, Sendable, Equatable {
+  let name: String
+  let path: String
+  let homeDirectory: String
+  let homeDirectoryExists: Bool
+  let sizeBytes: Int64
+  let sizeFormatted: String
+  let lastModified: String?
+}
+
+struct ProfilesResponse: Codable, Sendable, Equatable {
+  let storageDirectory: String
+  let profiles: [ProfileItem]
+}
+
+struct ConfigRepoResponse: Codable, Sendable, Equatable {
+  let directory: String
+  let isCloned: Bool
+  let repoURL: String
+  let commitHash: String?
+  let commitShortHash: String?
+  let commitSubject: String?
+  let committedAt: String?
+  let lastUpdated: String?
+  let freshness: String
+  let freshnessDetail: String?
+  let remoteCommit: String?
+  let availableConfigurations: [String]
+  let configurations: [ConfigurationItem]
+  let updateMessage: String?
+}
+
+struct ImageItem: Codable, Sendable, Equatable {
+  let name: String
+  let tag: String
+  let reference: String
+  let storageUsage: UInt64
+  let sizeFormatted: String
+  let digest: String?
+  let mediaType: String?
+  let platforms: [String]
+}
+
+struct ImagesResponse: Codable, Sendable, Equatable {
+  let runtime: String
+  let supported: Bool
+  let message: String?
+  let images: [ImageItem]
+}
+
+struct ProjectIssue: Codable, Sendable, Equatable {
+  let kind: String
+  let rawValue: String
+  let resolvedPath: String
+}
+
+struct ProjectSettingsResponse: Codable, Sendable, Equatable {
+  let workspacePath: String
+  let settingsPath: String
+  let exists: Bool
+  let settings: ProjectSettings
+  let rawJSON: String
+  let commandPreview: String
+  let availableConfigurations: [String]
+  let availableProfiles: [String]
+  let issues: [ProjectIssue]
+}
+
+struct SaveProjectSettingsRequest: Codable, Sendable, Equatable {
+  let workspacePath: String?
+  let settings: ProjectSettings
+}
+
+struct DeleteImageRequest: Codable, Sendable, Equatable {
+  let reference: String
+}
+
+struct APIErrorResponse: Codable, Sendable, Equatable {
+  let error: String
+}
+
+struct UIServiceError: Error, Sendable {
+  let status: HTTPResponseStatus
+  let message: String
+
+  init(_ status: HTTPResponseStatus, _ message: String) {
+    self.status = status
+    self.message = message
+  }
+}
+
+final class UIService: Sendable {
+  let config: UIServiceConfig
+  private let activeWorkspace: Mutex<URL>
+  private let stateLock = Mutex<Void>(())
+
+  private static let maxRecentWorkspaces = 8
+
+  init(config: UIServiceConfig) {
+    self.config = config
+    self.activeWorkspace = Mutex(config.workspace.standardizedFileURL)
+  }
+
+  func currentWorkspaceURL() -> URL {
+    activeWorkspace.withLock { $0 }
+  }
+
+  func overview() async -> OverviewResponse {
+    let resolvedRuntime = RuntimeChoice.resolve(explicit: config.runtime)
+    let profileCount = (try? ProfileManager(storageDirectory: config.profilesDir).list().count) ?? 0
+    let configs = configurationItems()
+    let imagesResp = await listImages()
+    let projectResp = try? getProject(workspacePath: nil)
+    let terminalsResp = listTerminals()
+
+    #if os(macOS)
+      let isMacOS = true
+    #else
+      let isMacOS = false
+    #endif
+
+    return OverviewResponse(
+      version: BuildInfo.version,
+      gitSHA: BuildInfo.gitSHA,
+      runtime: resolvedRuntime.rawValue,
+      workspacePath: currentWorkspaceURL().path,
+      profilesDir: config.profilesDir.path,
+      configurationsDir: config.configurationsDir.path,
+      profileCount: profileCount,
+      configurationCount: configs.count,
+      imageCount: imagesResp.supported ? imagesResp.images.count : nil,
+      imageManagementSupported: imagesResp.supported,
+      hasProjectSettings: projectResp?.exists ?? false,
+      commandPreview: projectResp?.commandPreview ?? "agentc run",
+      canPickFolder: config.pickWorkspaceFolder != nil,
+      canLaunchTerminal: isMacOS,
+      canRevealInFinder: isMacOS,
+      isNativeWindow: config.isNativeWindow,
+      terminals: terminalsResp.terminals,
+      selectedTerminal: terminalsResp.selectedTerminal
+    )
+  }
+
+  func listWorkspaces() -> WorkspacesResponse {
+    let current = currentWorkspaceURL().path
+    let recents = stateLock.withLock { _ -> [String] in
+      let persisted = loadPersistedState().recentWorkspaces
+      return Self.normalizeRecentWorkspaces(leading: [current], existing: persisted)
+    }
+    return WorkspacesResponse(
+      currentWorkspace: current,
+      recentWorkspaces: recents,
+      canPickFolder: config.pickWorkspaceFolder != nil
+    )
+  }
+
+  func selectWorkspace(path: String) throws -> WorkspacesResponse {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      throw UIServiceError(.badRequest, "Workspace path must not be empty.")
+    }
+
+    let expanded = Self.expandTilde(trimmed)
+    let targetURL = URL(fileURLWithPath: expanded).standardizedFileURL
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: targetURL.path, isDirectory: &isDir),
+      isDir.boolValue
+    else {
+      throw UIServiceError(.badRequest, "Workspace directory does not exist: \(targetURL.path)")
+    }
+
+    let previousURL = activeWorkspace.withLock { current -> URL in
+      let old = current
+      current = targetURL
+      return old
+    }
+
+    let recents = stateLock.withLock { _ -> [String] in
+      var state = loadPersistedState()
+      let merged = Self.normalizeRecentWorkspaces(
+        leading: [targetURL.path, previousURL.path],
+        existing: state.recentWorkspaces
+      )
+      state.recentWorkspaces = merged
+      savePersistedState(state)
+      return merged
+    }
+
+    return WorkspacesResponse(
+      currentWorkspace: targetURL.path,
+      recentWorkspaces: recents,
+      canPickFolder: config.pickWorkspaceFolder != nil
+    )
+  }
+
+  func listTerminals() -> TerminalsResponse {
+    let terminals = Self.detectTerminals()
+    let preferred = stateLock.withLock { _ in loadPersistedState().preferredTerminal }
+    let selected = Self.resolveSelectedTerminal(preferred: preferred, available: terminals)
+    return TerminalsResponse(terminals: terminals, selectedTerminal: selected)
+  }
+
+  func selectTerminal(id: String) throws -> TerminalsResponse {
+    let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+    let terminals = Self.detectTerminals()
+    guard terminals.contains(where: { $0.id == trimmed && $0.installed }) else {
+      throw UIServiceError(.badRequest, "Unsupported or unavailable terminal '\(id)'.")
+    }
+    stateLock.withLock { _ in
+      var state = loadPersistedState()
+      state.preferredTerminal = trimmed
+      savePersistedState(state)
+    }
+    return TerminalsResponse(terminals: terminals, selectedTerminal: trimmed)
+  }
+
+  func pickWorkspace() async throws -> WorkspacesResponse {
+    guard let picker = config.pickWorkspaceFolder else {
+      throw UIServiceError(
+        .notImplemented, "Native folder picker is only available in the macOS app window.")
+    }
+    guard let selectedURL = await picker() else {
+      return listWorkspaces()
+    }
+    return try selectWorkspace(path: selectedURL.path)
+  }
+
+  func createProfile(name: String) throws -> ProfilesResponse {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard Self.isValidNewProfileName(trimmed) else {
+      throw UIServiceError(.badRequest, "Invalid profile name '\(name)'.")
+    }
+
+    let profileDir = config.profilesDir.appendingPathComponent(trimmed, isDirectory: true)
+    if FileManager.default.fileExists(atPath: profileDir.path) {
+      throw UIServiceError(.conflict, "Profile '\(trimmed)' already exists.")
+    }
+
+    let homeDir = profileDir.appendingPathComponent("home", isDirectory: true)
+    do {
+      try FileManager.default.createDirectory(at: homeDir, withIntermediateDirectories: true)
+    } catch {
+      throw UIServiceError(.internalServerError, error.localizedDescription)
+    }
+
+    return try listProfiles()
+  }
+
+  func launch(
+    mode: String,
+    configurations: String? = nil,
+    terminal: String? = nil
+  ) async throws -> LaunchResponse {
+    let trimmed = mode.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed == "run" || trimmed == "sh" else {
+      throw UIServiceError(.badRequest, "Invalid launch mode '\(mode)'. Expected 'run' or 'sh'.")
+    }
+
+    let workspacePath = currentWorkspaceURL().path
+    let binPath = Self.resolveAgentcExecutablePath()
+    var execArgs = [binPath, trimmed]
+    var execCmd = "\(Self.shellQuoteIfNeeded(binPath)) \(trimmed)"
+    if trimmed == "run",
+      let configs = configurations?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !configs.isEmpty
+    {
+      execArgs += ["-c", configs]
+      execCmd += " -c \(Self.shellQuoteIfNeeded(configs))"
+    }
+    let fullShellCommand = "cd \(Self.shellQuoteIfNeeded(workspacePath)) && \(execCmd)"
+
+    let available = Self.detectTerminals()
+    let resolvedTerminal: String
+    if let explicit = terminal?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+      guard available.contains(where: { $0.id == explicit && $0.installed }) else {
+        throw UIServiceError(.badRequest, "Unsupported or unavailable terminal '\(explicit)'.")
+      }
+      resolvedTerminal = explicit
+    } else {
+      let preferred = stateLock.withLock { _ in loadPersistedState().preferredTerminal }
+      resolvedTerminal = Self.resolveSelectedTerminal(preferred: preferred, available: available)
+    }
+
+    if resolvedTerminal == "copy" {
+      return LaunchResponse(
+        launched: false,
+        command: fullShellCommand,
+        message: "Command ready to copy.",
+        terminalId: "copy",
+        copyOnly: true
+      )
+    }
+
+    #if os(macOS)
+      guard
+        let descriptor = Self.macTerminalCatalog().first(where: { $0.id == resolvedTerminal }),
+        let appPath = Self.installedBundlePath(for: descriptor)
+      else {
+        throw UIServiceError(.badRequest, "Terminal '\(resolvedTerminal)' is not installed.")
+      }
+
+      switch resolvedTerminal {
+      case "rex":
+        let rexBin = Self.resolveRexExecutable(appPath: appPath)
+        let blockLabel = "agentc · \(URL(fileURLWithPath: workspacePath).lastPathComponent)"
+        var rexRunArgs = [
+          "run",
+          "--cwd", workspacePath,
+          "--keep-open",
+          "--interactive",
+          "--label", blockLabel,
+          "--",
+        ]
+        rexRunArgs.append(contentsOf: execArgs)
+        do {
+          try await Self.runTerminalProcess(
+            executable: rexBin,
+            arguments: rexRunArgs,
+            terminalName: descriptor.name
+          )
+        } catch {
+          var rexNewArgs = [
+            "new",
+            "--cwd", workspacePath,
+            "--keep-open",
+            "--interactive",
+            "--window", blockLabel,
+            "--",
+          ]
+          rexNewArgs.append(contentsOf: execArgs)
+          try await Self.runTerminalProcess(
+            executable: rexBin,
+            arguments: rexNewArgs,
+            terminalName: descriptor.name
+          )
+        }
+        try? await Self.runTerminalProcess(
+          executable: .path("/usr/bin/open"),
+          arguments: ["-a", appPath],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched Rex session.",
+          terminalId: "rex",
+          copyOnly: false
+        )
+
+      case "ghostty":
+        let escapedWorkspace = Self.appleScriptEscape(workspacePath)
+        let escapedExec = Self.appleScriptEscape(execCmd)
+        let script = """
+          tell application "Ghostty"
+            set cfg to new surface configuration
+            set initial working directory of cfg to "\(escapedWorkspace)"
+            set command of cfg to "/bin/zsh -lic " & quoted form of "\(escapedExec)"
+            set wait after command of cfg to true
+            if (count of windows) > 0 then
+              new tab in front window with configuration cfg
+            else
+              new window with configuration cfg
+            end if
+            activate
+          end tell
+          """
+        try await Self.runTerminalProcess(
+          executable: .path("/usr/bin/osascript"),
+          arguments: ["-e", script],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched Ghostty session.",
+          terminalId: "ghostty",
+          copyOnly: false
+        )
+
+      case "iterm2":
+        let escapedFull = Self.appleScriptEscape(fullShellCommand)
+        let script = """
+          tell application "iTerm"
+            if (count of windows) > 0 then
+              tell current window to create tab with default profile command "\(escapedFull)"
+            else
+              create window with default profile command "\(escapedFull)"
+            end if
+            activate
+          end tell
+          """
+        try await Self.runTerminalProcess(
+          executable: .path("/usr/bin/osascript"),
+          arguments: ["-e", script],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched iTerm2 session.",
+          terminalId: "iterm2",
+          copyOnly: false
+        )
+
+      case "kitty":
+        try await Self.runTerminalProcess(
+          executable: .path("/usr/bin/open"),
+          arguments: [
+            "-na", appPath, "--args", "--directory", workspacePath, "--hold", "/bin/zsh", "-lic",
+            execCmd,
+          ],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched kitty session.",
+          terminalId: "kitty",
+          copyOnly: false
+        )
+
+      case "wezterm":
+        let weztermBin = URL(fileURLWithPath: appPath)
+          .appendingPathComponent("Contents/MacOS/wezterm").path
+        try await Self.runTerminalProcess(
+          executable: .path(FilePath(weztermBin)),
+          arguments: ["start", "--cwd", workspacePath, "--", "/bin/zsh", "-lic", execCmd],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched WezTerm session.",
+          terminalId: "wezterm",
+          copyOnly: false
+        )
+
+      case "alacritty":
+        try await Self.runTerminalProcess(
+          executable: .path("/usr/bin/open"),
+          arguments: [
+            "-na", appPath, "--args", "--working-directory", workspacePath, "-e", "/bin/zsh",
+            "-lic", execCmd,
+          ],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched Alacritty session.",
+          terminalId: "alacritty",
+          copyOnly: false
+        )
+
+      case "rio":
+        let rioBin = URL(fileURLWithPath: appPath)
+          .appendingPathComponent("Contents/MacOS/rio").path
+        try await Self.runTerminalProcess(
+          executable: .path(FilePath(rioBin)),
+          arguments: ["--working-dir", workspacePath, "-e", "/bin/zsh", "-lic", execCmd],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched Rio session.",
+          terminalId: "rio",
+          copyOnly: false
+        )
+
+      case "warp", "cmux", "tabby", "hyper", "wave", "windterm", "electerm":
+        try await Self.runTerminalProcess(
+          executable: .path("/usr/bin/open"),
+          arguments: ["-a", appPath, workspacePath],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: execCmd,
+          message: "Opened \(descriptor.name). Paste the copied command to start.",
+          terminalId: resolvedTerminal,
+          copyOnly: true
+        )
+
+      case "terminal":
+        let escapedFull = Self.appleScriptEscape(fullShellCommand)
+        try await Self.runTerminalProcess(
+          executable: .path("/usr/bin/osascript"),
+          arguments: [
+            "-e", "tell application \"Terminal\"",
+            "-e", "do script \"\(escapedFull)\"",
+            "-e", "activate",
+            "-e", "end tell",
+          ],
+          terminalName: descriptor.name
+        )
+        return LaunchResponse(
+          launched: true,
+          command: fullShellCommand,
+          message: "Launched Terminal session.",
+          terminalId: "terminal",
+          copyOnly: false
+        )
+
+      default:
+        throw UIServiceError(.badRequest, "Unsupported terminal '\(resolvedTerminal)'.")
+      }
+    #else
+      throw UIServiceError(
+        .notImplemented,
+        "Launching Terminal is only supported on macOS. Run manually: \(fullShellCommand)"
+      )
+    #endif
+  }
+
+  func reveal(path: String) async throws -> RevealResponse {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      throw UIServiceError(.badRequest, "Path must not be empty.")
+    }
+
+    let target = URL(fileURLWithPath: Self.expandTilde(trimmed))
+      .resolvingSymlinksInPath()
+      .standardizedFileURL
+      .path
+
+    let allowedRoots = [
+      currentWorkspaceURL(),
+      config.profilesDir,
+      config.configurationsDir,
+    ].map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+
+    guard allowedRoots.contains(where: { Self.path(target, isInsideOrEqualTo: $0) }) else {
+      throw UIServiceError(.forbidden, "Path is outside allowed workspace, profiles, and configurations directories.")
+    }
+
+    guard FileManager.default.fileExists(atPath: target) else {
+      throw UIServiceError(.notFound, "Path does not exist: \(target)")
+    }
+
+    #if os(macOS)
+      do {
+        let result = try await Subprocess.run(
+          .path("/usr/bin/open"),
+          arguments: ["-R", target],
+          output: .discarded,
+          error: .string(limit: 4096)
+        )
+        guard result.terminationStatus.isSuccess else {
+          let stderr = result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
+          let detail = stderr.isEmpty ? "open exited with \(result.terminationStatus)." : stderr
+          throw UIServiceError(.internalServerError, "Failed to reveal path in Finder: \(detail)")
+        }
+      } catch let error as UIServiceError {
+        throw error
+      } catch {
+        throw UIServiceError(.internalServerError, "Failed to reveal path in Finder: \(error.localizedDescription)")
+      }
+
+      return RevealResponse(revealed: true, path: target)
+    #else
+      throw UIServiceError(.notImplemented, "Reveal in Finder is only supported on macOS.")
+    #endif
+  }
+
+  func listProfiles() throws -> ProfilesResponse {
+    let manager = ProfileManager(storageDirectory: config.profilesDir)
+    let infos: [ProfileInfo]
+    do {
+      infos = try manager.list()
+    } catch let error as ProfileManagerError {
+      throw mapProfileError(error)
+    }
+
+    var items: [ProfileItem] = []
+    items.reserveCapacity(infos.count)
+    for info in infos {
+      if let details = try? manager.inspect(name: info.name) {
+        items.append(
+          ProfileItem(
+            name: details.name,
+            path: details.path.path,
+            homeDirectory: details.homeDirectory.path,
+            homeDirectoryExists: details.homeDirectoryExists,
+            sizeBytes: details.sizeBytes,
+            sizeFormatted: ProfilesCommand.formatSize(details.sizeBytes),
+            lastModified: details.lastModified.map(ProfilesCommand.formatDate)
+          ))
+      }
+    }
+
+    return ProfilesResponse(
+      storageDirectory: config.profilesDir.path,
+      profiles: items
+    )
+  }
+
+  func deleteProfile(name: String) throws -> ProfilesResponse {
+    let manager = ProfileManager(storageDirectory: config.profilesDir)
+    do {
+      try manager.delete(name: name)
+    } catch let error as ProfileManagerError {
+      throw mapProfileError(error)
+    }
+    return try listProfiles()
+  }
+
+  func getConfigs(updateMessage: String? = nil) async -> ConfigRepoResponse {
+    let status = await ConfigurationsManager.status(at: config.configurationsDir)
+    let items = configurationItems()
+    let available = items.map(\.name)
+
+    let freshness: String
+    var freshnessDetail: String?
+    var remoteCommit: String?
+
+    switch status.freshness {
+    case .notCloned:
+      freshness = "not_cloned"
+      freshnessDetail = "Configurations repository has not been cloned yet."
+    case .upToDate:
+      freshness = "up_to_date"
+      freshnessDetail = "Local configurations match the remote HEAD."
+    case .staleRemote(let rev):
+      freshness = "stale_remote"
+      remoteCommit = String(rev.prefix(7))
+      freshnessDetail = "Remote is ahead at \(String(rev.prefix(7)))."
+    case .staleLocal(let err):
+      freshness = "stale_local"
+      freshnessDetail = err ?? "Update interval elapsed while offline."
+    case .remoteUnavailable(let err):
+      freshness = "remote_unavailable"
+      freshnessDetail = err ?? "Unable to reach remote."
+    }
+
+    return ConfigRepoResponse(
+      directory: status.directory.path,
+      isCloned: status.isCloned,
+      repoURL: status.repoURL ?? ConfigurationsManager.defaultRepo,
+      commitHash: status.localCommit?.revision,
+      commitShortHash: status.localCommit?.shortRevision,
+      commitSubject: status.localCommit?.subject,
+      committedAt: status.localCommit?.committedAt,
+      lastUpdated: status.lastUpdated.map { $0.formatted(.iso8601) },
+      freshness: freshness,
+      freshnessDetail: freshnessDetail,
+      remoteCommit: remoteCommit,
+      availableConfigurations: available,
+      configurations: items,
+      updateMessage: updateMessage
+    )
+  }
+
+  func updateConfigs() async throws -> ConfigRepoResponse {
+    let result: ConfigurationsManager.UpdateResult
+    do {
+      result = try await ConfigurationsManager.updateRepo(at: config.configurationsDir)
+    } catch {
+      throw UIServiceError(.internalServerError, error.localizedDescription)
+    }
+
+    let message: String
+    switch result {
+    case .cloned(let rev):
+      if let rev, !rev.isEmpty {
+        message = "Cloned configurations (\(String(rev.prefix(7))))."
+      } else {
+        message = "Cloned configurations."
+      }
+    case .updated(let from, let to):
+      if let from, let to, !from.isEmpty, !to.isEmpty {
+        message = "Updated configurations (\(String(from.prefix(7))) -> \(String(to.prefix(7))))."
+      } else {
+        message = "Updated configurations."
+      }
+    case .upToDate(let rev):
+      if let rev, !rev.isEmpty {
+        message = "Configurations are already up to date (\(String(rev.prefix(7))))."
+      } else {
+        message = "Configurations are already up to date."
+      }
+    }
+
+    return await getConfigs(updateMessage: message)
+  }
+
+  func listImages() async -> ImagesResponse {
+    let resolvedRuntime = RuntimeChoice.resolve(explicit: config.runtime)
+    var options = ImageRuntimeOptions()
+    options.runtime = config.runtime
+    options.dockerEndpoint = config.dockerEndpoint
+    options.storagePath = config.storagePath
+
+    do {
+      let managed = try await options.withRuntime { try await $0.listImages() }
+      let items = managed.map { image in
+        ImageItem(
+          name: image.name,
+          tag: image.tag,
+          reference: image.reference,
+          storageUsage: image.storageUsage,
+          sizeFormatted: Self.formatBytes(image.storageUsage),
+          digest: image.digest,
+          mediaType: image.mediaType,
+          platforms: image.platforms ?? []
+        )
+      }
+      return ImagesResponse(
+        runtime: resolvedRuntime.rawValue,
+        supported: true,
+        message: nil,
+        images: items
+      )
+    } catch AgentcError.imageManagementNotSupported(let runtimeName) {
+      return ImagesResponse(
+        runtime: runtimeName,
+        supported: false,
+        message: "Image management is handled by Docker directly when using the '\(runtimeName)' runtime.",
+        images: []
+      )
+    } catch {
+      return ImagesResponse(
+        runtime: resolvedRuntime.rawValue,
+        supported: false,
+        message: error.localizedDescription,
+        images: []
+      )
+    }
+  }
+
+  func deleteImage(reference: String) async throws -> ImagesResponse {
+    let trimmed = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      throw UIServiceError(.badRequest, "Image reference must not be empty.")
+    }
+
+    var options = ImageRuntimeOptions()
+    options.runtime = config.runtime
+    options.dockerEndpoint = config.dockerEndpoint
+    options.storagePath = config.storagePath
+
+    do {
+      try await options.withRuntime { try await $0.removeManagedImage(ref: trimmed) }
+    } catch AgentcError.imageManagementNotSupported(let runtimeName) {
+      throw UIServiceError(
+        .badRequest,
+        "Runtime '\(runtimeName)' does not support image management through agentc."
+      )
+    } catch AgentcError.imageNotFound(let ref) {
+      throw UIServiceError(.notFound, "Image '\(ref)' was not found.")
+    } catch {
+      throw UIServiceError(.internalServerError, error.localizedDescription)
+    }
+
+    return await listImages()
+  }
+
+  func getProject(workspacePath: String?) throws -> ProjectSettingsResponse {
+    let workspaceURL = resolveWorkspaceURL(workspacePath)
+    let folderURL = workspaceURL.appendingPathComponent(".agentc", isDirectory: true)
+    let settingsFile = folderURL.appendingPathComponent("settings.json")
+
+    let loaded: ProjectSettings?
+    do {
+      loaded = try ProjectSettings.loadValidated(fromFolder: folderURL)
+    } catch {
+      throw UIServiceError(.badRequest, error.localizedDescription)
+    }
+
+    let settings = loaded ?? ProjectSettings()
+    let profiles = (try? ProfileManager(storageDirectory: config.profilesDir).list().map(\.name)) ?? []
+    let rawJSON: String
+    if let loaded {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+      if let data = try? encoder.encode(loaded), let text = String(data: data, encoding: .utf8) {
+        rawJSON = text
+      } else {
+        rawJSON = "{}"
+      }
+    } else {
+      rawJSON = "{}"
+    }
+
+    let issues = Self.collectProjectIssues(settings: settings, workspaceURL: workspaceURL)
+
+    return ProjectSettingsResponse(
+      workspacePath: workspaceURL.path,
+      settingsPath: settingsFile.path,
+      exists: loaded != nil,
+      settings: settings,
+      rawJSON: rawJSON,
+      commandPreview: Self.commandPreview(for: settings),
+      availableConfigurations: availableConfigurations(),
+      availableProfiles: profiles,
+      issues: issues
+    )
+  }
+
+  func saveProject(request: SaveProjectSettingsRequest) throws -> ProjectSettingsResponse {
+    let workspaceURL = resolveWorkspaceURL(request.workspacePath)
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: workspaceURL.path, isDirectory: &isDir),
+      isDir.boolValue
+    else {
+      throw UIServiceError(.badRequest, "Workspace directory does not exist: \(workspaceURL.path)")
+    }
+
+    let normalized = try validateAndNormalize(request.settings)
+
+    let agentcDir = workspaceURL.appendingPathComponent(".agentc", isDirectory: true)
+    try FileManager.default.createDirectory(at: agentcDir, withIntermediateDirectories: true)
+
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    var data = try encoder.encode(normalized)
+    data.append(0x0A)
+
+    let settingsFile = agentcDir.appendingPathComponent("settings.json")
+    try data.write(to: settingsFile, options: .atomic)
+
+    return try getProject(workspacePath: workspaceURL.path)
+  }
+
+  private struct ConfigSettingsMetadata: Decodable {
+    var dependsOn: [String]?
+    var additionalMounts: [String]?
+    var entrypoint: [String]?
+  }
+
+  func configurationItems() -> [ConfigurationItem] {
+    let fm = FileManager.default
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: config.configurationsDir.path, isDirectory: &isDir), isDir.boolValue
+    else {
+      return []
+    }
+    guard
+      let entries = try? fm.contentsOfDirectory(
+        at: config.configurationsDir,
+        includingPropertiesForKeys: [.isDirectoryKey],
+        options: [.skipsHiddenFiles]
+      )
+    else {
+      return []
+    }
+
+    var items: [ConfigurationItem] = []
+    let decoder = JSONDecoder()
+    for entry in entries {
+      let values = try? entry.resourceValues(forKeys: [.isDirectoryKey])
+      guard values?.isDirectory == true else { continue }
+      let settingsURL = entry.appendingPathComponent("settings.json")
+      guard fm.fileExists(atPath: settingsURL.path) else { continue }
+      let metadata = (try? Data(contentsOf: settingsURL)).flatMap {
+        try? decoder.decode(ConfigSettingsMetadata.self, from: $0)
+      }
+      let name = entry.lastPathComponent
+      let hasEntrypoint = !(metadata?.entrypoint ?? []).isEmpty
+      let isInteractiveAgent = hasEntrypoint && !name.hasSuffix("-acp")
+      items.append(
+        ConfigurationItem(
+          name: name,
+          dependsOn: metadata?.dependsOn ?? [],
+          additionalMounts: metadata?.additionalMounts ?? [],
+          hasEntrypoint: hasEntrypoint,
+          isInteractiveAgent: isInteractiveAgent
+        ))
+    }
+    items.sort { $0.name < $1.name }
+    return items
+  }
+
+  func availableConfigurations() -> [String] {
+    configurationItems().map(\.name)
+  }
+
+  private static func resolveProjectRelativeURL(_ raw: String, workspaceURL: URL) -> URL {
+    if raw.hasPrefix("/") {
+      return URL(fileURLWithPath: raw).standardizedFileURL
+    }
+    return workspaceURL.appendingPathComponent(raw).standardizedFileURL
+  }
+
+  private static func collectProjectIssues(
+    settings: ProjectSettings,
+    workspaceURL: URL
+  ) -> [ProjectIssue] {
+    let fm = FileManager.default
+    var issues: [ProjectIssue] = []
+
+    for raw in settings.agent?.additionalMounts ?? [] where !raw.isEmpty {
+      let resolved = resolveProjectRelativeURL(raw, workspaceURL: workspaceURL)
+      if !fm.fileExists(atPath: resolved.path) {
+        issues.append(
+          ProjectIssue(
+            kind: "missing_mount",
+            rawValue: raw,
+            resolvedPath: resolved.path
+          ))
+      }
+    }
+
+    if let bootstrap = settings.agent?.bootstrap, !bootstrap.isEmpty {
+      let resolved = resolveProjectRelativeURL(bootstrap, workspaceURL: workspaceURL)
+      if !fm.fileExists(atPath: resolved.path) {
+        issues.append(
+          ProjectIssue(
+            kind: "missing_bootstrap",
+            rawValue: bootstrap,
+            resolvedPath: resolved.path
+          ))
+      }
+    }
+
+    return issues
+  }
+
+  #if os(macOS)
+    private struct MacTerminalApp {
+      let id: String
+      let name: String
+      let candidatePaths: [String]
+    }
+
+    private static func macTerminalCatalog() -> [MacTerminalApp] {
+      let userApps = MigrationCheck.homeDir.appendingPathComponent("Applications").path
+      return [
+        MacTerminalApp(
+          id: "rex",
+          name: "Rex",
+          candidatePaths: ["/Applications/Rex.app", "\(userApps)/Rex.app"]
+        ),
+        MacTerminalApp(
+          id: "ghostty",
+          name: "Ghostty",
+          candidatePaths: ["/Applications/Ghostty.app", "\(userApps)/Ghostty.app"]
+        ),
+        MacTerminalApp(
+          id: "iterm2",
+          name: "iTerm2",
+          candidatePaths: ["/Applications/iTerm.app", "\(userApps)/iTerm.app"]
+        ),
+        MacTerminalApp(
+          id: "kitty",
+          name: "kitty",
+          candidatePaths: ["/Applications/kitty.app", "\(userApps)/kitty.app"]
+        ),
+        MacTerminalApp(
+          id: "wezterm",
+          name: "WezTerm",
+          candidatePaths: ["/Applications/WezTerm.app", "\(userApps)/WezTerm.app"]
+        ),
+        MacTerminalApp(
+          id: "alacritty",
+          name: "Alacritty",
+          candidatePaths: ["/Applications/Alacritty.app", "\(userApps)/Alacritty.app"]
+        ),
+        MacTerminalApp(
+          id: "rio",
+          name: "Rio",
+          candidatePaths: ["/Applications/Rio.app", "\(userApps)/Rio.app"]
+        ),
+        MacTerminalApp(
+          id: "warp",
+          name: "Warp",
+          candidatePaths: ["/Applications/Warp.app", "\(userApps)/Warp.app"]
+        ),
+        MacTerminalApp(
+          id: "cmux",
+          name: "cmux",
+          candidatePaths: ["/Applications/cmux.app", "\(userApps)/cmux.app"]
+        ),
+        MacTerminalApp(
+          id: "tabby",
+          name: "Tabby",
+          candidatePaths: ["/Applications/Tabby.app", "\(userApps)/Tabby.app"]
+        ),
+        MacTerminalApp(
+          id: "hyper",
+          name: "Hyper",
+          candidatePaths: ["/Applications/Hyper.app", "\(userApps)/Hyper.app"]
+        ),
+        MacTerminalApp(
+          id: "wave",
+          name: "Wave",
+          candidatePaths: ["/Applications/Wave.app", "\(userApps)/Wave.app"]
+        ),
+        MacTerminalApp(
+          id: "windterm",
+          name: "WindTerm",
+          candidatePaths: ["/Applications/WindTerm.app", "\(userApps)/WindTerm.app"]
+        ),
+        MacTerminalApp(
+          id: "electerm",
+          name: "Electerm",
+          candidatePaths: ["/Applications/electerm.app", "\(userApps)/electerm.app"]
+        ),
+        MacTerminalApp(
+          id: "terminal",
+          name: "Terminal",
+          candidatePaths: [
+            "/System/Applications/Utilities/Terminal.app",
+            "/Applications/Utilities/Terminal.app",
+            "/Applications/Terminal.app",
+            "\(userApps)/Terminal.app",
+          ]
+        ),
+      ]
+    }
+
+    private static func installedBundlePath(for app: MacTerminalApp) -> String? {
+      let fm = FileManager.default
+      return app.candidatePaths.first { fm.fileExists(atPath: $0) }
+    }
+
+    private static func resolveRexExecutable(appPath: String) -> Executable {
+      let fm = FileManager.default
+      let candidates = [
+        MigrationCheck.homeDir
+          .appendingPathComponent(
+            "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+          ).path,
+        URL(fileURLWithPath: appPath).appendingPathComponent("Contents/MacOS/rex").path,
+        "/opt/homebrew/bin/rex",
+        "/usr/local/bin/rex",
+      ]
+      if let found = candidates.first(where: { fm.isExecutableFile(atPath: $0) }) {
+        return .path(FilePath(found))
+      }
+      return .name("rex")
+    }
+
+    private static func appleScriptEscape(_ value: String) -> String {
+      value
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    private static func runTerminalProcess(
+      executable: Executable,
+      arguments: [String],
+      terminalName: String
+    ) async throws {
+      do {
+        let result = try await Subprocess.run(
+          executable,
+          arguments: Arguments(arguments),
+          output: .string(limit: 4096),
+          error: .string(limit: 4096)
+        )
+        guard result.terminationStatus.isSuccess else {
+          let stderr = result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
+          let detail =
+            stderr.isEmpty ? "process exited with \(result.terminationStatus)." : stderr
+          throw UIServiceError(.internalServerError, "Failed to launch \(terminalName): \(detail)")
+        }
+      } catch let error as UIServiceError {
+        throw error
+      } catch {
+        throw UIServiceError(
+          .internalServerError,
+          "Failed to launch \(terminalName): \(error.localizedDescription)"
+        )
+      }
+    }
+  #endif
+
+  static func detectTerminals() -> [TerminalOption] {
+    #if os(macOS)
+      var options: [TerminalOption] = []
+      for app in macTerminalCatalog() {
+        guard installedBundlePath(for: app) != nil else { continue }
+        let isFirst = options.isEmpty
+        options.append(
+          TerminalOption(
+            id: app.id,
+            name: app.name,
+            installed: true,
+            recommended: isFirst
+          ))
+      }
+      options.append(
+        TerminalOption(
+          id: "copy",
+          name: "Copy command",
+          installed: true,
+          recommended: false
+        ))
+      return options
+    #else
+      return [
+        TerminalOption(
+          id: "copy",
+          name: "Copy command",
+          installed: true,
+          recommended: true
+        )
+      ]
+    #endif
+  }
+
+  private static func resolveSelectedTerminal(
+    preferred: String?,
+    available: [TerminalOption]
+  ) -> String {
+    if let preferred, available.contains(where: { $0.id == preferred && $0.installed }) {
+      return preferred
+    }
+    if let recommended = available.first(where: { $0.installed && $0.recommended }) {
+      return recommended.id
+    }
+    return available.first(where: \.installed)?.id ?? "copy"
+  }
+
+  private func resolveWorkspaceURL(_ override: String?) -> URL {
+    if let override, !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return URL(fileURLWithPath: Self.expandTilde(override.trimmingCharacters(in: .whitespacesAndNewlines)))
+        .standardizedFileURL
+    }
+    return currentWorkspaceURL()
+  }
+
+  private func loadPersistedState() -> UIPersistedState {
+    guard let data = try? Data(contentsOf: config.uiStateFile),
+      let state = try? JSONDecoder().decode(UIPersistedState.self, from: data)
+    else {
+      return UIPersistedState()
+    }
+    return state
+  }
+
+  private func savePersistedState(_ state: UIPersistedState) {
+    let parent = config.uiStateFile.deletingLastPathComponent()
+    try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    guard var data = try? encoder.encode(state) else {
+      return
+    }
+    data.append(0x0A)
+    try? data.write(to: config.uiStateFile, options: .atomic)
+  }
+
+  private static func normalizeRecentWorkspaces(leading: [String], existing: [String]) -> [String] {
+    let fm = FileManager.default
+    var seen: Set<String> = []
+    var result: [String] = []
+
+    for raw in leading + existing {
+      let standardized = URL(fileURLWithPath: raw).standardizedFileURL.path
+      guard !standardized.isEmpty, seen.insert(standardized).inserted else { continue }
+      var isDir: ObjCBool = false
+      guard fm.fileExists(atPath: standardized, isDirectory: &isDir), isDir.boolValue else {
+        continue
+      }
+      result.append(standardized)
+      if result.count >= maxRecentWorkspaces {
+        break
+      }
+    }
+    return result
+  }
+
+  private static func isValidNewProfileName(_ name: String) -> Bool {
+    guard !name.isEmpty, name != ".", name != "..", !name.hasPrefix(".") else {
+      return false
+    }
+    return !name.contains("/") && !name.contains("\\") && !name.contains("\0")
+  }
+
+  private static func expandTilde(_ path: String) -> String {
+    if path == "~" {
+      return MigrationCheck.homeDir.path
+    }
+    if path.hasPrefix("~/") {
+      return MigrationCheck.homeDir.path + String(path.dropFirst(1))
+    }
+    return path
+  }
+
+  private static func path(_ candidate: String, isInsideOrEqualTo root: String) -> Bool {
+    if candidate == root {
+      return true
+    }
+    let prefix = root.hasSuffix("/") ? root : root + "/"
+    return candidate.hasPrefix(prefix)
+  }
+
+  private static func resolveAgentcExecutablePath() -> String {
+    guard let arg0 = CommandLine.arguments.first, !arg0.isEmpty else {
+      return "agentc"
+    }
+    if arg0.contains("/") {
+      return URL(fileURLWithPath: arg0).standardizedFileURL.path
+    }
+    return arg0
+  }
+
+  private func validateAndNormalize(_ raw: ProjectSettings) throws -> ProjectSettings {
+    var settings = raw
+
+    if var agent = settings.agent {
+      agent.image = trimmedOrNil(agent.image)
+      agent.profile = trimmedOrNil(agent.profile)
+      agent.bootstrap = trimmedOrNil(agent.bootstrap)
+
+      if let hostname = trimmedOrNil(agent.hostname) {
+        do {
+          agent.hostname = try GuestHostname.validate(hostname)
+        } catch {
+          throw UIServiceError(.badRequest, error.localizedDescription)
+        }
+      } else {
+        agent.hostname = nil
+      }
+
+      if let timezone = trimmedOrNil(agent.timezone) {
+        do {
+          agent.timezone = try OverseasPersona.validateTimezone(timezone)
+        } catch {
+          throw UIServiceError(.badRequest, error.localizedDescription)
+        }
+      } else {
+        agent.timezone = nil
+      }
+
+      if let locale = trimmedOrNil(agent.locale) {
+        do {
+          agent.locale = try OverseasPersona.validateLocale(locale)
+        } catch {
+          throw UIServiceError(.badRequest, error.localizedDescription)
+        }
+      } else {
+        agent.locale = nil
+      }
+
+      if let cpus = agent.cpus, cpus < 1 {
+        throw UIServiceError(.badRequest, "CPUs must be at least 1.")
+      }
+      if let memoryMiB = agent.memoryMiB, memoryMiB < 128 {
+        throw UIServiceError(.badRequest, "Memory limit must be at least 128 MiB.")
+      }
+
+      let proxy = trimmedOrNil(agent.socks5Proxy)
+      let dns = trimmedOrNil(agent.socks5Dns)
+      if dns != nil, proxy == nil {
+        throw UIServiceError(
+          .badRequest, "agent.socks5Dns requires agent.socks5Proxy to be configured.")
+      }
+      if let proxy {
+        do {
+          let parsedDNS = try dns.map { try SOCKS5DNS(url: $0) } ?? .default
+          _ = try SOCKS5Proxy(url: proxy, dns: parsedDNS)
+        } catch {
+          throw UIServiceError(.badRequest, String(describing: error))
+        }
+      }
+      agent.socks5Proxy = proxy
+      agent.socks5Dns = dns
+
+      agent.configurations = cleanedList(agent.configurations)
+      agent.excludes = cleanedList(agent.excludes)
+      agent.additionalMounts = cleanedList(agent.additionalMounts)
+      agent.defaultArguments = cleanedList(agent.defaultArguments)
+      agent.additionalArguments = cleanedList(agent.additionalArguments)
+
+      if let env = agent.environment {
+        let filtered = env.filter { !$0.key.trimmingCharacters(in: .whitespaces).isEmpty }
+        agent.environment = filtered.isEmpty ? nil : filtered
+      }
+
+      settings.agent = agent
+    }
+
+    if var docker = settings.docker {
+      docker.runtime = trimmedOrNil(docker.runtime)
+      settings.docker = docker.runtime == nil ? nil : docker
+    }
+
+    return settings
+  }
+
+  private func trimmedOrNil(_ value: String?) -> String? {
+    guard let value else { return nil }
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
+  }
+
+  private func cleanedList(_ values: [String]?) -> [String]? {
+    guard let values else { return nil }
+    let cleaned = values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter {
+      !$0.isEmpty
+    }
+    return cleaned.isEmpty ? nil : cleaned
+  }
+
+  private func mapProfileError(_ error: ProfileManagerError) -> UIServiceError {
+    switch error {
+    case .profileNotFound(let name):
+      return UIServiceError(.notFound, "Profile '\(name)' was not found.")
+    case .invalidProfileName(let name):
+      return UIServiceError(.badRequest, "Invalid profile name '\(name)'.")
+    case .storageNotADirectory(let url):
+      return UIServiceError(.internalServerError, "Profiles path is not a directory: \(url.path)")
+    }
+  }
+
+  static func commandPreview(for settings: ProjectSettings) -> String {
+    var parts = ["agentc", "run"]
+    if let agent = settings.agent {
+      if let configs = agent.configurations, !configs.isEmpty, configs != ["claude"] {
+        parts.append("-c")
+        parts.append(configs.joined(separator: ","))
+      }
+      if let profile = agent.profile, !profile.isEmpty, profile != "default" {
+        parts.append("-p")
+        parts.append(shellQuoteIfNeeded(profile))
+      }
+      if let image = agent.image, !image.isEmpty, image != "ghcr.io/laosb/claudec:latest" {
+        parts.append("-i")
+        parts.append(shellQuoteIfNeeded(image))
+      }
+      if let cpus = agent.cpus, cpus != 1 {
+        parts.append("--cpus")
+        parts.append("\(cpus)")
+      }
+      if let mem = agent.memoryMiB, mem != 1536 {
+        parts.append("--memory-mib")
+        parts.append("\(mem)")
+      }
+      if let hostname = agent.hostname, !hostname.isEmpty, hostname != GuestHostname.defaultValue {
+        parts.append("--hostname")
+        parts.append(shellQuoteIfNeeded(hostname))
+      }
+      if let proxy = agent.socks5Proxy, !proxy.isEmpty {
+        parts.append("--socks5-proxy")
+        parts.append(shellQuoteIfNeeded(proxy))
+      }
+    }
+    if let dockerRuntime = settings.docker?.runtime, !dockerRuntime.isEmpty {
+      parts.append("--docker-runtime")
+      parts.append(shellQuoteIfNeeded(dockerRuntime))
+    }
+    return parts.joined(separator: " ")
+  }
+
+  private static func shellQuoteIfNeeded(_ value: String) -> String {
+    let safe = value.unicodeScalars.allSatisfy { scalar in
+      let v = scalar.value
+      return (v >= 0x30 && v <= 0x39)
+        || (v >= 0x41 && v <= 0x5A)
+        || (v >= 0x61 && v <= 0x7A)
+        || v == 0x2D || v == 0x2E || v == 0x2F || v == 0x3A || v == 0x5F || v == 0x2C
+    }
+    if safe { return value }
+    let escaped = value.replacingOccurrences(of: "'", with: "'\\''")
+    return "'\(escaped)'"
+  }
+
+  private static func formatBytes(_ bytes: UInt64) -> String {
+    let units = ["B", "KiB", "MiB", "GiB", "TiB"]
+    var value = Double(bytes)
+    var unit = 0
+    while value >= 1024, unit < units.count - 1 {
+      value /= 1024
+      unit += 1
+    }
+    if unit == 0 {
+      return "\(bytes) B"
+    }
+    return String(format: "%.1f %@", value, units[unit])
+  }
+}

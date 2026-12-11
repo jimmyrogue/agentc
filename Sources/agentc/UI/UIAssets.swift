@@ -1,0 +1,4472 @@
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
+enum UIAssets {
+  static func indexHTML(token: String) -> String {
+    let encodedToken = jsonStringLiteral(token)
+    return htmlTemplate.replacingOccurrences(of: "__AGENTC_TOKEN__", with: encodedToken)
+  }
+
+  private static func jsonStringLiteral(_ value: String) -> String {
+    if let data = try? JSONEncoder().encode(value),
+      let json = String(data: data, encoding: .utf8)
+    {
+      return json
+        .replacingOccurrences(of: "<", with: "\\u003c")
+        .replacingOccurrences(of: ">", with: "\\u003e")
+        .replacingOccurrences(of: "&", with: "\\u0026")
+    }
+    return "\"\""
+  }
+
+  private static let htmlTemplate = #"""
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agentc</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231c1c21'/%3E%3Ctext x='12' y='16' text-anchor='middle' font-family='ui-monospace,monospace' font-size='11' font-weight='700' fill='%23ffffff'%3Eac%3C/text%3E%3C/svg%3E">
+<style>
+  :root {
+    --r-card: 10px;
+    --r-ctl: 6px;
+    --r-tag: 999px;
+
+    --bg: #f4f4f6;
+    --card: #ffffff;
+    --card-2: #f9f9fb;
+    --recess-bg: rgba(20, 20, 26, 0.035);
+    --seg-bg: rgba(20, 20, 26, 0.055);
+    --seg-thumb: #ffffff;
+    --seg-edge: 0 1px 2px rgba(20, 20, 26, 0.12), 0 0 0 0.5px rgba(20, 20, 26, 0.08);
+
+    --ctl-bg: #f3f3f6;
+    --ctl-bg-hover: #eaeaf0;
+    --ctl-border: rgba(20, 20, 26, 0.10);
+    --ctl-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 1.5px rgba(20, 20, 26, 0.04);
+
+    --btn-sec-bg: #ffffff;
+    --btn-sec-hover: #f6f6f9;
+    --btn-sec-border: rgba(20, 20, 26, 0.13);
+    --btn-sec-shadow: 0 1px 2px rgba(20, 20, 26, 0.05);
+    --btn-pri-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(20, 20, 26, 0.14);
+
+    --line: #e2e2e8;
+    --line-2: #ececf1;
+    --fg: #1c1c21;
+    --fg-2: #4b4b53;
+    --ctl-fg: #5f5f68;
+    --muted: #82828b;
+    --faint: #b6b6c0;
+    --accent: #4f46e5;
+    --accent-soft: #eeedfd;
+    --accent-fg: #ffffff;
+    --ws-icon-border: rgba(79, 70, 229, 0.14);
+    --sel: #ecebfb;
+    --green: #189a58;
+    --green-soft: #e4f6ec;
+    --red: #d64545;
+    --red-soft: #fbe9e9;
+    --amber: #b45309;
+    --amber-soft: #fbf0df;
+    --pop-bg: rgba(255, 255, 255, 0.95);
+    --stage-shadow: 0 4px 16px rgba(15, 18, 28, 0.05), 0 1px 2px rgba(15, 18, 28, 0.03);
+    --shadow: 0 16px 40px rgba(20, 22, 30, 0.16), 0 2px 8px rgba(20, 22, 30, 0.06), 0 0 0 1px rgba(20, 22, 30, 0.09);
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+    --code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #19191d;
+      --card: #232328;
+      --card-2: #1f1f24;
+      --recess-bg: rgba(255, 255, 255, 0.035);
+      --seg-bg: rgba(255, 255, 255, 0.06);
+      --seg-thumb: #34343c;
+      --seg-edge: inset 0 0.5px 0 rgba(255, 255, 255, 0.10), 0 1px 2px rgba(0, 0, 0, 0.32);
+
+      --ctl-bg: #2c2c32;
+      --ctl-bg-hover: #35353d;
+      --ctl-border: rgba(255, 255, 255, 0.09);
+      --ctl-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 1px 1.5px rgba(0, 0, 0, 0.22);
+
+      --btn-sec-bg: #2a2a30;
+      --btn-sec-hover: #33333a;
+      --btn-sec-border: rgba(255, 255, 255, 0.12);
+      --btn-sec-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.28);
+      --btn-pri-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 1px 2px rgba(0, 0, 0, 0.35);
+
+      --line: #33333a;
+      --line-2: #2b2b31;
+      --fg: #ededf1;
+      --fg-2: #b9b9c2;
+      --ctl-fg: #a4a4ae;
+      --muted: #9898a3;
+      --faint: #7c7c86;
+      --accent: #a5b4fc;
+      --accent-soft: #2a2b46;
+      --accent-fg: #14142a;
+      --ws-icon-border: rgba(165, 180, 252, 0.16);
+      --sel: #33345a;
+      --green: #6fd99b;
+      --green-soft: #1e3a2b;
+      --red: #f28b82;
+      --red-soft: #45272a;
+      --amber: #f2b544;
+      --amber-soft: #3f3220;
+      --pop-bg: rgba(37, 37, 43, 0.96);
+      --stage-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.05), 0 6px 20px rgba(0, 0, 0, 0.24), 0 1px 2px rgba(0, 0, 0, 0.18);
+      --shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.30), 0 0 0 1px rgba(255, 255, 255, 0.10);
+    }
+  }
+
+  @keyframes flash {
+    0%, 35% {
+      box-shadow: inset 0 0 0 1px var(--green);
+      background: var(--green-soft);
+    }
+    100% {
+      box-shadow: inset 0 0 0 0 transparent;
+    }
+  }
+
+  @keyframes popIn {
+    from {
+      opacity: 0;
+      transform: scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :lang(zh) body {
+    line-height: 1.45;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  button, input {
+    font-family: inherit;
+  }
+
+  .topbar {
+    height: 40px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 16px;
+    user-select: none;
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  body.native-window .topbar-left {
+    padding-left: 64px;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    letter-spacing: -0.01em;
+    flex-shrink: 0;
+  }
+
+  .brand-mark {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: var(--fg);
+    color: var(--card);
+    font-family: var(--code);
+    font-size: 9.5px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    letter-spacing: -0.03em;
+  }
+
+  .icon-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-2);
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: var(--r-ctl);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .icon-btn:hover:not(:disabled) {
+    background: var(--ctl-bg);
+    border-color: var(--ctl-border);
+    color: var(--fg);
+  }
+
+  .icon-btn.active {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--card);
+    box-shadow: var(--btn-pri-shadow);
+  }
+
+  .icon-btn.active:hover:not(:disabled) {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--card);
+    opacity: 0.92;
+  }
+
+  .lang-btn {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .top-divider {
+    width: 1px;
+    height: 14px;
+    background: var(--line);
+    margin: 0 5px;
+    flex-shrink: 0;
+  }
+
+  .runtime-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: var(--r-tag);
+    background: var(--recess-bg);
+    border: 1px solid var(--line-2);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--fg-2);
+    white-space: nowrap;
+  }
+
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--r-tag);
+    background: var(--faint);
+    flex-shrink: 0;
+  }
+
+  .dot.green { background: var(--green); }
+  .dot.amber { background: var(--amber); }
+  .dot.red { background: var(--red); }
+
+  .field {
+    appearance: none;
+    border: 1px solid var(--ctl-border);
+    background: var(--ctl-bg);
+    box-shadow: var(--ctl-shadow);
+    color: var(--fg);
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--r-ctl);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .field.has-chev {
+    padding: 0 7px 0 10px;
+  }
+
+  .field:hover:not(:disabled) {
+    background: var(--ctl-bg-hover);
+  }
+
+  .field:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .field svg,
+  .btn-sec svg {
+    flex-shrink: 0;
+  }
+
+  .btn-sec {
+    appearance: none;
+    border: 1px solid var(--btn-sec-border);
+    background: var(--btn-sec-bg);
+    box-shadow: var(--btn-sec-shadow);
+    color: var(--fg);
+    height: 26px;
+    padding: 0 10px;
+    border-radius: var(--r-ctl);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .btn-sec.has-chev {
+    padding: 0 7px 0 10px;
+  }
+
+  .btn-sec-icon {
+    width: 26px;
+    padding: 0;
+    color: var(--fg-2);
+  }
+
+  .btn-sec-xs {
+    height: 24px;
+    font-size: 12px;
+  }
+
+  .btn-sec:hover:not(:disabled) {
+    background: var(--btn-sec-hover);
+    color: var(--fg);
+  }
+
+  .btn-sec:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .btn-ghost {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--r-ctl);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--ctl-bg);
+    border-color: var(--ctl-border);
+    color: var(--fg);
+  }
+
+  .btn-launch {
+    appearance: none;
+    border: 1px solid var(--ctl-border);
+    background: var(--ctl-bg);
+    color: var(--fg-2);
+    height: 25px;
+    padding: 0 11px;
+    border-radius: var(--r-ctl);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .btn-launch:hover:not(:disabled) {
+    background: var(--card);
+    border-color: var(--btn-sec-border);
+    color: var(--fg);
+  }
+
+  .btn-launch.primary {
+    height: 28px;
+    padding: 0 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--card);
+    box-shadow: var(--btn-pri-shadow);
+  }
+
+  .btn-launch.primary:hover:not(:disabled) {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--card);
+    opacity: 0.88;
+  }
+
+  .btn-launch:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .field:active:not(:disabled),
+  .btn-sec:active:not(:disabled),
+  .btn-launch:active:not(:disabled),
+  .btn-ghost:active:not(:disabled),
+  .sub-pill:active:not(:disabled),
+  .sub-cell:active:not(:disabled),
+  .icon-btn:active:not(:disabled),
+  .seg-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .chev {
+    color: var(--muted);
+  }
+
+  .canvas-wrap {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 16px;
+  }
+
+  .canvas {
+    max-width: 640px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 4px 0 12px;
+  }
+
+  .list {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    overflow: hidden;
+  }
+
+  .list + .list {
+    margin-top: 8px;
+  }
+
+  .flash {
+    animation: flash 720ms ease-out;
+  }
+
+  .primary-stage {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    box-shadow: var(--stage-shadow);
+    overflow: hidden;
+  }
+
+  .stage-head {
+    padding: 12px 14px;
+    background: var(--card-2);
+    border-bottom: 1px solid var(--line-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .ws-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .ws-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    background: var(--accent-soft);
+    border: 1px solid var(--ws-icon-border);
+    color: var(--accent);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .ws-meta {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .ws-title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ws-name {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--fg);
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .ws-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--recess-bg);
+    border: 1px solid var(--line-2);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--muted);
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .ws-path {
+    font-family: var(--code);
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ws-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .stage-head .btn-sec {
+    background: var(--ctl-bg);
+    border-color: var(--ctl-border);
+    box-shadow: none;
+    color: var(--fg-2);
+    font-size: 12px;
+  }
+
+  .stage-head .btn-sec:hover:not(:disabled) {
+    background: var(--card);
+    border-color: var(--btn-sec-border);
+    color: var(--fg);
+  }
+
+  .set-ws-bar {
+    height: 34px;
+    padding: 0 14px;
+    margin-bottom: 8px;
+    border-radius: var(--r-card);
+    border: 1px solid var(--line);
+    background: var(--card-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .set-ws-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .set-ws-ico {
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .set-ws-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .set-ws-sep {
+    font-family: var(--code);
+    font-size: 11.5px;
+    color: var(--faint);
+    flex-shrink: 0;
+  }
+
+  .set-ws-path {
+    font-family: var(--code);
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .banner-card {
+    margin-bottom: 8px;
+  }
+
+  .banner-row {
+    min-height: 40px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .banner-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--fg);
+  }
+
+  .warn-card {
+    min-height: 38px;
+    margin-bottom: 8px;
+    padding: 5px 14px;
+    border-color: rgba(180, 83, 9, 0.30);
+    background: var(--amber-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .warn-card {
+      border-color: rgba(242, 181, 68, 0.30);
+    }
+  }
+
+  .warn-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--fg);
+  }
+
+  .warn-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .warn-act {
+    border-radius: var(--r-ctl);
+    flex-shrink: 0;
+  }
+
+  .agent-row {
+    min-height: 42px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .agent-row.is-default {
+    min-height: 48px;
+  }
+
+  .agent-row + .agent-row {
+    border-top: 1px solid var(--line-2);
+  }
+
+  .agent-fold-btn {
+    appearance: none;
+    border: 0;
+    border-top: 1px solid var(--line-2);
+    background: transparent;
+    color: var(--muted);
+    width: 100%;
+    height: 30px;
+    padding: 0 14px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .agent-fold-btn:hover {
+    background: var(--card-2);
+    color: var(--fg-2);
+  }
+
+  .agent-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .agent-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: var(--ctl-bg);
+    border: 1px solid var(--ctl-border);
+    color: var(--fg-2);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .agent-row.is-default .agent-icon {
+    background: var(--accent-soft);
+    border-color: var(--ws-icon-border);
+    color: var(--accent);
+  }
+
+  .agent-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg);
+    white-space: nowrap;
+  }
+
+  .agent-row.is-default .agent-name {
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+
+  .btn-set-default {
+    height: 25px;
+    padding: 0 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .agent-row:hover .btn-set-default,
+  .agent-row:focus-within .btn-set-default {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .chip-def {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 7px;
+    border-radius: var(--r-tag);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .row-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .row-title {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg);
+    white-space: nowrap;
+  }
+
+  .sub-config {
+    margin-top: 14px;
+  }
+
+  .sub-head {
+    height: 24px;
+    margin-bottom: 6px;
+    padding: 0 2px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .sub-cap {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .sub-tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .sub-pill {
+    appearance: none;
+    border: 1px solid transparent;
+    background: var(--recess-bg);
+    color: var(--fg-2);
+    height: 23px;
+    padding: 0 6px 0 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .sub-pill-shell {
+    padding: 0 7px 0 8px;
+  }
+
+  .sub-pill:hover:not(:disabled) {
+    background: var(--ctl-bg);
+    border-color: var(--ctl-border);
+    color: var(--fg);
+  }
+
+  .sub-pill:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .sub-pill-lbl {
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sub-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .sub-cell {
+    appearance: none;
+    width: 100%;
+    min-width: 0;
+    height: 36px;
+    padding: 0 10px 0 11px;
+    border-radius: 8px;
+    background: var(--recess-bg);
+    border: 1px solid var(--line-2);
+    color: var(--fg-2);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .sub-cell:hover:not(:disabled) {
+    background: var(--ctl-bg);
+    border-color: var(--ctl-border);
+    color: var(--fg);
+  }
+
+  .sub-cell:hover:not(:disabled) .sub-val {
+    color: var(--fg);
+  }
+
+  .sub-key {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--muted);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .sub-val-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .sub-val {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fg-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .sub-val.is-mono {
+    font-family: var(--code);
+    font-size: 11.5px;
+  }
+
+  .sub-chev {
+    color: var(--faint);
+    flex-shrink: 0;
+  }
+
+  .set-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    min-height: 28px;
+  }
+
+  .seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: calc(var(--r-ctl) + 2px);
+    background: var(--seg-bg);
+    border: 1px solid var(--ctl-border);
+    flex-wrap: wrap;
+  }
+
+  .seg-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--ctl-fg);
+    height: 24px;
+    padding: 0 9px;
+    border-radius: var(--r-ctl);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .seg-btn:hover {
+    color: var(--fg);
+  }
+
+  .seg-btn.active {
+    background: var(--seg-thumb);
+    box-shadow: var(--seg-edge);
+    color: var(--fg);
+  }
+
+  .search-wrap {
+    margin-left: auto;
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .set-search {
+    height: 28px;
+    width: 138px;
+    padding: 0 8px 0 25px;
+    border-radius: var(--r-ctl);
+    border: 1px solid var(--ctl-border);
+    background: var(--card);
+    box-shadow: var(--btn-sec-shadow);
+    color: var(--fg);
+    font-size: 12px;
+    transition: border-color 120ms ease;
+  }
+
+  .set-search::placeholder {
+    color: var(--muted);
+  }
+
+  .set-search:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .search-ico {
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted);
+    pointer-events: none;
+  }
+
+  .set-row {
+    height: 44px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-top: 1px solid var(--line-2);
+  }
+
+  .set-row.first-visible {
+    border-top: 0;
+  }
+
+  .set-input {
+    height: 27px;
+    width: 224px;
+    max-width: 56%;
+    padding: 0 9px;
+    border-radius: var(--r-ctl);
+    border: 1px solid var(--ctl-border);
+    background: var(--card-2);
+    color: var(--fg);
+    font-family: var(--code);
+    font-size: 12px;
+    transition: border-color 120ms ease, background-color 120ms ease;
+  }
+
+  .set-input::placeholder {
+    color: var(--faint);
+  }
+
+  .set-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: var(--card);
+  }
+
+  .set-input.is-invalid {
+    border-color: var(--red);
+    background: var(--red-soft);
+  }
+
+  .set-input-sm {
+    width: 112px;
+  }
+
+  .env-list-wrap {
+    border-top: 1px solid var(--line-2);
+  }
+
+  .env-row {
+    height: 42px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .env-row + .env-row {
+    border-top: 1px solid var(--line-2);
+  }
+
+  .env-row .set-input {
+    max-width: none;
+  }
+
+  .env-row .env-key {
+    width: 148px;
+    flex: 0 1 148px;
+  }
+
+  .env-row .env-val {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .env-eq {
+    font-family: var(--code);
+    font-size: 12px;
+    color: var(--faint);
+    flex-shrink: 0;
+  }
+
+  .env-del:hover:not(:disabled) {
+    background: var(--red-soft);
+    border-color: rgba(214, 69, 69, 0.2);
+    color: var(--red);
+  }
+
+  .lib-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 28px;
+    height: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .lib-switch input {
+    position: absolute;
+    opacity: 0;
+    width: 0;
+    height: 0;
+    margin: 0;
+  }
+
+  .lib-switch-track {
+    width: 28px;
+    height: 16px;
+    border-radius: var(--r-tag);
+    background: var(--line);
+    position: relative;
+    transition: background-color 140ms ease;
+  }
+
+  .lib-switch-track::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 12px;
+    height: 12px;
+    border-radius: var(--r-tag);
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transition: transform 140ms ease, background-color 140ms ease;
+  }
+
+  .lib-switch input:checked + .lib-switch-track {
+    background: var(--accent);
+  }
+
+  .lib-switch input:checked + .lib-switch-track::after {
+    transform: translateX(12px);
+    background: var(--accent-fg);
+  }
+
+  .lib-switch input:focus-visible + .lib-switch-track {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .sec-cap {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    padding: 0 2px;
+    margin: 10px 0 5px;
+  }
+
+  .sec-cap:first-child {
+    margin-top: 2px;
+  }
+
+  .data-row {
+    min-height: 44px;
+    padding: 6px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .data-row + .data-row {
+    border-top: 1px solid var(--line-2);
+  }
+
+  .data-main {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .data-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mono-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 19px;
+    padding: 0 7px;
+    border-radius: var(--r-tag);
+    background: var(--ctl-bg);
+    border: 1px solid var(--ctl-border);
+    color: var(--ctl-fg);
+    font-family: var(--code);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .danger-act {
+    color: var(--muted);
+  }
+
+  .danger-act:hover:not(:disabled) {
+    background: var(--red-soft);
+    border-color: rgba(214, 69, 69, 0.22);
+    color: var(--red);
+  }
+
+  .danger-confirm {
+    background: var(--red-soft);
+    border-color: rgba(214, 69, 69, 0.28);
+    color: var(--red);
+    font-weight: 600;
+  }
+
+  .danger-confirm:hover:not(:disabled) {
+    background: var(--red);
+    border-color: var(--red);
+    color: #ffffff;
+  }
+
+  .empty-row {
+    height: 44px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    color: var(--muted);
+    font-size: 12.5px;
+  }
+
+  .json-box {
+    border-radius: var(--r-card);
+  }
+
+  .json-head {
+    height: 38px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--line-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .json-path {
+    font-family: var(--code);
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .json-pre {
+    margin: 0;
+    padding: 12px 14px;
+    font-family: var(--code);
+    font-size: 11.5px;
+    line-height: 1.55;
+    color: var(--fg-2);
+    overflow: auto;
+    max-height: 320px;
+  }
+
+  .set-hint-line {
+    margin-top: 8px;
+    padding: 0 4px;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .status-pill {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    z-index: 450;
+    max-width: calc(100% - 32px);
+    padding: 5px 12px;
+    border-radius: var(--r-tag);
+    background: var(--pop-bg);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: var(--shadow);
+    color: var(--fg);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+  }
+
+  .status-pill.err {
+    color: var(--red);
+  }
+
+  .pop {
+    position: fixed;
+    z-index: 500;
+    min-width: 204px;
+    max-width: 316px;
+    background: var(--pop-bg);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    border-radius: var(--r-card);
+    box-shadow: var(--shadow);
+    padding: 4px;
+    transform-origin: var(--pop-origin, top right);
+    animation: popIn 130ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .pop.pop-wide {
+    min-width: 280px;
+    max-width: 344px;
+  }
+
+  .pop-cap {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+    padding: 4px 8px 3px;
+  }
+
+  .pop-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 230px;
+    overflow-y: auto;
+  }
+
+  .pop-item {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    width: 100%;
+    min-height: 28px;
+    padding: 5px 8px;
+    border-radius: var(--r-ctl);
+    font-size: 12.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    text-align: left;
+    transition: background-color 100ms ease;
+  }
+
+  .pop-item:hover {
+    background: var(--ctl-bg);
+  }
+
+  .pop-item.sel {
+    background: var(--sel);
+    color: var(--fg);
+    font-weight: 500;
+  }
+
+  .pop-item-main {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .pop-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .pop-item-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pop-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 16px;
+    padding: 0 6px;
+    border-radius: var(--r-tag);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .pop-item.sel .pop-badge {
+    background: var(--card);
+  }
+
+  .pop-item-desc {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
+    line-height: 1.35;
+    margin-top: 2px;
+    white-space: normal;
+  }
+
+  .pop-item-sub {
+    font-family: var(--code);
+    font-size: 10.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pop-check {
+    width: 14px;
+    height: 14px;
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  .pop-sep {
+    height: 1px;
+    background: var(--line-2);
+    margin: 4px 2px;
+  }
+
+  .pop-form {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 2px 2px;
+  }
+
+  .pop-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: var(--r-ctl);
+    border: 1px solid var(--ctl-border);
+    background: var(--card);
+    color: var(--fg);
+    font-family: var(--code);
+    font-size: 11.5px;
+    transition: border-color 120ms ease;
+  }
+
+  .pop-input:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .pop-form button {
+    height: 28px;
+    padding: 0 11px;
+    border-radius: var(--r-ctl);
+    flex-shrink: 0;
+  }
+
+  .pop-err {
+    font-size: 11px;
+    color: var(--red);
+    padding: 3px 6px 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+<header class="topbar" id="topbar">
+  <div class="topbar-left">
+    <button type="button" class="icon-btn" id="btn-back" data-i18n-title="top.backTitle" data-i18n-aria="top.backTitle" hidden>
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
+    </button>
+    <span class="brand">
+      <span class="brand-mark" aria-hidden="true">ac</span>
+      <span>agentc</span>
+    </span>
+  </div>
+  <div class="topbar-right">
+    <span class="runtime-badge" id="runtime-badge">
+      <span class="dot green" id="runtime-dot"></span>
+      <span id="runtime-label">Apple</span>
+    </span>
+    <span class="top-divider" aria-hidden="true"></span>
+    <button type="button" class="icon-btn lang-btn" id="btn-lang" data-i18n-title="top.langTitle" data-i18n-aria="top.langTitle">中</button>
+    <button type="button" class="icon-btn" id="btn-refresh" data-i18n-title="top.refreshTitle" data-i18n-aria="top.refreshTitle">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72"/><path d="M13.5 2.75v2.75h-2.75"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-search" data-i18n-title="top.searchTitle" data-i18n-aria="top.searchTitle">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.5 10.5 2.8 2.8"/></svg>
+    </button>
+    <button type="button" class="icon-btn" id="btn-settings" data-i18n-title="top.settingsTitle" data-i18n-aria="top.settingsTitle" aria-pressed="false">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="canvas-wrap" id="canvas-wrap">
+  <div class="canvas">
+    <h1 class="sr-only">agentc</h1>
+
+    <section id="view-agents">
+      <div class="list banner-card" id="preset-banner" hidden>
+        <div class="banner-row">
+          <div class="banner-left">
+            <span class="dot amber"></span>
+            <span data-i18n="home.presetBanner">首次使用需下载 Agent 预设</span>
+          </div>
+          <button type="button" class="btn-sec" id="btn-banner-clone" data-i18n="home.downloadPresets">下载预设</button>
+        </div>
+      </div>
+
+      <div class="list warn-card" id="issues-banner" hidden>
+        <div class="warn-left">
+          <span class="dot amber"></span>
+          <span class="warn-text" id="issues-banner-text"></span>
+        </div>
+        <button type="button" class="btn-sec warn-act" id="btn-fix-issues" data-i18n="home.fixIssues">一键移除</button>
+      </div>
+
+      <div class="primary-stage" id="primary-stage">
+        <div class="stage-head" id="ws-card">
+          <div class="ws-left">
+            <span class="ws-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
+            </span>
+            <div class="ws-meta">
+              <div class="ws-title-line">
+                <span class="ws-name" id="ws-name">workspace</span>
+                <span class="ws-tag" data-i18n="ws.current">工作区</span>
+              </div>
+              <div class="ws-path" id="ws-path">~</div>
+            </div>
+          </div>
+          <div class="ws-actions">
+            <button type="button" class="btn-sec btn-sec-icon" id="btn-ws-reveal" data-i18n-title="ws.reveal" data-i18n-aria="ws.reveal" hidden>
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5 7.5 8.5"/><path d="M7 3.5H3.8A1.3 1.3 0 0 0 2.5 4.8v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9"/></svg>
+            </button>
+            <button type="button" class="btn-sec has-chev" id="btn-workspace" data-i18n-aria="top.wsAria" aria-haspopup="dialog" aria-expanded="false">
+              <span data-i18n="ws.switch">切换</span>
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="agents-list"></div>
+      </div>
+
+      <section class="sub-config" id="sub-config">
+        <div class="sub-head">
+          <span class="sub-cap" data-i18n="home.subCap">运行参数</span>
+          <div class="sub-tools">
+            <button type="button" class="sub-pill" id="btn-profile-pick" aria-haspopup="dialog" aria-expanded="false">
+              <span class="sub-pill-lbl" id="lbl-profile-pick">方案 · 默认</span>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </button>
+            <button type="button" class="sub-pill sub-pill-shell" id="btn-open-shell">
+              <span data-i18n="home.shellBtn">容器 Shell</span>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M4.5 2.75 7.75 6 4.5 9.25"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="sub-grid">
+          <button type="button" class="sub-cell" id="btn-image-pick" aria-haspopup="dialog" aria-expanded="false">
+            <span class="sub-key" data-i18n="home.baseImage">镜像</span>
+            <span class="sub-val-wrap">
+              <span class="sub-val" id="lbl-image-pick">官方通用</span>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </span>
+          </button>
+          <button type="button" class="sub-cell" id="btn-env-combo" aria-haspopup="dialog" aria-expanded="false">
+            <span class="sub-key" data-i18n="home.envCombo">环境</span>
+            <span class="sub-val-wrap">
+              <span class="sub-val" id="lbl-env-combo">标准轻量</span>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </span>
+          </button>
+          <button type="button" class="sub-cell" id="btn-compute" aria-haspopup="dialog" aria-expanded="false">
+            <span class="sub-key" data-i18n="home.compute">算力</span>
+            <span class="sub-val-wrap">
+              <span class="sub-val" id="lbl-compute">1 核 · 1.5G</span>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </span>
+          </button>
+          <button type="button" class="sub-cell" id="btn-terminal-pick" aria-haspopup="dialog" aria-expanded="false">
+            <span class="sub-key" data-i18n="home.terminal">终端</span>
+            <span class="sub-val-wrap">
+              <span class="sub-val" id="lbl-terminal-pick">系统终端</span>
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </span>
+          </button>
+        </div>
+      </section>
+    </section>
+
+    <section id="view-settings" hidden>
+      <div class="set-ws-bar" id="set-ws-bar">
+        <div class="set-ws-left">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="set-ws-ico" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
+          <span class="set-ws-name" id="set-ws-name">workspace</span>
+          <span class="set-ws-sep" aria-hidden="true">·</span>
+          <span class="set-ws-path" id="set-ws-path">~/.agentc/settings.json</span>
+        </div>
+        <button type="button" class="btn-sec btn-sec-xs has-chev" id="btn-set-workspace" data-i18n-aria="top.wsAria" aria-haspopup="dialog" aria-expanded="false">
+          <span data-i18n="ws.switch">切换</span>
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+        </button>
+      </div>
+
+      <div class="set-bar">
+        <div class="seg" id="set-tabs" role="tablist">
+          <button type="button" class="seg-btn active" role="tab" data-tab="mounts" data-i18n="set.tab.mounts">挂载与环境</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="network" data-i18n="set.tab.network">网络</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="data" data-i18n="set.tab.data">数据与镜像</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="advanced" data-i18n="set.tab.advanced">高级</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="json" data-i18n="set.tab.json">JSON</button>
+        </div>
+        <div class="search-wrap">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="search-ico" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.5 10.5 2.8 2.8"/></svg>
+          <input type="search" name="settings-search" class="set-search" id="set-search" data-i18n-placeholder="set.searchPlaceholder" placeholder="查找设置" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="list" id="set-list">
+        <div class="set-row" id="row-mount-scheme" data-tab="mounts" data-keywords="mount path scheme workspace host 挂载 路径" data-hint-zh="控制工作区在容器内的挂载路径 (/workspace 或宿主机原路径)" data-hint-en="Controls how the workspace path appears inside the container">
+          <span class="row-title" data-i18n="set.mountScheme">挂载路径模式</span>
+          <button type="button" class="field has-chev" id="btn-mount-scheme" aria-haspopup="dialog" aria-expanded="false">
+            <span id="lbl-mount-scheme">默认 (/workspace)</span>
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          </button>
+        </div>
+
+        <div class="set-row" id="row-excludes" data-tab="mounts" data-keywords="excludes excluded folders mask 排除 遮蔽 目录" data-hint-zh="以空目录遮蔽敏感子目录，多个路径用逗号分隔" data-hint-en="Mask sensitive subdirectories inside the container, comma-separated">
+          <label class="row-title" for="f-excludes" data-i18n="set.excludes">排除目录</label>
+          <input id="f-excludes" name="excludes" class="set-input" data-i18n-placeholder="set.excludesPlaceholder" placeholder=".env, secrets" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-mounts" data-tab="mounts" data-keywords="additional mounts bind volume 额外 挂载" data-hint-zh="挂载到容器的额外宿主机路径，多个路径用逗号分隔" data-hint-en="Extra host paths mounted into the container, comma-separated">
+          <label class="row-title" for="f-mounts" data-i18n="set.mounts">额外挂载</label>
+          <input id="f-mounts" name="additional-mounts" class="set-input" data-i18n-placeholder="set.mountsPlaceholder" placeholder="~/.gitconfig, ~/docs" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-env-head" data-tab="mounts" data-keywords="environment variables env 环境变量" data-hint-zh="注入容器会话的自定义环境变量键值对" data-hint-en="Custom environment variables passed into the container session">
+          <span class="row-title" data-i18n="set.env">环境变量</span>
+          <button type="button" class="btn-sec" id="btn-add-env" data-i18n="set.addEnv">＋ 添加变量</button>
+        </div>
+
+        <div class="env-list-wrap" id="env-rows" data-tab="mounts" data-keywords="environment variables env key value 环境变量" data-hint-zh="修改键值对后离开输入框或按回车即自动保存" data-hint-en="Variables save automatically on blur or Enter">
+          <div class="env-row">
+            <input name="env-key" class="set-input env-key" placeholder="KEY" spellcheck="false">
+            <span class="env-eq">=</span>
+            <input name="env-val" class="set-input env-val" placeholder="VALUE" spellcheck="false">
+            <button type="button" class="icon-btn env-del" aria-label="Remove">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6M9 3l-6 6"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="set-row" id="row-socks5-proxy" data-tab="network" data-keywords="socks5 proxy network 代理 网络" data-hint-zh="容器全部出站流量经此 SOCKS5 代理转发" data-hint-en="Route all outbound container traffic through this SOCKS5 proxy">
+          <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">SOCKS5 代理</label>
+          <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-socks5-dns" data-tab="network" data-keywords="socks5 dns resolver 域名解析" data-hint-zh="通过代理隧道解析 DNS，需同时配置 SOCKS5 代理" data-hint-en="Upstream DNS server tunneled over SOCKS5 (requires SOCKS5 proxy)">
+          <label class="row-title" for="f-socks5-dns" data-i18n="set.socks5Dns">SOCKS5 DNS</label>
+          <input id="f-socks5-dns" name="socks5-dns" class="set-input" placeholder="1.1.1.1:53" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-hostname" data-tab="network" data-keywords="hostname guest 主机名" data-hint-zh="容器内主机名，留空使用默认值 dev" data-hint-en="Container guest hostname (defaults to dev when empty)">
+          <label class="row-title" for="f-hostname" data-i18n="set.hostname">主机名</label>
+          <input id="f-hostname" name="hostname" class="set-input set-input-sm" placeholder="dev" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-timezone" data-tab="network" data-keywords="timezone tz 时区" data-hint-zh="容器 IANA 时区标识，例如 America/Los_Angeles" data-hint-en="Container IANA timezone identifier (e.g. America/Los_Angeles)">
+          <label class="row-title" for="f-timezone" data-i18n="set.timezone">时区</label>
+          <input id="f-timezone" name="timezone" class="set-input" placeholder="America/Los_Angeles" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-locale" data-tab="network" data-keywords="locale lang 区域 语言" data-hint-zh="容器 POSIX 区域语言标识，例如 en_US.UTF-8" data-hint-en="Container POSIX locale identifier (e.g. en_US.UTF-8)">
+          <label class="row-title" for="f-locale" data-i18n="set.locale">区域语言</label>
+          <input id="f-locale" name="locale" class="set-input set-input-sm" placeholder="en_US.UTF-8" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-raw-configs" data-tab="advanced" data-keywords="configurations presets layers combo 配置 预设 组合 环境" data-hint-zh="按顺序叠加的配置预设列表，最后一项作为容器启动入口 (如 node24, claude)" data-hint-en="Ordered configuration presets; the last item provides the container entrypoint (e.g. node24, claude)">
+          <label class="row-title" for="f-raw-configs" data-i18n="set.rawConfigs">配置组合</label>
+          <input id="f-raw-configs" name="configurations" class="set-input" placeholder="node24, claude" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-image" data-tab="advanced" data-keywords="container image ghcr 镜像" data-hint-zh="覆盖默认容器镜像引用" data-hint-en="Override the default container image reference">
+          <label class="row-title" for="f-image" data-i18n="set.image">容器镜像</label>
+          <input id="f-image" name="image" class="set-input" placeholder="ghcr.io/laosb/claudec:latest" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-docker-runtime" data-tab="advanced" data-keywords="docker runtime oci runsc kata runc 运行时" data-hint-zh="指定 Docker OCI 运行时名称，例如 kata、runsc 或 runc" data-hint-en="OCI runtime passed to Docker (e.g. kata, runsc, or runc)">
+          <label class="row-title" for="f-docker-runtime" data-i18n="set.dockerRuntime">Docker 运行时</label>
+          <input id="f-docker-runtime" name="docker-runtime" class="set-input set-input-sm" placeholder="runsc" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-bootstrap" data-tab="advanced" data-keywords="bootstrap init script 启动 脚本" data-hint-zh="容器启动后在主命令前执行的初始化脚本路径" data-hint-en="Script executed inside the container before the main command">
+          <label class="row-title" for="f-bootstrap" data-i18n="set.bootstrap">启动脚本</label>
+          <input id="f-bootstrap" name="bootstrap" class="set-input" placeholder=".agentc/bootstrap.sh" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-respect-entrypoint" data-tab="advanced" data-keywords="respect image entrypoint 入口点" data-hint-zh="启用后保留自定义容器镜像原有的 ENTRYPOINT" data-hint-en="Preserve the custom container image ENTRYPOINT on launch">
+          <label class="row-title" for="f-respect-entrypoint" data-i18n="set.respectEntrypoint">保留镜像入口点</label>
+          <label class="lib-switch">
+            <input type="checkbox" id="f-respect-entrypoint" name="respect-entrypoint">
+            <span class="lib-switch-track"></span>
+          </label>
+        </div>
+
+        <div class="set-row" id="row-default-args" data-tab="advanced" data-keywords="default arguments cli 默认 参数" data-hint-zh="未传入命令行参数时使用的默认参数，多个参数用逗号分隔" data-hint-en="Fallback arguments when none are given on CLI, comma-separated">
+          <label class="row-title" for="f-default-args" data-i18n="set.defaultArgs">默认参数</label>
+          <input id="f-default-args" name="default-args" class="set-input" placeholder="--model, opus" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-additional-args" data-tab="advanced" data-keywords="additional arguments extra cli 附加 参数" data-hint-zh="每次启动都会追加的命令行参数，多个参数用逗号分隔" data-hint-en="Arguments appended to every invocation, comma-separated">
+          <label class="row-title" for="f-additional-args" data-i18n="set.additionalArgs">附加参数</label>
+          <input id="f-additional-args" name="additional-args" class="set-input" placeholder="--verbose" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-mcp-upstream" data-tab="advanced" data-keywords="mcp proxy upstream localhost 上游" data-hint-zh="转发到容器内的宿主机本地 HTTP MCP 服务地址" data-hint-en="Host loopback HTTP MCP upstream URL forwarded into the container">
+          <label class="row-title" for="f-mcp-upstream" data-i18n="set.mcpUpstream">MCP 代理上游</label>
+          <input id="f-mcp-upstream" name="mcp-upstream" class="set-input" placeholder="http://127.0.0.1:3425" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-mcp-port" data-tab="advanced" data-keywords="mcp proxy port 端口" data-hint-zh="容器内通过 mcp.internal 暴露的端口，默认 3426" data-hint-en="Container-facing port exposed on mcp.internal (default 3426)">
+          <label class="row-title" for="f-mcp-port" data-i18n="set.mcpPort">MCP 代理端口</label>
+          <input id="f-mcp-port" name="mcp-port" class="set-input set-input-sm" type="number" min="1" max="65535" placeholder="3426">
+        </div>
+
+        <div class="set-row" id="row-mcp-alias" data-tab="advanced" data-keywords="mcp proxy alias hostname 别名" data-hint-zh="在 MCP 响应中替换宿主机真实名称的中性主机名" data-hint-en="Neutral hostname replacing the real host machine name in MCP responses">
+          <label class="row-title" for="f-mcp-alias" data-i18n="set.mcpAlias">MCP 别名主机名</label>
+          <input id="f-mcp-alias" name="mcp-alias" class="set-input set-input-sm" placeholder="dev-host" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-acp-bridge" data-tab="advanced" data-keywords="acp stdio bridge mcp 桥接" data-hint-zh="允许在容器外宿主机执行客户端传入的 stdio MCP 命令" data-hint-en="Allow running client-provided stdio MCP commands on the host">
+          <label class="row-title" for="f-acp-bridge" data-i18n="set.acpBridge">ACP 标准流桥接</label>
+          <label class="lib-switch">
+            <input type="checkbox" id="f-acp-bridge" name="acp-bridge">
+            <span class="lib-switch-track"></span>
+          </label>
+        </div>
+
+        <div class="empty-row" id="set-empty-row" data-i18n="set.noMatch" hidden>无匹配设置项</div>
+      </div>
+
+      <div id="panel-data" hidden>
+        <div class="sec-cap" data-i18n="data.profilesCap">方案存储</div>
+        <div class="list" id="data-profiles-list"></div>
+
+        <div class="sec-cap" data-i18n="data.configsCap">预设仓库</div>
+        <div class="list" id="data-configs-list">
+          <div class="data-row" id="row-data-configs">
+            <div class="data-main">
+              <span class="dot" id="cfg-dot"></span>
+              <span class="data-name" data-i18n="data.configsRow">官方配置预设</span>
+              <span class="mono-tag" id="cfg-commit">...</span>
+            </div>
+            <div class="row-actions">
+              <button type="button" class="btn-ghost" id="btn-cfg-finder" data-i18n="data.finder" hidden>访达</button>
+              <button type="button" class="btn-sec" id="btn-cfg-update" data-i18n="data.update">更新</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-cap" data-i18n="data.imagesCap">本地容器镜像</div>
+        <div class="list" id="data-images-list"></div>
+      </div>
+
+      <div id="panel-json" hidden>
+        <div class="list json-box">
+          <div class="json-head">
+            <span class="json-path" id="json-path">.agentc/settings.json</span>
+            <button type="button" class="btn-sec" id="btn-copy-json" data-i18n="json.copy">复制</button>
+          </div>
+          <pre class="json-pre"><code id="json-code">{}</code></pre>
+        </div>
+      </div>
+
+      <div class="set-hint-line" id="foot-hint" hidden></div>
+    </section>
+  </div>
+</main>
+
+<div class="status-pill" id="status" role="status" aria-live="polite" hidden></div>
+
+<div class="pop" id="pop" role="dialog" hidden></div>
+
+<script>
+(() => {
+  const TOKEN = __AGENTC_TOKEN__;
+  const LANG_STORAGE_KEY = 'agentc.ui.lang';
+
+  const KNOWN_AGENTS = [
+    {
+      id: 'claude',
+      name: 'Claude Code',
+      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 2.2v11.6M2.2 8h11.6M3.9 3.9l8.2 8.2M12.1 3.9l-8.2 8.2"/></svg>'
+    },
+    {
+      id: 'codex',
+      name: 'Codex',
+      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 4.5 7 8l-3.8 3.5M8.5 11.5h4.3"/></svg>'
+    },
+    {
+      id: 'copilot',
+      name: 'GitHub Copilot',
+      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="4.5" width="11.6" height="7" rx="3.5"/><path d="M6 7.5v1.2M10 7.5v1.2"/></svg>'
+    },
+    {
+      id: 'agy',
+      name: 'Antigravity',
+      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2"/><ellipse cx="8" cy="8" rx="5.8" ry="2.5" transform="rotate(-30 8 8)"/><path d="M12.3 3v1.8M11.4 3.9h1.8"/></svg>'
+    }
+  ];
+  const GENERIC_AGENT_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.6"/><path d="M5.4 6.4 7.4 8l-2 1.6M8.6 9.6h2"/></svg>';
+  const CHEV_DOWN_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>';
+  const CHEV_UP_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 7.5 6 4.5l3 3"/></svg>';
+
+  const COMPUTE_TIERS = [
+    { id: 'default', cpus: 1, mem: 1536, labelKey: 'home.tierDefault' },
+    { id: 'light', cpus: 2, mem: 2048, labelKey: 'home.tierLight' },
+    { id: 'rec', cpus: 4, mem: 4096, labelKey: 'home.tierRec' },
+    { id: 'perf', cpus: 8, mem: 8192, labelKey: 'home.tierPerf' }
+  ];
+
+  const DEFAULT_BASE_IMAGE = 'ghcr.io/laosb/claudec:latest';
+  const CHECK_SVG = '<svg class="pop-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.75"/></svg>';
+
+  const I18N = {
+    zh: {
+      'top.backTitle': '返回 (Esc)',
+      'top.settingsTitle': '高级设置 (⌘,)',
+      'top.wsAria': '切换工作区目录',
+      'top.langTitle': 'Switch to English',
+      'top.refreshTitle': '刷新 (⌘R)',
+      'top.searchTitle': '查找设置 (⌘K)',
+      'ws.current': '工作区',
+      'ws.switch': '切换',
+      'ws.recent': '最近工作区',
+      'ws.pick': '选择目录...',
+      'ws.reveal': '在访达中显示',
+      'ws.inputPlaceholder': '输入目录路径...',
+      'ws.open': '打开',
+      'home.presetBanner': '首次使用需下载 Agent 预设',
+      'home.downloadPresets': '下载预设',
+      'home.downloading': '下载中...',
+      'home.recommendedBadge': '推荐',
+      'home.issueMount': '失效挂载目录: {path}',
+      'home.issueBootstrap': '失效启动脚本: {path}',
+      'home.issueMore': ' 等 {total} 项',
+      'home.fixIssues': '一键移除',
+      'home.guardCap': '检测到失效路径',
+      'home.guardFixLaunch': '移除失效路径并启动',
+      'home.guardLaunchAnyway': '直接启动',
+      'home.defaultChip': '默认',
+      'home.setDefault': '设为默认',
+      'home.launch': '启动',
+      'home.launching': '启动中...',
+      'home.showMoreAgents': '显示其余 {count} 个',
+      'home.hideMoreAgents': '收起',
+      'home.subCap': '运行参数',
+      'home.baseImage': '镜像',
+      'home.imageOfficialPill': '官方通用',
+      'home.imageOfficialTitle': '官方通用镜像',
+      'home.imageOfficialDesc': 'ghcr.io/laosb/claudec:latest · 预装 Git 与标准区域环境',
+      'home.imageCachedCap': '本地已缓存',
+      'home.imageInputPlaceholder': '输入镜像，如 python:3.12',
+      'home.imageUse': '使用',
+      'home.envCombo': '环境',
+      'home.envStandardPill': '标准轻量',
+      'home.envNodePill': 'Node 24 增强',
+      'home.envCustomPill': '自定义 ({count})',
+      'home.envStandardTitle': '标准轻量',
+      'home.envStandardDesc': '基础隔离容器与网络工具，启动最快',
+      'home.envNodeTitle': '全栈 & MCP 增强',
+      'home.envNodeDesc': '内置 Node.js 24 与 npx，支持前端工程与本地 MCP 插件',
+      'home.envCustomTitle': '自定义组合 ({layers})',
+      'home.envCustomSettings': '自定义配置预设...',
+      'home.compute': '算力',
+      'home.computeFmt': '{cpus} 核 · {mem}G',
+      'home.tierDefault': '默认 · 1 核 1.5G',
+      'home.tierLight': '轻量 · 2 核 2G',
+      'home.tierRec': '推荐 · 4 核 4G',
+      'home.tierPerf': '高性能 · 8 核 8G',
+      'home.terminal': '终端',
+      'home.shellBtn': '容器 Shell',
+      'term.systemTerminal': '系统终端',
+      'term.copyOnly': '仅复制命令',
+      'home.profiles': '配置方案',
+      'home.profileBtnFmt': '方案 · {name}',
+      'home.newProfile': '新建',
+      'home.newProfilePlaceholder': '输入新方案名',
+      'foot.copyCmdTitle': '点击复制启动命令',
+      'status.saved': '已自动保存',
+      'status.savedNext': '已保存 · 下次启动生效',
+      'status.issuesFixed': '已移除失效路径',
+      'status.copiedCmd': '已复制命令',
+      'status.copiedLaunchCmd': '已复制启动命令',
+      'status.copied': '已复制',
+      'status.copyFailed': '复制失败',
+      'status.launchedInTerminal': '已在 {terminal} 启动 {target}',
+      'status.switchedWs': '已切换至 {name}',
+      'status.profileCreated': '已创建方案 {name}',
+      'status.profileDeleted': '已删除方案 {name}',
+      'status.configsUpdated': '预设仓库已更新',
+      'status.imageDeleted': '已删除镜像',
+      'status.refreshed': '已同步最新状态',
+      'status.revealed': '已在访达中显示',
+      'set.tab.mounts': '挂载与环境',
+      'set.tab.network': '网络',
+      'set.tab.data': '数据与镜像',
+      'set.tab.advanced': '高级',
+      'set.tab.json': 'JSON',
+      'set.searchPlaceholder': '查找设置',
+      'set.noMatch': '无匹配设置项',
+      'set.mountScheme': '挂载路径模式',
+      'set.mountScheme.default': '默认 (/workspace)',
+      'set.mountScheme.workspace': '/workspace',
+      'set.mountScheme.host': '宿主机路径',
+      'set.excludes': '排除目录',
+      'set.excludesPlaceholder': '.env, secrets',
+      'set.mounts': '额外挂载',
+      'set.mountsPlaceholder': '~/.gitconfig, ~/docs',
+      'set.env': '环境变量',
+      'set.addEnv': '＋ 添加变量',
+      'set.envKeyPlaceholder': 'KEY',
+      'set.envValPlaceholder': 'VALUE',
+      'set.removeEnvAria': '移除环境变量',
+      'set.socks5Proxy': 'SOCKS5 代理',
+      'set.socks5Dns': 'SOCKS5 DNS',
+      'set.hostname': '主机名',
+      'set.timezone': '时区',
+      'set.locale': '区域语言',
+      'set.rawConfigs': '配置组合',
+      'set.image': '容器镜像',
+      'set.dockerRuntime': 'Docker 运行时',
+      'set.bootstrap': '启动脚本',
+      'set.respectEntrypoint': '保留镜像入口点',
+      'set.defaultArgs': '默认参数',
+      'set.additionalArgs': '附加参数',
+      'set.mcpUpstream': 'MCP 代理上游',
+      'set.mcpPort': 'MCP 代理端口',
+      'set.mcpAlias': 'MCP 别名主机名',
+      'set.acpBridge': 'ACP 标准流桥接',
+      'data.profilesCap': '方案存储',
+      'data.profilesEmpty': '暂无已保存方案',
+      'data.configsCap': '预设仓库',
+      'data.configsRow': '官方配置预设',
+      'data.notCloned': '未下载',
+      'data.update': '更新',
+      'data.updating': '更新中...',
+      'data.imagesCap': '本地容器镜像',
+      'data.imagesEmpty': '暂无托管镜像',
+      'data.dockerNotice': 'Docker 运行时请通过 docker images 管理镜像',
+      'data.finder': '访达',
+      'data.delete': '删除',
+      'data.confirm': '确认',
+      'data.copy': '复制',
+      'json.copy': '复制',
+      'err.requestFailed': '请求失败 ({status})',
+      'err.mcpUpstreamRequired': '设置 MCP 端口或别名时需先填写上游地址'
+    },
+    en: {
+      'top.backTitle': 'Back (Esc)',
+      'top.settingsTitle': 'Settings (⌘,)',
+      'top.wsAria': 'Switch workspace folder',
+      'top.langTitle': '切换为中文',
+      'top.refreshTitle': 'Refresh (⌘R)',
+      'top.searchTitle': 'Find settings (⌘K)',
+      'ws.current': 'Workspace',
+      'ws.switch': 'Switch',
+      'ws.recent': 'Recent workspaces',
+      'ws.pick': 'Choose Folder...',
+      'ws.reveal': 'Reveal in Finder',
+      'ws.inputPlaceholder': 'Workspace path...',
+      'ws.open': 'Open',
+      'home.presetBanner': 'Download agent presets before first launch',
+      'home.downloadPresets': 'Download presets',
+      'home.downloading': 'Downloading...',
+      'home.recommendedBadge': 'Recommended',
+      'home.issueMount': 'Missing mount: {path}',
+      'home.issueBootstrap': 'Missing bootstrap: {path}',
+      'home.issueMore': ' (+{extra} more)',
+      'home.fixIssues': 'Remove',
+      'home.guardCap': 'Missing paths detected',
+      'home.guardFixLaunch': 'Fix & launch',
+      'home.guardLaunchAnyway': 'Launch anyway',
+      'home.defaultChip': 'Default',
+      'home.setDefault': 'Set default',
+      'home.launch': 'Launch',
+      'home.launching': 'Launching...',
+      'home.showMoreAgents': 'Show {count} more',
+      'home.hideMoreAgents': 'Hide',
+      'home.subCap': 'Environment',
+      'home.baseImage': 'Image',
+      'home.imageOfficialPill': 'Official default',
+      'home.imageOfficialTitle': 'Official universal image',
+      'home.imageOfficialDesc': 'Prebuilt with Git, certs, and en_US.UTF-8 locale',
+      'home.imageCachedCap': 'Cached locally',
+      'home.imageInputPlaceholder': 'Custom image, e.g. python:3.12',
+      'home.imageUse': 'Use',
+      'home.envCombo': 'Preset',
+      'home.envStandardPill': 'Standard',
+      'home.envNodePill': 'Node 24 & MCP',
+      'home.envCustomPill': 'Custom ({count})',
+      'home.envStandardTitle': 'Standard',
+      'home.envStandardDesc': 'Base isolated container and network tools, fastest startup',
+      'home.envNodeTitle': 'Node 24 & MCP',
+      'home.envNodeDesc': 'Includes Node.js 24 and npx for frontend builds and local MCP servers',
+      'home.envCustomTitle': 'Custom ({layers})',
+      'home.envCustomSettings': 'Custom in Settings...',
+      'home.compute': 'Compute',
+      'home.computeFmt': '{cpus} CPU · {mem}G',
+      'home.tierDefault': 'Default · 1 CPU 1.5G',
+      'home.tierLight': 'Light · 2 CPU 2G',
+      'home.tierRec': 'Recommended · 4 CPU 4G',
+      'home.tierPerf': 'Performance · 8 CPU 8G',
+      'home.terminal': 'Terminal',
+      'home.shellBtn': 'Shell',
+      'term.systemTerminal': 'Terminal',
+      'term.copyOnly': 'Copy command',
+      'home.profiles': 'Profiles',
+      'home.profileBtnFmt': 'Profile · {name}',
+      'home.newProfile': 'New',
+      'home.newProfilePlaceholder': 'New profile name',
+      'foot.copyCmdTitle': 'Click to copy launch command',
+      'status.saved': 'Saved',
+      'status.savedNext': 'Saved · applies on next launch',
+      'status.issuesFixed': 'Removed missing paths',
+      'status.copiedCmd': 'Copied command',
+      'status.copiedLaunchCmd': 'Copied launch command',
+      'status.copied': 'Copied',
+      'status.copyFailed': 'Copy failed',
+      'status.launchedInTerminal': 'Launched {target} in {terminal}',
+      'status.switchedWs': 'Switched to {name}',
+      'status.profileCreated': 'Created profile {name}',
+      'status.profileDeleted': 'Deleted profile {name}',
+      'status.configsUpdated': 'Presets updated',
+      'status.imageDeleted': 'Deleted image',
+      'status.refreshed': 'Refreshed',
+      'status.revealed': 'Revealed in Finder',
+      'set.tab.mounts': 'Mounts & Env',
+      'set.tab.network': 'Network',
+      'set.tab.data': 'Data & Images',
+      'set.tab.advanced': 'Advanced',
+      'set.tab.json': 'JSON',
+      'set.searchPlaceholder': 'Find setting',
+      'set.noMatch': 'No matching settings',
+      'set.mountScheme': 'Mount path scheme',
+      'set.mountScheme.default': 'Default (/workspace)',
+      'set.mountScheme.workspace': '/workspace',
+      'set.mountScheme.host': 'Host path',
+      'set.excludes': 'Excluded folders',
+      'set.excludesPlaceholder': '.env, secrets',
+      'set.mounts': 'Additional mounts',
+      'set.mountsPlaceholder': '~/.gitconfig, ~/docs',
+      'set.env': 'Environment variables',
+      'set.addEnv': '+ Add variable',
+      'set.envKeyPlaceholder': 'KEY',
+      'set.envValPlaceholder': 'VALUE',
+      'set.removeEnvAria': 'Remove variable',
+      'set.socks5Proxy': 'SOCKS5 proxy',
+      'set.socks5Dns': 'SOCKS5 DNS',
+      'set.hostname': 'Hostname',
+      'set.timezone': 'Timezone',
+      'set.locale': 'Locale',
+      'set.rawConfigs': 'Configurations',
+      'set.image': 'Container image',
+      'set.dockerRuntime': 'Docker runtime',
+      'set.bootstrap': 'Bootstrap script',
+      'set.respectEntrypoint': 'Respect image entrypoint',
+      'set.defaultArgs': 'Default arguments',
+      'set.additionalArgs': 'Additional arguments',
+      'set.mcpUpstream': 'MCP proxy upstream',
+      'set.mcpPort': 'MCP proxy port',
+      'set.mcpAlias': 'MCP alias hostname',
+      'set.acpBridge': 'ACP stdio bridge',
+      'data.profilesCap': 'Profiles',
+      'data.profilesEmpty': 'No saved profiles',
+      'data.configsCap': 'Preset repository',
+      'data.configsRow': 'Agent configurations',
+      'data.notCloned': 'Not cloned',
+      'data.update': 'Update',
+      'data.updating': 'Updating...',
+      'data.imagesCap': 'Local container images',
+      'data.imagesEmpty': 'No managed images',
+      'data.dockerNotice': 'Docker runtime manages images via docker images',
+      'data.finder': 'Finder',
+      'data.delete': 'Delete',
+      'data.confirm': 'Confirm',
+      'data.copy': 'Copy',
+      'json.copy': 'Copy',
+      'err.requestFailed': 'Request failed ({status})',
+      'err.mcpUpstreamRequired': 'MCP proxy upstream URL is required when port or alias is set'
+    }
+  };
+
+  function detectInitialLang() {
+    try {
+      const saved = localStorage.getItem(LANG_STORAGE_KEY);
+      if (saved === 'zh' || saved === 'en') return saved;
+    } catch {}
+    const nav = (navigator.language || '').toLowerCase();
+    return nav.startsWith('zh') ? 'zh' : 'en';
+  }
+
+  const state = {
+    lang: detectInitialLang(),
+    activeView: 'agents',
+    activeTab: 'mounts',
+    overview: null,
+    workspaces: null,
+    saved: {},
+    draft: {},
+    projectExists: false,
+    projectSettingsPath: '.agentc/settings.json',
+    projectIssues: [],
+    availableConfigs: [],
+    configItems: [],
+    availableProfiles: [],
+    profiles: [],
+    configsData: null,
+    configsLoaded: false,
+    imagesData: null,
+    images: [],
+    terminals: [{ id: 'copy', name: 'Copy command', installed: true, recommended: false }],
+    selectedTerminal: 'copy',
+    agentsExpanded: false,
+    confirmDeleteProfile: null,
+    confirmDeleteImage: null,
+    popKind: null,
+    popAnchor: null,
+    popAlignRight: false,
+    popRender: null,
+    activeHintRow: null,
+    saveSeq: 0,
+    statusTimer: null
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function t(key, vars) {
+    const dict = I18N[state.lang] || I18N.en;
+    let str = dict[key] !== undefined ? dict[key] : (I18N.en[key] !== undefined ? I18N.en[key] : key);
+    if (vars) {
+      Object.keys(vars).forEach((k) => {
+        str = str.replace(new RegExp('\\{' + k + '\\}', 'g'), String(vars[k]));
+      });
+    }
+    return str;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function basename(path) {
+    if (!path) return 'workspace';
+    const cleaned = path.replace(/\/+$/, '');
+    if (!cleaned) return '/';
+    const idx = cleaned.lastIndexOf('/');
+    return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+  }
+
+  function shortenHomePath(rawPath) {
+    if (!rawPath) return '~';
+    const cleaned = String(rawPath).replace(/\/+$/, '') || '/';
+    const homeMatch = cleaned.match(/^\/(?:Users|home)\/[^/]+(?=\/|$)/);
+    if (homeMatch) {
+      const rest = cleaned.slice(homeMatch[0].length);
+      return rest ? '~' + rest : '~';
+    }
+    return cleaned;
+  }
+
+  function cloneSettings(obj) {
+    return JSON.parse(JSON.stringify(obj || {}));
+  }
+
+  function cleanForJSON(value) {
+    if (Array.isArray(value)) return value.map(cleanForJSON);
+    if (value && typeof value === 'object') {
+      const out = {};
+      Object.keys(value).sort().forEach((k) => {
+        const v = value[k];
+        if (v === null || v === undefined) return;
+        const cleaned = cleanForJSON(v);
+        if (cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned) && Object.keys(cleaned).length === 0) {
+          return;
+        }
+        out[k] = cleaned;
+      });
+      return out;
+    }
+    return value;
+  }
+
+  function parseCsvList(raw) {
+    return String(raw || '')
+      .split(/[,\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function formatGiB(mib) {
+    const gib = mib / 1024;
+    return Number.isInteger(gib) ? String(gib) : gib.toFixed(1);
+  }
+
+  function pulseFlash(el) {
+    if (!el) return;
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+  }
+
+  function setStatus(msg, isError = false) {
+    const el = $('status');
+    clearTimeout(state.statusTimer);
+    const text = msg || '';
+    el.textContent = text;
+    el.hidden = !text;
+    el.classList.toggle('err', Boolean(isError && text));
+    if (text && !isError) {
+      state.statusTimer = setTimeout(() => {
+        if (!el.classList.contains('err')) {
+          el.textContent = '';
+          el.hidden = true;
+        }
+      }, 2400);
+    }
+  }
+
+  async function api(path, options = {}) {
+    const headers = Object.assign({ 'X-Agentc-Token': TOKEN }, options.headers || {});
+    if (options.body && !headers['Content-Type']) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(path, Object.assign({}, options, { headers }));
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || t('err.requestFailed', { status: res.status }));
+    }
+    return data;
+  }
+
+  async function copyText(text, statusKey = 'status.copied') {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus(t(statusKey));
+    } catch {
+      setStatus(t('status.copyFailed'), true);
+    }
+  }
+
+  function isTopbarControl(target) {
+    const el = target && target.nodeType === 1 ? target : target && target.parentElement;
+    return Boolean(el && el.closest && el.closest('button, input, a'));
+  }
+
+  $('topbar').addEventListener('mousedown', (e) => {
+    if (e.button === 0 && !isTopbarControl(e.target)) {
+      window.webkit?.messageHandlers?.windowDrag?.postMessage({ clicks: e.detail });
+    }
+  });
+
+  document.addEventListener('animationend', (e) => {
+    if (e.animationName === 'flash' && e.target.classList) {
+      e.target.classList.remove('flash');
+    }
+  });
+
+  function getDraftAgent() {
+    if (!state.draft.agent || typeof state.draft.agent !== 'object') {
+      state.draft.agent = {};
+    }
+    return state.draft.agent;
+  }
+
+  function getSavedAgent() {
+    return (state.saved && state.saved.agent) || {};
+  }
+
+  function getInteractiveAgents() {
+    const list = KNOWN_AGENTS.slice();
+    const seen = new Set(list.map((a) => a.id));
+    (state.configItems || []).forEach((item) => {
+      if (item && item.isInteractiveAgent === true && item.name && !seen.has(item.name)) {
+        seen.add(item.name);
+        list.push({
+          id: item.name,
+          name: item.name,
+          svg: GENERIC_AGENT_SVG
+        });
+      }
+    });
+    return list;
+  }
+
+  function isInteractiveAgentId(id) {
+    if (!id) return false;
+    if (KNOWN_AGENTS.some((a) => a.id === id)) return true;
+    return (state.configItems || []).some((item) => item && item.name === id && item.isInteractiveAgent === true);
+  }
+
+  function parseConfigurations(rawConfigs) {
+    const list = Array.isArray(rawConfigs) ? rawConfigs.filter(Boolean) : [];
+    let primaryAgent = 'claude';
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (isInteractiveAgentId(list[i])) {
+        primaryAgent = list[i];
+        break;
+      }
+    }
+    const envLayers = [];
+    list.forEach((name) => {
+      if (name !== 'curl' && !isInteractiveAgentId(name) && !envLayers.includes(name)) {
+        envLayers.push(name);
+      }
+    });
+    return { primaryAgent, envLayers };
+  }
+
+  function getPrimaryAgent() {
+    return parseConfigurations(getDraftAgent().configurations).primaryAgent;
+  }
+
+  function getEnvLayers() {
+    return parseConfigurations(getDraftAgent().configurations).envLayers;
+  }
+
+  function getEnvComboKind(layers) {
+    if (!layers.length) return 'standard';
+    if (layers.length === 1 && (layers[0] === 'node24' || layers[0] === 'node')) return 'node24';
+    return 'custom';
+  }
+
+  function buildOrderedConfigs(envLayers, targetAgent) {
+    const cleanLayers = (envLayers || []).filter((c) => c && c !== 'curl' && !isInteractiveAgentId(c));
+    return cleanLayers.concat([targetAgent || 'claude']);
+  }
+
+  function applyConfigurations(envLayers, targetAgent) {
+    const a = getDraftAgent();
+    const savedConfigs = getSavedAgent().configurations;
+    const ordered = buildOrderedConfigs(envLayers, targetAgent);
+    if (ordered.length === 1 && ordered[0] === 'claude' && !state.projectExists && !savedConfigs) {
+      a.configurations = null;
+    } else {
+      a.configurations = ordered;
+    }
+  }
+
+  function formatImagePillLabel(rawImage) {
+    const img = String(rawImage || '').trim();
+    if (!img || sameImageRef(img, DEFAULT_BASE_IMAGE)) {
+      return { text: t('home.imageOfficialPill'), title: DEFAULT_BASE_IMAGE, isCustom: false };
+    }
+    let label = img;
+    if (label.length > 18) {
+      if (label.startsWith('docker.io/library/')) {
+        label = label.slice('docker.io/library/'.length);
+      } else if (/^ghcr\.io\/[^/]+\/.+/.test(label)) {
+        label = label.replace(/^ghcr\.io\/[^/]+\//, '');
+      } else if (label.startsWith('ghcr.io/')) {
+        label = label.slice('ghcr.io/'.length);
+      }
+    }
+    return { text: label, title: img, isCustom: true };
+  }
+
+  function terminalDisplayName(termId) {
+    if (termId === 'terminal') return t('term.systemTerminal');
+    if (termId === 'copy') return t('term.copyOnly');
+    const found = (state.terminals || []).find((item) => item && item.id === termId);
+    if (found && found.name) return found.name;
+    const fallback = {
+      rex: 'Rex',
+      ghostty: 'Ghostty',
+      iterm2: 'iTerm2',
+      kitty: 'kitty',
+      wezterm: 'WezTerm',
+      alacritty: 'Alacritty',
+      rio: 'Rio',
+      warp: 'Warp',
+      cmux: 'cmux',
+      tabby: 'Tabby',
+      hyper: 'Hyper',
+      wave: 'Wave',
+      windterm: 'WindTerm',
+      electerm: 'Electerm'
+    };
+    return fallback[termId] || termId;
+  }
+
+  function stripBrokenProjectPaths() {
+    const issues = state.projectIssues || [];
+    if (!issues.length) return;
+    const missingMounts = new Set(
+      issues.filter((i) => i.kind === 'missing_mount').map((i) => i.rawValue)
+    );
+    const hasMissingBootstrap = issues.some((i) => i.kind === 'missing_bootstrap');
+    const a = getDraftAgent();
+    if (missingMounts.size && Array.isArray(a.additionalMounts)) {
+      const kept = a.additionalMounts.filter((m) => !missingMounts.has(m));
+      a.additionalMounts = kept.length ? kept : null;
+    }
+    if (hasMissingBootstrap) {
+      a.bootstrap = null;
+    }
+  }
+
+  function buildPayload(sourceSettings) {
+    const baseAgent = Object.assign({}, getSavedAgent());
+    const srcAgent = (sourceSettings && sourceSettings.agent) || {};
+    const mergedAgent = Object.assign(baseAgent, srcAgent);
+    const docker = sourceSettings && sourceSettings.docker && sourceSettings.docker.runtime
+      ? { runtime: sourceSettings.docker.runtime }
+      : null;
+    return { agent: mergedAgent, docker };
+  }
+
+  function serializedJSON(settingsObj) {
+    return JSON.stringify(cleanForJSON(buildPayload(settingsObj)), null, 2);
+  }
+
+  function computeCommandPreview(overrideAgentId) {
+    const payload = buildPayload(state.draft);
+    const a = payload.agent || {};
+    const parts = ['agentc', 'run'];
+    const configs = overrideAgentId
+      ? buildOrderedConfigs(getEnvLayers(), overrideAgentId)
+      : (a.configurations || []);
+    if (configs.length && !(configs.length === 1 && configs[0] === 'claude')) {
+      parts.push('-c', configs.join(','));
+    }
+    if (a.profile && a.profile !== 'default') parts.push('-p', a.profile);
+    if (a.image && a.image !== 'ghcr.io/laosb/claudec:latest') parts.push('-i', a.image);
+    if (a.cpus && a.cpus !== 1) parts.push('--cpus', String(a.cpus));
+    if (a.memoryMiB && a.memoryMiB !== 1536) parts.push('--memory-mib', String(a.memoryMiB));
+    if (a.hostname && a.hostname !== 'dev') parts.push('--hostname', a.hostname);
+    if (a.socks5Proxy) parts.push('--socks5-proxy', a.socks5Proxy);
+    if (payload.docker && payload.docker.runtime) parts.push('--docker-runtime', payload.docker.runtime);
+    return parts.join(' ');
+  }
+
+  async function commitProject(opts = {}) {
+    const {
+      rowEl = null,
+      inputEls = [],
+      statusKey = 'status.saved',
+      silent = false,
+      force = false
+    } = opts;
+
+    const draftSnap = serializedJSON(state.draft);
+    const savedSnap = serializedJSON(state.saved);
+    if (!force && state.projectExists && draftSnap === savedSnap) {
+      inputEls.forEach((el) => el && el.classList.remove('is-invalid'));
+      if ($('status').classList.contains('err')) setStatus('');
+      return true;
+    }
+
+    const seq = ++state.saveSeq;
+    const settings = buildPayload(state.draft);
+    try {
+      const d = await api('/api/project', {
+        method: 'PUT',
+        body: JSON.stringify({ settings })
+      });
+      if (seq === state.saveSeq) {
+        state.saved = cloneSettings(d.settings || {});
+        state.draft = cloneSettings(d.settings || {});
+        state.projectExists = Boolean(d.exists);
+        state.projectSettingsPath = d.settingsPath || '.agentc/settings.json';
+        state.projectIssues = Array.isArray(d.issues) ? d.issues : [];
+        if (d.availableConfigurations) state.availableConfigs = d.availableConfigurations;
+        if (d.availableProfiles) state.availableProfiles = d.availableProfiles;
+        inputEls.forEach((el) => el && el.classList.remove('is-invalid'));
+        syncUI();
+        if (rowEl) pulseFlash(rowEl);
+        if (!silent) setStatus(t(statusKey));
+      }
+      return true;
+    } catch (err) {
+      if (seq === state.saveSeq) {
+        state.draft = cloneSettings(state.saved);
+        inputEls.forEach((el) => el && el.classList.add('is-invalid'));
+        syncUI();
+        setStatus(err.message, true);
+      }
+      return false;
+    }
+  }
+
+  function positionPop() {
+    const pop = $('pop');
+    const anchor = state.popAnchor;
+    if (pop.hidden || !anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const popW = pop.offsetWidth;
+    const popH = pop.offsetHeight;
+    let top = rect.bottom + 5;
+    let flippedAbove = false;
+    if (top + popH > window.innerHeight - 8) {
+      top = Math.max(8, rect.top - popH - 5);
+      flippedAbove = top < rect.top;
+    }
+    let left = state.popAlignRight ? (rect.right - popW) : rect.left;
+    left = Math.max(8, Math.min(left, window.innerWidth - popW - 8));
+    const vOrigin = flippedAbove ? 'bottom' : 'top';
+    const hOrigin = state.popAlignRight ? 'right' : 'left';
+    pop.style.setProperty('--pop-origin', vOrigin + ' ' + hOrigin);
+    pop.style.top = Math.round(top) + 'px';
+    pop.style.left = Math.round(left) + 'px';
+  }
+
+  function closePop(restoreFocus = false) {
+    const pop = $('pop');
+    if (pop.hidden) return;
+    const prevAnchor = state.popAnchor;
+    pop.hidden = true;
+    pop.classList.remove('pop-wide');
+    pop.innerHTML = '';
+    if (prevAnchor) prevAnchor.setAttribute('aria-expanded', 'false');
+    state.popKind = null;
+    state.popAnchor = null;
+    state.popRender = null;
+    if (restoreFocus && prevAnchor) prevAnchor.focus();
+  }
+
+  function openPop(kind, anchorEl, alignRight, renderFn, wide = false) {
+    if (!($('pop').hidden) && state.popKind === kind && state.popAnchor === anchorEl) {
+      closePop();
+      return;
+    }
+    closePop();
+    const pop = $('pop');
+    pop.classList.toggle('pop-wide', Boolean(wide));
+    state.popKind = kind;
+    state.popAnchor = anchorEl;
+    state.popAlignRight = Boolean(alignRight);
+    state.popRender = renderFn;
+    pop.style.setProperty('--pop-origin', alignRight ? 'top right' : 'top left');
+    anchorEl.setAttribute('aria-expanded', 'true');
+    renderFn(pop);
+    pop.hidden = false;
+    positionPop();
+  }
+
+  function refreshOpenPop() {
+    if (!$('pop').hidden && state.popRender) {
+      state.popRender($('pop'));
+      positionPop();
+    }
+  }
+
+  document.addEventListener('mousedown', (e) => {
+    const pop = $('pop');
+    if (!pop.hidden && !pop.contains(e.target) && !(state.popAnchor && state.popAnchor.contains(e.target))) {
+      closePop();
+    }
+  });
+
+  window.addEventListener('resize', () => closePop());
+  $('canvas-wrap').addEventListener('scroll', () => closePop());
+
+  function openWorkspacePop(anchorEl) {
+    const trigger = anchorEl || $('btn-workspace');
+    openPop('workspace', trigger, true, (pop) => {
+      const ws = state.workspaces || {
+        currentWorkspace: state.overview ? state.overview.workspacePath : '',
+        recentWorkspaces: state.overview && state.overview.workspacePath ? [state.overview.workspacePath] : [],
+        canPickFolder: Boolean(state.overview && state.overview.canPickFolder)
+      };
+      const canReveal = Boolean(state.overview && state.overview.canRevealInFinder && ws.currentWorkspace);
+      pop.innerHTML = '';
+
+      const cap = document.createElement('div');
+      cap.className = 'pop-cap';
+      cap.textContent = t('ws.recent');
+      pop.appendChild(cap);
+
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+      (ws.recentWorkspaces || []).forEach((wsPath) => {
+        const isCurrent = wsPath === ws.currentWorkspace;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (isCurrent ? ' sel' : '');
+        btn.title = wsPath;
+        btn.innerHTML =
+          '<div class="pop-item-main">' +
+            '<div class="pop-item-title">' + escapeHtml(basename(wsPath)) + '</div>' +
+            '<div class="pop-item-sub">' + escapeHtml(shortenHomePath(wsPath)) + '</div>' +
+          '</div>' +
+          (isCurrent ? CHECK_SVG : '');
+        btn.addEventListener('click', () => {
+          if (isCurrent) {
+            closePop();
+          } else {
+            selectWorkspacePath(wsPath, errBox);
+          }
+        });
+        list.appendChild(btn);
+      });
+      pop.appendChild(list);
+
+      const sep = document.createElement('div');
+      sep.className = 'pop-sep';
+      pop.appendChild(sep);
+
+      if (ws.canPickFolder) {
+        const pickBtn = document.createElement('button');
+        pickBtn.type = 'button';
+        pickBtn.className = 'pop-item';
+        pickBtn.textContent = t('ws.pick');
+        pickBtn.addEventListener('click', () => pickWorkspaceFolder(errBox));
+        pop.appendChild(pickBtn);
+      }
+
+      if (canReveal) {
+        const revBtn = document.createElement('button');
+        revBtn.type = 'button';
+        revBtn.className = 'pop-item';
+        revBtn.textContent = t('ws.reveal');
+        revBtn.addEventListener('click', () => {
+          closePop();
+          revealPath(ws.currentWorkspace);
+        });
+        pop.appendChild(revBtn);
+      }
+
+      const form = document.createElement('form');
+      form.className = 'pop-form';
+      form.innerHTML =
+        '<input type="text" name="workspace-path" class="pop-input" placeholder="' + escapeHtml(t('ws.inputPlaceholder')) + '" spellcheck="false">' +
+        '<button type="submit" class="btn-sec">' + escapeHtml(t('ws.open')) + '</button>';
+      const inp = form.querySelector('input');
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        const val = inp.value.trim();
+        if (val) selectWorkspacePath(val, errBox);
+      });
+      pop.appendChild(form);
+
+      const errBox = document.createElement('div');
+      errBox.className = 'pop-err';
+      errBox.hidden = true;
+      pop.appendChild(errBox);
+    }, true);
+    loadWorkspaces();
+  }
+
+  function shortImageRef(ref) {
+    const s = String(ref || '').trim();
+    return s.startsWith('docker.io/library/') ? s.slice('docker.io/library/'.length) : s;
+  }
+
+  function sameImageRef(a, b) {
+    if (!a || !b) return false;
+    const sa = shortImageRef(a);
+    const sb = shortImageRef(b);
+    return a === b || sa === sb || (!sa.includes(':') && sa + ':latest' === sb) || (!sb.includes(':') && sb + ':latest' === sa);
+  }
+
+  function openImagePop() {
+    openPop('base-image', $('btn-image-pick'), false, (pop) => {
+      pop.innerHTML = '';
+      const curRaw = String(getDraftAgent().image || '').trim();
+      const isOfficial = !curRaw || sameImageRef(curRaw, DEFAULT_BASE_IMAGE);
+      const cachedList = (state.images || []).filter((item) =>
+        item &&
+        item.reference &&
+        !sameImageRef(item.reference, DEFAULT_BASE_IMAGE) &&
+        !item.reference.startsWith('ghcr.io/apple/containerization/vminit')
+      );
+      const inCached = !isOfficial && cachedList.some((item) => sameImageRef(item.reference, curRaw));
+
+      const applyImageSelection = async (nextImage, fromCustomInput = false) => {
+        closePop();
+        const cleaned = String(nextImage || '').trim();
+        if (fromCustomInput) {
+          getDraftAgent().image = cleaned || null;
+        } else {
+          getDraftAgent().image = (!cleaned || cleaned === DEFAULT_BASE_IMAGE) ? null : cleaned;
+        }
+        syncUI();
+        await commitProject({ rowEl: $('btn-image-pick'), force: !state.projectExists });
+      };
+
+      const topList = document.createElement('div');
+      topList.className = 'pop-list';
+
+      const officialBtn = document.createElement('button');
+      officialBtn.type = 'button';
+      officialBtn.className = 'pop-item' + (isOfficial ? ' sel' : '');
+      officialBtn.innerHTML =
+        '<div class="pop-item-main">' +
+          '<div class="pop-title-row">' +
+            '<span class="pop-item-title" style="font-weight:500">' + escapeHtml(t('home.imageOfficialTitle')) + '</span>' +
+            '<span class="pop-badge">' + escapeHtml(t('home.recommendedBadge')) + '</span>' +
+          '</div>' +
+          '<div class="pop-item-desc">' + escapeHtml(t('home.imageOfficialDesc')) + '</div>' +
+        '</div>' +
+        (isOfficial ? CHECK_SVG : '');
+      officialBtn.addEventListener('click', () => applyImageSelection(null));
+      topList.appendChild(officialBtn);
+
+      if (!isOfficial && !inCached) {
+        const activeCustomBtn = document.createElement('button');
+        activeCustomBtn.type = 'button';
+        activeCustomBtn.className = 'pop-item sel';
+        activeCustomBtn.title = curRaw;
+        activeCustomBtn.innerHTML =
+          '<div class="pop-item-main">' +
+            '<div class="pop-item-title" style="font-family:var(--code);font-size:12px">' + escapeHtml(curRaw) + '</div>' +
+          '</div>' +
+          CHECK_SVG;
+        activeCustomBtn.addEventListener('click', () => closePop());
+        topList.appendChild(activeCustomBtn);
+      }
+
+      pop.appendChild(topList);
+
+      if (cachedList.length > 0) {
+        const cap = document.createElement('div');
+        cap.className = 'pop-cap';
+        cap.textContent = t('home.imageCachedCap');
+        pop.appendChild(cap);
+
+        const cachedContainer = document.createElement('div');
+        cachedContainer.className = 'pop-list';
+        cachedList.forEach((img) => {
+          const isSel = !isOfficial && sameImageRef(curRaw, img.reference);
+          const displayRef = shortImageRef(img.reference);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'pop-item' + (isSel ? ' sel' : '');
+          btn.title = img.reference;
+          btn.innerHTML =
+            '<div class="pop-item-main">' +
+              '<div class="pop-item-title" style="font-family:var(--code);font-size:12px">' + escapeHtml(displayRef) + '</div>' +
+            '</div>' +
+            '<div class="row-actions">' +
+              (img.sizeFormatted ? '<span class="pop-item-sub">' + escapeHtml(img.sizeFormatted) + '</span>' : '') +
+              (isSel ? CHECK_SVG : '') +
+            '</div>';
+          btn.addEventListener('click', () => applyImageSelection(displayRef));
+          cachedContainer.appendChild(btn);
+        });
+        pop.appendChild(cachedContainer);
+      }
+
+      const sep = document.createElement('div');
+      sep.className = 'pop-sep';
+      pop.appendChild(sep);
+
+      const form = document.createElement('form');
+      form.className = 'pop-form';
+      form.innerHTML =
+        '<input type="text" name="custom-image" class="pop-input" placeholder="' + escapeHtml(t('home.imageInputPlaceholder')) + '" spellcheck="false">' +
+        '<button type="submit" class="btn-sec">' + escapeHtml(t('home.imageUse')) + '</button>';
+      const inp = form.querySelector('input');
+      if (!isOfficial) {
+        inp.value = curRaw;
+      }
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        applyImageSelection(inp.value, true);
+      });
+      pop.appendChild(form);
+    }, true);
+  }
+
+  function openEnvComboPop() {
+    openPop('env-combo', $('btn-env-combo'), true, (pop) => {
+      pop.innerHTML = '';
+      const layers = getEnvLayers();
+      const comboKind = getEnvComboKind(layers);
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+
+      const presets = [
+        {
+          kind: 'standard',
+          layers: [],
+          title: t('home.envStandardTitle'),
+          desc: t('home.envStandardDesc'),
+          recommended: true
+        },
+        {
+          kind: 'node24',
+          layers: ['node24'],
+          title: t('home.envNodeTitle'),
+          desc: t('home.envNodeDesc'),
+          recommended: false
+        }
+      ];
+
+      presets.forEach((item) => {
+        const isSel = comboKind === item.kind;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (isSel ? ' sel' : '');
+        btn.innerHTML =
+          '<div class="pop-item-main">' +
+            '<div class="pop-title-row">' +
+              '<span class="pop-item-title" style="font-weight:500">' + escapeHtml(item.title) + '</span>' +
+              (item.recommended ? '<span class="pop-badge">' + escapeHtml(t('home.recommendedBadge')) + '</span>' : '') +
+            '</div>' +
+            '<div class="pop-item-desc">' + escapeHtml(item.desc) + '</div>' +
+          '</div>' +
+          (isSel ? CHECK_SVG : '');
+        btn.addEventListener('click', async () => {
+          closePop();
+          applyConfigurations(item.layers, getPrimaryAgent());
+          syncUI();
+          await commitProject({ rowEl: $('btn-env-combo'), force: !state.projectExists });
+        });
+        list.appendChild(btn);
+      });
+
+      if (comboKind === 'custom') {
+        const customBtn = document.createElement('button');
+        customBtn.type = 'button';
+        customBtn.className = 'pop-item sel';
+        customBtn.innerHTML =
+          '<div class="pop-item-main">' +
+            '<div class="pop-item-title">' + escapeHtml(t('home.envCustomTitle', { layers: layers.join(', ') })) + '</div>' +
+          '</div>' +
+          CHECK_SVG;
+        customBtn.addEventListener('click', () => closePop());
+        list.appendChild(customBtn);
+      }
+
+      pop.appendChild(list);
+
+      const sep = document.createElement('div');
+      sep.className = 'pop-sep';
+      pop.appendChild(sep);
+
+      const customSetBtn = document.createElement('button');
+      customSetBtn.type = 'button';
+      customSetBtn.className = 'pop-item';
+      customSetBtn.innerHTML =
+        '<span class="pop-item-title" style="color:var(--fg-2)">' + escapeHtml(t('home.envCustomSettings')) + '</span>';
+      customSetBtn.addEventListener('click', () => {
+        closePop();
+        $('set-search').value = '';
+        setView('settings');
+        setTab('advanced');
+        const rawInput = $('f-raw-configs');
+        if (rawInput) {
+          rawInput.focus();
+          rawInput.select();
+        }
+      });
+      pop.appendChild(customSetBtn);
+    }, true);
+  }
+
+  function openTerminalPop() {
+    openPop('terminal', $('btn-terminal-pick'), true, (pop) => {
+      pop.innerHTML = '';
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+      const options = (state.terminals || []).filter((item) => item && item.installed !== false);
+
+      options.forEach((item) => {
+        const isSel = item.id === state.selectedTerminal;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (isSel ? ' sel' : '');
+        btn.innerHTML =
+          '<div class="pop-title-row">' +
+            '<span class="pop-item-title">' + escapeHtml(terminalDisplayName(item.id)) + '</span>' +
+            (item.recommended ? '<span class="pop-badge">' + escapeHtml(t('home.recommendedBadge')) + '</span>' : '') +
+          '</div>' +
+          (isSel ? CHECK_SVG : '');
+        btn.addEventListener('click', async () => {
+          closePop();
+          if (item.id === state.selectedTerminal) return;
+          try {
+            const d = await api('/api/terminals/select', {
+              method: 'POST',
+              body: JSON.stringify({ id: item.id })
+            });
+            if (Array.isArray(d.terminals) && d.terminals.length) state.terminals = d.terminals;
+            state.selectedTerminal = d.selectedTerminal || item.id;
+            if (state.overview) {
+              state.overview.terminals = state.terminals;
+              state.overview.selectedTerminal = state.selectedTerminal;
+            }
+            syncUI();
+            pulseFlash($('btn-terminal-pick'));
+          } catch (err) {
+            setStatus(err.message, true);
+          }
+        });
+        list.appendChild(btn);
+      });
+
+      pop.appendChild(list);
+    });
+  }
+
+  function openComputePop() {
+    openPop('compute', $('btn-compute'), false, (pop) => {
+      pop.innerHTML = '';
+      const a = getDraftAgent();
+      const curCpus = a.cpus || 1;
+      const curMem = a.memoryMiB || 1536;
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+
+      COMPUTE_TIERS.forEach((tier) => {
+        const isSel = curCpus === tier.cpus && curMem === tier.mem;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (isSel ? ' sel' : '');
+        btn.innerHTML =
+          '<span class="pop-item-title">' + escapeHtml(t(tier.labelKey)) + '</span>' +
+          (isSel ? CHECK_SVG : '');
+        btn.addEventListener('click', async () => {
+          closePop();
+          const ag = getDraftAgent();
+          if (tier.cpus === 1 && tier.mem === 1536 && !getSavedAgent().cpus && !getSavedAgent().memoryMiB && !state.projectExists) {
+            ag.cpus = null;
+            ag.memoryMiB = null;
+          } else {
+            ag.cpus = tier.cpus;
+            ag.memoryMiB = tier.mem;
+          }
+          syncUI();
+          await commitProject({ rowEl: $('btn-compute'), force: !state.projectExists });
+        });
+        list.appendChild(btn);
+      });
+      pop.appendChild(list);
+    });
+  }
+
+  function openProfilePop() {
+    openPop('profile', $('btn-profile-pick'), true, (pop) => {
+      pop.innerHTML = '';
+      const current = getDraftAgent().profile || 'default';
+      const names = ['default'];
+      (state.availableProfiles || []).forEach((p) => {
+        if (p && !p.startsWith('__TEST_') && !names.includes(p)) names.push(p);
+      });
+      if (current && !names.includes(current)) names.push(current);
+
+      const cap = document.createElement('div');
+      cap.className = 'pop-cap';
+      cap.textContent = t('home.profiles');
+      pop.appendChild(cap);
+
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+      names.forEach((name) => {
+        const isSel = name === current;
+        const label = name === 'default' ? t('home.defaultChip') : name;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (isSel ? ' sel' : '');
+        btn.title = name;
+        btn.innerHTML =
+          '<span class="pop-item-title">' + escapeHtml(label) + '</span>' +
+          (isSel ? CHECK_SVG : '');
+        btn.addEventListener('click', async () => {
+          closePop();
+          if (isSel && state.projectExists) return;
+          getDraftAgent().profile = name === 'default' ? null : name;
+          syncUI();
+          await commitProject({ rowEl: $('btn-profile-pick'), force: !state.projectExists });
+        });
+        list.appendChild(btn);
+      });
+      pop.appendChild(list);
+
+      const sep = document.createElement('div');
+      sep.className = 'pop-sep';
+      pop.appendChild(sep);
+
+      const form = document.createElement('form');
+      form.className = 'pop-form';
+      form.innerHTML =
+        '<input type="text" name="new-profile" class="pop-input" placeholder="' + escapeHtml(t('home.newProfilePlaceholder')) + '" spellcheck="false">' +
+        '<button type="submit" class="btn-sec">' + escapeHtml(t('home.newProfile')) + '</button>';
+      const inp = form.querySelector('input');
+      const subBtn = form.querySelector('button');
+      const errBox = document.createElement('div');
+      errBox.className = 'pop-err';
+      errBox.hidden = true;
+
+      form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const rawName = inp.value.trim();
+        if (!rawName) return;
+        errBox.hidden = true;
+        inp.disabled = true;
+        subBtn.disabled = true;
+        try {
+          const updated = await api('/api/profiles', {
+            method: 'POST',
+            body: JSON.stringify({ name: rawName })
+          });
+          state.profiles = updated.profiles || [];
+          state.availableProfiles = state.profiles.map((p) => p.name);
+          closePop();
+          getDraftAgent().profile = rawName === 'default' ? null : rawName;
+          syncUI();
+          renderDataTab();
+          await commitProject({ rowEl: $('btn-profile-pick'), silent: true, force: true });
+          pulseFlash($('btn-profile-pick'));
+          setStatus(t('status.profileCreated', { name: rawName }));
+        } catch (err) {
+          errBox.textContent = err.message;
+          errBox.hidden = false;
+          positionPop();
+          inp.disabled = false;
+          subBtn.disabled = false;
+          inp.focus();
+        }
+      });
+
+      pop.appendChild(form);
+      pop.appendChild(errBox);
+    });
+  }
+
+  function openMountSchemePop() {
+    openPop('mount-scheme', $('btn-mount-scheme'), true, (pop) => {
+      pop.innerHTML = '';
+      const cur = getDraftAgent().mountPathScheme || '';
+      const opts = [
+        { val: '', label: t('set.mountScheme.default') },
+        { val: 'workspace', label: t('set.mountScheme.workspace') },
+        { val: 'host', label: t('set.mountScheme.host') }
+      ];
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+      opts.forEach((opt) => {
+        const isSel = cur === opt.val;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (isSel ? ' sel' : '');
+        btn.innerHTML =
+          '<span class="pop-item-title">' + escapeHtml(opt.label) + '</span>' +
+          (isSel ? CHECK_SVG : '');
+        btn.addEventListener('click', async () => {
+          closePop();
+          getDraftAgent().mountPathScheme = opt.val || null;
+          syncUI();
+          await commitProject({ rowEl: $('row-mount-scheme'), statusKey: 'status.savedNext' });
+        });
+        list.appendChild(btn);
+      });
+      pop.appendChild(list);
+    });
+  }
+
+  function setView(view) {
+    state.activeView = view === 'settings' ? 'settings' : 'agents';
+    const inSettings = state.activeView === 'settings';
+    $('view-agents').hidden = inSettings;
+    $('view-settings').hidden = !inSettings;
+    $('btn-back').hidden = !inSettings;
+    const settingsBtn = $('btn-settings');
+    settingsBtn.classList.toggle('active', inSettings);
+    settingsBtn.setAttribute('aria-pressed', inSettings ? 'true' : 'false');
+    $('btn-search').classList.toggle('active', inSettings && document.activeElement === $('set-search'));
+    if (!inSettings) {
+      state.activeHintRow = null;
+      renderFooterHint();
+    } else {
+      updateSettingsFilter();
+      if (state.activeTab === 'data') {
+        loadProfiles();
+        loadImages();
+      }
+    }
+  }
+
+  function setTab(tab) {
+    state.activeTab = tab;
+    document.querySelectorAll('#set-tabs .seg-btn').forEach((btn) => {
+      const active = btn.dataset.tab === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    updateSettingsFilter();
+    if (tab === 'data') {
+      loadProfiles();
+      loadConfigs();
+      loadImages();
+    }
+  }
+
+  function updateSettingsFilter() {
+    const query = $('set-search').value.trim().toLowerCase();
+    const searching = query.length > 0;
+    $('set-tabs').hidden = searching;
+
+    if (!searching && state.activeTab === 'data') {
+      $('set-list').hidden = true;
+      $('panel-data').hidden = false;
+      $('panel-json').hidden = true;
+      return;
+    }
+    if (!searching && state.activeTab === 'json') {
+      $('set-list').hidden = true;
+      $('panel-data').hidden = true;
+      $('panel-json').hidden = false;
+      return;
+    }
+
+    $('set-list').hidden = false;
+    $('panel-data').hidden = true;
+    $('panel-json').hidden = true;
+
+    let visibleCount = 0;
+    let firstAssigned = false;
+    const items = document.querySelectorAll('#set-list > [data-tab]');
+    items.forEach((el) => {
+      let match = false;
+      if (searching) {
+        const hay = [
+          el.textContent || '',
+          el.dataset.keywords || '',
+          el.dataset.hintZh || '',
+          el.dataset.hintEn || ''
+        ].join(' ').toLowerCase();
+        match = hay.includes(query);
+      } else {
+        match = el.dataset.tab === state.activeTab;
+      }
+
+      if (el.id === 'env-rows' && searching) {
+        const envHead = $('row-env-head');
+        if (envHead && !envHead.hidden) match = true;
+      }
+
+      el.hidden = !match;
+      el.classList.remove('first-visible');
+      if (match) {
+        visibleCount++;
+        if (!firstAssigned) {
+          el.classList.add('first-visible');
+          firstAssigned = true;
+        }
+      }
+    });
+
+    $('set-empty-row').hidden = visibleCount > 0;
+  }
+
+  function renderFooterHint() {
+    const hintEl = $('foot-hint');
+    const row = state.activeHintRow;
+    if (state.activeView === 'settings' && row && !row.hidden) {
+      const txt = state.lang === 'zh' ? row.dataset.hintZh : row.dataset.hintEn;
+      if (txt) {
+        hintEl.textContent = txt;
+        hintEl.hidden = false;
+        return;
+      }
+    }
+    hintEl.hidden = true;
+  }
+
+  function wireSettingsHints() {
+    const list = $('set-list');
+    list.addEventListener('mouseover', (e) => {
+      const row = e.target.closest('[data-hint-zh]');
+      if (row && list.contains(row)) {
+        state.activeHintRow = row;
+        renderFooterHint();
+      }
+    });
+    list.addEventListener('mouseleave', () => {
+      const focused = document.activeElement && document.activeElement.closest
+        ? document.activeElement.closest('[data-hint-zh]')
+        : null;
+      state.activeHintRow = (focused && list.contains(focused)) ? focused : null;
+      renderFooterHint();
+    });
+    list.addEventListener('focusin', (e) => {
+      const row = e.target.closest('[data-hint-zh]');
+      if (row && list.contains(row)) {
+        state.activeHintRow = row;
+        renderFooterHint();
+      }
+    });
+    list.addEventListener('focusout', () => {
+      setTimeout(() => {
+        const focused = document.activeElement && document.activeElement.closest
+          ? document.activeElement.closest('[data-hint-zh]')
+          : null;
+        if (!focused || !list.contains(focused)) {
+          state.activeHintRow = null;
+          renderFooterHint();
+        }
+      }, 0);
+    });
+  }
+
+  function renderIssuesBanner() {
+    const banner = $('issues-banner');
+    const issues = state.projectIssues || [];
+    if (!issues.length) {
+      banner.hidden = true;
+      return;
+    }
+    const first = issues[0];
+    const key = first.kind === 'missing_bootstrap' ? 'home.issueBootstrap' : 'home.issueMount';
+    let label = t(key, { path: first.rawValue });
+    if (issues.length > 1) {
+      label += t('home.issueMore', { total: issues.length, extra: issues.length - 1 });
+    }
+    const textEl = $('issues-banner-text');
+    textEl.textContent = label;
+    textEl.title = issues.map((item) => item.rawValue).join(', ');
+    banner.hidden = false;
+  }
+
+  function findAgentRow(agentId) {
+    const rows = $('agents-list').querySelectorAll('.agent-row');
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.agentId === agentId) return rows[i];
+    }
+    return null;
+  }
+
+  function buildAgentRow(agent, isDefault) {
+    const row = document.createElement('div');
+    row.className = 'agent-row' + (isDefault ? ' is-default' : '');
+    row.dataset.agentId = agent.id;
+
+    const info = document.createElement('div');
+    info.className = 'agent-info';
+    info.innerHTML =
+      '<span class="agent-icon">' + agent.svg + '</span>' +
+      '<span class="agent-name">' + escapeHtml(agent.name) + '</span>' +
+      (isDefault ? '<span class="chip-def">' + escapeHtml(t('home.defaultChip')) + '</span>' : '');
+
+    const actions = document.createElement('div');
+    actions.className = 'row-actions';
+
+    if (!isDefault) {
+      const defBtn = document.createElement('button');
+      defBtn.type = 'button';
+      defBtn.className = 'btn-ghost btn-set-default';
+      defBtn.textContent = t('home.setDefault');
+      defBtn.addEventListener('click', async () => {
+        applyConfigurations(getEnvLayers(), agent.id);
+        state.agentsExpanded = false;
+        syncUI();
+        await commitProject({ rowEl: findAgentRow(agent.id), force: !state.projectExists });
+      });
+      actions.appendChild(defBtn);
+    }
+
+    const launchBtn = document.createElement('button');
+    launchBtn.type = 'button';
+    launchBtn.className = 'btn-launch' + (isDefault ? ' primary' : '');
+    launchBtn.textContent = t('home.launch');
+    launchBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      runLaunch({ mode: 'run', agent }, launchBtn);
+    });
+    actions.appendChild(launchBtn);
+
+    row.append(info, actions);
+    return row;
+  }
+
+  function renderAgentsList() {
+    const host = $('agents-list');
+    const primaryId = getPrimaryAgent();
+    const allAgents = getInteractiveAgents();
+    host.innerHTML = '';
+
+    let topAgents = allAgents.slice(0, 3);
+    let extraAgents = allAgents.slice(3);
+
+    const extraPrimaryIdx = extraAgents.findIndex((a) => a.id === primaryId);
+    if (extraPrimaryIdx >= 0 && topAgents.length === 3) {
+      const displaced = topAgents[2];
+      topAgents[2] = extraAgents[extraPrimaryIdx];
+      extraAgents.splice(extraPrimaryIdx, 1);
+      extraAgents.unshift(displaced);
+    }
+
+    topAgents.forEach((agent) => {
+      host.appendChild(buildAgentRow(agent, agent.id === primaryId));
+    });
+
+    if (extraAgents.length > 0) {
+      if (state.agentsExpanded) {
+        extraAgents.forEach((agent) => {
+          host.appendChild(buildAgentRow(agent, agent.id === primaryId));
+        });
+      }
+
+      const foldBtn = document.createElement('button');
+      foldBtn.type = 'button';
+      foldBtn.className = 'agent-fold-btn';
+      foldBtn.setAttribute('aria-expanded', state.agentsExpanded ? 'true' : 'false');
+      const label = state.agentsExpanded
+        ? t('home.hideMoreAgents')
+        : t('home.showMoreAgents', { count: extraAgents.length });
+      foldBtn.innerHTML =
+        '<span>' + escapeHtml(label) + '</span>' +
+        (state.agentsExpanded ? CHEV_UP_SVG : CHEV_DOWN_SVG);
+      foldBtn.addEventListener('click', () => {
+        state.agentsExpanded = !state.agentsExpanded;
+        renderAgentsList();
+      });
+      host.appendChild(foldBtn);
+    }
+  }
+
+  function openLaunchGuardPop(anchorBtn, launchOpts) {
+    openPop('launch-guard', anchorBtn, true, (pop) => {
+      pop.innerHTML = '';
+      const cap = document.createElement('div');
+      cap.className = 'pop-cap';
+      cap.textContent = t('home.guardCap');
+      pop.appendChild(cap);
+
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+
+      const fixBtn = document.createElement('button');
+      fixBtn.type = 'button';
+      fixBtn.className = 'pop-item';
+      fixBtn.innerHTML =
+        '<div class="pop-title-row">' +
+          '<span class="pop-item-title" style="font-weight:500">' + escapeHtml(t('home.guardFixLaunch')) + '</span>' +
+          '<span class="pop-badge">' + escapeHtml(t('home.recommendedBadge')) + '</span>' +
+        '</div>';
+      fixBtn.addEventListener('click', async () => {
+        closePop();
+        stripBrokenProjectPaths();
+        syncUI();
+        const ok = await commitProject({ silent: true, force: true });
+        if (!ok) return;
+        await executeLaunch(launchOpts, anchorBtn);
+      });
+      list.appendChild(fixBtn);
+
+      const directBtn = document.createElement('button');
+      directBtn.type = 'button';
+      directBtn.className = 'pop-item';
+      directBtn.innerHTML =
+        '<span class="pop-item-title">' + escapeHtml(t('home.guardLaunchAnyway')) + '</span>';
+      directBtn.addEventListener('click', async () => {
+        closePop();
+        await executeLaunch(launchOpts, anchorBtn);
+      });
+      list.appendChild(directBtn);
+
+      pop.appendChild(list);
+    });
+  }
+
+  async function runLaunch(opts, anchorBtn) {
+    if ((state.projectIssues || []).length > 0) {
+      openLaunchGuardPop(anchorBtn, opts);
+      return;
+    }
+    await executeLaunch(opts, anchorBtn);
+  }
+
+  async function executeLaunch(opts, btn) {
+    const isRun = opts.mode === 'run';
+    const agent = opts.agent || null;
+    const launchConfigs = isRun && agent
+      ? buildOrderedConfigs(getEnvLayers(), agent.id).join(',')
+      : undefined;
+
+    if (btn) {
+      btn.disabled = true;
+      if (isRun) btn.textContent = t('home.launching');
+    }
+    try {
+      if (!state.projectExists) {
+        const ok = await commitProject({ silent: true, force: true });
+        if (!ok) return;
+      }
+      const payload = {
+        mode: opts.mode,
+        terminal: state.selectedTerminal
+      };
+      if (launchConfigs) payload.configurations = launchConfigs;
+      const res = await api('/api/launch', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      const flashTarget = isRun && agent ? findAgentRow(agent.id) : $('btn-open-shell');
+      if (res.copyOnly) {
+        try {
+          await navigator.clipboard.writeText(res.command);
+          if (flashTarget) pulseFlash(flashTarget);
+          setStatus(t('status.copiedLaunchCmd'));
+        } catch {
+          setStatus(t('status.copyFailed'), true);
+        }
+      } else {
+        const termName = terminalDisplayName(res.terminalId || state.selectedTerminal);
+        const targetName = isRun && agent ? agent.name : t('home.shellBtn');
+        if (flashTarget) pulseFlash(flashTarget);
+        setStatus(t('status.launchedInTerminal', { terminal: termName, target: targetName }));
+      }
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        if (isRun) btn.textContent = t('home.launch');
+      }
+    }
+  }
+
+  function collectEnvFromDOM() {
+    const env = {};
+    document.querySelectorAll('#env-rows .env-row').forEach((row) => {
+      const k = row.querySelector('.env-key').value.trim();
+      const v = row.querySelector('.env-val').value;
+      if (k) env[k] = v;
+    });
+    return Object.keys(env).length ? env : null;
+  }
+
+  function buildEnvRowElement(key, value) {
+    const row = document.createElement('div');
+    row.className = 'env-row';
+    row.innerHTML =
+      '<input name="env-key" class="set-input env-key" placeholder="' + escapeHtml(t('set.envKeyPlaceholder')) + '" spellcheck="false" value="' + escapeHtml(key) + '">' +
+      '<span class="env-eq">=</span>' +
+      '<input name="env-val" class="set-input env-val" placeholder="' + escapeHtml(t('set.envValPlaceholder')) + '" spellcheck="false" value="' + escapeHtml(value) + '">' +
+      '<button type="button" class="icon-btn env-del" aria-label="' + escapeHtml(t('set.removeEnvAria')) + '">' +
+        '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6M9 3l-6 6"/></svg>' +
+      '</button>';
+
+    const inputs = row.querySelectorAll('input');
+    const saveEnvRow = async () => {
+      getDraftAgent().environment = collectEnvFromDOM();
+      await commitProject({ rowEl: row, statusKey: 'status.savedNext' });
+    };
+
+    inputs.forEach((inp) => {
+      inp.addEventListener('change', saveEnvRow);
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveEnvRow();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          renderEnvRows(getSavedAgent().environment || {});
+          inp.blur();
+        }
+      });
+    });
+
+    row.querySelector('.env-del').addEventListener('click', async () => {
+      const host = $('env-rows');
+      row.remove();
+      if (!host.children.length) {
+        host.appendChild(buildEnvRowElement('', ''));
+      }
+      getDraftAgent().environment = collectEnvFromDOM();
+      await commitProject({ rowEl: $('row-env-head'), statusKey: 'status.savedNext' });
+    });
+
+    return row;
+  }
+
+  function renderEnvRows(envObj) {
+    const host = $('env-rows');
+    host.innerHTML = '';
+    const entries = Object.entries(envObj || {});
+    if (!entries.length) {
+      host.appendChild(buildEnvRowElement('', ''));
+      return;
+    }
+    entries.forEach(([k, v]) => {
+      host.appendChild(buildEnvRowElement(k, v));
+    });
+  }
+
+  function bindTextSetting(inputId, rowId, applyFn, revertValueFn) {
+    const el = $(inputId);
+    const row = $(rowId);
+
+    const commit = async () => {
+      const ok = applyFn(el.value.trim());
+      if (ok === false) return;
+      await commitProject({ rowEl: row, inputEls: [el], statusKey: 'status.savedNext' });
+    };
+
+    el.addEventListener('change', commit);
+    el.addEventListener('blur', () => {
+      if (el.classList.contains('is-invalid') && el.value.trim() === revertValueFn()) {
+        el.classList.remove('is-invalid');
+        if ($('status').classList.contains('err')) setStatus('');
+      }
+    });
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        state.draft = cloneSettings(state.saved);
+        el.classList.remove('is-invalid');
+        el.value = revertValueFn();
+        if ($('status').classList.contains('err')) setStatus('');
+        syncUI();
+        el.blur();
+      }
+    });
+  }
+
+  function wireSettingsInputs() {
+    $('btn-mount-scheme').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMountSchemePop();
+    });
+
+    bindTextSetting(
+      'f-excludes',
+      'row-excludes',
+      (val) => {
+        const list = parseCsvList(val);
+        getDraftAgent().excludes = list.length ? list : null;
+      },
+      () => (getSavedAgent().excludes || []).join(', ')
+    );
+
+    bindTextSetting(
+      'f-mounts',
+      'row-mounts',
+      (val) => {
+        const list = parseCsvList(val);
+        getDraftAgent().additionalMounts = list.length ? list : null;
+      },
+      () => (getSavedAgent().additionalMounts || []).join(', ')
+    );
+
+    $('btn-add-env').addEventListener('click', () => {
+      const host = $('env-rows');
+      const rows = host.querySelectorAll('.env-row');
+      for (let i = 0; i < rows.length; i++) {
+        const keyInput = rows[i].querySelector('.env-key');
+        const valInput = rows[i].querySelector('.env-val');
+        if (!keyInput.value.trim() && !valInput.value) {
+          keyInput.focus();
+          return;
+        }
+      }
+      const next = buildEnvRowElement('', '');
+      host.appendChild(next);
+      next.querySelector('.env-key').focus();
+    });
+
+    const commitSocksPair = async (activeEl, rowEl) => {
+      const proxy = $('f-socks5-proxy').value.trim() || null;
+      const dns = $('f-socks5-dns').value.trim() || null;
+      const a = getDraftAgent();
+      a.socks5Proxy = proxy;
+      a.socks5Dns = dns;
+      const ok = await commitProject({
+        rowEl,
+        inputEls: [activeEl],
+        statusKey: 'status.savedNext'
+      });
+      if (ok) {
+        $('f-socks5-proxy').classList.remove('is-invalid');
+        $('f-socks5-dns').classList.remove('is-invalid');
+      }
+    };
+
+    [
+      ['f-socks5-proxy', 'row-socks5-proxy', () => getSavedAgent().socks5Proxy || ''],
+      ['f-socks5-dns', 'row-socks5-dns', () => getSavedAgent().socks5Dns || '']
+    ].forEach(([id, rowId, revFn]) => {
+      const el = $(id);
+      const row = $(rowId);
+      el.addEventListener('change', () => commitSocksPair(el, row));
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitSocksPair(el, row);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          state.draft = cloneSettings(state.saved);
+          el.classList.remove('is-invalid');
+          el.value = revFn();
+          if ($('status').classList.contains('err')) setStatus('');
+          syncUI();
+          el.blur();
+        }
+      });
+    });
+
+    bindTextSetting(
+      'f-hostname',
+      'row-hostname',
+      (val) => { getDraftAgent().hostname = val || null; },
+      () => getSavedAgent().hostname || ''
+    );
+
+    bindTextSetting(
+      'f-timezone',
+      'row-timezone',
+      (val) => { getDraftAgent().timezone = val || null; },
+      () => getSavedAgent().timezone || ''
+    );
+
+    bindTextSetting(
+      'f-locale',
+      'row-locale',
+      (val) => { getDraftAgent().locale = val || null; },
+      () => getSavedAgent().locale || ''
+    );
+
+    bindTextSetting(
+      'f-raw-configs',
+      'row-raw-configs',
+      (val) => {
+        const list = parseCsvList(val);
+        getDraftAgent().configurations = list.length ? list : null;
+      },
+      () => (getSavedAgent().configurations || []).join(', ')
+    );
+
+    bindTextSetting(
+      'f-image',
+      'row-image',
+      (val) => { getDraftAgent().image = val || null; },
+      () => getSavedAgent().image || ''
+    );
+
+    bindTextSetting(
+      'f-docker-runtime',
+      'row-docker-runtime',
+      (val) => { state.draft.docker = val ? { runtime: val } : null; },
+      () => (state.saved && state.saved.docker && state.saved.docker.runtime) || ''
+    );
+
+    bindTextSetting(
+      'f-bootstrap',
+      'row-bootstrap',
+      (val) => { getDraftAgent().bootstrap = val || null; },
+      () => getSavedAgent().bootstrap || ''
+    );
+
+    $('f-respect-entrypoint').addEventListener('change', async (e) => {
+      getDraftAgent().respectImageEntrypoint = e.target.checked ? true : null;
+      await commitProject({ rowEl: $('row-respect-entrypoint'), statusKey: 'status.savedNext' });
+    });
+
+    bindTextSetting(
+      'f-default-args',
+      'row-default-args',
+      (val) => {
+        const list = parseCsvList(val);
+        getDraftAgent().defaultArguments = list.length ? list : null;
+      },
+      () => (getSavedAgent().defaultArguments || []).join(', ')
+    );
+
+    bindTextSetting(
+      'f-additional-args',
+      'row-additional-args',
+      (val) => {
+        const list = parseCsvList(val);
+        getDraftAgent().additionalArguments = list.length ? list : null;
+      },
+      () => (getSavedAgent().additionalArguments || []).join(', ')
+    );
+
+    const commitMcpGroup = async (rowEl) => {
+      const upstreamEl = $('f-mcp-upstream');
+      const portEl = $('f-mcp-port');
+      const aliasEl = $('f-mcp-alias');
+      const upstream = upstreamEl.value.trim();
+      const portRaw = portEl.value.trim();
+      const alias = aliasEl.value.trim();
+
+      if (!upstream && (portRaw || alias)) {
+        upstreamEl.classList.add('is-invalid');
+        setStatus(t('err.mcpUpstreamRequired'), true);
+        return;
+      }
+
+      upstreamEl.classList.remove('is-invalid');
+      const a = getDraftAgent();
+      if (upstream) {
+        a.mcpProxy = {
+          upstream,
+          port: portRaw ? Number(portRaw) : null,
+          aliasHostname: alias || null
+        };
+      } else {
+        a.mcpProxy = null;
+      }
+      await commitProject({
+        rowEl,
+        inputEls: [upstreamEl, portEl, aliasEl],
+        statusKey: 'status.savedNext'
+      });
+    };
+
+    [
+      ['f-mcp-upstream', 'row-mcp-upstream', () => (getSavedAgent().mcpProxy && getSavedAgent().mcpProxy.upstream) || ''],
+      ['f-mcp-port', 'row-mcp-port', () => {
+        const p = getSavedAgent().mcpProxy && getSavedAgent().mcpProxy.port;
+        return p !== null && p !== undefined ? String(p) : '';
+      }],
+      ['f-mcp-alias', 'row-mcp-alias', () => (getSavedAgent().mcpProxy && getSavedAgent().mcpProxy.aliasHostname) || '']
+    ].forEach(([id, rowId, revFn]) => {
+      const el = $(id);
+      const row = $(rowId);
+      el.addEventListener('change', () => commitMcpGroup(row));
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitMcpGroup(row);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          state.draft = cloneSettings(state.saved);
+          $('f-mcp-upstream').classList.remove('is-invalid');
+          el.classList.remove('is-invalid');
+          el.value = revFn();
+          if ($('status').classList.contains('err')) setStatus('');
+          syncUI();
+          el.blur();
+        }
+      });
+    });
+
+    $('f-acp-bridge').addEventListener('change', async (e) => {
+      getDraftAgent().acp = e.target.checked ? { bridgeHostStdioMcp: true } : null;
+      await commitProject({ rowEl: $('row-acp-bridge'), statusKey: 'status.savedNext' });
+    });
+
+    $('btn-copy-json').addEventListener('click', () => copyText(serializedJSON(state.draft)));
+  }
+
+  function syncUI() {
+    const a = getDraftAgent();
+
+    if (state.overview) {
+      document.body.classList.toggle('native-window', Boolean(state.overview.isNativeWindow));
+      const wsFull = state.overview.workspacePath || '';
+      const wsBase = basename(wsFull);
+      const wsShort = shortenHomePath(wsFull);
+      $('ws-name').textContent = wsBase;
+      $('ws-path').textContent = wsShort;
+      $('ws-path').title = wsFull;
+      $('btn-ws-reveal').hidden = !(state.overview.canRevealInFinder && wsFull);
+
+      $('set-ws-name').textContent = wsBase;
+      const setFileFull = wsFull
+        ? (wsFull.replace(/\/+$/, '') + '/.agentc/settings.json')
+        : (state.projectSettingsPath || '.agentc/settings.json');
+      $('set-ws-path').textContent = shortenHomePath(setFileFull);
+      $('set-ws-path').title = setFileFull;
+
+      const rt = (state.overview.runtime || '').toLowerCase();
+      $('runtime-label').textContent = rt === 'apple' ? 'Apple' : (rt === 'docker' ? 'Docker' : (state.overview.runtime || 'Apple'));
+      $('runtime-dot').className = 'dot ' + (state.overview.runtime ? 'green' : 'amber');
+    }
+
+    $('preset-banner').hidden = !(state.configsLoaded && state.configsData && !state.configsData.isCloned);
+    renderIssuesBanner();
+
+    renderAgentsList();
+
+    const imgPill = formatImagePillLabel(a.image);
+    $('lbl-image-pick').textContent = imgPill.text;
+    $('btn-image-pick').title = imgPill.title;
+    $('lbl-image-pick').classList.toggle('is-mono', imgPill.isCustom);
+
+    const envLayers = getEnvLayers();
+    const comboKind = getEnvComboKind(envLayers);
+    if (comboKind === 'standard') {
+      $('lbl-env-combo').textContent = t('home.envStandardPill');
+    } else if (comboKind === 'node24') {
+      $('lbl-env-combo').textContent = t('home.envNodePill');
+    } else {
+      $('lbl-env-combo').textContent = t('home.envCustomPill', { count: envLayers.length });
+    }
+
+    const cpus = a.cpus || 1;
+    const mem = formatGiB(a.memoryMiB || 1536);
+    $('lbl-compute').textContent = t('home.computeFmt', { cpus, mem });
+
+    $('lbl-terminal-pick').textContent = terminalDisplayName(state.selectedTerminal);
+
+    const curProfile = a.profile || 'default';
+    const curProfileLabel = curProfile === 'default' ? t('home.defaultChip') : curProfile;
+    $('lbl-profile-pick').textContent = t('home.profileBtnFmt', { name: curProfileLabel });
+    $('btn-profile-pick').title = curProfileLabel;
+
+    $('json-path').textContent = shortenHomePath(state.projectSettingsPath || '.agentc/settings.json');
+    $('json-path').title = state.projectSettingsPath || '.agentc/settings.json';
+    $('json-code').textContent = serializedJSON(state.draft);
+
+    const scheme = a.mountPathScheme || '';
+    if (scheme === 'workspace') $('lbl-mount-scheme').textContent = t('set.mountScheme.workspace');
+    else if (scheme === 'host') $('lbl-mount-scheme').textContent = t('set.mountScheme.host');
+    else $('lbl-mount-scheme').textContent = t('set.mountScheme.default');
+
+    const setIfIdle = (id, val) => {
+      const el = $(id);
+      if (el && document.activeElement !== el && !el.classList.contains('is-invalid')) {
+        el.value = val;
+      }
+    };
+
+    const dk = state.draft.docker || {};
+    const mcp = a.mcpProxy || {};
+    const acp = a.acp || {};
+
+    setIfIdle('f-excludes', (a.excludes || []).join(', '));
+    setIfIdle('f-mounts', (a.additionalMounts || []).join(', '));
+    setIfIdle('f-socks5-proxy', a.socks5Proxy || '');
+    setIfIdle('f-socks5-dns', a.socks5Dns || '');
+    setIfIdle('f-hostname', a.hostname || '');
+    setIfIdle('f-timezone', a.timezone || '');
+    setIfIdle('f-locale', a.locale || '');
+    setIfIdle('f-raw-configs', (a.configurations || []).join(', '));
+    setIfIdle('f-image', a.image || '');
+    setIfIdle('f-docker-runtime', dk.runtime || '');
+    setIfIdle('f-bootstrap', a.bootstrap || '');
+    $('f-respect-entrypoint').checked = Boolean(a.respectImageEntrypoint);
+    setIfIdle('f-default-args', (a.defaultArguments || []).join(', '));
+    setIfIdle('f-additional-args', (a.additionalArguments || []).join(', '));
+    setIfIdle('f-mcp-upstream', mcp.upstream || '');
+    setIfIdle('f-mcp-port', mcp.port !== null && mcp.port !== undefined ? String(mcp.port) : '');
+    setIfIdle('f-mcp-alias', mcp.aliasHostname || '');
+    $('f-acp-bridge').checked = Boolean(acp.bridgeHostStdioMcp);
+  }
+
+  function renderDataTab() {
+    const canReveal = Boolean(state.overview && state.overview.canRevealInFinder);
+
+    const profHost = $('data-profiles-list');
+    profHost.innerHTML = '';
+    if (!state.profiles.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-row';
+      empty.textContent = t('data.profilesEmpty');
+      profHost.appendChild(empty);
+    } else {
+      state.profiles.forEach((p) => {
+        const row = document.createElement('div');
+        row.className = 'data-row';
+        const confirming = state.confirmDeleteProfile === p.name;
+
+        const main = document.createElement('div');
+        main.className = 'data-main';
+        main.innerHTML =
+          '<span class="data-name">' + escapeHtml(p.name) + '</span>' +
+          '<span class="mono-tag">' + escapeHtml(p.sizeFormatted) + '</span>';
+
+        const acts = document.createElement('div');
+        acts.className = 'row-actions';
+
+        if (canReveal && !confirming) {
+          const revBtn = document.createElement('button');
+          revBtn.type = 'button';
+          revBtn.className = 'btn-ghost';
+          revBtn.textContent = t('data.finder');
+          revBtn.addEventListener('click', () => revealPath(p.homeDirectoryExists ? p.homeDirectory : p.path));
+          acts.appendChild(revBtn);
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn-ghost ' + (confirming ? 'danger-confirm' : 'danger-act');
+        delBtn.textContent = confirming ? t('data.confirm') : t('data.delete');
+        delBtn.addEventListener('click', async () => {
+          if (!confirming) {
+            state.confirmDeleteProfile = p.name;
+            renderDataTab();
+            return;
+          }
+          delBtn.disabled = true;
+          try {
+            const updated = await api('/api/profiles/' + encodeURIComponent(p.name), { method: 'DELETE' });
+            state.confirmDeleteProfile = null;
+            state.profiles = updated.profiles || [];
+            state.availableProfiles = state.profiles.map((item) => item.name);
+            renderDataTab();
+            syncUI();
+            setStatus(t('status.profileDeleted', { name: p.name }));
+          } catch (err) {
+            setStatus(err.message, true);
+            delBtn.disabled = false;
+          }
+        });
+        acts.appendChild(delBtn);
+
+        row.append(main, acts);
+        profHost.appendChild(row);
+      });
+    }
+
+    const cfg = state.configsData;
+    const dot = $('cfg-dot');
+    if (!cfg || cfg.freshness === 'not_cloned') dot.className = 'dot';
+    else if (cfg.freshness === 'up_to_date') dot.className = 'dot green';
+    else dot.className = 'dot amber';
+
+    $('cfg-commit').textContent = (cfg && cfg.commitShortHash) ? cfg.commitShortHash : t('data.notCloned');
+    const cfgFinderBtn = $('btn-cfg-finder');
+    cfgFinderBtn.hidden = !(canReveal && cfg && cfg.isCloned && cfg.directory);
+    cfgFinderBtn.onclick = () => cfg && revealPath(cfg.directory);
+
+    const imgHost = $('data-images-list');
+    imgHost.innerHTML = '';
+    const imgData = state.imagesData;
+    if (imgData && !imgData.supported) {
+      const row = document.createElement('div');
+      row.className = 'data-row';
+      row.innerHTML =
+        '<span class="data-name" style="font-weight:400;color:var(--fg-2)">' + escapeHtml(t('data.dockerNotice')) + '</span>' +
+        '<div class="row-actions"><button type="button" class="btn-sec">' + escapeHtml(t('data.copy')) + '</button></div>';
+      row.querySelector('button').addEventListener('click', () => copyText('docker images', 'status.copiedCmd'));
+      imgHost.appendChild(row);
+    } else {
+      const images = (imgData && imgData.images) || [];
+      if (!images.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty-row';
+        empty.textContent = t('data.imagesEmpty');
+        imgHost.appendChild(empty);
+      } else {
+        images.forEach((img) => {
+          const row = document.createElement('div');
+          row.className = 'data-row';
+          const confirming = state.confirmDeleteImage === img.reference;
+
+          const main = document.createElement('div');
+          main.className = 'data-main';
+          const platTags = (img.platforms || [])
+            .map((pl) => '<span class="mono-tag">' + escapeHtml(pl) + '</span>')
+            .join('');
+          main.innerHTML =
+            '<span class="data-name" style="font-family:var(--code);font-size:12px">' + escapeHtml(img.name + ':' + img.tag) + '</span>' +
+            '<span class="mono-tag">' + escapeHtml(img.sizeFormatted) + '</span>' +
+            platTags;
+
+          const acts = document.createElement('div');
+          acts.className = 'row-actions';
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn-ghost ' + (confirming ? 'danger-confirm' : 'danger-act');
+          delBtn.textContent = confirming ? t('data.confirm') : t('data.delete');
+          delBtn.addEventListener('click', async () => {
+            if (!confirming) {
+              state.confirmDeleteImage = img.reference;
+              renderDataTab();
+              return;
+            }
+            delBtn.disabled = true;
+            try {
+              const updated = await api('/api/images', {
+                method: 'DELETE',
+                body: JSON.stringify({ reference: img.reference })
+              });
+              state.confirmDeleteImage = null;
+              state.imagesData = updated;
+              state.images = Array.isArray(updated && updated.images) ? updated.images : [];
+              renderDataTab();
+              if (state.popKind === 'base-image') refreshOpenPop();
+              setStatus(t('status.imageDeleted'));
+            } catch (err) {
+              setStatus(err.message, true);
+              delBtn.disabled = false;
+            }
+          });
+          acts.appendChild(delBtn);
+
+          row.append(main, acts);
+          imgHost.appendChild(row);
+        });
+      }
+    }
+  }
+
+  async function loadOverview() {
+    try {
+      state.overview = await api('/api/overview');
+      if (Array.isArray(state.overview.terminals) && state.overview.terminals.length) {
+        state.terminals = state.overview.terminals;
+      }
+      if (state.overview.selectedTerminal) {
+        state.selectedTerminal = state.overview.selectedTerminal;
+      }
+      syncUI();
+      renderDataTab();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function loadWorkspaces() {
+    try {
+      state.workspaces = await api('/api/workspaces');
+      if (state.popKind === 'workspace') refreshOpenPop();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function selectWorkspacePath(path, errBox) {
+    if (errBox) errBox.hidden = true;
+    try {
+      const data = await api('/api/workspaces/select', {
+        method: 'POST',
+        body: JSON.stringify({ path })
+      });
+      state.workspaces = data;
+      closePop();
+      await Promise.all([loadOverview(), loadProject()]);
+      pulseFlash($('ws-card'));
+      setStatus(t('status.switchedWs', { name: basename(data.currentWorkspace) }));
+    } catch (err) {
+      if (errBox) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        positionPop();
+      } else {
+        setStatus(err.message, true);
+      }
+    }
+  }
+
+  async function pickWorkspaceFolder(errBox) {
+    if (errBox) errBox.hidden = true;
+    try {
+      const prev = state.overview ? state.overview.workspacePath : null;
+      const data = await api('/api/workspaces/pick', { method: 'POST' });
+      state.workspaces = data;
+      closePop();
+      if (data.currentWorkspace !== prev) {
+        await Promise.all([loadOverview(), loadProject()]);
+        pulseFlash($('ws-card'));
+        setStatus(t('status.switchedWs', { name: basename(data.currentWorkspace) }));
+      }
+    } catch (err) {
+      if (errBox && !$('pop').hidden) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        positionPop();
+      } else {
+        setStatus(err.message, true);
+      }
+    }
+  }
+
+  async function loadProject() {
+    try {
+      const d = await api('/api/project');
+      state.saved = cloneSettings(d.settings || {});
+      state.draft = cloneSettings(d.settings || {});
+      state.projectExists = Boolean(d.exists);
+      state.projectSettingsPath = d.settingsPath || '.agentc/settings.json';
+      state.projectIssues = Array.isArray(d.issues) ? d.issues : [];
+      state.availableConfigs = d.availableConfigurations || [];
+      state.availableProfiles = d.availableProfiles || [];
+
+      document.querySelectorAll('.set-input.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
+      renderEnvRows(getDraftAgent().environment || {});
+      syncUI();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function loadProfiles() {
+    try {
+      const d = await api('/api/profiles');
+      state.profiles = d.profiles || [];
+      state.availableProfiles = state.profiles.map((p) => p.name);
+      renderDataTab();
+      syncUI();
+      if (state.popKind === 'profile' && !$('pop').contains(document.activeElement)) {
+        refreshOpenPop();
+      }
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function loadConfigs() {
+    try {
+      const d = await api('/api/configs');
+      state.configsData = d;
+      state.configsLoaded = true;
+      state.configItems = Array.isArray(d.configurations) ? d.configurations : [];
+      if (d.availableConfigurations && d.availableConfigurations.length) {
+        state.availableConfigs = d.availableConfigurations;
+      }
+      renderDataTab();
+      syncUI();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function triggerConfigsUpdate(btn) {
+    const isBanner = btn === $('btn-banner-clone');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = t(isBanner ? 'home.downloading' : 'data.updating');
+    }
+    try {
+      const d = await api('/api/configs/update', { method: 'POST' });
+      state.configsData = d;
+      state.configsLoaded = true;
+      state.configItems = Array.isArray(d.configurations) ? d.configurations : [];
+      if (d.availableConfigurations) state.availableConfigs = d.availableConfigurations;
+      await Promise.all([loadOverview(), loadProject()]);
+      renderDataTab();
+      if (!isBanner) pulseFlash($('row-data-configs'));
+      setStatus(t('status.configsUpdated'));
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = t(isBanner ? 'home.downloadPresets' : 'data.update');
+      }
+    }
+  }
+
+  function loadImages(silent = false) {
+    return api('/api/images')
+      .then((d) => {
+        state.imagesData = d;
+        state.images = Array.isArray(d && d.images) ? d.images : [];
+        renderDataTab();
+        if (state.popKind === 'base-image') refreshOpenPop();
+      })
+      .catch((err) => {
+        if (!silent) setStatus(err.message, true);
+      });
+  }
+
+  async function revealPath(path) {
+    if (!path) return;
+    try {
+      await api('/api/reveal', {
+        method: 'POST',
+        body: JSON.stringify({ path })
+      });
+      setStatus(t('status.revealed'));
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  async function refreshAll(announce = false) {
+    loadImages(true);
+    await Promise.all([loadOverview(), loadProject(), loadConfigs(), loadProfiles()]);
+    if (announce) setStatus(t('status.refreshed'));
+  }
+
+  function applyStaticI18n() {
+    document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+    $('btn-lang').textContent = state.lang === 'zh' ? '中' : 'EN';
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      el.placeholder = t(el.dataset.i18nPlaceholder);
+    });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+      el.title = t(el.dataset.i18nTitle);
+    });
+    document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+      el.setAttribute('aria-label', t(el.dataset.i18nAria));
+    });
+  }
+
+  function setLanguage(lang) {
+    if (lang !== 'zh' && lang !== 'en') return;
+    state.lang = lang;
+    try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch {}
+    applyStaticI18n();
+    syncUI();
+    renderDataTab();
+    renderFooterHint();
+    refreshOpenPop();
+  }
+
+  $('btn-back').addEventListener('click', () => {
+    closePop();
+    setView('agents');
+  });
+  $('btn-settings').addEventListener('click', () => {
+    closePop();
+    setView(state.activeView === 'settings' ? 'agents' : 'settings');
+  });
+  $('btn-workspace').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openWorkspacePop($('btn-workspace'));
+  });
+  $('btn-set-workspace').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openWorkspacePop($('btn-set-workspace'));
+  });
+  $('btn-ws-reveal').addEventListener('click', () => {
+    if (state.overview && state.overview.workspacePath) {
+      revealPath(state.overview.workspacePath);
+    }
+  });
+  $('btn-lang').addEventListener('click', () => setLanguage(state.lang === 'zh' ? 'en' : 'zh'));
+  $('btn-refresh').addEventListener('click', () => refreshAll(true));
+  $('btn-search').addEventListener('click', () => {
+    closePop();
+    setView('settings');
+    $('set-search').focus();
+    $('set-search').select();
+  });
+
+  $('btn-banner-clone').addEventListener('click', () => triggerConfigsUpdate($('btn-banner-clone')));
+  $('btn-cfg-update').addEventListener('click', () => triggerConfigsUpdate($('btn-cfg-update')));
+
+  $('btn-fix-issues').addEventListener('click', async () => {
+    const btn = $('btn-fix-issues');
+    btn.disabled = true;
+    try {
+      stripBrokenProjectPaths();
+      syncUI();
+      const ok = await commitProject({
+        statusKey: 'status.issuesFixed',
+        force: true
+      });
+      if (ok) {
+        pulseFlash(state.projectIssues.length ? $('issues-banner') : $('primary-stage'));
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  $('btn-profile-pick').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openProfilePop();
+  });
+  $('btn-image-pick').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openImagePop();
+  });
+  $('btn-env-combo').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openEnvComboPop();
+  });
+  $('btn-compute').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openComputePop();
+  });
+  $('btn-terminal-pick').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openTerminalPop();
+  });
+  $('btn-open-shell').addEventListener('click', (e) => {
+    e.stopPropagation();
+    runLaunch({ mode: 'sh' }, $('btn-open-shell'));
+  });
+
+  document.querySelectorAll('#set-tabs .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setTab(btn.dataset.tab));
+  });
+  $('set-search').addEventListener('input', updateSettingsFilter);
+  $('set-search').addEventListener('focus', () => $('btn-search').classList.add('active'));
+  $('set-search').addEventListener('blur', () => $('btn-search').classList.remove('active'));
+
+  document.addEventListener('keydown', (e) => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey && !e.shiftKey) {
+      if (e.key === ',') {
+        e.preventDefault();
+        closePop();
+        setView(state.activeView === 'settings' ? 'agents' : 'settings');
+        return;
+      }
+      if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        closePop();
+        setView('settings');
+        $('set-search').focus();
+        $('set-search').select();
+        return;
+      }
+      if (e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        refreshAll(true);
+        return;
+      }
+    }
+
+    if (e.key === 'Escape') {
+      if (!$('pop').hidden) {
+        e.preventDefault();
+        closePop(true);
+        return;
+      }
+      if (state.activeView === 'settings' && $('set-search').value !== '') {
+        e.preventDefault();
+        $('set-search').value = '';
+        updateSettingsFilter();
+        return;
+      }
+      if (state.confirmDeleteProfile || state.confirmDeleteImage) {
+        e.preventDefault();
+        state.confirmDeleteProfile = null;
+        state.confirmDeleteImage = null;
+        renderDataTab();
+        return;
+      }
+      if (state.activeView === 'settings') {
+        e.preventDefault();
+        setView('agents');
+      }
+    }
+  });
+
+  function init() {
+    wireSettingsInputs();
+    wireSettingsHints();
+    applyStaticI18n();
+    updateSettingsFilter();
+    syncUI();
+    loadImages(true);
+    Promise.all([loadOverview(), loadProject(), loadConfigs(), loadProfiles()]);
+  }
+  init();
+})();
+</script>
+</body>
+</html>
+"""#
+}
