@@ -611,6 +611,32 @@ struct UIServerTests {
     let setupPayload = try JSONDecoder().decode(SetupStatusResponse.self, from: setupData)
     #expect(setupPayload.items.contains(where: { $0.id == "bootstrap" }))
     #expect(setupPayload.items.contains(where: { $0.id == "presets" && !$0.installed }))
+
+    let importBody = try JSONEncoder().encode(
+      ImportProxyRequest(
+        sourceInput: "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&sni=example.com#US-Node\nss://YWVzLTI1Ni1nY206cGFzc3dvcmQ=@1.2.3.4:8388#JP-Node",
+        landingProxy: nil
+      )
+    )
+    let (impData, impResp) = try await env.request(
+      method: "POST", path: "/api/proxy/import", body: importBody
+    )
+    #expect(impResp.statusCode == 200)
+    let imported = try JSONDecoder().decode(VMProxyStatusResponse.self, from: impData)
+    #expect(imported.enabled)
+    #expect(imported.nodes.count == 2)
+    #expect(imported.selectedNode == "US-Node")
+
+    let updateBody = try JSONEncoder().encode(
+      UpdateProxyRequest(enabled: true, selectedNode: "JP-Node", landingProxy: "socks5://u:p@5.6.7.8:1080")
+    )
+    let (updData, updResp) = try await env.request(
+      method: "PUT", path: "/api/proxy", body: updateBody
+    )
+    #expect(updResp.statusCode == 200)
+    let updated = try JSONDecoder().decode(VMProxyStatusResponse.self, from: updData)
+    #expect(updated.selectedNode == "JP-Node")
+    #expect(updated.landingProxy == "socks5://u:p@5.6.7.8:1080")
   }
 
   private final class TestEnvironment {
@@ -644,7 +670,8 @@ struct UIServerTests {
         dockerEndpoint: nil,
         storagePath: nil,
         uiStateFile: uiStateFile,
-        telemetryStore: telemetryStore
+        telemetryStore: telemetryStore,
+        proxyConfigFile: root.appendingPathComponent("proxy-profile.json")
       )
       server = try UIServer.start(port: 0, service: UIService(config: config))
     }

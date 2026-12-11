@@ -71,7 +71,20 @@ enum SessionRunner {
     let hostBinaries = projectSettings?.agent?.hostBinaries ?? []
     // Validate before downloads/setup. Host-execution bridges remain explicit
     // exceptions: their processes run on macOS, outside the guest network policy.
-    let socks5Proxy = try options.resolveSOCKS5Proxy(projectSettings: projectSettings)
+    var socks5Proxy = try options.resolveSOCKS5Proxy(projectSettings: projectSettings)
+    var proxySidecar: ProxySidecar?
+    if socks5Proxy == nil {
+      let vmProxyConfig = VMProxyStore.load()
+      if vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
+        let sidecar = try await ProxySidecar.start(config: vmProxyConfig)
+        proxySidecar = sidecar
+        socks5Proxy = sidecar.socks5Proxy
+        logger.info(
+          "Started built-in VM global proxy on 127.0.0.1:\(sidecar.socks5Proxy.port) via '\(sidecar.selectedNodeName)'"
+        )
+      }
+    }
+    defer { proxySidecar?.stop() }
     if !hostBinaries.isEmpty {
       guard options.allowHostBinaries else {
         throw BridgeError(
@@ -249,9 +262,10 @@ enum SessionRunner {
 
     let effectiveHostMCPPort = context?.hostMCPPort ?? mcpProxy?.port
 
+    let resolvedSocks5Proxy = socks5Proxy
     do {
       let exitCode: Int32
-      if (bridge != nil || mcpProxy != nil) && context == nil {
+      if (bridge != nil || mcpProxy != nil || proxySidecar != nil) && context == nil {
         // ACP already owns connection-wide signal handling. Ordinary run/sh need
         // a cancellation path too, otherwise SIGTERM would orphan host children.
         let snapshot = BridgeOptionsSnapshot(options: options)
@@ -261,6 +275,7 @@ enum SessionRunner {
           try await dispatchToRuntime(
             options: snapshot.options, config: config, entrypoint: entrypoint,
             projectSettings: projectSettings, diagnostics: diagnostics,
+            socks5Proxy: resolvedSocks5Proxy,
             hostMCPPort: effectiveHostMCPPort, guestMCPPort: guestPort)
         }
         let numbers = [SIGINT, SIGTERM]
@@ -284,6 +299,7 @@ enum SessionRunner {
         exitCode = try await dispatchToRuntime(
           options: options, config: isolationConfig, entrypoint: entrypoint,
           projectSettings: projectSettings, diagnostics: diagnostics,
+          socks5Proxy: resolvedSocks5Proxy,
           hostMCPPort: effectiveHostMCPPort, guestMCPPort: effectiveGuestMCPPort)
       }
       TelemetryStore.shared.recordSessionEnd(sessionId: sessionId, exitCode: exitCode)
@@ -312,6 +328,7 @@ enum SessionRunner {
     entrypoint: [String]?,
     projectSettings: ProjectSettings?,
     diagnostics: StartupDiagnostics?,
+    socks5Proxy: SOCKS5Proxy?,
     hostMCPPort: UInt16?,
     guestMCPPort: UInt16? = nil
   ) async throws -> Int32 {
@@ -330,7 +347,7 @@ enum SessionRunner {
       },
       diagnostics: diagnostics,
       rootfsCacheEnabled: !options.noRootfsCache,
-      socks5Proxy: try options.resolveSOCKS5Proxy(projectSettings: projectSettings),
+      socks5Proxy: socks5Proxy,
       hostMCPPort: hostMCPPort,
       guestMCPPort: guestMCPPort)
 

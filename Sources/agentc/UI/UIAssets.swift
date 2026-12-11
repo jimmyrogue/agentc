@@ -2246,6 +2246,32 @@ enum UIAssets {
           </div>
         </div>
 
+        <div class="set-row" id="row-builtin-proxy-enabled" data-tab="network" data-keywords="builtin global proxy mihomo 内置 全局 代理 订阅 节点" data-hint-zh="启用后，所有虚拟机自动走独立全局代理（100% 强制代理、无直连规则，不改宿主机 Mihomo 配置）" data-hint-en="Route all VMs through an isolated built-in global proxy (100% proxied, zero host proxy config changes)">
+          <label class="row-title" for="f-builtin-proxy-enabled" data-i18n="set.builtinProxy">内置全局代理</label>
+          <input id="f-builtin-proxy-enabled" name="builtin-proxy-enabled" type="checkbox" class="switch">
+        </div>
+
+        <div class="set-row" id="row-builtin-proxy-source" data-tab="network" data-keywords="proxy node subscription vless trojan ss hysteria2 节点 订阅 链接" data-hint-zh="粘贴 vless:// / ss:// / trojan:// / hy2:// 节点链接或 Clash 订阅地址后点击导入" data-hint-en="Paste a vless://, ss://, trojan://, hy2:// link or Clash subscription URL and click Import">
+          <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅</label>
+          <div class="row-actions" style="max-width:62%;flex:1;justify-content:flex-end">
+            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="vless://... 或订阅 URL" spellcheck="false">
+            <button type="button" class="btn-sec" id="btn-proxy-import" data-i18n="set.proxyImport">导入</button>
+          </div>
+        </div>
+
+        <div class="set-row" id="row-builtin-proxy-node" data-tab="network" data-keywords="proxy exit node 出口 节点" data-hint-zh="选择虚拟机全局流量使用的出口节点" data-hint-en="Choose the exit node for all VM traffic">
+          <span class="row-title" data-i18n="set.proxyNode">出口节点</span>
+          <button type="button" class="field has-chev" id="btn-proxy-node" aria-haspopup="dialog" aria-expanded="false" disabled>
+            <span id="lbl-proxy-node" data-i18n="set.proxyNodeEmpty">未导入节点</span>
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          </button>
+        </div>
+
+        <div class="set-row" id="row-builtin-proxy-landing" data-tab="network" data-keywords="landing residential socks5 dialer 链式 落地 住宅" data-hint-zh="可选第二跳静态住宅 SOCKS5 落地（自动通过出口节点中转，格式 socks5://user:pass@ip:port）" data-hint-en="Optional second-hop residential SOCKS5 exit chained via the selected node">
+          <label class="row-title" for="f-builtin-proxy-landing" data-i18n="set.proxyLanding">链式落地</label>
+          <input id="f-builtin-proxy-landing" name="builtin-proxy-landing" class="set-input" data-i18n-placeholder="set.proxyLandingPlaceholder" placeholder="可选 socks5://user:pass@ip:port" spellcheck="false">
+        </div>
+
         <div class="set-row" id="row-socks5-proxy" data-tab="network" data-keywords="socks5 proxy network 代理 网络" data-hint-zh="容器全部出站流量经此 SOCKS5 代理转发" data-hint-en="Route all outbound container traffic through this SOCKS5 proxy">
           <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">SOCKS5 代理</label>
           <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
@@ -2585,7 +2611,17 @@ enum UIAssets {
       'set.envKeyPlaceholder': 'KEY',
       'set.envValPlaceholder': 'VALUE',
       'set.removeEnvAria': '移除环境变量',
-      'set.socks5Proxy': 'SOCKS5 代理',
+      'set.socks5Proxy': '工作区 SOCKS5 覆盖',
+      'set.builtinProxy': '内置全局代理',
+      'set.proxySource': '节点 / 订阅',
+      'set.proxySourcePlaceholder': 'vless://... 或 Clash 订阅地址',
+      'set.proxyImport': '导入',
+      'set.proxyImporting': '导入中...',
+      'set.proxyNode': '出口节点',
+      'set.proxyNodeEmpty': '未导入节点',
+      'set.proxyLanding': '链式落地',
+      'set.proxyLandingPlaceholder': '可选 socks5://user:pass@ip:port',
+      'status.proxyImported': '已导入 {count} 个节点并启用全局代理',
       'set.socks5Dns': 'SOCKS5 DNS',
       'set.hostname': '主机名',
       'set.timezone': '时区',
@@ -2764,7 +2800,17 @@ enum UIAssets {
       'set.envKeyPlaceholder': 'KEY',
       'set.envValPlaceholder': 'VALUE',
       'set.removeEnvAria': 'Remove variable',
-      'set.socks5Proxy': 'SOCKS5 proxy',
+      'set.socks5Proxy': 'Workspace SOCKS5 override',
+      'set.builtinProxy': 'Built-in global proxy',
+      'set.proxySource': 'Node / Subscription',
+      'set.proxySourcePlaceholder': 'vless://... or Clash subscription URL',
+      'set.proxyImport': 'Import',
+      'set.proxyImporting': 'Importing...',
+      'set.proxyNode': 'Exit node',
+      'set.proxyNodeEmpty': 'No nodes imported',
+      'set.proxyLanding': 'Chained landing',
+      'set.proxyLandingPlaceholder': 'Optional socks5://user:pass@ip:port',
+      'status.proxyImported': 'Imported {count} node(s) and enabled global proxy',
       'set.socks5Dns': 'SOCKS5 DNS',
       'set.hostname': 'Hostname',
       'set.timezone': 'Timezone',
@@ -2867,6 +2913,7 @@ enum UIAssets {
     monitorTimer: null,
     setupData: null,
     setupTimer: null,
+    proxyData: null,
     confirmDeleteProfile: null,
     confirmDeleteImage: null,
     popKind: null,
@@ -4234,6 +4281,104 @@ enum UIAssets {
           renderFooterHint();
         }
       }, 0);
+    });
+  }
+
+  function renderProxySettings() {
+    const d = state.proxyData;
+    if (!d) return;
+    $('f-builtin-proxy-enabled').checked = Boolean(d.enabled);
+    const srcInput = $('f-builtin-proxy-source');
+    if (document.activeElement !== srcInput) {
+      srcInput.value = d.sourceInput || '';
+    }
+    const landInput = $('f-builtin-proxy-landing');
+    if (document.activeElement !== landInput) {
+      landInput.value = d.landingProxy || '';
+    }
+    const nodes = Array.isArray(d.nodes) ? d.nodes : [];
+    const nodeBtn = $('btn-proxy-node');
+    nodeBtn.disabled = nodes.length === 0;
+    $('lbl-proxy-node').textContent = d.selectedNode || (nodes[0] ? nodes[0].name : t('set.proxyNodeEmpty'));
+  }
+
+  async function loadProxyStatus() {
+    try {
+      state.proxyData = await api('/api/proxy');
+      renderProxySettings();
+    } catch {}
+  }
+
+  async function importProxySource() {
+    const raw = $('f-builtin-proxy-source').value.trim();
+    if (!raw) return;
+    const btn = $('btn-proxy-import');
+    btn.disabled = true;
+    btn.textContent = t('set.proxyImporting');
+    try {
+      const landing = $('f-builtin-proxy-landing').value.trim();
+      state.proxyData = await api('/api/proxy/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          sourceInput: raw,
+          landingProxy: landing || null
+        })
+      });
+      renderProxySettings();
+      pulseFlash($('row-builtin-proxy-source'));
+      setStatus(t('status.proxyImported', { count: (state.proxyData.nodes || []).length }));
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t('set.proxyImport');
+    }
+  }
+
+  async function updateProxyConfig(patch, flashRow) {
+    try {
+      state.proxyData = await api('/api/proxy', {
+        method: 'PUT',
+        body: JSON.stringify(patch)
+      });
+      renderProxySettings();
+      if (flashRow) pulseFlash(flashRow);
+      setStatus(t('status.saved'));
+    } catch (err) {
+      renderProxySettings();
+      setStatus(err.message, true);
+    }
+  }
+
+  function openProxyNodePop() {
+    const nodes = (state.proxyData && state.proxyData.nodes) || [];
+    if (!nodes.length) return;
+    const current = state.proxyData.selectedNode;
+    openPop('proxy-node', $('btn-proxy-node'), true, (pop) => {
+      pop.innerHTML = '';
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+      nodes.forEach((n) => {
+        const active = n.name === current;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (active ? ' sel' : '');
+        btn.innerHTML =
+          '<div class="pop-item-main">' +
+            '<div class="pop-title-row">' +
+              '<span class="pop-item-title">' + escapeHtml(n.name) + '</span>' +
+              '<span class="pop-badge">' + escapeHtml(n.type) + '</span>' +
+            '</div>' +
+            '<div class="pop-item-desc">' + escapeHtml(n.server + ':' + n.port) + '</div>' +
+          '</div>' +
+          (active ? CHECK_SVG : '');
+        btn.addEventListener('click', () => {
+          closePop();
+          if (!active) updateProxyConfig({ selectedNode: n.name }, $('row-builtin-proxy-node'));
+        });
+        list.appendChild(btn);
+      });
+      pop.appendChild(list);
     });
   }
 
@@ -5704,7 +5849,7 @@ enum UIAssets {
 
   async function refreshAll(announce = false) {
     loadImages(true);
-    const tasks = [loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles(), loadSetupStatus()];
+    const tasks = [loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles(), loadSetupStatus(), loadProxyStatus()];
     if (state.activeView === 'monitor') tasks.push(loadMonitor());
     await Promise.all(tasks);
     if (announce) setStatus(t('status.refreshed'));
@@ -5785,6 +5930,23 @@ enum UIAssets {
   window.addEventListener('agentc-refresh', () => refreshAll(false));
 
   $('btn-setup-prepare').addEventListener('click', () => triggerSetupPrepare());
+  $('f-builtin-proxy-enabled').addEventListener('change', () => {
+    updateProxyConfig({ enabled: $('f-builtin-proxy-enabled').checked }, $('row-builtin-proxy-enabled'));
+  });
+  $('btn-proxy-import').addEventListener('click', () => importProxySource());
+  $('f-builtin-proxy-source').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      importProxySource();
+    }
+  });
+  $('btn-proxy-node').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openProxyNodePop();
+  });
+  $('f-builtin-proxy-landing').addEventListener('change', () => {
+    updateProxyConfig({ landingProxy: $('f-builtin-proxy-landing').value.trim() }, $('row-builtin-proxy-landing'));
+  });
   $('btn-cfg-update').addEventListener('click', () => triggerConfigsUpdate($('btn-cfg-update')));
 
   $('btn-fix-issues').addEventListener('click', async () => {
@@ -5873,7 +6035,7 @@ enum UIAssets {
     updateSettingsFilter();
     syncUI();
     loadImages(true);
-    Promise.all([loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles(), loadSetupStatus()]);
+    Promise.all([loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles(), loadSetupStatus(), loadProxyStatus()]);
   }
   init();
 })();

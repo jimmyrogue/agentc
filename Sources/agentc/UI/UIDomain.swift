@@ -28,6 +28,7 @@ struct UIServiceConfig: Sendable {
   let storagePath: String?
   let uiStateFile: URL
   let telemetryStore: TelemetryStore
+  let proxyConfigFile: URL
   let isNativeWindow: Bool
   let pickWorkspaceFolder: (@Sendable () async -> URL?)?
 
@@ -40,6 +41,7 @@ struct UIServiceConfig: Sendable {
     storagePath: String?,
     uiStateFile: URL = MigrationCheck.homeDir.appendingPathComponent(".agentc/ui-state.json"),
     telemetryStore: TelemetryStore = .shared,
+    proxyConfigFile: URL = VMProxyStore.defaultConfigURL,
     isNativeWindow: Bool = false,
     pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil
   ) {
@@ -51,6 +53,7 @@ struct UIServiceConfig: Sendable {
     self.storagePath = storagePath
     self.uiStateFile = uiStateFile
     self.telemetryStore = telemetryStore
+    self.proxyConfigFile = proxyConfigFile
     self.isNativeWindow = isNativeWindow
     self.pickWorkspaceFolder = pickWorkspaceFolder
   }
@@ -97,6 +100,9 @@ enum UIRoute: Equatable, Sendable {
   case monitor(window: String?, workspace: String?)
   case setupStatus
   case setupPrepare
+  case getProxy
+  case updateProxy
+  case importProxy
 
   enum RouteMatch: Equatable, Sendable {
     case matched(UIRoute)
@@ -114,7 +120,8 @@ enum UIRoute: Equatable, Sendable {
       .getConfigs, .updateConfigs,
       .listImages, .deleteImage,
       .getProject, .saveProject,
-      .launch, .reveal, .monitor, .setupStatus, .setupPrepare:
+      .launch, .reveal, .monitor, .setupStatus, .setupPrepare,
+      .getProxy, .updateProxy, .importProxy:
       return true
     }
   }
@@ -194,6 +201,17 @@ enum UIRoute: Equatable, Sendable {
       return method == .GET ? .matched(.setupStatus) : .methodNotAllowed
     case "/api/setup/prepare":
       return method == .POST ? .matched(.setupPrepare) : .methodNotAllowed
+    case "/api/proxy":
+      switch method {
+      case .GET:
+        return .matched(.getProxy)
+      case .PUT:
+        return .matched(.updateProxy)
+      default:
+        return .methodNotAllowed
+      }
+    case "/api/proxy/import":
+      return method == .POST ? .matched(.importProxy) : .methodNotAllowed
     default:
       let profilesPrefix = "/api/profiles/"
       if path.hasPrefix(profilesPrefix) {
@@ -336,6 +354,34 @@ struct SetupStatusResponse: Codable, Sendable, Equatable {
   let currentStep: String?
   let error: String?
   let items: [SetupCheckItem]
+}
+
+struct VMProxyNodeSummary: Codable, Sendable, Equatable {
+  let name: String
+  let type: String
+  let server: String
+  let port: Int
+}
+
+struct VMProxyStatusResponse: Codable, Sendable, Equatable {
+  let enabled: Bool
+  let mihomoAvailable: Bool
+  let sourceInput: String
+  let selectedNode: String?
+  let landingProxy: String?
+  let nodes: [VMProxyNodeSummary]
+  let updatedAt: String?
+}
+
+struct ImportProxyRequest: Codable, Sendable, Equatable {
+  let sourceInput: String
+  let landingProxy: String?
+}
+
+struct UpdateProxyRequest: Codable, Sendable, Equatable {
+  let enabled: Bool?
+  let selectedNode: String?
+  let landingProxy: String?
 }
 
 struct ConfigurationItem: Codable, Sendable, Equatable {
@@ -606,6 +652,86 @@ final class UIService: Sendable {
       store: config.telemetryStore,
       window: window,
       workspaceFilter: workspace
+    )
+  }
+
+  func getProxyStatus() -> VMProxyStatusResponse {
+    let cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    return makeProxyStatusResponse(cfg)
+  }
+
+  func importProxy(request: ImportProxyRequest) async throws -> VMProxyStatusResponse {
+    let nodes = try await VMProxyParser.importNodes(from: request.sourceInput)
+    var cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    cfg.sourceInput = request.sourceInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    cfg.nodes = nodes
+    if let existing = cfg.selectedNode, nodes.contains(where: { $0.name == existing }) {
+      cfg.selectedNode = existing
+    } else {
+      cfg.selectedNode = nodes.first?.name
+    }
+    if let landing = request.landingProxy {
+      let trimmed = landing.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty {
+        do {
+          _ = try VMProxyParser.parseLandingSocks5(trimmed)
+        } catch {
+          throw UIServiceError(.badRequest, "Invalid landing SOCKS5 proxy: \(error.localizedDescription)")
+        }
+        cfg.landingProxy = trimmed
+      } else {
+        cfg.landingProxy = nil
+      }
+    }
+    cfg.enabled = true
+    cfg.updatedAt = ISO8601DateFormatter().string(from: Date())
+    try VMProxyStore.save(cfg, to: config.proxyConfigFile)
+    return makeProxyStatusResponse(cfg)
+  }
+
+  func updateProxy(request: UpdateProxyRequest) throws -> VMProxyStatusResponse {
+    var cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    if let enabled = request.enabled {
+      cfg.enabled = enabled
+    }
+    if let selectedNode = request.selectedNode {
+      let trimmed = selectedNode.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty {
+        guard cfg.nodes.contains(where: { $0.name == trimmed }) else {
+          throw UIServiceError(.badRequest, "Unknown proxy node '\(trimmed)'.")
+        }
+        cfg.selectedNode = trimmed
+      }
+    }
+    if let landing = request.landingProxy {
+      let trimmed = landing.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.isEmpty {
+        cfg.landingProxy = nil
+      } else {
+        do {
+          _ = try VMProxyParser.parseLandingSocks5(trimmed)
+        } catch {
+          throw UIServiceError(.badRequest, "Invalid landing SOCKS5 proxy: \(error.localizedDescription)")
+        }
+        cfg.landingProxy = trimmed
+      }
+    }
+    cfg.updatedAt = ISO8601DateFormatter().string(from: Date())
+    try VMProxyStore.save(cfg, to: config.proxyConfigFile)
+    return makeProxyStatusResponse(cfg)
+  }
+
+  private func makeProxyStatusResponse(_ cfg: VMProxyConfig) -> VMProxyStatusResponse {
+    VMProxyStatusResponse(
+      enabled: cfg.enabled,
+      mihomoAvailable: VMProxyStore.resolveMihomoBinary() != nil,
+      sourceInput: cfg.sourceInput,
+      selectedNode: cfg.selectedNode,
+      landingProxy: cfg.landingProxy,
+      nodes: cfg.nodes.map {
+        VMProxyNodeSummary(name: $0.name, type: $0.type, server: $0.server, port: $0.port)
+      },
+      updatedAt: cfg.updatedAt
     )
   }
 

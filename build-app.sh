@@ -89,9 +89,28 @@ BOOTSTRAP_SRC="${BOOTSTRAP_BINARY:-${HOME}/.agentc/bin/bootstrap}"
 if [[ -f "${BOOTSTRAP_SRC}" ]]; then
     echo "Bundling Linux bootstrap binary from ${BOOTSTRAP_SRC}..."
     cp "${BOOTSTRAP_SRC}" "${RESOURCES_DIR}/bootstrap"
-    chmod +x "${RESOURCES_DIR}/bootstrap"
+    chmod 0755 "${RESOURCES_DIR}/bootstrap"
 else
     echo "Warning: bootstrap binary not found at ${BOOTSTRAP_SRC}; target Macs will need ~/.agentc/bin/bootstrap." >&2
+fi
+
+MIHOMO_SRC="${MIHOMO_BINARY:-}"
+if [[ -z "${MIHOMO_SRC}" ]]; then
+    for candidate in \
+        "${HOME}/.agentc/bin/mihomo" \
+        "/Applications/Clash Party.app/Contents/Resources/sidecar/mihomo" \
+        "/opt/homebrew/bin/mihomo" \
+        "/usr/local/bin/mihomo"; do
+        if [[ -x "${candidate}" ]]; then
+            MIHOMO_SRC="${candidate}"
+            break
+        fi
+    done
+fi
+if [[ -n "${MIHOMO_SRC}" && -f "${MIHOMO_SRC}" ]]; then
+    echo "Bundling mihomo proxy sidecar from ${MIHOMO_SRC}..."
+    cp "${MIHOMO_SRC}" "${RESOURCES_DIR}/mihomo"
+    chmod 0755 "${RESOURCES_DIR}/mihomo"
 fi
 
 TMP_DIR="$(mktemp -d)"

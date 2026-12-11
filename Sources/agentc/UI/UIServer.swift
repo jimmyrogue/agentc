@@ -315,6 +315,14 @@ private final class UIHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         return encodeJSON(.ok, await service.getSetupStatus())
       case .setupPrepare:
         return encodeJSON(.ok, await service.startSetupPrepare())
+      case .getProxy:
+        return encodeJSON(.ok, service.getProxyStatus())
+      case .updateProxy:
+        let payload = try decodeJSON(UpdateProxyRequest.self, from: body)
+        return encodeJSON(.ok, try service.updateProxy(request: payload))
+      case .importProxy:
+        let payload = try decodeJSON(ImportProxyRequest.self, from: body)
+        return encodeJSON(.ok, try await service.importProxy(request: payload))
       }
     } catch let error as UIServiceError {
       return encodeJSON(error.status, APIErrorResponse(error: error.message))
