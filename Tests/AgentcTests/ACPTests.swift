@@ -79,6 +79,21 @@ struct ACPTests {
     #expect(throws: (any Error).self) { try ACPWorkspace.resolve(project.path, options: options) }
   }
 
+  @Test func workspacePolicyInheritsAncestorSettingsFromSubdirectory() throws {
+    let root = try temporaryLogDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let project = root.appendingPathComponent("project")
+    let subdir = project.appendingPathComponent("packages/app")
+    try FileManager.default.createDirectory(
+      at: project.appendingPathComponent(".agentc"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+    try Data(#"{"agent":{"socks5Proxy":"socks5://127.0.0.1:1080"}}"#.utf8)
+      .write(to: project.appendingPathComponent(".agentc/settings.json"))
+    let options = try SharedOptions.parse(["--workspace", root.path])
+    let workspace = try ACPWorkspace.resolve(subdir.path, options: options)
+    #expect(workspace.settings?.agent?.socks5Proxy == "socks5://127.0.0.1:1080")
+  }
+
   @Test func routesAndPreservesExtensions() throws {
     let root = try temporaryLogDirectory()
     defer { try? FileManager.default.removeItem(at: root) }

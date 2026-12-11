@@ -83,4 +83,33 @@ struct MCPSanitizerTests {
     #expect(settings.agent?.mcpProxy?.port == 3426)
     #expect(settings.agent?.mcpProxy?.aliasHostname == "dev-host-01")
   }
+
+  @Test("Sanitizes macOS temp folders, homebrew, /private paths, and encoded/case-variant paths")
+  func sanitizesMacOSAndEncodedPaths() {
+    let sanitizer = MCPSanitizer(
+      pathMappings: [
+        .init(hostPrefix: "/Users/Alice/Repo", containerPrefix: "/workspace/Repo-abc")
+      ],
+      hostHomePrefix: "/Users/Alice",
+      containerHomePrefix: "/home/agent"
+    )
+    #expect(sanitizer.aliasHostname == GuestHostname.defaultValue)
+
+    let raw = """
+      {"case":"/users/alice/repo/a.swift","priv":"/private/Users/Alice/file","tmp1":"/private/var/folders/ab/cdef1234/T/out.log","tmp2":"/var/folders/ab/cdef1234/T/x.png","ptmp":"/private/tmp/foo","brew":"/opt/homebrew/bin/node","url":"file://%2FUsers%2FAlice%2FRepo%2Fmain.swift","uni":"\\u002fUsers\\u002fAlice\\u002f.ssh"}
+      """
+    let sanitized = sanitizer.sanitizeResponseText(raw)
+    #expect(!sanitized.lowercased().contains("alice"))
+    #expect(!sanitized.contains("/var/folders/"))
+    #expect(!sanitized.contains("/private/tmp"))
+    #expect(!sanitized.contains("/opt/homebrew"))
+    #expect(sanitized.contains("\"/workspace/Repo-abc/a.swift\""))
+    #expect(sanitized.contains("\"/home/agent/file\""))
+    #expect(sanitized.contains("\"/tmp/out.log\""))
+    #expect(sanitized.contains("\"/tmp/x.png\""))
+    #expect(sanitized.contains("\"/tmp/foo\""))
+    #expect(sanitized.contains("\"/usr/local/bin/node\""))
+    #expect(sanitized.contains("%2Fworkspace%2FRepo-abc%2Fmain.swift"))
+    #expect(sanitized.contains("\\u002fhome\\u002fagent\\u002f.ssh"))
+  }
 }

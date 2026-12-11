@@ -316,36 +316,10 @@ public final class PasteAttachmentStager: Sendable {
     )
   }
 
-  /// Build a neutral, ASCII-safe filename (`<seq>-<stem>.<ext>`) with no spaces
-  /// or host path components.
-  private static func sanitizedFilename(sequence: Int, originalURL: URL, ext: String) -> String {
-    let rawStem = originalURL.deletingPathExtension().lastPathComponent
-    var cleaned = ""
-    cleaned.reserveCapacity(min(rawStem.count, 48))
-    for scalar in rawStem.unicodeScalars {
-      if cleaned.count >= 48 { break }
-      let v = scalar.value
-      let isSafe =
-        (v >= 0x30 && v <= 0x39)  // 0-9
-        || (v >= 0x41 && v <= 0x5A)  // A-Z
-        || (v >= 0x61 && v <= 0x7A)  // a-z
-        || v == 0x2D  // -
-        || v == 0x5F  // _
-        || v == 0x2E  // .
-      if isSafe {
-        cleaned.unicodeScalars.append(scalar)
-      } else if cleaned.last != "-" {
-        cleaned.append("-")
-      }
-    }
-    while cleaned.hasPrefix(".") || cleaned.hasPrefix("-") {
-      cleaned.removeFirst()
-    }
-    while cleaned.hasSuffix("-") || cleaned.hasSuffix(".") {
-      cleaned.removeLast()
-    }
-    let stem = cleaned.isEmpty ? "file" : cleaned
-    return "\(sequence)-\(stem).\(ext)"
+  /// Build an opaque, neutral filename (`attachment-<seq>.<ext>`) so host screenshot
+  /// names and local wall-clock timestamps never leak into the container.
+  private static func sanitizedFilename(sequence: Int, originalURL _: URL, ext: String) -> String {
+    return "attachment-\(sequence).\(ext)"
   }
 
   /// Copy only raw file bytes (no extended attributes / quarantine metadata) into a

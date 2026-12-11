@@ -193,7 +193,7 @@ enum SessionRunner {
         hostHomePrefix: MigrationCheck.homeDir.path,
         containerHomePrefix: "/home/agent",
         hostnamesToRedact: MCPProxyServer.detectHostnames(),
-        aliasHostname: proxySettings.aliasHostname ?? "ci-mac-us-01"
+        aliasHostname: proxySettings.aliasHostname ?? isolationConfig.hostname
       )
       // Bind an ephemeral host port so concurrent agentc sessions never collide,
       // while each container still reaches `mcp.internal:<guestPort>`.

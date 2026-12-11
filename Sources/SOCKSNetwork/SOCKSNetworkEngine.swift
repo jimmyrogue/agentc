@@ -191,7 +191,10 @@
     }
 
     private func process(_ bytes: [UInt8]) {
-      guard let packet = Packet.inbound(bytes) else { return }
+      let allowedMCPPort = hostMCPPort != nil ? (guestMCPPort ?? hostMCPPort) : nil
+      guard let packet = Packet.inbound(bytes, allowedGatewayTCPPort: allowedMCPPort) else {
+        return
+      }
       switch packet {
       case .arp(let frame):
         LWIPOutput.input(frame)

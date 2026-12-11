@@ -27,16 +27,11 @@ struct ACPWorkspace {
         throw ACPError("ACP cwd is outside --workspace: \(path)")
       }
     }
-    let folder =
-      options.agentcFolder.map { URL(fileURLWithPath: $0) }
-      ?? cwd.appendingPathComponent(".agentc")
-    let file = folder.appendingPathComponent("settings.json")
     let settings: ProjectSettings?
-    if FileManager.default.fileExists(atPath: file.path) {
-      // A malformed policy is an error, never permission to fall back to defaults.
-      settings = try JSONDecoder().decode(ProjectSettings.self, from: Data(contentsOf: file))
+    if let explicitFolder = options.agentcFolder {
+      settings = try ProjectSettings.loadValidated(fromFolder: URL(fileURLWithPath: explicitFolder))
     } else {
-      settings = nil
+      settings = try ProjectSettings.findLocatedValidated(from: cwd)?.settings
     }
     let mounts = (options.additionalMount + (settings?.agent?.additionalMounts ?? [])).map {
       URL(fileURLWithPath: $0, relativeTo: cwd).absoluteURL

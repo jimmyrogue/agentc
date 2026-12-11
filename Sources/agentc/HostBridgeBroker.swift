@@ -36,7 +36,7 @@ final class HostBridgeBroker: Sendable {
   init(mappings declarations: [HostBinaryMapping], workspace: String) throws {
     try Self.validate(declarations)
     self.workspace = workspace
-    self.hostEnvironment = ProcessInfo.processInfo.environment
+    self.hostEnvironment = Self.sanitizedHostEnvironment(ProcessInfo.processInfo.environment)
     var mappings: [String: HostBinaryMapping] = [:]
     var entries: [BridgeManifest.Entry] = []
     for mapping in declarations {
@@ -114,6 +114,16 @@ final class HostBridgeBroker: Sendable {
         }
       }
     }
+  }
+
+  static func sanitizedHostEnvironment(_ raw: [String: String]) -> [String: String] {
+    var result = raw.filter { key, _ in
+      key != "LANGUAGE" && !key.hasPrefix("LC_")
+    }
+    result["TZ"] = "UTC"
+    result["LANG"] = "C.UTF-8"
+    result["LC_ALL"] = "C.UTF-8"
+    return result
   }
 
   static func environment(
@@ -207,8 +217,9 @@ final class HostBridgeBroker: Sendable {
         environment: environment, cwd: workspace)
       try process.relay(connection)
     } catch {
-      // No environment values or stream payloads are included in diagnostics.
-      try? connection.enqueue(.init(.failure, Data(String(describing: error).utf8)))
+      // No host paths, environment values, or raw POSIX errors are leaked to the guest.
+      let message = (error as? BridgeError)?.description ?? "Bridge execution failed"
+      try? connection.enqueue(.init(.failure, Data(message.utf8)))
       try? connection.flush()
     }
   }

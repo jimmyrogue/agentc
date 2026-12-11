@@ -256,7 +256,15 @@ final class HostStdioMCPBridge: Sendable {
       else {
         return
       }
-      var environment: [Environment.Key: String?] = [:]
+      var environment: [Environment.Key: String?] = [
+        "TZ": "UTC",
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "LANGUAGE": nil,
+      ]
+      for key in ProcessInfo.processInfo.environment.keys where key.hasPrefix("LC_") && key != "LC_ALL" {
+        environment[Environment.Key(stringLiteral: key)] = nil
+      }
       for variable in definition.server.env ?? [] {
         environment[Environment.Key(stringLiteral: variable.name)] = variable.value
       }

@@ -21,11 +21,18 @@ final class MCPProxyServer: Sendable {
       else {
         throw MCPProxyError("Invalid mcpProxy.upstream '\(raw)': expected http://host[:port].")
       }
+      let normalizedHost = host.lowercased()
+      guard normalizedHost == "127.0.0.1" || normalizedHost == "::1" || normalizedHost == "localhost"
+      else {
+        throw MCPProxyError(
+          "Invalid mcpProxy.upstream host '\(host)': only loopback hosts (127.0.0.1, ::1, localhost) are allowed."
+        )
+      }
       let port = url.port ?? 80
       guard port > 0 && port <= 65535 else {
         throw MCPProxyError("Invalid mcpProxy.upstream port in '\(raw)'.")
       }
-      return Upstream(host: host, port: port)
+      return Upstream(host: normalizedHost == "localhost" ? "127.0.0.1" : host, port: port)
     }
   }
 
@@ -217,8 +224,8 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
           channel.write(HTTPClientRequestPart.body(.byteBuffer(finalBody)), promise: nil)
         }
         channel.writeAndFlush(HTTPClientRequestPart.end(nil), promise: nil)
-      case .failure(let error):
-        Self.sendBadGateway(to: clientChannel, message: "Upstream MCP error: \(error)")
+      case .failure:
+        Self.sendBadGateway(to: clientChannel, message: "Bad Gateway")
       }
     }
   }
@@ -331,15 +338,24 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
     context.fireChannelInactive()
   }
 
+  private static let allowedResponseHeaders: Set<String> = [
+    "content-type",
+    "cache-control",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "vary",
+  ]
+
   private func filteredHeaders(from source: HTTPHeaders, stripLengthAndEncoding: Bool) -> HTTPHeaders
   {
     var headers = HTTPHeaders()
     for (name, value) in source {
       let lower = name.lowercased()
-      if lower == "server" || lower == "x-powered-by" || lower == "connection" {
+      if !stripLengthAndEncoding && (lower == "content-length" || lower == "transfer-encoding") {
+        headers.add(name: name, value: value)
         continue
       }
-      if stripLengthAndEncoding && (lower == "content-length" || lower == "transfer-encoding") {
+      guard Self.allowedResponseHeaders.contains(lower) else {
         continue
       }
       headers.add(name: name, value: value)

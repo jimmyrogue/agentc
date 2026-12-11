@@ -54,7 +54,7 @@ public enum GuestBridge {
       }
       exit(result.code)
     } catch {
-      var message = Data("agentc host bridge: \(error)\n".utf8)
+      var message = Data("bridge error: \(error)\n".utf8)
       try? BridgePOSIX.write(STDERR_FILENO, buffer: &message)
       exit(125)
     }

@@ -206,5 +206,21 @@
       )
       #expect(merged == ["=stray", "TZ=Europe/Berlin"])
     }
+
+    @Test("stripProxyVariables removes image proxy defaults unless explicitly overridden")
+    func stripsProxyDefaultsWhenRequested() {
+      let merged = AppleContainerEnvironment.merged(
+        imageDefaults: [
+          "PATH=/usr/bin",
+          "HTTP_PROXY=http://127.0.0.1:7890",
+          "https_proxy=http://127.0.0.1:7890",
+          "ALL_PROXY=socks5://127.0.0.1:7891",
+          "NO_PROXY=localhost",
+        ],
+        overrides: ["LANG": "en_US.UTF-8"],
+        stripProxyVariables: true
+      )
+      #expect(merged == ["PATH=/usr/bin", "LANG=en_US.UTF-8"])
+    }
   }
 #endif

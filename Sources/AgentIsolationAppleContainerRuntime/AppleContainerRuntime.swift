@@ -391,12 +391,6 @@
             containerConfig.process.workingDirectory = workDir
           }
 
-          // Environment: image defaults, with our values overriding matching names.
-          containerConfig.process.environmentVariables = AppleContainerEnvironment.merged(
-            imageDefaults: containerConfig.process.environmentVariables,
-            overrides: configuration.environment
-          )
-
           // Mounts
           for mount in configuration.mounts {
             containerConfig.mounts.append(
@@ -407,7 +401,8 @@
               ))
           }
 
-          // I/O
+          // I/O (configured before environment merge so setTerminalIO's TERM
+          // default can be cleanly overridden without leaving duplicates).
           switch configuration.io {
           case .currentTerminal:
             if let t = terminal {
@@ -429,6 +424,13 @@
             containerConfig.process.stdin = TransformedContainerizationReader(
               reader: stdin, transform: stdinTransform)
           }
+
+          // Environment: image defaults, with our values overriding matching names.
+          containerConfig.process.environmentVariables = AppleContainerEnvironment.merged(
+            imageDefaults: containerConfig.process.environmentVariables,
+            overrides: configuration.environment,
+            stripProxyVariables: socksInterface != nil
+          )
           if let observer = configuration.stdioObserver {
             if let stdin = containerConfig.process.stdin {
               containerConfig.process.stdin = ObservedContainerizationReader(

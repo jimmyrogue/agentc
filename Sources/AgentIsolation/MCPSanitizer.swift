@@ -35,7 +35,7 @@ public struct MCPSanitizer: Sendable, Equatable {
     hostHomePrefix: String? = nil,
     containerHomePrefix: String = "/home/agent",
     hostnamesToRedact: [String] = [],
-    aliasHostname: String = "ci-mac-us-01"
+    aliasHostname: String = GuestHostname.defaultValue
   ) {
     // Deduplicate and keep longest host prefixes first so nested paths win.
     var seen = Set<String>()
@@ -79,8 +79,13 @@ public struct MCPSanitizer: Sendable, Equatable {
     }
 
     if let hostHome = hostHomePrefix, !hostHome.isEmpty {
+      result = replacePath(result, from: "/private" + hostHome, to: containerHomePrefix)
       result = replacePath(result, from: hostHome, to: containerHomePrefix)
     }
+
+    result = Self.redactMacOSTempFolders(result)
+    result = replacePath(result, from: "/private/tmp", to: "/tmp")
+    result = replacePath(result, from: "/opt/homebrew", to: "/usr/local")
 
     for hostname in hostnamesToRedact {
       result = replaceCaseInsensitive(result, target: hostname, replacement: aliasHostname)
@@ -106,13 +111,91 @@ public struct MCPSanitizer: Sendable, Equatable {
   }
 
   private func replacePath(_ text: String, from: String, to: String) -> String {
-    var result = text.replacingOccurrences(of: from, with: to)
-    let escapedFrom = from.replacingOccurrences(of: "/", with: "\\/")
-    if escapedFrom != from {
-      let escapedTo = to.replacingOccurrences(of: "/", with: "\\/")
-      result = result.replacingOccurrences(of: escapedFrom, with: escapedTo)
+    var result = replaceCaseInsensitive(text, target: from, replacement: to)
+    let variants: [(String, String)] = [
+      ("\\/", "\\/"),
+      ("\\u002f", "\\u002f"),
+      ("%2F", "%2F"),
+    ]
+    for (fromSep, toSep) in variants {
+      let encodedFrom = from.replacingOccurrences(of: "/", with: fromSep)
+      if encodedFrom != from {
+        let encodedTo = to.replacingOccurrences(of: "/", with: toSep)
+        result = replaceCaseInsensitive(result, target: encodedFrom, replacement: encodedTo)
+      }
     }
     return result
+  }
+
+  /// Replaces macOS per-user temp paths (`/private/var/folders/xx/<hash>/T` and
+  /// `/var/folders/xx/<hash>/T`) with `/tmp` without relying on NSRegularExpression.
+  private static func redactMacOSTempFolders(_ text: String) -> String {
+    let prefixes: [(prefix: String, sep: String, replacement: String)] = [
+      ("/private/var/folders/", "/", "/tmp"),
+      ("/var/folders/", "/", "/tmp"),
+      ("\\/private\\/var\\/folders\\/", "\\/", "\\/tmp"),
+      ("\\/var\\/folders\\/", "\\/", "\\/tmp"),
+    ]
+    var result = text
+    for entry in prefixes {
+      result = replaceTempFolderPrefix(
+        result, prefix: entry.prefix, sep: entry.sep, replacement: entry.replacement)
+    }
+    return result
+  }
+
+  private static func replaceTempFolderPrefix(
+    _ text: String, prefix: String, sep: String, replacement: String
+  ) -> String {
+    var out = ""
+    out.reserveCapacity(text.count)
+    var searchStart = text.startIndex
+    while let match = text.range(
+      of: prefix, options: .caseInsensitive, range: searchStart..<text.endIndex)
+    {
+      // Expect two path segments followed by `<sep>T` (optionally followed by sep or delimiter).
+      var cursor = match.upperBound
+      var matchedEnd: String.Index? = nil
+      if let sep1 = text.range(of: sep, range: cursor..<text.endIndex),
+        sep1.lowerBound > cursor,
+        !text[cursor..<sep1.lowerBound].contains(where: { $0.isWhitespace || $0 == "\"" || $0 == "'" })
+      {
+        cursor = sep1.upperBound
+        if let sep2 = text.range(of: sep, range: cursor..<text.endIndex),
+          sep2.lowerBound > cursor,
+          !text[cursor..<sep2.lowerBound].contains(where: {
+            $0.isWhitespace || $0 == "\"" || $0 == "'"
+          })
+        {
+          let afterSep2 = sep2.upperBound
+          if afterSep2 < text.endIndex && (text[afterSep2] == "T" || text[afterSep2] == "t") {
+            let afterT = text.index(after: afterSep2)
+            let boundaryOK =
+              afterT == text.endIndex
+              || text[afterT...].hasPrefix(sep)
+              || text[afterT].isWhitespace
+              || text[afterT] == "\""
+              || text[afterT] == "'"
+              || text[afterT] == ","
+              || text[afterT] == "}"
+              || text[afterT] == "]"
+            if boundaryOK {
+              matchedEnd = afterT
+            }
+          }
+        }
+      }
+      if let matchedEnd {
+        out.append(contentsOf: text[searchStart..<match.lowerBound])
+        out.append(replacement)
+        searchStart = matchedEnd
+      } else {
+        out.append(contentsOf: text[searchStart..<match.upperBound])
+        searchStart = match.upperBound
+      }
+    }
+    out.append(contentsOf: text[searchStart..<text.endIndex])
+    return out
   }
 
   private func replaceCaseInsensitive(_ text: String, target: String, replacement: String) -> String

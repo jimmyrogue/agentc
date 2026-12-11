@@ -97,7 +97,7 @@ struct InitCommand: AsyncParsableCommand, LoggedCommand {
     let agentcDir = targetDir.appendingPathComponent(".agentc")
     try FileManager.default.createDirectory(at: agentcDir, withIntermediateDirectories: true)
 
-    let settings = buildSettings()
+    let settings = try buildSettings()
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
     let data = try encoder.encode(settings)
@@ -105,7 +105,7 @@ struct InitCommand: AsyncParsableCommand, LoggedCommand {
     try data.write(to: agentcDir.appendingPathComponent("settings.json"))
   }
 
-  private func buildSettings() -> ProjectSettings {
+  private func buildSettings() throws -> ProjectSettings {
     let configurations: [String]
     if let raw = options.configurationsFlag, !raw.isEmpty {
       configurations = raw.split(separator: ",").map {
@@ -125,6 +125,7 @@ struct InitCommand: AsyncParsableCommand, LoggedCommand {
     return ProjectSettings(
       agent: .init(
         image: options.image ?? "ghcr.io/laosb/claudec:latest",
+        hostname: try options.hostname.map(GuestHostname.validate),
         profile: options.profile,
         mountPathScheme: options.resolveMountPathScheme(),
         excludes: excludes,

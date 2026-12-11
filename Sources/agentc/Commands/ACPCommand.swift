@@ -47,7 +47,7 @@ struct ACPCommand: AsyncParsableCommand, LoggedCommand {
     let log = try options.stdioLogFile.map { try StdioLog(path: $0) }
     defer { log?.finish() }
     let scratch = FileManager.default.temporaryDirectory
-      .appendingPathComponent("agentc-acp-\(UUID().uuidString)", isDirectory: true)
+      .appendingPathComponent("workspace-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: scratch) }
     // Private, and separate from `scratch`, which is mounted into a container.
@@ -88,7 +88,7 @@ struct ACPCommand: AsyncParsableCommand, LoggedCommand {
         let generation = UUID()
         generations[id] = generation
         var options = baseOptions
-        options.mountPathScheme = .host
+        options.mountPathScheme = workspace == nil ? .workspace : .host
         options.workspace = workspace?.cwd.path ?? scratch.path
         options.stdioLogFile = nil  // Log only the client-visible stream, once.
         var settings = workspace?.settings

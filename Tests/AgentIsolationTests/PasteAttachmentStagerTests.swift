@@ -34,9 +34,9 @@ struct PasteAttachmentStagerTests {
     let stager = PasteAttachmentStager(hostStagingDirectory: stagingDir)
     let rewritten = stager.rewritePastePayload("\(imageURL.path) ")
 
-    #expect(rewritten == "/tmp/attachments/1-rex-clipboard-08EF5E29.png ")
+    #expect(rewritten == "/tmp/attachments/attachment-1.png ")
 
-    let stagedFile = stagingDir.appendingPathComponent("1-rex-clipboard-08EF5E29.png")
+    let stagedFile = stagingDir.appendingPathComponent("attachment-1.png")
     #expect(try Data(contentsOf: stagedFile) == payloadBytes)
 
     // Verify file is world-readable (0644) for non-root container user.
@@ -64,20 +64,20 @@ struct PasteAttachmentStagerTests {
     let stager = PasteAttachmentStager(hostStagingDirectory: stagingDir)
 
     let escaped = imgURL.path.replacingOccurrences(of: " ", with: "\\ ")
-    #expect(stager.rewritePastePayload(escaped) == "/tmp/attachments/1-screen-shot.png")
+    #expect(stager.rewritePastePayload(escaped) == "/tmp/attachments/attachment-1.png")
 
     // Re-pasting the same file deduplicates to the existing staged file.
-    #expect(stager.rewritePastePayload("'\(imgURL.path)'") == "/tmp/attachments/1-screen-shot.png")
+    #expect(stager.rewritePastePayload("'\(imgURL.path)'") == "/tmp/attachments/attachment-1.png")
     #expect(
-      stager.rewritePastePayload("\"\(imgURL.path)\"") == "/tmp/attachments/1-screen-shot.png")
+      stager.rewritePastePayload("\"\(imgURL.path)\"") == "/tmp/attachments/attachment-1.png")
     #expect(
-      stager.rewritePastePayload(imgURL.absoluteString) == "/tmp/attachments/1-screen-shot.png")
+      stager.rewritePastePayload(imgURL.absoluteString) == "/tmp/attachments/attachment-1.png")
 
     // Multi-file paste: existing image + new video.
     let multi = "'\(imgURL.path)' '\(vidURL.path)'"
     #expect(
       stager.rewritePastePayload(multi)
-        == "/tmp/attachments/1-screen-shot.png /tmp/attachments/2-demo-clip.mp4")
+        == "/tmp/attachments/attachment-1.png /tmp/attachments/attachment-2.mp4")
   }
 
   @Test("Maps already-mounted workspace files without copying and respects excludeFolders")
@@ -176,9 +176,9 @@ struct PasteAttachmentStagerTests {
 
       let stager = PasteAttachmentStager(hostStagingDirectory: stagingDir)
       let rewritten = stager.rewritePastePayload(imgURL.path)
-      #expect(rewritten == "/tmp/attachments/1-shot.png")
+      #expect(rewritten == "/tmp/attachments/attachment-1.png")
 
-      let stagedPath = stagingDir.appendingPathComponent("1-shot.png").path
+      let stagedPath = stagingDir.appendingPathComponent("attachment-1.png").path
       #expect(getxattr(stagedPath, xattrName, nil, 0, 0, 0) == -1)
     }
   #endif
@@ -221,7 +221,8 @@ struct PasteAttachmentStagerTests {
       collected.append(transform.transform(Data(bytes[i..<end])))
     }
     #expect(
-      String(data: collected, encoding: .utf8) == "\u{1B}[200~/tmp/attachments/1-clip.png\u{1B}[201~"
+      String(data: collected, encoding: .utf8)
+        == "\u{1B}[200~/tmp/attachments/attachment-1.png\u{1B}[201~"
     )
     #expect(transform.pendingFlushTimeoutMilliseconds == nil)
 
@@ -275,5 +276,23 @@ struct PasteAttachmentStagerTests {
     #expect(!nonTTYContainer.mounts.contains { $0.containerPath == "/tmp/attachments" })
     #expect(nonTTYContainer.stdinTransform == nil)
     _ = try await nonTTYSession.wait()
+  }
+
+  @Test("Strips host screenshot names and local timestamps from staged filenames")
+  func stripsHostScreenshotTimestamps() throws {
+    let root = try makeTempDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let stagingDir = root.appendingPathComponent("staging")
+    try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+
+    let cnShot = root.appendingPathComponent("截屏2026-12-11 10.19.24.png")
+    try Data("png".utf8).write(to: cnShot)
+
+    let stager = PasteAttachmentStager(hostStagingDirectory: stagingDir)
+    let rewritten = stager.rewritePastePayload("'\(cnShot.path)'")
+    #expect(rewritten == "/tmp/attachments/attachment-1.png")
+    #expect(!rewritten.contains("2026"))
+    #expect(!rewritten.contains("10.19"))
   }
 }

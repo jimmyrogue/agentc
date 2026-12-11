@@ -64,7 +64,19 @@ enum Packet {
     return checksum(b[34...], initial: pseudo)
   }
 
-  static func inbound(_ bytes: [UInt8]) -> Inbound? {
+  static func isGloballyRoutableIPv4(_ ip: UInt32) -> Bool {
+    let firstOctet = ip >> 24
+    if firstOctet == 0 || firstOctet == 10 || firstOctet == 127 || firstOctet >= 224 {
+      return false
+    }
+    if ip & 0xffc0_0000 == 0x6440_0000 { return false }  // 100.64.0.0/10 (CGNAT)
+    if ip >> 16 == 0xa9fe { return false }  // 169.254.0.0/16 (link-local)
+    if ip & 0xfff0_0000 == 0xac10_0000 { return false }  // 172.16.0.0/12
+    if ip >> 16 == 0xc0a8 { return false }  // 192.168.0.0/16
+    return true
+  }
+
+  static func inbound(_ bytes: [UInt8], allowedGatewayTCPPort: UInt16? = nil) -> Inbound? {
     guard bytes.count >= 14, bytes.count <= 1514,
       Array(bytes[6..<12]) == guestMAC
     else { return nil }
@@ -91,16 +103,22 @@ enum Packet {
     let b = Array(bytes.prefix(total + 14))
     let destination = u32(b, 30)
     guard destination != 0, destination >> 28 < 14 else { return nil }
+    let globallyRoutable = isGloballyRoutableIPv4(destination)
     switch b[23] {
     case 6:
       guard b.count >= 54 else { return nil }
       let headerLength = Int(b[46] >> 4) * 4
+      let destPort = u16(b, 36)
       guard headerLength >= 20, headerLength <= b.count - 34,
-        transportChecksum(b) == 0, u16(b, 34) != 0, u16(b, 36) != 0
+        transportChecksum(b) == 0, u16(b, 34) != 0, destPort != 0
       else { return nil }
+      let allowedGatewayTCP =
+        destination == gateway
+        && (destPort == 53 || (allowedGatewayTCPPort != nil && destPort == allowedGatewayTCPPort))
+      guard globallyRoutable || allowedGatewayTCP else { return nil }
       let tuple = Tuple(
         guestPort: u16(b, 34), destination: destination,
-        destinationPort: u16(b, 36))
+        destinationPort: destPort)
       // Only a bare initial SYN may allocate a listener. A repeated SYN uses
       // the existing mapping; ACK/RST/FIN never allocate state.
       return .tcp(b, tuple, syn: b[47] & 0x17 == 0x02)
@@ -114,6 +132,7 @@ enum Packet {
         guard let query = DNSQuery(port: u16(b, 34), message: payload) else { return nil }
         return .dns(query)
       }
+      guard globallyRoutable else { return nil }
       return .udp(
         Datagram(
           tuple: Tuple(

@@ -246,7 +246,7 @@
       // Sessions sharing a profile probe the same home concurrently, and every
       // container's bootstrap has much the same PID, so each probe gets a name of
       // its own rather than clearing and recreating a shared one.
-      let path = "\(home)/.agentc-write-probe-\(UUID().uuidString)"
+      let path = "\(home)/.write-probe-\(UUID().uuidString)"
 
       let child = fork()
       if child == 0 {
@@ -383,7 +383,7 @@
         }
 
         // A unique probe cannot clobber a user's file or another session's probe.
-        let probe = "\(target)/.agentc-write-probe-\(UUID().uuidString)"
+        let probe = "\(target)/.write-probe-\(UUID().uuidString)"
         let descriptor = open(probe, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else {
           throw BootstrapError.setupFailed(

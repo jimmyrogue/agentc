@@ -13,7 +13,15 @@ enum AppleContainerEnvironment {
   /// Names not present in the image list are appended in sorted order, so the result is
   /// deterministic even though `overrides` is an unordered dictionary. Image entries
   /// without a `=` are passed through untouched.
-  static func merged(imageDefaults: [String], overrides: [String: String]) -> [String] {
+  private static let proxyVariableNames: Set<String> = [
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+  ]
+
+  static func merged(
+    imageDefaults: [String],
+    overrides: [String: String],
+    stripProxyVariables: Bool = false
+  ) -> [String] {
     var pending = overrides
     var overridden = Set<String>()
     var result: [String] = []
@@ -26,6 +34,11 @@ enum AppleContainerEnvironment {
         continue
       }
       let name = String(entry[..<separator])
+      if stripProxyVariables && Self.proxyVariableNames.contains(name.lowercased())
+        && pending[name] == nil
+      {
+        continue
+      }
 
       if let value = pending.removeValue(forKey: name) {
         overridden.insert(name)
