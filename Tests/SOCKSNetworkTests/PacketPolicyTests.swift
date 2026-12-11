@@ -82,5 +82,44 @@
         Packet.inbound(
           Self.tcpSYN(destination: Packet.gateway, port: 3426), allowedGatewayTCPPort: 3426) != nil)
     }
+
+    @Test("SOCKSNetworkIdentity.random produces valid, non-legacy DHCP-style subnets and MACs")
+    func randomNetworkIdentityIsValidAndDynamic() {
+      var seenIPs = Set<UInt32>()
+      for _ in 0..<20 {
+        let id = SOCKSNetworkIdentity.random()
+        #expect(id.isValid)
+        #expect(id != .legacyDefault)
+        #expect(id.guestIP != SOCKSNetworkIdentity.legacyDefault.guestIP)
+        #expect(id.guestMAC != SOCKSNetworkIdentity.legacyDefault.guestMAC)
+        #expect((id.guestMAC[0] & 0x01) == 0)  // unicast
+        #expect((id.guestMAC[0] & 0x02) == 0x02)  // locally administered
+        seenIPs.insert(id.guestIP)
+      }
+      #expect(seenIPs.count > 1)
+    }
+
+    @Test("Packet.inbound enforces dynamic identity MAC and IP addresses")
+    func inboundEnforcesCustomIdentity() {
+      let id = SOCKSNetworkIdentity.random()
+      var frame = id.gatewayMAC + id.guestMAC + [0x08, 0x00]
+      frame += [UInt8](repeating: 0, count: 40)
+      frame[14] = 0x45
+      Packet.put16(40, &frame, 16)
+      frame[22] = 64
+      frame[23] = 6
+      Packet.put32(id.guestIP, &frame, 26)
+      Packet.put32(0x0101_0101, &frame, 30)
+      Packet.put16(Packet.checksum(frame[14..<34]), &frame, 24)
+      Packet.put16(45000, &frame, 34)
+      Packet.put16(443, &frame, 36)
+      frame[46] = 0x50
+      frame[47] = 0x02
+      Packet.put16(65535, &frame, 48)
+      Packet.put16(Packet.transportChecksum(frame), &frame, 50)
+
+      #expect(Packet.inbound(frame, identity: id) != nil)
+      #expect(Packet.inbound(frame, identity: .legacyDefault) == nil)
+    }
   }
 #endif

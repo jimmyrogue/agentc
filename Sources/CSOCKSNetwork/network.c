@@ -29,6 +29,7 @@ static agentc_lwip_output emit;
 static void *emit_context;
 static int initialized;
 static u8_t extension_id;
+static uint8_t configured_gateway_mac[6] = {2, 0, 0, 0, 0, 1};
 
 u32_t sys_now(void) {
   struct timespec now;
@@ -46,13 +47,12 @@ static err_t link_output(struct netif *netif, struct pbuf *p) {
 }
 
 static err_t interface_init(struct netif *netif) {
-  static const uint8_t mac[] = {2, 0, 0, 0, 0, 1};
   netif->name[0] = 's'; netif->name[1] = 'p';
   netif->output = etharp_output;
   netif->linkoutput = link_output;
   netif->mtu = 1500;
   netif->hwaddr_len = 6;
-  memcpy(netif->hwaddr, mac, 6);
+  memcpy(netif->hwaddr, configured_gateway_mac, 6);
   netif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP;
   return ERR_OK;
 }
@@ -123,14 +123,20 @@ static err_t accepted(void *arg, struct tcp_pcb *pcb, err_t err) {
   return ERR_OK;
 }
 
-int agentc_lwip_init(agentc_lwip_output output, void *context) {
-  if (initialized || output == NULL) return 0;
+int agentc_lwip_init_with_identity(agentc_lwip_output output, void *context,
+                                   uint32_t gateway_ip, const uint8_t gateway_mac[6]) {
+  if (initialized || output == NULL || gateway_mac == NULL) return 0;
   initialized = 1;
   emit = output; emit_context = context;
+  memcpy(configured_gateway_mac, gateway_mac, 6);
   lwip_init();
   extension_id = tcp_ext_arg_alloc_id();
   ip4_addr_t address, mask, gateway;
-  IP4_ADDR(&address, 10, 87, 0, 1);
+  IP4_ADDR(&address,
+           (gateway_ip >> 24) & 0xff,
+           (gateway_ip >> 16) & 0xff,
+           (gateway_ip >> 8) & 0xff,
+           gateway_ip & 0xff);
   IP4_ADDR(&mask, 255, 255, 255, 0);
   ip4_addr_set_zero(&gateway);
   if (!netif_add(&interface, &address, &mask, &gateway, NULL,
@@ -139,6 +145,11 @@ int agentc_lwip_init(agentc_lwip_output output, void *context) {
   netif_set_up(&interface);
   netif_set_link_up(&interface);
   return 1;
+}
+
+int agentc_lwip_init(agentc_lwip_output output, void *context) {
+  static const uint8_t default_mac[6] = {2, 0, 0, 0, 0, 1};
+  return agentc_lwip_init_with_identity(output, context, 0x0a570001u, default_mac);
 }
 
 void agentc_lwip_input(const uint8_t *bytes, size_t length) {

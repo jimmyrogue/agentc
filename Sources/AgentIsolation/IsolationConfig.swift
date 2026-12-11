@@ -105,6 +105,92 @@ public enum GuestHostname {
   }
 }
 
+/// Realistic overseas workstation defaults (timezone, locale, terminal capabilities)
+/// applied when SOCKS5 isolation or explicit persona settings are configured.
+public enum OverseasPersona {
+  public static let defaultTimezone = "America/Los_Angeles"
+  public static let defaultLocale = "en_US.UTF-8"
+  public static let defaultLanguage = "en_US:en"
+
+  public struct ValidationError: Error, LocalizedError, CustomStringConvertible, Equatable {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var description: String { message }
+    public var errorDescription: String? { message }
+  }
+
+  public static func validateTimezone(_ raw: String) throws -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed.utf8.count <= 64,
+      !trimmed.hasPrefix("/"), !trimmed.hasSuffix("/"), !trimmed.contains("..")
+    else {
+      throw ValidationError(
+        "Invalid timezone '\(raw)': expected an IANA name like America/Los_Angeles.")
+    }
+    let segments = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+    guard (1...3).contains(segments.count),
+      segments.allSatisfy({ segment in
+        !segment.isEmpty
+          && segment.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return (v >= 0x30 && v <= 0x39)
+              || (v >= 0x41 && v <= 0x5A)
+              || (v >= 0x61 && v <= 0x7A)
+              || v == 0x5F || v == 0x2D || v == 0x2B
+          }
+      })
+    else {
+      throw ValidationError(
+        "Invalid timezone '\(raw)': expected an IANA name like America/Los_Angeles.")
+    }
+    return trimmed
+  }
+
+  public static func validateLocale(_ raw: String) throws -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed.utf8.count <= 64,
+      trimmed.unicodeScalars.allSatisfy({ scalar in
+        let v = scalar.value
+        return (v >= 0x30 && v <= 0x39)
+          || (v >= 0x41 && v <= 0x5A)
+          || (v >= 0x61 && v <= 0x7A)
+          || v == 0x5F || v == 0x2D || v == 0x2E || v == 0x40
+      })
+    else {
+      throw ValidationError(
+        "Invalid locale '\(raw)': expected a POSIX locale like en_US.UTF-8.")
+    }
+    return trimmed
+  }
+
+  public static func applyDefaults(
+    to environment: [String: String],
+    timezone: String?,
+    locale: String?,
+    socks5Active: Bool
+  ) -> [String: String] {
+    guard socks5Active || timezone != nil || locale != nil else {
+      return environment
+    }
+    var result = environment
+    if let effectiveTZ = timezone ?? (socks5Active ? defaultTimezone : nil), result["TZ"] == nil {
+      result["TZ"] = effectiveTZ
+    }
+    if let effectiveLocale = locale ?? (socks5Active ? defaultLocale : nil) {
+      if result["LANG"] == nil { result["LANG"] = effectiveLocale }
+      if result["LC_ALL"] == nil { result["LC_ALL"] = effectiveLocale }
+      if result["LANGUAGE"] == nil {
+        let base = effectiveLocale.split(separator: ".").first.map(String.init) ?? "en_US"
+        let short = base.split(separator: "_").first.map(String.init) ?? "en"
+        result["LANGUAGE"] = base == short ? base : "\(base):\(short)"
+      }
+    }
+    if result["TERM"] == nil { result["TERM"] = "xterm-256color" }
+    if result["COLORTERM"] == nil { result["COLORTERM"] = "truecolor" }
+    return result
+  }
+}
+
 /// Configuration for running an isolated agent container session.
 public struct IsolationConfig: Sendable {
   /// Container image reference (e.g. "ghcr.io/laosb/claudec:latest").

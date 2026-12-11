@@ -46,6 +46,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
   public struct AgentSettings: Codable, Sendable, Equatable {
     public var image: String?
     public var hostname: String?
+    public var timezone: String?
+    public var locale: String?
     public var profile: String?
     public var mountPathScheme: MountPathScheme?
     public var excludes: [String]?
@@ -91,6 +93,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     public init(
       image: String? = nil,
       hostname: String? = nil,
+      timezone: String? = nil,
+      locale: String? = nil,
       profile: String? = nil,
       mountPathScheme: MountPathScheme? = nil,
       excludes: [String]? = nil,
@@ -111,6 +115,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     ) {
       self.image = image
       self.hostname = hostname
+      self.timezone = timezone
+      self.locale = locale
       self.profile = profile
       self.mountPathScheme = mountPathScheme
       self.excludes = excludes

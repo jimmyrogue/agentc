@@ -132,6 +132,19 @@ struct SharedOptions: ParsableArguments {
   )
   var socks5Dns: String?
 
+  @Option(
+    name: .customLong("timezone"),
+    help:
+      "Guest IANA timezone (e.g. America/Los_Angeles). Defaults to America/Los_Angeles in SOCKS5 mode."
+  )
+  var timezone: String?
+
+  @Option(
+    name: .customLong("locale"),
+    help: "Guest locale (e.g. en_US.UTF-8). Defaults to en_US.UTF-8 in SOCKS5 mode."
+  )
+  var locale: String?
+
   @Flag(name: .long, help: "Authorize configured host binaries to execute outside the container.")
   var allowHostBinaries: Bool = false
 
@@ -528,9 +541,35 @@ extension SharedOptions {
     return result
   }
 
-  func resolveSOCKS5Proxy(projectSettings: ProjectSettings? = nil) throws -> SOCKS5Proxy? {
-    let dnsEndpoint = socks5Dns ?? projectSettings?.agent?.socks5Dns
-    guard let value = socks5Proxy ?? projectSettings?.agent?.socks5Proxy else {
+  func resolveTimezone(projectSettings: ProjectSettings? = nil) throws -> String? {
+    guard let raw = timezone ?? projectSettings?.agent?.timezone else { return nil }
+    return try OverseasPersona.validateTimezone(raw)
+  }
+
+  func resolveLocale(projectSettings: ProjectSettings? = nil) throws -> String? {
+    guard let raw = locale ?? projectSettings?.agent?.locale else { return nil }
+    return try OverseasPersona.validateLocale(raw)
+  }
+
+  func resolveSOCKS5Proxy(
+    projectSettings: ProjectSettings? = nil,
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) throws -> SOCKS5Proxy? {
+    let envProxy = environment["AGENTC_SOCKS5_PROXY"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let envDNS = environment["AGENTC_SOCKS5_DNS"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let dnsEndpoint =
+      socks5Dns ?? projectSettings?.agent?.socks5Dns
+      ?? (envDNS?.isEmpty == false ? envDNS : nil)
+    guard
+      let value = socks5Proxy ?? projectSettings?.agent?.socks5Proxy
+        ?? (envProxy?.isEmpty == false ? envProxy : nil)
+    else {
+      if let requireFlag = environment["AGENTC_REQUIRE_SOCKS5"]?.lowercased(),
+        requireFlag == "1" || requireFlag == "true"
+      {
+        throw SOCKS5Proxy.ConfigurationError(
+          "SOCKS5 proxy is required (AGENTC_REQUIRE_SOCKS5 is set), but none was configured.")
+      }
       guard dnsEndpoint == nil else {
         throw SOCKS5Proxy.ConfigurationError(
           "--socks5-dns / agent.socks5Dns requires a SOCKS5 proxy (--socks5-proxy / agent.socks5Proxy)."
@@ -543,7 +582,7 @@ extension SharedOptions {
         "SOCKS5 enforcement requires the Apple Containerization runtime.")
     }
     let dns = try dnsEndpoint.map { try SOCKS5DNS(url: $0) } ?? .default
-    return try SOCKS5Proxy(url: value, environment: ProcessInfo.processInfo.environment, dns: dns)
+    return try SOCKS5Proxy(url: value, environment: environment, dns: dns)
   }
 
   /// Resolve entrypoint arguments.

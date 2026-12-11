@@ -126,6 +126,8 @@ struct InitCommand: AsyncParsableCommand, LoggedCommand {
       agent: .init(
         image: options.image ?? "ghcr.io/laosb/claudec:latest",
         hostname: try options.hostname.map(GuestHostname.validate),
+        timezone: try options.timezone.map(OverseasPersona.validateTimezone),
+        locale: try options.locale.map(OverseasPersona.validateLocale),
         profile: options.profile,
         mountPathScheme: options.resolveMountPathScheme(),
         excludes: excludes,

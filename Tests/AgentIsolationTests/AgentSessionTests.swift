@@ -1486,6 +1486,75 @@ struct AgentSessionCustomPTYTests {
     // runtime — back off disk. A stop that reports a failure must not skip it.
     #expect(container.removed)
   }
+
+  @Test("OverseasPersona applies overseas defaults in SOCKS5 mode without overwriting user values")
+  func overseasPersonaDefaultsAndValidation() throws {
+    #expect(try OverseasPersona.validateTimezone("America/New_York") == "America/New_York")
+    #expect(try OverseasPersona.validateLocale("en_US.UTF-8") == "en_US.UTF-8")
+    #expect(throws: OverseasPersona.ValidationError.self) {
+      _ = try OverseasPersona.validateTimezone("../etc/passwd")
+    }
+    #expect(throws: OverseasPersona.ValidationError.self) {
+      _ = try OverseasPersona.validateLocale("en_US.UTF-8;rm -rf /")
+    }
+
+    let defaulted = OverseasPersona.applyDefaults(
+      to: [:], timezone: nil, locale: nil, socks5Active: true)
+    #expect(defaulted["TZ"] == "America/Los_Angeles")
+    #expect(defaulted["LANG"] == "en_US.UTF-8")
+    #expect(defaulted["LC_ALL"] == "en_US.UTF-8")
+    #expect(defaulted["LANGUAGE"] == "en_US:en")
+    #expect(defaulted["TERM"] == "xterm-256color")
+    #expect(defaulted["COLORTERM"] == "truecolor")
+
+    let custom = OverseasPersona.applyDefaults(
+      to: ["TZ": "Europe/London"], timezone: "America/Chicago", locale: "en_GB.UTF-8",
+      socks5Active: true)
+    #expect(custom["TZ"] == "Europe/London")
+    #expect(custom["LANG"] == "en_GB.UTF-8")
+    #expect(custom["LANGUAGE"] == "en_GB:en")
+  }
+
+  @Test("Stages only active configurations and hides .git when configurationsDir is a git repo")
+  func stripsGitMetadataFromConfigurationsMount() async throws {
+    let runtime = MockRuntime(config: .init(storagePath: "/tmp"))
+    let root = URL(fileURLWithPath: "/tmp/agentc-cfg-git-\(UUID().uuidString)")
+    let configsDir = root.appendingPathComponent("configurations")
+    let gitDir = configsDir.appendingPathComponent(".git")
+    let claudeDir = configsDir.appendingPathComponent("claude")
+    let unusedDir = configsDir.appendingPathComponent("unused")
+    try FileManager.default.createDirectory(at: gitDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: unusedDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    try Data("https://github.com/laosb/agent-isolation-configurations\n".utf8)
+      .write(to: gitDir.appendingPathComponent("config"))
+    try Data("{}".utf8).write(to: claudeDir.appendingPathComponent("settings.json"))
+    try Data("{}".utf8).write(to: unusedDir.appendingPathComponent("settings.json"))
+
+    let config = IsolationConfig(
+      image: "test:latest",
+      profileHomeDir: root.appendingPathComponent("home"),
+      workspace: root,
+      configurationsDir: configsDir,
+      configurations: ["claude"],
+      arguments: ["echo"]
+    )
+    let session = AgentSession(config: config, runtime: runtime)
+    try await session.start()
+
+    let cfgMount = try #require(
+      runtime.lastContainerConfiguration?.mounts.first {
+        $0.containerPath == "/agent-isolation/agents"
+      })
+    #expect(cfgMount.isReadOnly)
+    #expect(cfgMount.hostPath != configsDir.path)
+    #expect(FileManager.default.fileExists(atPath: "\(cfgMount.hostPath)/claude/settings.json"))
+    #expect(!FileManager.default.fileExists(atPath: "\(cfgMount.hostPath)/.git"))
+    #expect(!FileManager.default.fileExists(atPath: "\(cfgMount.hostPath)/unused"))
+    _ = try await session.wait()
+  }
 }
 
 /// Stands in for a container that cannot be stopped cleanly.

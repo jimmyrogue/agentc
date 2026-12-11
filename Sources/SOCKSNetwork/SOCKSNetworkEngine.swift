@@ -9,11 +9,12 @@
     /// never closed. Any control byte or control EOF terminates the engine.
     public static func run(
       proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
-      guestMCPPort: UInt16? = nil
+      guestMCPPort: UInt16? = nil, identity: SOCKSNetworkIdentity = .legacyDefault
     ) async throws {
       let engine = PacketEngine(
         proxy: proxy, packetFD: packetFD,
-        controlFD: controlFD, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort)
+        controlFD: controlFD, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
+        identity: identity)
       try await engine.run()
     }
   }
@@ -77,6 +78,7 @@
     private let controlFD: Int32
     private let hostMCPPort: UInt16?
     private let guestMCPPort: UInt16?
+    private let identity: SOCKSNetworkIdentity
     private let output = LWIPOutput()
     private let clock = ContinuousClock()
     private var flows: [UInt32: Flow] = [:]
@@ -91,13 +93,14 @@
 
     init(
       proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
-      guestMCPPort: UInt16? = nil
+      guestMCPPort: UInt16? = nil, identity: SOCKSNetworkIdentity = .legacyDefault
     ) {
       self.proxy = proxy
       self.packetFD = packetFD
       self.controlFD = controlFD
       self.hostMCPPort = hostMCPPort
       self.guestMCPPort = guestMCPPort
+      self.identity = identity
     }
 
     func run() async throws {
@@ -127,7 +130,7 @@
           controlFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout.size(ofValue: one)))
           == 0
       else { throw PacketEngineError.system(errno) }
-      guard output.initialize() else { throw PacketEngineError.alreadyInitialized }
+      guard output.initialize(identity: identity) else { throw PacketEngineError.alreadyInitialized }
       let wakeups = PacketEngineWakeups(packetFD: packetFD, controlFD: controlFD)
       self.wakeups = wakeups
       defer { self.wakeups = nil }
@@ -192,7 +195,10 @@
 
     private func process(_ bytes: [UInt8]) {
       let allowedMCPPort = hostMCPPort != nil ? (guestMCPPort ?? hostMCPPort) : nil
-      guard let packet = Packet.inbound(bytes, allowedGatewayTCPPort: allowedMCPPort) else {
+      guard
+        let packet = Packet.inbound(
+          bytes, allowedGatewayTCPPort: allowedMCPPort, identity: identity)
+      else {
         return
       }
       switch packet {
@@ -214,7 +220,8 @@
         // Keep mappings through TIME_WAIT; never reopen the same translated
         // port while lwIP or the bounded output queue can still reference it.
         flows[slot]?.activity = clock.now
-        LWIPOutput.input(Packet.translatedInbound(frame, localPort: localPort(slot)))
+        LWIPOutput.input(
+          Packet.translatedInbound(frame, localPort: localPort(slot), identity: identity))
       case .dns(let query):
         guard dns.count < 32 else { return }
         serial &+= 1
@@ -239,7 +246,7 @@
           let port = Packet.u16(frame, 34)
           guard port >= 20000, port < 20128,
             let flow = flows[UInt32(port - 20000)],
-            let packet = Packet.translatedOutbound(frame, tuple: flow.tuple)
+            let packet = Packet.translatedOutbound(frame, tuple: flow.tuple, identity: identity)
           else {
             output.removeFirst()
             continue
@@ -363,7 +370,7 @@
       guard let flow = flows[slot], active(slot, generation) else { return }
       do {
         let connection: SOCKS5Connection
-        if flow.tuple.destination == Packet.gateway,
+        if flow.tuple.destination == identity.gatewayIP,
           let hostMCPPort,
           flow.tuple.destinationPort == (guestMCPPort ?? hostMCPPort)
         {
@@ -372,7 +379,7 @@
           // The gateway is a DNS service, not a literal upstream host. TCP
           // fallback after a truncated UDP answer uses the same fixed resolver.
           let gatewayDNS =
-            flow.tuple.destination == Packet.gateway && flow.tuple.destinationPort == 53
+            flow.tuple.destination == identity.gatewayIP && flow.tuple.destinationPort == 53
           connection = try await SOCKS5Connection.connect(
             proxy: proxy, destination: gatewayDNS ? proxy.dns.host : flow.tuple.address,
             port: gatewayDNS ? proxy.dns.port : flow.tuple.destinationPort)
@@ -568,7 +575,7 @@
           }
           guard activeUDP(tuple, generation) else { return }
           let datagram = Packet.Datagram(tuple: tuple, payload: [])
-          if let frame = datagram.response(Array(data)) {
+          if let frame = datagram.response(Array(data), identity: identity) {
             output.append(frame)
             wakeups?.signal()
             udpFlows[tuple]?.activity = clock.now
@@ -606,7 +613,9 @@
         let count = Int(Packet.u16(prefix, 0))
         guard count >= 12 else { throw PacketEngineError.invalidDNS }
         let answer = try await Self.readExactly(count, from: socket)
-        if !stopped, dns[id] != nil, !Task.isCancelled, let frame = query.response(answer) {
+        if !stopped, dns[id] != nil, !Task.isCancelled,
+          let frame = query.response(answer, identity: identity)
+        {
           output.append(frame)
           wakeups?.signal()
         }

@@ -324,7 +324,8 @@
         let socksInterface: SOCKSNetworkInterface?
         if let socks5Proxy {
           let helper = try await SOCKSNetworkHelper.launch(
-            proxy: socks5Proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort)
+            proxy: socks5Proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
+            identity: .random())
           networkHelper = helper
           socksInterface = try SOCKSNetworkInterface(helper: helper)
         } else {
@@ -358,9 +359,9 @@
             .ipv6AllNodes(),
             .ipv6AllRouters(),
           ]
-          if socksInterface != nil, self.hostMCPPort != nil {
+          if let socksInterface, self.hostMCPPort != nil {
             hostEntries.append(
-              .init(ipAddress: SOCKSNetworkInterface.gateway, hostnames: ["mcp.internal"]))
+              .init(ipAddress: socksInterface.gatewayAddress, hostnames: ["mcp.internal"]))
           }
           containerConfig.hosts = Hosts(entries: hostEntries)
           containerConfig.useInit = true
@@ -369,7 +370,7 @@
             // Explicitly replace the complete interface list before create()
             // starts the VM. There is no normal NAT attachment or fallback.
             containerConfig.interfaces = [socksInterface]
-            containerConfig.dns = DNS(nameservers: [SOCKSNetworkInterface.gateway])
+            containerConfig.dns = DNS(nameservers: [socksInterface.gatewayAddress])
           }
 
           for relay in configuration.socketRelays {

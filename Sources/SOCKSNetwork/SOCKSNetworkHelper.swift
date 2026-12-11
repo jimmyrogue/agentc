@@ -18,9 +18,13 @@
       var control: FileHandle?
     }
 
+    public let identity: SOCKSNetworkIdentity
     private let state: Mutex<State>
 
-    private init(process: Process, packet: FileHandle, control: FileHandle) {
+    private init(
+      process: Process, packet: FileHandle, control: FileHandle, identity: SOCKSNetworkIdentity
+    ) {
+      self.identity = identity
       state = Mutex(State(process: process, packet: packet, control: control))
     }
 
@@ -30,6 +34,7 @@
       proxy: SOCKS5Proxy,
       hostMCPPort: UInt16? = nil,
       guestMCPPort: UInt16? = nil,
+      identity: SOCKSNetworkIdentity = .legacyDefault,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
     ) async throws -> SOCKSNetworkHelper {
@@ -41,7 +46,7 @@
             with: Result {
               try start(
                 proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
-                executableURL: executableURL, startupTimeout: startupTimeout)
+                identity: identity, executableURL: executableURL, startupTimeout: startupTimeout)
             })
         }
       }
@@ -61,6 +66,7 @@
       proxy: SOCKS5Proxy,
       hostMCPPort: UInt16? = nil,
       guestMCPPort: UInt16? = nil,
+      identity: SOCKSNetworkIdentity = .legacyDefault,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
     ) throws -> SOCKSNetworkHelper {
@@ -68,7 +74,7 @@
         throw HelperError.invalidConfiguration
       }
       let configuration = Configuration(
-        proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort)
+        proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort, identity: identity)
       try configuration.validate()
       let frame = try configuration.frame()
       guard let executable = executableURL ?? Bundle.main.executableURL,
@@ -100,7 +106,7 @@
       process.standardOutput = controlChild
       process.standardError = FileHandle.standardError
       let helper = SOCKSNetworkHelper(
-        process: process, packet: packetParent, control: controlParent)
+        process: process, packet: packetParent, control: controlParent, identity: identity)
       do {
         try process.run()
         // Close these immediately: keeping a duplicate child control endpoint
@@ -202,7 +208,8 @@
         try await SOCKSNetworkEngine.run(
           proxy: configuration.proxy, packetFD: STDIN_FILENO,
           controlFD: STDOUT_FILENO, hostMCPPort: configuration.hostMCPPort,
-          guestMCPPort: configuration.guestMCPPort)
+          guestMCPPort: configuration.guestMCPPort,
+          identity: configuration.identity ?? .legacyDefault)
         return 0
       } catch {
         try? FileHandle.standardError.write(
@@ -217,12 +224,17 @@
       let proxy: SOCKS5Proxy
       let hostMCPPort: UInt16?
       let guestMCPPort: UInt16?
+      let identity: SOCKSNetworkIdentity?
 
-      init(proxy: SOCKS5Proxy, hostMCPPort: UInt16?, guestMCPPort: UInt16? = nil) {
+      init(
+        proxy: SOCKS5Proxy, hostMCPPort: UInt16?, guestMCPPort: UInt16? = nil,
+        identity: SOCKSNetworkIdentity? = nil
+      ) {
         version = 1
         self.proxy = proxy
         self.hostMCPPort = hostMCPPort
         self.guestMCPPort = guestMCPPort
+        self.identity = identity
       }
 
       func validate() throws {
@@ -231,6 +243,7 @@
         guard version == 1, !proxy.host.isEmpty, proxy.host.utf8.count <= 1024,
           !proxy.host.contains("\0"), proxy.port != 0, hostMCPPort != 0,
           guestMCPPort != 0, guestMCPPort != 53,
+          (identity?.isValid ?? true),
           (proxy.username == nil) == (proxy.password == nil),
           [proxy.username, proxy.password].compactMap({ $0 }).allSatisfy({
             (1...255).contains($0.utf8.count) && !$0.contains("\0")

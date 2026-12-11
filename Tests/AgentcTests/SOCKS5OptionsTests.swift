@@ -122,4 +122,19 @@ struct SOCKS5OptionsTests {
     #expect(try command.options.resolveSOCKS5Proxy()?.port == 1080)
     #expect(try command.options.resolveSOCKS5Proxy()?.dns.host == "9.9.9.9")
   }
+
+  @Test func environmentFallbackAndRequireSocks5FailClosed() throws {
+    let options = try SharedOptions.parse(["--runtime", "apple-container"])
+    let envProxy = try options.resolveSOCKS5Proxy(
+      environment: [
+        "AGENTC_SOCKS5_PROXY": "socks5://127.0.0.1:7891",
+        "AGENTC_SOCKS5_DNS": "8.8.8.8:53",
+      ])
+    #expect(envProxy?.port == 7891)
+    #expect(envProxy?.dns.host == "8.8.8.8")
+
+    #expect(throws: SOCKS5Proxy.ConfigurationError.self) {
+      _ = try options.resolveSOCKS5Proxy(environment: ["AGENTC_REQUIRE_SOCKS5": "1"])
+    }
+  }
 }

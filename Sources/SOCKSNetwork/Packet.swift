@@ -1,13 +1,101 @@
 import Foundation
 
+/// Per-session L2/L3 identity for the isolated guest interface.
+/// Randomized per session so containers do not share a static MAC/IP fingerprint.
+public struct SOCKSNetworkIdentity: Codable, Sendable, Equatable {
+  public let guestIP: UInt32
+  public let gatewayIP: UInt32
+  public let guestMAC: [UInt8]
+  public let gatewayMAC: [UInt8]
+
+  public static let legacyDefault = SOCKSNetworkIdentity(
+    guestIP: 0x0a57_0002,
+    gatewayIP: 0x0a57_0001,
+    guestMAC: [2, 0, 0, 0, 0, 2],
+    gatewayMAC: [2, 0, 0, 0, 0, 1]
+  )
+
+  public init(guestIP: UInt32, gatewayIP: UInt32, guestMAC: [UInt8], gatewayMAC: [UInt8]) {
+    self.guestIP = guestIP
+    self.gatewayIP = gatewayIP
+    self.guestMAC = guestMAC
+    self.gatewayMAC = gatewayMAC
+  }
+
+  public var isValid: Bool {
+    guard guestMAC.count == 6, gatewayMAC.count == 6, guestMAC != gatewayMAC,
+      (guestMAC[0] & 0x01) == 0, (gatewayMAC[0] & 0x01) == 0,
+      guestIP != gatewayIP,
+      (guestIP & 0xffff_ff00) == (gatewayIP & 0xffff_ff00),
+      (guestIP & 0xff) >= 2 && (guestIP & 0xff) <= 254,
+      (gatewayIP & 0xff) >= 1 && (gatewayIP & 0xff) <= 254
+    else { return false }
+    return true
+  }
+
+  public var guestAddress: String { Self.formatIPv4(guestIP) }
+  public var guestCIDR: String { "\(guestAddress)/24" }
+  public var gatewayAddress: String { Self.formatIPv4(gatewayIP) }
+  public var guestMACString: String { Self.formatMAC(guestMAC) }
+  public var gatewayMACString: String { Self.formatMAC(gatewayMAC) }
+
+  /// Generates a realistic DHCP-style RFC1918 `/24` subnet and distinct random
+  /// locally-administered unicast MAC addresses.
+  public static func random() -> SOCKSNetworkIdentity {
+    let subnet: UInt32
+    switch Int.random(in: 0..<3) {
+    case 0:
+      // 192.168.<2..250>.0/24 (typical residential/office router subnet)
+      let third = UInt32.random(in: 2...250)
+      subnet = 0xc0a8_0000 | (third << 8)
+    case 1:
+      // 172.<16..31>.<2..250>.0/24
+      let second = UInt32.random(in: 16...31)
+      let third = UInt32.random(in: 2...250)
+      subnet = 0xac00_0000 | (second << 16) | (third << 8)
+    default:
+      // 10.<1..254>.<2..250>.0/24 (avoiding legacy 10.87.0.0/24)
+      var second = UInt32.random(in: 1...254)
+      if second == 87 { second = 88 }
+      let third = UInt32.random(in: 2...250)
+      subnet = 0x0a00_0000 | (second << 16) | (third << 8)
+    }
+    let gatewayIP = subnet | 1
+    let guestIP = subnet | UInt32.random(in: 10...200)
+    let guestMAC = randomUnicastMAC()
+    var gatewayMAC = randomUnicastMAC()
+    while gatewayMAC == guestMAC {
+      gatewayMAC = randomUnicastMAC()
+    }
+    return SOCKSNetworkIdentity(
+      guestIP: guestIP, gatewayIP: gatewayIP, guestMAC: guestMAC, gatewayMAC: gatewayMAC)
+  }
+
+  private static func randomUnicastMAC() -> [UInt8] {
+    var bytes = (0..<6).map { _ in UInt8.random(in: 0...255) }
+    // Unicast (bit 0 = 0), locally administered (bit 1 = 1), non-zero OUI body.
+    bytes[0] = (bytes[0] & 0xfc) | 0x02
+    if bytes[1] == 0 && bytes[2] == 0 { bytes[1] = UInt8.random(in: 1...254) }
+    return bytes
+  }
+
+  private static func formatIPv4(_ ip: UInt32) -> String {
+    "\(ip >> 24).\((ip >> 16) & 255).\((ip >> 8) & 255).\(ip & 255)"
+  }
+
+  private static func formatMAC(_ bytes: [UInt8]) -> String {
+    bytes.map { String(format: "%02x", $0) }.joined(separator: ":")
+  }
+}
+
 /// The child's complete guest-facing packet policy. Unsupported EtherTypes,
 /// IPv4 options, fragments, ICMP, and IPv6 are dropped.
 /// Checksums are verified before any address translation is permitted.
 enum Packet {
-  static let guest: UInt32 = 0x0a57_0002
-  static let gateway: UInt32 = 0x0a57_0001
-  static let guestMAC: [UInt8] = [2, 0, 0, 0, 0, 2]
-  static let gatewayMAC: [UInt8] = [2, 0, 0, 0, 0, 1]
+  static let guest: UInt32 = SOCKSNetworkIdentity.legacyDefault.guestIP
+  static let gateway: UInt32 = SOCKSNetworkIdentity.legacyDefault.gatewayIP
+  static let guestMAC: [UInt8] = SOCKSNetworkIdentity.legacyDefault.guestMAC
+  static let gatewayMAC: [UInt8] = SOCKSNetworkIdentity.legacyDefault.gatewayMAC
 
   struct Tuple: Hashable, Sendable {
     let guestPort: UInt16
@@ -76,27 +164,31 @@ enum Packet {
     return true
   }
 
-  static func inbound(_ bytes: [UInt8], allowedGatewayTCPPort: UInt16? = nil) -> Inbound? {
+  static func inbound(
+    _ bytes: [UInt8],
+    allowedGatewayTCPPort: UInt16? = nil,
+    identity: SOCKSNetworkIdentity = .legacyDefault
+  ) -> Inbound? {
     guard bytes.count >= 14, bytes.count <= 1514,
-      Array(bytes[6..<12]) == guestMAC
+      Array(bytes[6..<12]) == identity.guestMAC
     else { return nil }
     let etherType = u16(bytes, 12)
     if etherType == 0x0806 {
       guard bytes.count >= 42,
-        Array(bytes[0..<6]) == gatewayMAC
+        Array(bytes[0..<6]) == identity.gatewayMAC
           || Array(bytes[0..<6]) == [UInt8](repeating: 255, count: 6),
         u16(bytes, 14) == 1, u16(bytes, 16) == 0x0800,
         bytes[18] == 6, bytes[19] == 4,
         u16(bytes, 20) == 1 || u16(bytes, 20) == 2,
-        Array(bytes[22..<28]) == guestMAC,
-        u32(bytes, 28) == guest, u32(bytes, 38) == gateway
+        Array(bytes[22..<28]) == identity.guestMAC,
+        u32(bytes, 28) == identity.guestIP, u32(bytes, 38) == identity.gatewayIP
       else { return nil }
       return .arp(Array(bytes.prefix(42)))
     }
     guard etherType == 0x0800, bytes.count >= 34,
-      Array(bytes[0..<6]) == gatewayMAC, bytes[14] == 0x45,
+      Array(bytes[0..<6]) == identity.gatewayMAC, bytes[14] == 0x45,
       bytes[22] > 0, u16(bytes, 20) & 0xbfff == 0,
-      u32(bytes, 26) == guest, checksum(bytes[14..<34]) == 0
+      u32(bytes, 26) == identity.guestIP, checksum(bytes[14..<34]) == 0
     else { return nil }
     let total = Int(u16(bytes, 16))
     guard total >= 20, total <= 1500, bytes.count >= total + 14 else { return nil }
@@ -113,7 +205,7 @@ enum Packet {
         transportChecksum(b) == 0, u16(b, 34) != 0, destPort != 0
       else { return nil }
       let allowedGatewayTCP =
-        destination == gateway
+        destination == identity.gatewayIP
         && (destPort == 53 || (allowedGatewayTCPPort != nil && destPort == allowedGatewayTCPPort))
       guard globallyRoutable || allowedGatewayTCP else { return nil }
       let tuple = Tuple(
@@ -128,7 +220,7 @@ enum Packet {
         u16(b, 40) == 0 || transportChecksum(b) == 0
       else { return nil }
       let payload = Array(b.dropFirst(42))
-      if destination == gateway && u16(b, 36) == 53 {
+      if destination == identity.gatewayIP && u16(b, 36) == 53 {
         guard let query = DNSQuery(port: u16(b, 34), message: payload) else { return nil }
         return .dns(query)
       }
@@ -144,17 +236,21 @@ enum Packet {
     }
   }
 
-  static func translatedInbound(_ bytes: [UInt8], localPort: UInt16) -> [UInt8] {
+  static func translatedInbound(
+    _ bytes: [UInt8], localPort: UInt16, identity: SOCKSNetworkIdentity = .legacyDefault
+  ) -> [UInt8] {
     var b = bytes
-    put32(gateway, &b, 30)
+    put32(identity.gatewayIP, &b, 30)
     put16(localPort, &b, 36)
     repairTCPChecksums(&b)
     return b
   }
 
-  static func translatedOutbound(_ bytes: [UInt8], tuple: Tuple) -> [UInt8]? {
+  static func translatedOutbound(
+    _ bytes: [UInt8], tuple: Tuple, identity: SOCKSNetworkIdentity = .legacyDefault
+  ) -> [UInt8]? {
     guard bytes.count >= 54, bytes[14] == 0x45, bytes[23] == 6,
-      u32(bytes, 26) == gateway, u32(bytes, 30) == guest,
+      u32(bytes, 26) == identity.gatewayIP, u32(bytes, 30) == identity.guestIP,
       u16(bytes, 36) == tuple.guestPort
     else { return nil }
     var b = bytes
@@ -178,16 +274,16 @@ enum Packet {
     let payload: [UInt8]
 
     /// Construct a reply from the original destination, not the relay endpoint.
-    func response(_ payload: [UInt8]) -> [UInt8]? {
+    func response(_ payload: [UInt8], identity: SOCKSNetworkIdentity = .legacyDefault) -> [UInt8]? {
       guard payload.count <= Self.maximumPayloadSize else { return nil }
-      var b = guestMAC + gatewayMAC + [0x08, 0x00]
+      var b = identity.guestMAC + identity.gatewayMAC + [0x08, 0x00]
       b += [UInt8](repeating: 0, count: 28)
       b[14] = 0x45
       put16(UInt16(28 + payload.count), &b, 16)
       b[22] = 64
       b[23] = 17
       put32(tuple.destination, &b, 26)
-      put32(guest, &b, 30)
+      put32(identity.guestIP, &b, 30)
       put16(checksum(b[14..<34]), &b, 24)
       put16(tuple.destinationPort, &b, 34)
       put16(tuple.guestPort, &b, 36)
@@ -224,7 +320,7 @@ enum Packet {
       self.questionEnd = offset + 5
     }
 
-    func response(_ answer: [UInt8]) -> [UInt8]? {
+    func response(_ answer: [UInt8], identity: SOCKSNetworkIdentity = .legacyDefault) -> [UInt8]? {
       guard answer.count >= 12, answer[0..<2] == message[0..<2],
         answer[2] & 0x80 != 0
       else { return nil }
@@ -238,9 +334,9 @@ enum Packet {
         for offset in [6, 8, 10] { put16(0, &payload, offset) }
       }
       return Datagram(
-        tuple: Tuple(guestPort: port, destination: gateway, destinationPort: 53),
+        tuple: Tuple(guestPort: port, destination: identity.gatewayIP, destinationPort: 53),
         payload: []
-      ).response(payload)
+      ).response(payload, identity: identity)
     }
   }
 }

@@ -213,15 +213,19 @@
       }
     }
 
-    func initialize() -> Bool {
-      agentc_lwip_init(
-        { context, bytes, length in
-          guard let context, let bytes else { return }
-          let output = Unmanaged<LWIPOutput>.fromOpaque(context).takeUnretainedValue()
-          output.append(Array(UnsafeBufferPointer(start: bytes, count: length)))
-        },
-        Unmanaged.passUnretained(self).toOpaque()
-      ) != 0
+    func initialize(identity: SOCKSNetworkIdentity = .legacyDefault) -> Bool {
+      identity.gatewayMAC.withUnsafeBufferPointer { mac in
+        agentc_lwip_init_with_identity(
+          { context, bytes, length in
+            guard let context, let bytes else { return }
+            let output = Unmanaged<LWIPOutput>.fromOpaque(context).takeUnretainedValue()
+            output.append(Array(UnsafeBufferPointer(start: bytes, count: length)))
+          },
+          Unmanaged.passUnretained(self).toOpaque(),
+          identity.gatewayIP,
+          mac.baseAddress
+        ) != 0
+      }
     }
 
     static func input(_ packet: [UInt8]) {

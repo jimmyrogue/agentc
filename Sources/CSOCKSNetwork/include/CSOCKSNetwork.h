@@ -8,6 +8,8 @@
  * Only one instance may ever be initialized in a process (private child). */
 typedef void (*agentc_lwip_output)(void *, const uint8_t *, size_t);
 int agentc_lwip_init(agentc_lwip_output output, void *context);
+int agentc_lwip_init_with_identity(agentc_lwip_output output, void *context,
+                                   uint32_t gateway_ip, const uint8_t gateway_mac[6]);
 void agentc_lwip_input(const uint8_t *bytes, size_t length);
 void agentc_lwip_tick(void);
 int agentc_lwip_listen(unsigned slot, uint16_t port);

@@ -393,9 +393,28 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
     }
 
     // Configurations directory â /agent-isolation/agents (read-only)
+    // When backed by a git checkout (e.g. ~/.agentc/configurations), stage only
+    // the active configuration subdirectories so `.git/config` (upstream repo URL)
+    // and `.agentc-last-pull` are never exposed inside the container.
+    let configurationsHostPath: String
+    let gitMarker = config.configurationsDir.appendingPathComponent(".git").path
+    if FileManager.default.fileExists(atPath: gitMarker) {
+      let stagedConfigsDir = try makeTempDir()
+      tempDirs.append(stagedConfigsDir)
+      for configName in configurations {
+        let src = config.configurationsDir.appendingPathComponent(configName)
+        guard FileManager.default.fileExists(atPath: src.path) else { continue }
+        let dst = stagedConfigsDir.appendingPathComponent(configName)
+        try FileManager.default.copyItem(at: src, to: dst)
+      }
+      configurationsHostPath =
+        AgentIsolationPathUtils.resolveSymlinksWithPlatformConsiderations(stagedConfigsDir).path
+    } else {
+      configurationsHostPath = config.configurationsDir.path
+    }
     mounts.append(
       .init(
-        hostPath: config.configurationsDir.path,
+        hostPath: configurationsHostPath,
         containerPath: "/agent-isolation/agents",
         isReadOnly: true
       ))

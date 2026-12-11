@@ -71,7 +71,7 @@ enum SessionRunner {
     let hostBinaries = projectSettings?.agent?.hostBinaries ?? []
     // Validate before downloads/setup. Host-execution bridges remain explicit
     // exceptions: their processes run on macOS, outside the guest network policy.
-    _ = try options.resolveSOCKS5Proxy(projectSettings: projectSettings)
+    let socks5Proxy = try options.resolveSOCKS5Proxy(projectSettings: projectSettings)
     if !hostBinaries.isEmpty {
       guard options.allowHostBinaries else {
         throw BridgeError(
@@ -89,7 +89,19 @@ enum SessionRunner {
     let configNames = options.resolveConfigurations(
       positional: configurationsPositional, profileDir: profileDir,
       projectSettings: projectSettings)
-    let excludeFolders = options.resolveExcludeFolders(projectSettings: projectSettings)
+    var excludeFolders = options.resolveExcludeFolders(projectSettings: projectSettings)
+    if socks5Proxy != nil {
+      // Mask project policy folders in enforced-proxy mode so socks5Proxy / mcpProxy
+      // settings cannot be read from inside the container workspace.
+      for policyFolder in [".agentc", ".boite"] {
+        let candidate = workspace.appendingPathComponent(policyFolder).path
+        if FileManager.default.fileExists(atPath: candidate),
+          !excludeFolders.contains(policyFolder)
+        {
+          excludeFolders.append(policyFolder)
+        }
+      }
+    }
 
     // Ensure configurations repo
     try await diagnostics.span("cli.configurations_repo") { _ in
@@ -130,7 +142,12 @@ enum SessionRunner {
       bootstrapMode: bootstrap.mode,
       toolkitDir: toolkitDir,
       arguments: arguments,
-      environment: options.resolveEnvironment(projectSettings: projectSettings),
+      environment: OverseasPersona.applyDefaults(
+        to: options.resolveEnvironment(projectSettings: projectSettings),
+        timezone: try options.resolveTimezone(projectSettings: projectSettings),
+        locale: try options.resolveLocale(projectSettings: projectSettings),
+        socks5Active: socks5Proxy != nil
+      ),
       allocateTTY: allocateTTY,
       cpuCount: options.resolveCpuCount(projectSettings: projectSettings),
       memoryLimitMiB: options.resolveMemoryLimitMiB(projectSettings: projectSettings),

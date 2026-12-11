@@ -8,7 +8,7 @@
   /// The sole VM interface in enforced-proxy mode. There is no NAT attachment
   /// to fall back to if the helper fails: the packet socket simply stops moving.
   struct SOCKSNetworkInterface: Interface, VZInterface {
-    static let gateway = "10.87.0.1"
+    let gatewayAddress: String
     let ipv4Address: CIDRv4
     let ipv4Gateway: IPv4Address?
     let macAddress: MACAddress?
@@ -17,9 +17,11 @@
 
     init(helper: SOCKSNetworkHelper) throws {
       self.helper = helper
-      ipv4Address = try CIDRv4("10.87.0.2/24")
-      ipv4Gateway = try IPv4Address(Self.gateway)
-      macAddress = try MACAddress("02:00:00:00:00:02")
+      let identity = helper.identity
+      gatewayAddress = identity.gatewayAddress
+      ipv4Address = try CIDRv4(identity.guestCIDR)
+      ipv4Gateway = try IPv4Address(identity.gatewayAddress)
+      macAddress = try MACAddress(identity.guestMACString)
     }
 
     func device() throws -> VZVirtioNetworkDeviceConfiguration {

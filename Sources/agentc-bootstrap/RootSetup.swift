@@ -17,6 +17,9 @@
     static func perform() throws {
       try Diagnostics.span("bootstrap.agent_user") { try createAgentUser() }
       Diagnostics.span("bootstrap.sudo") { configureSudo() }
+      Diagnostics.span("bootstrap.hostname") { configureHostname() }
+      Diagnostics.span("bootstrap.timezone") { configureTimezone() }
+      Diagnostics.span("bootstrap.locale") { configureLocale() }
       Diagnostics.span("bootstrap.git") { configureGitSafeDirectory() }
       Diagnostics.span("bootstrap.directories") { createDirectories() }
     }
@@ -52,6 +55,35 @@
       let url = URL(fileURLWithPath: "/etc/sudoers.d/agent")
       try? Data("agent ALL=(ALL) NOPASSWD:ALL\n".utf8).write(to: url)
       chmod("/etc/sudoers.d/agent", 0o440)
+    }
+
+    private static func configureHostname() {
+      var buf = [UInt8](repeating: 0, count: 256)
+      guard gethostname(&buf, buf.count) == 0 else { return }
+      let end = buf.firstIndex(of: 0) ?? buf.endIndex
+      let name = String(decoding: buf[..<end], as: UTF8.self)
+      guard !name.isEmpty else { return }
+      try? Data("\(name)\n".utf8).write(to: URL(fileURLWithPath: "/etc/hostname"))
+      chmod("/etc/hostname", 0o644)
+    }
+
+    private static func configureTimezone() {
+      guard let tz = Helpers.envVar("TZ"), !tz.isEmpty,
+        !tz.hasPrefix("/"), !tz.contains("..")
+      else { return }
+      let zoneInfoPath = "/usr/share/zoneinfo/\(tz)"
+      guard access(zoneInfoPath, R_OK) == 0 else { return }
+      _ = unlink("/etc/localtime")
+      _ = symlink(zoneInfoPath, "/etc/localtime")
+      try? Data("\(tz)\n".utf8).write(to: URL(fileURLWithPath: "/etc/timezone"))
+      chmod("/etc/timezone", 0o644)
+    }
+
+    private static func configureLocale() {
+      guard let lang = Helpers.envVar("LANG"), !lang.isEmpty else { return }
+      Helpers.mkdirp("/etc/default")
+      try? Data("LANG=\(lang)\n".utf8).write(to: URL(fileURLWithPath: "/etc/default/locale"))
+      chmod("/etc/default/locale", 0o644)
     }
 
     private static func configureGitSafeDirectory() {
