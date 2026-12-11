@@ -277,17 +277,17 @@ enum UIAssets {
   }
 
   .icon-btn.active {
-    background: var(--fg);
-    border-color: var(--fg);
-    color: var(--card);
-    box-shadow: var(--btn-pri-shadow);
+    background: var(--accent-soft);
+    border-color: var(--ws-icon-border);
+    color: var(--accent);
+    box-shadow: none;
   }
 
   .icon-btn.active:hover:not(:disabled) {
-    background: var(--fg);
-    border-color: var(--fg);
-    color: var(--card);
-    opacity: 0.92;
+    background: var(--accent-soft);
+    border-color: var(--ws-icon-border);
+    color: var(--accent);
+    opacity: 0.9;
   }
 
   .lang-btn {
@@ -537,13 +537,67 @@ enum UIAssets {
   }
 
   .stage-head {
-    padding: 12px 14px;
+    padding: 10px 14px;
     background: var(--card-2);
     border-bottom: 1px solid var(--line-2);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
+  }
+
+  .ws-head-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .ws-head-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-2);
+    letter-spacing: -0.01em;
+  }
+
+  .ws-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: var(--r-tag);
+    background: var(--recess-bg);
+    border: 1px solid var(--line-2);
+    font-family: var(--code);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  .ws-item + .ws-item {
+    border-top: 1px solid var(--line-2);
+  }
+
+  .ws-row {
+    min-height: 56px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    transition: background-color 120ms ease;
+  }
+
+  .ws-row:hover {
+    background: rgba(20, 20, 26, 0.014);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .ws-row:hover {
+      background: rgba(255, 255, 255, 0.02);
+    }
   }
 
   .ws-left {
@@ -552,18 +606,26 @@ enum UIAssets {
     gap: 10px;
     min-width: 0;
     flex: 1;
+    cursor: pointer;
   }
 
   .ws-icon {
     width: 32px;
     height: 32px;
     border-radius: 7px;
-    background: var(--accent-soft);
-    border: 1px solid var(--ws-icon-border);
-    color: var(--accent);
+    background: var(--ctl-bg);
+    border: 1px solid var(--ctl-border);
+    color: var(--fg-2);
     display: grid;
     place-items: center;
     flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+
+  .ws-item.is-expanded .ws-icon {
+    background: var(--accent-soft);
+    border-color: var(--ws-icon-border);
+    color: var(--accent);
   }
 
   .ws-meta {
@@ -582,7 +644,7 @@ enum UIAssets {
   }
 
   .ws-name {
-    font-size: 14.5px;
+    font-size: 13.5px;
     font-weight: 600;
     color: var(--fg);
     line-height: 1.25;
@@ -593,25 +655,9 @@ enum UIAssets {
     min-width: 0;
   }
 
-  .ws-tag {
-    display: inline-flex;
-    align-items: center;
-    height: 17px;
-    padding: 0 5px;
-    border-radius: 4px;
-    background: var(--recess-bg);
-    border: 1px solid var(--line-2);
-    font-size: 10.5px;
-    font-weight: 500;
-    color: var(--muted);
-    line-height: 1;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
   .ws-path {
     font-family: var(--code);
-    font-size: 11.5px;
+    font-size: 11px;
     color: var(--muted);
     line-height: 1.3;
     overflow: hidden;
@@ -619,25 +665,235 @@ enum UIAssets {
     white-space: nowrap;
   }
 
-  .ws-actions {
+  .ws-row-actions {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     flex-shrink: 0;
   }
 
-  .stage-head .btn-sec {
-    background: var(--ctl-bg);
-    border-color: var(--ctl-border);
-    box-shadow: none;
-    color: var(--fg-2);
-    font-size: 12px;
+  .ws-launch-split {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    border-radius: 7px;
+    background: var(--btn-sec-bg);
+    border: 1px solid var(--btn-sec-border);
+    color: var(--fg);
+    box-shadow: var(--btn-sec-shadow);
+    overflow: hidden;
+    flex-shrink: 0;
+    transition: border-color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
   }
 
-  .stage-head .btn-sec:hover:not(:disabled) {
-    background: var(--card);
-    border-color: var(--btn-sec-border);
+  .ws-launch-split:hover {
+    border-color: rgba(20, 20, 26, 0.22);
+  }
+
+  .ws-launch-split:active {
+    transform: scale(0.975);
+  }
+
+  .ws-launch-go {
+    appearance: none;
+    height: 100%;
+    padding: 0 9px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background-color 120ms ease;
+  }
+
+  .ws-launch-go:hover:not(:disabled) {
+    background: var(--btn-sec-hover);
+  }
+
+  .ws-launch-go:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+
+  .ws-split-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--line);
+    flex-shrink: 0;
+  }
+
+  .ws-agent-pick {
+    appearance: none;
+    height: 100%;
+    width: 23px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .ws-agent-pick:hover:not(:disabled) {
+    background: var(--btn-sec-hover);
     color: var(--fg);
+  }
+
+  .ws-agent-pick .chev {
+    color: currentColor;
+  }
+
+  .agent-logo {
+    width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--fg);
+  }
+
+  .agent-logo.is-claude {
+    color: #d97757;
+  }
+
+  .agent-logo.is-codex {
+    color: var(--fg);
+  }
+
+  .agent-logo.is-copilot {
+    color: #6e40c9;
+  }
+
+  .agent-logo.is-agy {
+    color: var(--accent);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .ws-launch-split:hover {
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+    .agent-logo.is-claude {
+      color: #e89275;
+    }
+    .agent-logo.is-copilot {
+      color: #a78bfa;
+    }
+  }
+
+  .pop-agent-lead {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .ws-expand-btn {
+    appearance: none;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .ws-expand-btn:hover {
+    background: var(--ctl-bg);
+    border-color: var(--ctl-border);
+    color: var(--fg);
+  }
+
+  .ws-expand-btn:active {
+    transform: scale(0.95);
+  }
+
+  .ws-item.is-expanded .ws-expand-btn {
+    background: var(--accent-soft);
+    border-color: var(--ws-icon-border);
+    color: var(--accent);
+  }
+
+  .ws-drawer-wrap {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  }
+
+  .ws-item.is-expanded > .ws-drawer-wrap {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  .ws-drawer-inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  .ws-drawer {
+    background: var(--card-2);
+    border-top: 1px solid var(--line-2);
+    padding: 10px 14px 11px;
+  }
+
+  .ws-drawer-foot {
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid var(--line-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ws-drawer-links {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .ws-drawer-link {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .ws-drawer-link:hover {
+    background: var(--ctl-bg);
+    color: var(--fg);
+  }
+
+  .ws-drawer-link.danger:hover {
+    background: var(--red-soft);
+    color: var(--red);
   }
 
   .set-ws-bar {
@@ -1595,9 +1851,6 @@ enum UIAssets {
     <button type="button" class="icon-btn" id="btn-refresh" data-i18n-title="top.refreshTitle" data-i18n-aria="top.refreshTitle">
       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72"/><path d="M13.5 2.75v2.75h-2.75"/></svg>
     </button>
-    <button type="button" class="icon-btn" id="btn-search" data-i18n-title="top.searchTitle" data-i18n-aria="top.searchTitle">
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.5 10.5 2.8 2.8"/></svg>
-    </button>
     <button type="button" class="icon-btn" id="btn-settings" data-i18n-title="top.settingsTitle" data-i18n-aria="top.settingsTitle" aria-pressed="false">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
     </button>
@@ -1628,77 +1881,18 @@ enum UIAssets {
       </div>
 
       <div class="primary-stage" id="primary-stage">
-        <div class="stage-head" id="ws-card">
-          <div class="ws-left">
-            <span class="ws-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
-            </span>
-            <div class="ws-meta">
-              <div class="ws-title-line">
-                <span class="ws-name" id="ws-name">workspace</span>
-                <span class="ws-tag" data-i18n="ws.current">工作区</span>
-              </div>
-              <div class="ws-path" id="ws-path">~</div>
-            </div>
+        <div class="stage-head">
+          <div class="ws-head-left">
+            <span class="ws-head-title" data-i18n="ws.listTitle">工作区</span>
+            <span class="ws-count" id="ws-count">1</span>
           </div>
-          <div class="ws-actions">
-            <button type="button" class="btn-sec btn-sec-icon" id="btn-ws-reveal" data-i18n-title="ws.reveal" data-i18n-aria="ws.reveal" hidden>
-              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"/><path d="M13.5 2.5 7.5 8.5"/><path d="M7 3.5H3.8A1.3 1.3 0 0 0 2.5 4.8v7.4a1.3 1.3 0 0 0 1.3 1.3h7.4a1.3 1.3 0 0 0 1.3-1.3V9"/></svg>
-            </button>
-            <button type="button" class="btn-sec has-chev" id="btn-workspace" data-i18n-aria="top.wsAria" aria-haspopup="dialog" aria-expanded="false">
-              <span data-i18n="ws.switch">切换</span>
-              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-            </button>
-          </div>
+          <button type="button" class="btn-sec btn-sec-xs" id="btn-add-workspace">
+            <span aria-hidden="true">＋</span>
+            <span data-i18n="ws.addBtn">添加工作区</span>
+          </button>
         </div>
-        <div id="agents-list"></div>
+        <div id="workspaces-list"></div>
       </div>
-
-      <section class="sub-config" id="sub-config">
-        <div class="sub-head">
-          <span class="sub-cap" data-i18n="home.subCap">运行参数</span>
-          <div class="sub-tools">
-            <button type="button" class="sub-pill" id="btn-profile-pick" aria-haspopup="dialog" aria-expanded="false">
-              <span class="sub-pill-lbl" id="lbl-profile-pick">方案 · 默认</span>
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-            </button>
-            <button type="button" class="sub-pill sub-pill-shell" id="btn-open-shell">
-              <span data-i18n="home.shellBtn">容器 Shell</span>
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M4.5 2.75 7.75 6 4.5 9.25"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="sub-grid">
-          <button type="button" class="sub-cell" id="btn-image-pick" aria-haspopup="dialog" aria-expanded="false">
-            <span class="sub-key" data-i18n="home.baseImage">镜像</span>
-            <span class="sub-val-wrap">
-              <span class="sub-val" id="lbl-image-pick">官方通用</span>
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-            </span>
-          </button>
-          <button type="button" class="sub-cell" id="btn-env-combo" aria-haspopup="dialog" aria-expanded="false">
-            <span class="sub-key" data-i18n="home.envCombo">环境</span>
-            <span class="sub-val-wrap">
-              <span class="sub-val" id="lbl-env-combo">标准轻量</span>
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-            </span>
-          </button>
-          <button type="button" class="sub-cell" id="btn-compute" aria-haspopup="dialog" aria-expanded="false">
-            <span class="sub-key" data-i18n="home.compute">算力</span>
-            <span class="sub-val-wrap">
-              <span class="sub-val" id="lbl-compute">1 核 · 1.5G</span>
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-            </span>
-          </button>
-          <button type="button" class="sub-cell" id="btn-terminal-pick" aria-haspopup="dialog" aria-expanded="false">
-            <span class="sub-key" data-i18n="home.terminal">终端</span>
-            <span class="sub-val-wrap">
-              <span class="sub-val" id="lbl-terminal-pick">系统终端</span>
-              <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-            </span>
-          </button>
-        </div>
-      </section>
     </section>
 
     <section id="view-settings" hidden>
@@ -1715,13 +1909,22 @@ enum UIAssets {
         </button>
       </div>
 
+      <div class="set-ws-bar" id="set-global-bar" hidden>
+        <div class="set-ws-left">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="set-ws-ico" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M2.5 8h11M8 2.2a9 9 0 0 1 0 11.6M8 2.2a9 9 0 0 0 0 11.6"/></svg>
+          <span class="set-ws-name" data-i18n="set.globalTitle">本机全局</span>
+          <span class="set-ws-sep" aria-hidden="true">·</span>
+          <span class="set-ws-path" data-i18n="set.globalDesc">方案、预设与本地镜像，所有工作区共享</span>
+        </div>
+      </div>
+
       <div class="set-bar">
         <div class="seg" id="set-tabs" role="tablist">
-          <button type="button" class="seg-btn active" role="tab" data-tab="mounts" data-i18n="set.tab.mounts">挂载与环境</button>
+          <button type="button" class="seg-btn active" role="tab" data-tab="mounts" data-i18n="set.tab.mounts">文件与环境</button>
           <button type="button" class="seg-btn" role="tab" data-tab="network" data-i18n="set.tab.network">网络</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="data" data-i18n="set.tab.data">数据与镜像</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="advanced" data-i18n="set.tab.advanced">高级</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="advanced" data-i18n="set.tab.advanced">容器与桥接</button>
           <button type="button" class="seg-btn" role="tab" data-tab="json" data-i18n="set.tab.json">JSON</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="data" data-i18n="set.tab.data">本机全局</button>
         </div>
         <div class="search-wrap">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="search-ico" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.5 10.5 2.8 2.8"/></svg>
@@ -1904,27 +2107,28 @@ enum UIAssets {
     {
       id: 'claude',
       name: 'Claude Code',
-      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 2.2v11.6M2.2 8h11.6M3.9 3.9l8.2 8.2M12.1 3.9l-8.2 8.2"/></svg>'
+      svg: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M8 1.6v12.8M1.6 8h12.8M3.45 3.45l9.1 9.1M12.55 3.45l-9.1 9.1"/></svg>'
     },
     {
       id: 'codex',
       name: 'Codex',
-      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 4.5 7 8l-3.8 3.5M8.5 11.5h4.3"/></svg>'
+      svg: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8a2.7 2.7 0 0 1 2.4 1.46 2.7 2.7 0 0 1 3.25 3.68 2.7 2.7 0 0 1-.85 4.86 2.7 2.7 0 0 1-4.8 1.4 2.7 2.7 0 0 1-4.8-1.4 2.7 2.7 0 0 1-.85-4.86A2.7 2.7 0 0 1 5.6 3.26 2.7 2.7 0 0 1 8 1.8Z"/><circle cx="8" cy="8" r="2.1"/></svg>'
     },
     {
       id: 'copilot',
       name: 'GitHub Copilot',
-      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="4.5" width="11.6" height="7" rx="3.5"/><path d="M6 7.5v1.2M10 7.5v1.2"/></svg>'
+      svg: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 7.2C3.2 4.6 5.1 3 8 3s4.8 1.6 4.8 4.2"/><rect x="1.8" y="6.8" width="12.4" height="6" rx="3"/><path d="M5.9 9.2v1.3M10.1 9.2v1.3"/></svg>'
     },
     {
       id: 'agy',
       name: 'Antigravity',
-      svg: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2"/><ellipse cx="8" cy="8" rx="5.8" ry="2.5" transform="rotate(-30 8 8)"/><path d="M12.3 3v1.8M11.4 3.9h1.8"/></svg>'
+      svg: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 12.8 13.2 8 10.6 3.2 13.2 8 2.2Z"/></svg>'
     }
   ];
-  const GENERIC_AGENT_SVG = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.6"/><path d="M5.4 6.4 7.4 8l-2 1.6M8.6 9.6h2"/></svg>';
+  const GENERIC_AGENT_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6"/><path d="M5.2 6.3 7.3 8l-2.1 1.7M8.6 9.7h2.2"/></svg>';
   const CHEV_DOWN_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>';
   const CHEV_UP_SVG = '<svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 7.5 6 4.5l3 3"/></svg>';
+  const SLIDERS_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h7M12.5 4.5h1M2.5 11.5h1M6.5 11.5h7"/><circle cx="11" cy="4.5" r="1.5"/><circle cx="5" cy="11.5" r="1.5"/></svg>';
 
   const COMPUTE_TIERS = [
     { id: 'default', cpus: 1, mem: 1536, labelKey: 'home.tierDefault' },
@@ -1945,6 +2149,12 @@ enum UIAssets {
       'top.refreshTitle': '刷新 (⌘R)',
       'top.searchTitle': '查找设置 (⌘K)',
       'ws.current': '工作区',
+      'ws.listTitle': '工作区',
+      'ws.addBtn': '添加工作区',
+      'ws.expandAria': '展开或收起运行参数',
+      'ws.pickAgentAria': '选择启动 Agent',
+      'ws.advanced': '高级设置',
+      'ws.remove': '从列表移除',
       'ws.switch': '切换',
       'ws.recent': '最近工作区',
       'ws.pick': '选择目录...',
@@ -2016,10 +2226,12 @@ enum UIAssets {
       'status.imageDeleted': '已删除镜像',
       'status.refreshed': '已同步最新状态',
       'status.revealed': '已在访达中显示',
-      'set.tab.mounts': '挂载与环境',
+      'set.globalTitle': '本机全局',
+      'set.globalDesc': '方案、预设与本地镜像，所有工作区共享',
+      'set.tab.mounts': '文件与环境',
       'set.tab.network': '网络',
-      'set.tab.data': '数据与镜像',
-      'set.tab.advanced': '高级',
+      'set.tab.data': '本机全局',
+      'set.tab.advanced': '容器与桥接',
       'set.tab.json': 'JSON',
       'set.searchPlaceholder': '查找设置',
       'set.noMatch': '无匹配设置项',
@@ -2078,6 +2290,12 @@ enum UIAssets {
       'top.refreshTitle': 'Refresh (⌘R)',
       'top.searchTitle': 'Find settings (⌘K)',
       'ws.current': 'Workspace',
+      'ws.listTitle': 'Workspaces',
+      'ws.addBtn': 'Add Folder',
+      'ws.expandAria': 'Toggle run parameters',
+      'ws.pickAgentAria': 'Choose agent to launch',
+      'ws.advanced': 'Advanced',
+      'ws.remove': 'Remove',
       'ws.switch': 'Switch',
       'ws.recent': 'Recent workspaces',
       'ws.pick': 'Choose Folder...',
@@ -2149,10 +2367,12 @@ enum UIAssets {
       'status.imageDeleted': 'Deleted image',
       'status.refreshed': 'Refreshed',
       'status.revealed': 'Revealed in Finder',
-      'set.tab.mounts': 'Mounts & Env',
+      'set.globalTitle': 'Global',
+      'set.globalDesc': 'Profiles, presets, and cached images shared across workspaces',
+      'set.tab.mounts': 'Files & Env',
       'set.tab.network': 'Network',
-      'set.tab.data': 'Data & Images',
-      'set.tab.advanced': 'Advanced',
+      'set.tab.data': 'Global',
+      'set.tab.advanced': 'Container',
       'set.tab.json': 'JSON',
       'set.searchPlaceholder': 'Find setting',
       'set.noMatch': 'No matching settings',
@@ -2235,6 +2455,7 @@ enum UIAssets {
     images: [],
     terminals: [{ id: 'copy', name: 'Copy command', installed: true, recommended: false }],
     selectedTerminal: 'copy',
+    expandedWorkspace: null,
     agentsExpanded: false,
     confirmDeleteProfile: null,
     confirmDeleteImage: null,
@@ -2593,6 +2814,7 @@ enum UIAssets {
         if (d.availableProfiles) state.availableProfiles = d.availableProfiles;
         inputEls.forEach((el) => el && el.classList.remove('is-invalid'));
         syncUI();
+        loadWorkspaces();
         if (rowEl) pulseFlash(rowEl);
         if (!silent) setStatus(t(statusKey));
       }
@@ -2681,7 +2903,7 @@ enum UIAssets {
   $('canvas-wrap').addEventListener('scroll', () => closePop());
 
   function openWorkspacePop(anchorEl) {
-    const trigger = anchorEl || $('btn-workspace');
+    const trigger = anchorEl || $('btn-set-workspace') || $('btn-add-workspace');
     openPop('workspace', trigger, true, (pop) => {
       const ws = state.workspaces || {
         currentWorkspace: state.overview ? state.overview.workspacePath : '',
@@ -3185,7 +3407,6 @@ enum UIAssets {
     const settingsBtn = $('btn-settings');
     settingsBtn.classList.toggle('active', inSettings);
     settingsBtn.setAttribute('aria-pressed', inSettings ? 'true' : 'false');
-    $('btn-search').classList.toggle('active', inSettings && document.activeElement === $('set-search'));
     if (!inSettings) {
       state.activeHintRow = null;
       renderFooterHint();
@@ -3216,9 +3437,12 @@ enum UIAssets {
   function updateSettingsFilter() {
     const query = $('set-search').value.trim().toLowerCase();
     const searching = query.length > 0;
+    const isGlobalTab = !searching && state.activeTab === 'data';
     $('set-tabs').hidden = searching;
+    $('set-ws-bar').hidden = isGlobalTab;
+    $('set-global-bar').hidden = !isGlobalTab;
 
-    if (!searching && state.activeTab === 'data') {
+    if (isGlobalTab) {
       $('set-list').hidden = true;
       $('panel-data').hidden = false;
       $('panel-json').hidden = true;
@@ -3340,101 +3564,529 @@ enum UIAssets {
     banner.hidden = false;
   }
 
-  function findAgentRow(agentId) {
-    const rows = $('agents-list').querySelectorAll('.agent-row');
+  function findWorkspaceRow(wsPath) {
+    const rows = $('workspaces-list').querySelectorAll('.ws-item');
     for (let i = 0; i < rows.length; i++) {
-      if (rows[i].dataset.agentId === agentId) return rows[i];
+      if (rows[i].dataset.wsPath === wsPath) return rows[i];
     }
     return null;
   }
 
-  function buildAgentRow(agent, isDefault) {
-    const row = document.createElement('div');
-    row.className = 'agent-row' + (isDefault ? ' is-default' : '');
-    row.dataset.agentId = agent.id;
-
-    const info = document.createElement('div');
-    info.className = 'agent-info';
-    info.innerHTML =
-      '<span class="agent-icon">' + agent.svg + '</span>' +
-      '<span class="agent-name">' + escapeHtml(agent.name) + '</span>' +
-      (isDefault ? '<span class="chip-def">' + escapeHtml(t('home.defaultChip')) + '</span>' : '');
-
-    const actions = document.createElement('div');
-    actions.className = 'row-actions';
-
-    if (!isDefault) {
-      const defBtn = document.createElement('button');
-      defBtn.type = 'button';
-      defBtn.className = 'btn-ghost btn-set-default';
-      defBtn.textContent = t('home.setDefault');
-      defBtn.addEventListener('click', async () => {
-        applyConfigurations(getEnvLayers(), agent.id);
-        state.agentsExpanded = false;
-        syncUI();
-        await commitProject({ rowEl: findAgentRow(agent.id), force: !state.projectExists });
-      });
-      actions.appendChild(defBtn);
-    }
-
-    const launchBtn = document.createElement('button');
-    launchBtn.type = 'button';
-    launchBtn.className = 'btn-launch' + (isDefault ? ' primary' : '');
-    launchBtn.textContent = t('home.launch');
-    launchBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      runLaunch({ mode: 'run', agent }, launchBtn);
-    });
-    actions.appendChild(launchBtn);
-
-    row.append(info, actions);
-    return row;
+  function findAgentMeta(agentId) {
+    const all = getInteractiveAgents();
+    return all.find((a) => a.id === agentId) || { id: agentId, name: agentId, svg: GENERIC_AGENT_SVG };
   }
 
-  function renderAgentsList() {
-    const host = $('agents-list');
-    const primaryId = getPrimaryAgent();
-    const allAgents = getInteractiveAgents();
-    host.innerHTML = '';
+  function openRowAgentPop(ws, anchorBtn) {
+    openPop('row-agent-' + ws.path, anchorBtn, true, (pop) => {
+      pop.innerHTML = '';
+      const cap = document.createElement('div');
+      cap.className = 'pop-cap';
+      cap.textContent = t('ws.pickAgentAria');
+      pop.appendChild(cap);
 
-    let topAgents = allAgents.slice(0, 3);
-    let extraAgents = allAgents.slice(3);
+      const list = document.createElement('div');
+      list.className = 'pop-list';
 
-    const extraPrimaryIdx = extraAgents.findIndex((a) => a.id === primaryId);
-    if (extraPrimaryIdx >= 0 && topAgents.length === 3) {
-      const displaced = topAgents[2];
-      topAgents[2] = extraAgents[extraPrimaryIdx];
-      extraAgents.splice(extraPrimaryIdx, 1);
-      extraAgents.unshift(displaced);
+      const allAgents = getInteractiveAgents();
+      allAgents.forEach((agent) => {
+        const active = agent.id === ws.defaultAgent;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (active ? ' active' : '');
+        btn.innerHTML =
+          '<div class="pop-title-row">' +
+            '<span class="pop-agent-lead">' +
+              '<span class="agent-logo is-' + escapeHtml(agent.id) + '">' + agent.svg + '</span>' +
+              '<span class="pop-item-title">' + escapeHtml(agent.name) + '</span>' +
+            '</span>' +
+            (active ? CHECK_SVG : '') +
+          '</div>';
+        btn.addEventListener('click', async () => {
+          closePop();
+          if (active) return;
+          await setWorkspaceAgent(ws.path, agent);
+        });
+        list.appendChild(btn);
+      });
+
+      pop.appendChild(list);
+    });
+  }
+
+  async function setWorkspaceAgent(wsPath, agent) {
+    const isCurrent = state.overview && state.overview.workspacePath === wsPath;
+    if (isCurrent) {
+      applyConfigurations(getEnvLayers(), agent.id);
+      syncUI();
+      await commitProject({ rowEl: findWorkspaceRow(wsPath), force: true });
+      return;
+    }
+    try {
+      const proj = await api('/api/project?workspace=' + encodeURIComponent(wsPath));
+      const nextSettings = cloneSettings(proj.settings || {});
+      if (!nextSettings.agent || typeof nextSettings.agent !== 'object') {
+        nextSettings.agent = {};
+      }
+      const interactiveIds = new Set(getInteractiveAgents().map((a) => a.id));
+      const envLayers = (nextSettings.agent.configurations || []).filter((c) => !interactiveIds.has(c));
+      nextSettings.agent.configurations = buildOrderedConfigs(envLayers, agent.id);
+      await api('/api/project', {
+        method: 'PUT',
+        body: JSON.stringify({ workspacePath: wsPath, settings: buildPayload(nextSettings) })
+      });
+      await loadWorkspaces();
+      pulseFlash(findWorkspaceRow(wsPath));
+      setStatus(t('status.saved'));
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  function collapseDrawerEl(itemEl) {
+    if (!itemEl) return;
+    itemEl.classList.remove('is-expanded');
+    const expBtn = itemEl.querySelector('.ws-expand-btn');
+    if (expBtn) expBtn.setAttribute('aria-expanded', 'false');
+    const wrap = itemEl.querySelector(':scope > .ws-drawer-wrap');
+    if (!wrap) return;
+    const cleanup = () => {
+      if (!itemEl.classList.contains('is-expanded') && wrap.parentNode === itemEl) {
+        wrap.remove();
+      }
+    };
+    wrap.addEventListener('transitionend', (e) => {
+      if (e.target === wrap && e.propertyName === 'grid-template-rows') cleanup();
+    }, { once: true });
+    setTimeout(cleanup, 260);
+  }
+
+  function syncExpandedDrawerLabels() {
+    if (!state.expandedWorkspace) return;
+    const itemEl = findWorkspaceRow(state.expandedWorkspace);
+    if (!itemEl || !itemEl.querySelector('#btn-image-pick')) return;
+
+    const a = getDraftAgent();
+    const imgPill = formatImagePillLabel(a.image);
+    const imgLbl = $('lbl-image-pick');
+    const imgBtn = $('btn-image-pick');
+    if (imgLbl) {
+      imgLbl.textContent = imgPill.text;
+      imgLbl.classList.toggle('is-mono', imgPill.isCustom);
+    }
+    if (imgBtn) imgBtn.title = imgPill.title;
+
+    const envLayers = getEnvLayers();
+    const comboKind = getEnvComboKind(envLayers);
+    const envLbl = $('lbl-env-combo');
+    if (envLbl) {
+      envLbl.textContent = comboKind === 'standard'
+        ? t('home.envStandardPill')
+        : (comboKind === 'node24'
+            ? t('home.envNodePill')
+            : t('home.envCustomPill', { count: envLayers.length }));
     }
 
-    topAgents.forEach((agent) => {
-      host.appendChild(buildAgentRow(agent, agent.id === primaryId));
+    const cpus = a.cpus || 1;
+    const mem = formatGiB(a.memoryMiB || 1536);
+    const compLbl = $('lbl-compute');
+    if (compLbl) compLbl.textContent = t('home.computeFmt', { cpus, mem });
+
+    const termLbl = $('lbl-terminal-pick');
+    if (termLbl) termLbl.textContent = terminalDisplayName(state.selectedTerminal);
+
+    const curProfile = a.profile || 'default';
+    const curProfileLabel = curProfile === 'default' ? t('home.defaultChip') : curProfile;
+    const profLbl = $('lbl-profile-pick');
+    const profBtn = $('btn-profile-pick');
+    if (profLbl) profLbl.textContent = t('home.profileBtnFmt', { name: curProfileLabel });
+    if (profBtn) profBtn.title = curProfileLabel;
+  }
+
+  async function toggleWorkspaceDrawer(wsPath) {
+    closePop();
+    const prevPath = state.expandedWorkspace;
+    if (prevPath === wsPath) {
+      state.expandedWorkspace = null;
+      collapseDrawerEl(findWorkspaceRow(wsPath));
+      return;
+    }
+
+    if (prevPath) {
+      collapseDrawerEl(findWorkspaceRow(prevPath));
+    }
+
+    state.expandedWorkspace = wsPath;
+    const items = getWorkspaceListItems();
+    const ws = items.find((item) => item.path === wsPath);
+    const itemEl = findWorkspaceRow(wsPath);
+    if (ws && itemEl) {
+      const staleWrap = itemEl.querySelector(':scope > .ws-drawer-wrap');
+      if (staleWrap) staleWrap.remove();
+      const wrap = buildWorkspaceDrawerWrap(ws, items.length);
+      itemEl.appendChild(wrap);
+      void itemEl.offsetHeight;
+      itemEl.classList.add('is-expanded');
+      const expBtn = itemEl.querySelector('.ws-expand-btn');
+      if (expBtn) expBtn.setAttribute('aria-expanded', 'true');
+    }
+
+    const isCurrent = state.overview && state.overview.workspacePath === wsPath;
+    if (!isCurrent) {
+      try {
+        const data = await api('/api/workspaces/select', {
+          method: 'POST',
+          body: JSON.stringify({ path: wsPath })
+        });
+        state.workspaces = data;
+        await Promise.all([loadOverview(), loadProject()]);
+      } catch (err) {
+        setStatus(err.message, true);
+      }
+    }
+  }
+
+  async function removeWorkspaceFromList(wsPath) {
+    closePop();
+    try {
+      const data = await api('/api/workspaces/remove', {
+        method: 'POST',
+        body: JSON.stringify({ path: wsPath })
+      });
+      state.workspaces = data;
+      if (state.expandedWorkspace === wsPath) {
+        state.expandedWorkspace = null;
+      }
+      await Promise.all([loadOverview(), loadProject()]);
+      setStatus(t('status.saved'));
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  function buildWorkspaceDrawerWrap(ws, totalCount) {
+    const isCurrent = state.overview && state.overview.workspacePath === ws.path;
+    const a = isCurrent ? getDraftAgent() : {
+      image: ws.image || null,
+      cpus: ws.cpus || 1,
+      memoryMiB: ws.memoryMiB || 1536,
+      profile: ws.profile || 'default'
+    };
+    const wrap = document.createElement('div');
+    wrap.className = 'ws-drawer-wrap';
+    const inner = document.createElement('div');
+    inner.className = 'ws-drawer-inner';
+    const drawer = document.createElement('div');
+    drawer.className = 'ws-drawer';
+
+    const imgPill = formatImagePillLabel(a.image);
+    const envLayers = isCurrent ? getEnvLayers() : (ws.envLayers || []);
+    const comboKind = getEnvComboKind(envLayers);
+    const envLabel = comboKind === 'standard'
+      ? t('home.envStandardPill')
+      : (comboKind === 'node24'
+          ? t('home.envNodePill')
+          : t('home.envCustomPill', { count: envLayers.length }));
+    const cpus = a.cpus || 1;
+    const mem = formatGiB(a.memoryMiB || 1536);
+    const computeLabel = t('home.computeFmt', { cpus, mem });
+    const termLabel = terminalDisplayName(state.selectedTerminal);
+    const curProfile = a.profile || 'default';
+    const curProfileLabel = curProfile === 'default' ? t('home.defaultChip') : curProfile;
+    const profileBtnLabel = t('home.profileBtnFmt', { name: curProfileLabel });
+
+    drawer.innerHTML =
+      '<div class="sub-head">' +
+        '<span class="sub-cap">' + escapeHtml(t('home.subCap')) + '</span>' +
+        '<div class="sub-tools">' +
+          '<button type="button" class="sub-pill" id="btn-profile-pick" aria-haspopup="dialog" aria-expanded="false" title="' + escapeHtml(curProfileLabel) + '">' +
+            '<span class="sub-pill-lbl" id="lbl-profile-pick">' + escapeHtml(profileBtnLabel) + '</span>' +
+            '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>' +
+          '</button>' +
+          '<button type="button" class="sub-pill sub-pill-shell" id="btn-open-shell">' +
+            '<span>' + escapeHtml(t('home.shellBtn')) + '</span>' +
+            '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M4.5 2.75 7.75 6 4.5 9.25"/></svg>' +
+          '</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="sub-grid">' +
+        '<button type="button" class="sub-cell" id="btn-image-pick" aria-haspopup="dialog" aria-expanded="false" title="' + escapeHtml(imgPill.title) + '">' +
+          '<span class="sub-key">' + escapeHtml(t('home.baseImage')) + '</span>' +
+          '<span class="sub-val-wrap">' +
+            '<span class="sub-val' + (imgPill.isCustom ? ' is-mono' : '') + '" id="lbl-image-pick">' + escapeHtml(imgPill.text) + '</span>' +
+            '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>' +
+          '</span>' +
+        '</button>' +
+        '<button type="button" class="sub-cell" id="btn-env-combo" aria-haspopup="dialog" aria-expanded="false">' +
+          '<span class="sub-key">' + escapeHtml(t('home.envCombo')) + '</span>' +
+          '<span class="sub-val-wrap">' +
+            '<span class="sub-val" id="lbl-env-combo">' + escapeHtml(envLabel) + '</span>' +
+            '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>' +
+          '</span>' +
+        '</button>' +
+        '<button type="button" class="sub-cell" id="btn-compute" aria-haspopup="dialog" aria-expanded="false">' +
+          '<span class="sub-key">' + escapeHtml(t('home.compute')) + '</span>' +
+          '<span class="sub-val-wrap">' +
+            '<span class="sub-val" id="lbl-compute">' + escapeHtml(computeLabel) + '</span>' +
+            '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>' +
+          '</span>' +
+        '</button>' +
+        '<button type="button" class="sub-cell" id="btn-terminal-pick" aria-haspopup="dialog" aria-expanded="false">' +
+          '<span class="sub-key">' + escapeHtml(t('home.terminal')) + '</span>' +
+          '<span class="sub-val-wrap">' +
+            '<span class="sub-val" id="lbl-terminal-pick">' + escapeHtml(termLabel) + '</span>' +
+            '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="sub-chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>' +
+          '</span>' +
+        '</button>' +
+      '</div>';
+
+    const foot = document.createElement('div');
+    foot.className = 'ws-drawer-foot';
+    const links = document.createElement('div');
+    links.className = 'ws-drawer-links';
+
+    if (state.overview && state.overview.canRevealInFinder) {
+      const revealBtn = document.createElement('button');
+      revealBtn.type = 'button';
+      revealBtn.className = 'ws-drawer-link';
+      revealBtn.textContent = t('ws.reveal');
+      revealBtn.addEventListener('click', () => revealPath(ws.path));
+      links.appendChild(revealBtn);
+    }
+
+    const advBtn = document.createElement('button');
+    advBtn.type = 'button';
+    advBtn.className = 'ws-drawer-link';
+    advBtn.textContent = t('ws.advanced');
+    advBtn.addEventListener('click', () => {
+      closePop();
+      setView('settings');
+    });
+    links.appendChild(advBtn);
+    foot.appendChild(links);
+
+    if (totalCount > 1) {
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'ws-drawer-link danger';
+      rmBtn.textContent = t('ws.remove');
+      rmBtn.addEventListener('click', () => removeWorkspaceFromList(ws.path));
+      foot.appendChild(rmBtn);
+    }
+
+    drawer.appendChild(foot);
+
+    drawer.querySelector('#btn-profile-pick').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openProfilePop();
+    });
+    drawer.querySelector('#btn-image-pick').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openImagePop();
+    });
+    drawer.querySelector('#btn-env-combo').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openEnvComboPop();
+    });
+    drawer.querySelector('#btn-compute').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openComputePop();
+    });
+    drawer.querySelector('#btn-terminal-pick').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openTerminalPop();
+    });
+    drawer.querySelector('#btn-open-shell').addEventListener('click', (e) => {
+      e.stopPropagation();
+      runLaunch({ mode: 'sh', workspacePath: ws.path }, drawer.querySelector('#btn-open-shell'));
     });
 
-    if (extraAgents.length > 0) {
-      if (state.agentsExpanded) {
-        extraAgents.forEach((agent) => {
-          host.appendChild(buildAgentRow(agent, agent.id === primaryId));
-        });
+    inner.appendChild(drawer);
+    wrap.appendChild(inner);
+    return wrap;
+  }
+
+  function getWorkspaceListItems() {
+    if (state.workspaces && Array.isArray(state.workspaces.workspaces) && state.workspaces.workspaces.length) {
+      return state.workspaces.workspaces;
+    }
+    if (state.overview && state.overview.workspacePath) {
+      return [{
+        path: state.overview.workspacePath,
+        name: basename(state.overview.workspacePath),
+        defaultAgent: getPrimaryAgent(),
+        envLayers: getEnvLayers(),
+        issueCount: (state.projectIssues || []).length
+      }];
+    }
+    return [];
+  }
+
+  function renderWorkspacesList() {
+    const host = $('workspaces-list');
+    const items = getWorkspaceListItems();
+    $('ws-count').textContent = String(items.length);
+
+    const existingRows = Array.from(host.querySelectorAll(':scope > .ws-item'));
+    const sameOrder =
+      existingRows.length === items.length &&
+      existingRows.every((el, idx) => el.dataset.wsPath === items[idx].path);
+
+    if (sameOrder) {
+      items.forEach((ws, idx) => {
+        const itemEl = existingRows[idx];
+        const isExpanded = state.expandedWorkspace === ws.path;
+        const isCurrent = state.overview && state.overview.workspacePath === ws.path;
+        const activeAgentId = isCurrent ? getPrimaryAgent() : (ws.defaultAgent || 'claude');
+        const agent = findAgentMeta(activeAgentId);
+
+        const pickBtn = itemEl.querySelector('.ws-agent-pick');
+        if (pickBtn) {
+          pickBtn.dataset.agentId = activeAgentId;
+          pickBtn.title = t('ws.pickAgentAria') + ' · ' + agent.name;
+          pickBtn.setAttribute('aria-label', agent.name + ' · ' + t('ws.pickAgentAria'));
+        }
+        const goBtn = itemEl.querySelector('.ws-launch-go');
+        if (goBtn) {
+          goBtn.dataset.agentId = activeAgentId;
+          goBtn.dataset.envLayers = JSON.stringify(isCurrent ? getEnvLayers() : (ws.envLayers || []));
+          goBtn.title = t('home.launch') + ' ' + agent.name;
+          const logoEl = goBtn.querySelector('.agent-logo');
+          if (logoEl) {
+            logoEl.className = 'agent-logo is-' + activeAgentId;
+            logoEl.innerHTML = agent.svg;
+          }
+          const textEl = goBtn.querySelector('.ws-launch-lbl');
+          if (textEl && !goBtn.disabled) textEl.textContent = t('home.launch');
+        }
+
+        const titleLine = itemEl.querySelector('.ws-title-line');
+        if (titleLine) {
+          const hasDot = Boolean(titleLine.querySelector('.dot.amber'));
+          const needDot = (isCurrent ? (state.projectIssues || []).length : (ws.issueCount || 0)) > 0;
+          if (needDot && !hasDot) {
+            const dot = document.createElement('span');
+            dot.className = 'dot amber';
+            dot.setAttribute('aria-hidden', 'true');
+            titleLine.appendChild(dot);
+          } else if (!needDot && hasDot) {
+            titleLine.querySelector('.dot.amber').remove();
+          }
+        }
+
+        if (isExpanded && !itemEl.querySelector(':scope > .ws-drawer-wrap')) {
+          const wrap = buildWorkspaceDrawerWrap(ws, items.length);
+          itemEl.appendChild(wrap);
+          itemEl.classList.add('is-expanded');
+        }
+      });
+      syncExpandedDrawerLabels();
+      return;
+    }
+
+    host.innerHTML = '';
+
+    items.forEach((ws) => {
+      const isExpanded = state.expandedWorkspace === ws.path;
+      const isCurrent = state.overview && state.overview.workspacePath === ws.path;
+      const activeAgentId = isCurrent ? getPrimaryAgent() : (ws.defaultAgent || 'claude');
+      const agent = findAgentMeta(activeAgentId);
+
+      const itemEl = document.createElement('div');
+      itemEl.className = 'ws-item' + (isExpanded ? ' is-expanded' : '');
+      itemEl.dataset.wsPath = ws.path;
+
+      const row = document.createElement('div');
+      row.className = 'ws-row';
+
+      const left = document.createElement('div');
+      left.className = 'ws-left';
+      left.innerHTML =
+        '<span class="ws-icon" aria-hidden="true">' +
+          '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>' +
+        '</span>' +
+        '<div class="ws-meta">' +
+          '<div class="ws-title-line">' +
+            '<span class="ws-name">' + escapeHtml(ws.name || basename(ws.path)) + '</span>' +
+            (ws.issueCount > 0 ? '<span class="dot amber" aria-hidden="true"></span>' : '') +
+          '</div>' +
+          '<div class="ws-path" title="' + escapeHtml(ws.path) + '">' + escapeHtml(shortenHomePath(ws.path)) + '</div>' +
+        '</div>';
+
+      left.addEventListener('click', () => {
+        toggleWorkspaceDrawer(ws.path);
+      });
+
+      const actions = document.createElement('div');
+      actions.className = 'ws-row-actions';
+
+      const split = document.createElement('div');
+      split.className = 'ws-launch-split';
+
+      const goBtn = document.createElement('button');
+      goBtn.type = 'button';
+      goBtn.className = 'ws-launch-go';
+      goBtn.dataset.agentId = activeAgentId;
+      goBtn.dataset.envLayers = JSON.stringify(isCurrent ? getEnvLayers() : (ws.envLayers || []));
+      goBtn.title = t('home.launch') + ' ' + agent.name;
+      goBtn.innerHTML =
+        '<span class="agent-logo is-' + escapeHtml(activeAgentId) + '">' + agent.svg + '</span>' +
+        '<span class="ws-launch-lbl">' + escapeHtml(t('home.launch')) + '</span>';
+      goBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const curAgent = findAgentMeta(goBtn.dataset.agentId || activeAgentId);
+        let curLayers = [];
+        try { curLayers = JSON.parse(goBtn.dataset.envLayers || '[]'); } catch {}
+        runLaunch({
+          mode: 'run',
+          agent: curAgent,
+          workspacePath: ws.path,
+          envLayers: curLayers
+        }, goBtn);
+      });
+
+      const sep = document.createElement('span');
+      sep.className = 'ws-split-sep';
+      sep.setAttribute('aria-hidden', 'true');
+
+      const pickBtn = document.createElement('button');
+      pickBtn.type = 'button';
+      pickBtn.className = 'ws-agent-pick';
+      pickBtn.dataset.agentId = activeAgentId;
+      pickBtn.title = t('ws.pickAgentAria') + ' · ' + agent.name;
+      pickBtn.setAttribute('aria-label', agent.name + ' · ' + t('ws.pickAgentAria'));
+      pickBtn.setAttribute('aria-haspopup', 'dialog');
+      pickBtn.setAttribute('aria-expanded', 'false');
+      pickBtn.innerHTML = CHEV_DOWN_SVG;
+      pickBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openRowAgentPop({ path: ws.path, defaultAgent: pickBtn.dataset.agentId || activeAgentId }, split);
+      });
+
+      split.append(goBtn, sep, pickBtn);
+
+      const expBtn = document.createElement('button');
+      expBtn.type = 'button';
+      expBtn.className = 'ws-expand-btn';
+      expBtn.title = t('ws.expandAria');
+      expBtn.setAttribute('aria-label', t('ws.expandAria'));
+      expBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+      expBtn.innerHTML = SLIDERS_SVG;
+      expBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleWorkspaceDrawer(ws.path);
+      });
+
+      actions.append(split, expBtn);
+      row.append(left, actions);
+      itemEl.appendChild(row);
+
+      if (isExpanded) {
+        itemEl.appendChild(buildWorkspaceDrawerWrap(ws, items.length));
       }
 
-      const foldBtn = document.createElement('button');
-      foldBtn.type = 'button';
-      foldBtn.className = 'agent-fold-btn';
-      foldBtn.setAttribute('aria-expanded', state.agentsExpanded ? 'true' : 'false');
-      const label = state.agentsExpanded
-        ? t('home.hideMoreAgents')
-        : t('home.showMoreAgents', { count: extraAgents.length });
-      foldBtn.innerHTML =
-        '<span>' + escapeHtml(label) + '</span>' +
-        (state.agentsExpanded ? CHEV_UP_SVG : CHEV_DOWN_SVG);
-      foldBtn.addEventListener('click', () => {
-        state.agentsExpanded = !state.agentsExpanded;
-        renderAgentsList();
-      });
-      host.appendChild(foldBtn);
-    }
+      host.appendChild(itemEl);
+    });
   }
 
   function openLaunchGuardPop(anchorBtn, launchOpts) {
@@ -3482,7 +4134,9 @@ enum UIAssets {
   }
 
   async function runLaunch(opts, anchorBtn) {
-    if ((state.projectIssues || []).length > 0) {
+    const targetWs = opts.workspacePath || (state.overview && state.overview.workspacePath) || null;
+    const isCurrentWs = !targetWs || (state.overview && state.overview.workspacePath === targetWs);
+    if (isCurrentWs && (state.projectIssues || []).length > 0) {
       openLaunchGuardPop(anchorBtn, opts);
       return;
     }
@@ -3492,16 +4146,23 @@ enum UIAssets {
   async function executeLaunch(opts, btn) {
     const isRun = opts.mode === 'run';
     const agent = opts.agent || null;
+    const targetWs = opts.workspacePath || (state.overview && state.overview.workspacePath) || null;
+    const isCurrentWs = !targetWs || (state.overview && state.overview.workspacePath === targetWs);
+    const layers = Array.isArray(opts.envLayers) ? opts.envLayers : getEnvLayers();
     const launchConfigs = isRun && agent
-      ? buildOrderedConfigs(getEnvLayers(), agent.id).join(',')
+      ? buildOrderedConfigs(layers, agent.id).join(',')
       : undefined;
 
     if (btn) {
       btn.disabled = true;
-      if (isRun) btn.textContent = t('home.launching');
+      if (isRun) {
+        const lbl = btn.querySelector('.ws-launch-lbl');
+        if (lbl) lbl.textContent = t('home.launching');
+        else btn.textContent = t('home.launching');
+      }
     }
     try {
-      if (!state.projectExists) {
+      if (isCurrentWs && !state.projectExists) {
         const ok = await commitProject({ silent: true, force: true });
         if (!ok) return;
       }
@@ -3509,12 +4170,13 @@ enum UIAssets {
         mode: opts.mode,
         terminal: state.selectedTerminal
       };
+      if (targetWs) payload.workspacePath = targetWs;
       if (launchConfigs) payload.configurations = launchConfigs;
       const res = await api('/api/launch', {
         method: 'POST',
         body: JSON.stringify(payload)
       });
-      const flashTarget = isRun && agent ? findAgentRow(agent.id) : $('btn-open-shell');
+      const flashTarget = targetWs ? findWorkspaceRow(targetWs) : $('primary-stage');
       if (res.copyOnly) {
         try {
           await navigator.clipboard.writeText(res.command);
@@ -3534,7 +4196,11 @@ enum UIAssets {
     } finally {
       if (btn) {
         btn.disabled = false;
-        if (isRun) btn.textContent = t('home.launch');
+        if (isRun) {
+          const lbl = btn.querySelector('.ws-launch-lbl');
+          if (lbl) lbl.textContent = t('home.launch');
+          else btn.textContent = t('home.launch');
+        }
       }
     }
   }
@@ -3877,11 +4543,6 @@ enum UIAssets {
       document.body.classList.toggle('native-window', Boolean(state.overview.isNativeWindow));
       const wsFull = state.overview.workspacePath || '';
       const wsBase = basename(wsFull);
-      const wsShort = shortenHomePath(wsFull);
-      $('ws-name').textContent = wsBase;
-      $('ws-path').textContent = wsShort;
-      $('ws-path').title = wsFull;
-      $('btn-ws-reveal').hidden = !(state.overview.canRevealInFinder && wsFull);
 
       $('set-ws-name').textContent = wsBase;
       const setFileFull = wsFull
@@ -3898,33 +4559,7 @@ enum UIAssets {
     $('preset-banner').hidden = !(state.configsLoaded && state.configsData && !state.configsData.isCloned);
     renderIssuesBanner();
 
-    renderAgentsList();
-
-    const imgPill = formatImagePillLabel(a.image);
-    $('lbl-image-pick').textContent = imgPill.text;
-    $('btn-image-pick').title = imgPill.title;
-    $('lbl-image-pick').classList.toggle('is-mono', imgPill.isCustom);
-
-    const envLayers = getEnvLayers();
-    const comboKind = getEnvComboKind(envLayers);
-    if (comboKind === 'standard') {
-      $('lbl-env-combo').textContent = t('home.envStandardPill');
-    } else if (comboKind === 'node24') {
-      $('lbl-env-combo').textContent = t('home.envNodePill');
-    } else {
-      $('lbl-env-combo').textContent = t('home.envCustomPill', { count: envLayers.length });
-    }
-
-    const cpus = a.cpus || 1;
-    const mem = formatGiB(a.memoryMiB || 1536);
-    $('lbl-compute').textContent = t('home.computeFmt', { cpus, mem });
-
-    $('lbl-terminal-pick').textContent = terminalDisplayName(state.selectedTerminal);
-
-    const curProfile = a.profile || 'default';
-    const curProfileLabel = curProfile === 'default' ? t('home.defaultChip') : curProfile;
-    $('lbl-profile-pick').textContent = t('home.profileBtnFmt', { name: curProfileLabel });
-    $('btn-profile-pick').title = curProfileLabel;
+    renderWorkspacesList();
 
     $('json-path').textContent = shortenHomePath(state.projectSettingsPath || '.agentc/settings.json');
     $('json-path').title = state.projectSettingsPath || '.agentc/settings.json';
@@ -4133,6 +4768,7 @@ enum UIAssets {
   async function loadWorkspaces() {
     try {
       state.workspaces = await api('/api/workspaces');
+      syncUI();
       if (state.popKind === 'workspace') refreshOpenPop();
     } catch (err) {
       setStatus(err.message, true);
@@ -4149,7 +4785,7 @@ enum UIAssets {
       state.workspaces = data;
       closePop();
       await Promise.all([loadOverview(), loadProject()]);
-      pulseFlash($('ws-card'));
+      pulseFlash(findWorkspaceRow(data.currentWorkspace) || $('primary-stage'));
       setStatus(t('status.switchedWs', { name: basename(data.currentWorkspace) }));
     } catch (err) {
       if (errBox) {
@@ -4171,7 +4807,7 @@ enum UIAssets {
       closePop();
       if (data.currentWorkspace !== prev) {
         await Promise.all([loadOverview(), loadProject()]);
-        pulseFlash($('ws-card'));
+        pulseFlash(findWorkspaceRow(data.currentWorkspace) || $('primary-stage'));
         setStatus(t('status.switchedWs', { name: basename(data.currentWorkspace) }));
       }
     } catch (err) {
@@ -4289,7 +4925,7 @@ enum UIAssets {
 
   async function refreshAll(announce = false) {
     loadImages(true);
-    await Promise.all([loadOverview(), loadProject(), loadConfigs(), loadProfiles()]);
+    await Promise.all([loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles()]);
     if (announce) setStatus(t('status.refreshed'));
   }
 
@@ -4314,6 +4950,7 @@ enum UIAssets {
     if (lang !== 'zh' && lang !== 'en') return;
     state.lang = lang;
     try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch {}
+    $('workspaces-list').innerHTML = '';
     applyStaticI18n();
     syncUI();
     renderDataTab();
@@ -4329,27 +4966,21 @@ enum UIAssets {
     closePop();
     setView(state.activeView === 'settings' ? 'agents' : 'settings');
   });
-  $('btn-workspace').addEventListener('click', (e) => {
+  $('btn-add-workspace').addEventListener('click', (e) => {
     e.stopPropagation();
-    openWorkspacePop($('btn-workspace'));
+    if (state.overview && state.overview.canPickFolder) {
+      pickWorkspaceFolder();
+    } else {
+      openWorkspacePop($('btn-add-workspace'));
+    }
   });
   $('btn-set-workspace').addEventListener('click', (e) => {
     e.stopPropagation();
     openWorkspacePop($('btn-set-workspace'));
   });
-  $('btn-ws-reveal').addEventListener('click', () => {
-    if (state.overview && state.overview.workspacePath) {
-      revealPath(state.overview.workspacePath);
-    }
-  });
   $('btn-lang').addEventListener('click', () => setLanguage(state.lang === 'zh' ? 'en' : 'zh'));
   $('btn-refresh').addEventListener('click', () => refreshAll(true));
-  $('btn-search').addEventListener('click', () => {
-    closePop();
-    setView('settings');
-    $('set-search').focus();
-    $('set-search').select();
-  });
+  window.addEventListener('agentc-refresh', () => refreshAll(false));
 
   $('btn-banner-clone').addEventListener('click', () => triggerConfigsUpdate($('btn-banner-clone')));
   $('btn-cfg-update').addEventListener('click', () => triggerConfigsUpdate($('btn-cfg-update')));
@@ -4372,37 +5003,10 @@ enum UIAssets {
     }
   });
 
-  $('btn-profile-pick').addEventListener('click', (e) => {
-    e.stopPropagation();
-    openProfilePop();
-  });
-  $('btn-image-pick').addEventListener('click', (e) => {
-    e.stopPropagation();
-    openImagePop();
-  });
-  $('btn-env-combo').addEventListener('click', (e) => {
-    e.stopPropagation();
-    openEnvComboPop();
-  });
-  $('btn-compute').addEventListener('click', (e) => {
-    e.stopPropagation();
-    openComputePop();
-  });
-  $('btn-terminal-pick').addEventListener('click', (e) => {
-    e.stopPropagation();
-    openTerminalPop();
-  });
-  $('btn-open-shell').addEventListener('click', (e) => {
-    e.stopPropagation();
-    runLaunch({ mode: 'sh' }, $('btn-open-shell'));
-  });
-
   document.querySelectorAll('#set-tabs .seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => setTab(btn.dataset.tab));
   });
   $('set-search').addEventListener('input', updateSettingsFilter);
-  $('set-search').addEventListener('focus', () => $('btn-search').classList.add('active'));
-  $('set-search').addEventListener('blur', () => $('btn-search').classList.remove('active'));
 
   document.addEventListener('keydown', (e) => {
     const mod = e.metaKey || e.ctrlKey;
@@ -4461,7 +5065,7 @@ enum UIAssets {
     updateSettingsFilter();
     syncUI();
     loadImages(true);
-    Promise.all([loadOverview(), loadProject(), loadConfigs(), loadProfiles()]);
+    Promise.all([loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles()]);
   }
   init();
 })();

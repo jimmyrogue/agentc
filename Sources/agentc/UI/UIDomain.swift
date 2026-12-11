@@ -72,6 +72,7 @@ enum UIRoute: Equatable, Sendable {
   case overview
   case listWorkspaces
   case selectWorkspace
+  case removeWorkspace
   case pickWorkspace
   case listTerminals
   case selectTerminal
@@ -97,7 +98,7 @@ enum UIRoute: Equatable, Sendable {
     switch self {
     case .index:
       return false
-    case .overview, .listWorkspaces, .selectWorkspace, .pickWorkspace,
+    case .overview, .listWorkspaces, .selectWorkspace, .removeWorkspace, .pickWorkspace,
       .listTerminals, .selectTerminal,
       .listProfiles, .createProfile, .deleteProfile,
       .getConfigs, .updateConfigs,
@@ -128,6 +129,8 @@ enum UIRoute: Equatable, Sendable {
       return method == .GET ? .matched(.listWorkspaces) : .methodNotAllowed
     case "/api/workspaces/select":
       return method == .POST ? .matched(.selectWorkspace) : .methodNotAllowed
+    case "/api/workspaces/remove":
+      return method == .POST ? .matched(.removeWorkspace) : .methodNotAllowed
     case "/api/workspaces/pick":
       return method == .POST ? .matched(.pickWorkspace) : .methodNotAllowed
     case "/api/terminals":
@@ -236,9 +239,22 @@ struct OverviewResponse: Codable, Sendable, Equatable {
   let selectedTerminal: String
 }
 
+struct WorkspaceSummary: Codable, Sendable, Equatable {
+  let path: String
+  let name: String
+  let defaultAgent: String
+  let envLayers: [String]
+  let image: String?
+  let profile: String
+  let cpus: Int?
+  let memoryMiB: Int?
+  let issueCount: Int
+}
+
 struct WorkspacesResponse: Codable, Sendable, Equatable {
   let currentWorkspace: String
   let recentWorkspaces: [String]
+  let workspaces: [WorkspaceSummary]
   let canPickFolder: Bool
 }
 
@@ -254,11 +270,18 @@ struct LaunchRequest: Codable, Sendable, Equatable {
   let mode: String
   let configurations: String?
   let terminal: String?
+  let workspacePath: String?
 
-  init(mode: String, configurations: String? = nil, terminal: String? = nil) {
+  init(
+    mode: String,
+    configurations: String? = nil,
+    terminal: String? = nil,
+    workspacePath: String? = nil
+  ) {
     self.mode = mode
     self.configurations = configurations
     self.terminal = terminal
+    self.workspacePath = workspacePath
   }
 }
 
@@ -434,11 +457,15 @@ final class UIService: Sendable {
     let current = currentWorkspaceURL().path
     let recents = stateLock.withLock { _ -> [String] in
       let persisted = loadPersistedState().recentWorkspaces
+      if persisted.contains(current) {
+        return Self.normalizeRecentWorkspaces(leading: [], existing: persisted)
+      }
       return Self.normalizeRecentWorkspaces(leading: [current], existing: persisted)
     }
     return WorkspacesResponse(
       currentWorkspace: current,
       recentWorkspaces: recents,
+      workspaces: buildWorkspaceSummaries(paths: recents),
       canPickFolder: config.pickWorkspaceFolder != nil
     )
   }
@@ -466,10 +493,16 @@ final class UIService: Sendable {
 
     let recents = stateLock.withLock { _ -> [String] in
       var state = loadPersistedState()
-      let merged = Self.normalizeRecentWorkspaces(
-        leading: [targetURL.path, previousURL.path],
+      let existing = Self.normalizeRecentWorkspaces(
+        leading: state.recentWorkspaces.contains(previousURL.path) ? [] : [previousURL.path],
         existing: state.recentWorkspaces
       )
+      let merged: [String]
+      if existing.contains(targetURL.path) {
+        merged = existing
+      } else {
+        merged = Self.normalizeRecentWorkspaces(leading: [targetURL.path], existing: existing)
+      }
       state.recentWorkspaces = merged
       savePersistedState(state)
       return merged
@@ -478,8 +511,74 @@ final class UIService: Sendable {
     return WorkspacesResponse(
       currentWorkspace: targetURL.path,
       recentWorkspaces: recents,
+      workspaces: buildWorkspaceSummaries(paths: recents),
       canPickFolder: config.pickWorkspaceFolder != nil
     )
+  }
+
+  func removeWorkspace(path: String) throws -> WorkspacesResponse {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      throw UIServiceError(.badRequest, "Workspace path must not be empty.")
+    }
+    let targetPath = URL(fileURLWithPath: Self.expandTilde(trimmed)).standardizedFileURL.path
+
+    let remaining = stateLock.withLock { _ -> [String] in
+      var state = loadPersistedState()
+      let current = currentWorkspaceURL().path
+      let all = Self.normalizeRecentWorkspaces(leading: [current], existing: state.recentWorkspaces)
+      let filtered = all.filter { $0 != targetPath }
+      state.recentWorkspaces = filtered
+      savePersistedState(state)
+      return filtered
+    }
+
+    let nextCurrent: String
+    if let first = remaining.first {
+      activeWorkspace.withLock { current in
+        if current.path == targetPath {
+          current = URL(fileURLWithPath: first).standardizedFileURL
+        }
+      }
+      nextCurrent = currentWorkspaceURL().path
+    } else {
+      nextCurrent = currentWorkspaceURL().path
+    }
+
+    let normalized = Self.normalizeRecentWorkspaces(leading: remaining.isEmpty ? [] : [nextCurrent], existing: remaining)
+    return WorkspacesResponse(
+      currentWorkspace: nextCurrent,
+      recentWorkspaces: normalized,
+      workspaces: buildWorkspaceSummaries(paths: normalized),
+      canPickFolder: config.pickWorkspaceFolder != nil
+    )
+  }
+
+  private func buildWorkspaceSummaries(paths: [String]) -> [WorkspaceSummary] {
+    let interactiveIds = Set(
+      ["claude", "codex", "copilot", "agy"]
+        + configurationItems().filter(\.isInteractiveAgent).map(\.name)
+    )
+    return paths.map { wsPath in
+      let wsURL = URL(fileURLWithPath: wsPath).standardizedFileURL
+      let loaded = ProjectSettings.load(fromFolder: wsURL)
+      let settings = loaded ?? ProjectSettings()
+      let configs = settings.agent?.configurations ?? []
+      let defaultAgent = configs.last(where: { interactiveIds.contains($0) }) ?? "claude"
+      let envLayers = configs.filter { !interactiveIds.contains($0) }
+      let issues = Self.collectProjectIssues(settings: settings, workspaceURL: wsURL)
+      return WorkspaceSummary(
+        path: wsPath,
+        name: wsURL.lastPathComponent,
+        defaultAgent: defaultAgent,
+        envLayers: envLayers,
+        image: settings.agent?.image,
+        profile: settings.agent?.profile ?? "default",
+        cpus: settings.agent?.cpus,
+        memoryMiB: settings.agent?.memoryMiB,
+        issueCount: issues.count
+      )
+    }
   }
 
   func listTerminals() -> TerminalsResponse {
@@ -538,14 +637,22 @@ final class UIService: Sendable {
   func launch(
     mode: String,
     configurations: String? = nil,
-    terminal: String? = nil
+    terminal: String? = nil,
+    workspacePath workspaceOverride: String? = nil
   ) async throws -> LaunchResponse {
     let trimmed = mode.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed == "run" || trimmed == "sh" else {
       throw UIServiceError(.badRequest, "Invalid launch mode '\(mode)'. Expected 'run' or 'sh'.")
     }
 
-    let workspacePath = currentWorkspaceURL().path
+    let workspaceURL = resolveWorkspaceURL(workspaceOverride)
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: workspaceURL.path, isDirectory: &isDir),
+      isDir.boolValue
+    else {
+      throw UIServiceError(.badRequest, "Workspace directory does not exist: \(workspaceURL.path)")
+    }
+    let workspacePath = workspaceURL.path
     let binPath = Self.resolveAgentcExecutablePath()
     var execArgs = [binPath, trimmed]
     var execCmd = "\(Self.shellQuoteIfNeeded(binPath)) \(trimmed)"

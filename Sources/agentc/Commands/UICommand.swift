@@ -74,7 +74,7 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     }
 
     func runNativeWindowOnMainThread() throws {
-      let server = try startServer(
+      let (server, service) = try startServer(
         isNativeWindow: true,
         pickWorkspaceFolder: { await UIWindow.pickFolder() }
       )
@@ -83,7 +83,7 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
         throw UIServer.ServerError("Invalid UI server URL: \(server.url)")
       }
       MainActor.assumeIsolated {
-        UIWindow.run(url: url, onClose: { server.stop() })
+        UIWindow.run(url: url, service: service, onClose: { server.stop() })
       }
     }
   #endif
@@ -91,7 +91,7 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
   private func startServer(
     isNativeWindow: Bool = false,
     pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil
-  ) throws -> UIServer {
+  ) throws -> (server: UIServer, service: UIService) {
     let workspaceURL: URL
     if let workspace, !workspace.isEmpty {
       workspaceURL = URL(fileURLWithPath: workspace).standardizedFileURL
@@ -112,11 +112,12 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     )
 
     let service = UIService(config: config)
-    return try UIServer.start(port: port, service: service)
+    let server = try UIServer.start(port: port, service: service)
+    return (server, service)
   }
 
   mutating func run() async throws {
-    let server = try startServer()
+    let (server, _) = try startServer()
     defer { server.stop() }
 
     if noOpen {

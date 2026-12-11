@@ -264,6 +264,9 @@ private final class UIHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       case .selectWorkspace:
         let payload = try decodeJSON(SelectWorkspaceRequest.self, from: body)
         return encodeJSON(.ok, try service.selectWorkspace(path: payload.path))
+      case .removeWorkspace:
+        let payload = try decodeJSON(SelectWorkspaceRequest.self, from: body)
+        return encodeJSON(.ok, try service.removeWorkspace(path: payload.path))
       case .pickWorkspace:
         return encodeJSON(.ok, try await service.pickWorkspace())
       case .listTerminals:
@@ -299,7 +302,8 @@ private final class UIHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
           try await service.launch(
             mode: payload.mode,
             configurations: payload.configurations,
-            terminal: payload.terminal
+            terminal: payload.terminal,
+            workspacePath: payload.workspacePath
           )
         )
       case .reveal:
