@@ -23,6 +23,7 @@ struct UIServiceConfig: Sendable {
   let dockerEndpoint: String?
   let storagePath: String?
   let uiStateFile: URL
+  let telemetryStore: TelemetryStore
   let isNativeWindow: Bool
   let pickWorkspaceFolder: (@Sendable () async -> URL?)?
 
@@ -34,6 +35,7 @@ struct UIServiceConfig: Sendable {
     dockerEndpoint: String?,
     storagePath: String?,
     uiStateFile: URL = MigrationCheck.homeDir.appendingPathComponent(".agentc/ui-state.json"),
+    telemetryStore: TelemetryStore = .shared,
     isNativeWindow: Bool = false,
     pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil
   ) {
@@ -44,6 +46,7 @@ struct UIServiceConfig: Sendable {
     self.dockerEndpoint = dockerEndpoint
     self.storagePath = storagePath
     self.uiStateFile = uiStateFile
+    self.telemetryStore = telemetryStore
     self.isNativeWindow = isNativeWindow
     self.pickWorkspaceFolder = pickWorkspaceFolder
   }
@@ -87,6 +90,7 @@ enum UIRoute: Equatable, Sendable {
   case saveProject
   case launch
   case reveal
+  case monitor(window: String?, workspace: String?)
 
   enum RouteMatch: Equatable, Sendable {
     case matched(UIRoute)
@@ -104,7 +108,7 @@ enum UIRoute: Equatable, Sendable {
       .getConfigs, .updateConfigs,
       .listImages, .deleteImage,
       .getProject, .saveProject,
-      .launch, .reveal:
+      .launch, .reveal, .monitor:
       return true
     }
   }
@@ -162,7 +166,9 @@ enum UIRoute: Equatable, Sendable {
     case "/api/project":
       switch method {
       case .GET:
-        let workspacePath = extractQueryParam(named: "path", from: queryString)
+        let workspacePath =
+          extractQueryParam(named: "path", from: queryString)
+          ?? extractQueryParam(named: "workspace", from: queryString)
         return .matched(.getProject(workspace: workspacePath))
       case .PUT:
         return .matched(.saveProject)
@@ -173,6 +179,11 @@ enum UIRoute: Equatable, Sendable {
       return method == .POST ? .matched(.launch) : .methodNotAllowed
     case "/api/reveal":
       return method == .POST ? .matched(.reveal) : .methodNotAllowed
+    case "/api/monitor":
+      guard method == .GET else { return .methodNotAllowed }
+      let window = extractQueryParam(named: "window", from: queryString)
+      let workspace = extractQueryParam(named: "workspace", from: queryString)
+      return .matched(.monitor(window: window, workspace: workspace))
     default:
       let profilesPrefix = "/api/profiles/"
       if path.hasPrefix(profilesPrefix) {
@@ -255,6 +266,7 @@ struct WorkspacesResponse: Codable, Sendable, Equatable {
   let currentWorkspace: String
   let recentWorkspaces: [String]
   let workspaces: [WorkspaceSummary]
+  let runningWorkspaces: [String]
   let canPickFolder: Bool
 }
 
@@ -466,6 +478,7 @@ final class UIService: Sendable {
       currentWorkspace: current,
       recentWorkspaces: recents,
       workspaces: buildWorkspaceSummaries(paths: recents),
+      runningWorkspaces: UITelemetry.runningWorkspacePaths(store: config.telemetryStore),
       canPickFolder: config.pickWorkspaceFolder != nil
     )
   }
@@ -512,6 +525,7 @@ final class UIService: Sendable {
       currentWorkspace: targetURL.path,
       recentWorkspaces: recents,
       workspaces: buildWorkspaceSummaries(paths: recents),
+      runningWorkspaces: UITelemetry.runningWorkspacePaths(store: config.telemetryStore),
       canPickFolder: config.pickWorkspaceFolder != nil
     )
   }
@@ -550,7 +564,17 @@ final class UIService: Sendable {
       currentWorkspace: nextCurrent,
       recentWorkspaces: normalized,
       workspaces: buildWorkspaceSummaries(paths: normalized),
+      runningWorkspaces: UITelemetry.runningWorkspacePaths(store: config.telemetryStore),
       canPickFolder: config.pickWorkspaceFolder != nil
+    )
+  }
+
+  func monitor(window: String?, workspace: String?) -> MonitorResponse {
+    UITelemetry.buildSnapshot(
+      profilesDir: config.profilesDir,
+      store: config.telemetryStore,
+      window: window,
+      workspaceFilter: workspace
     )
   }
 

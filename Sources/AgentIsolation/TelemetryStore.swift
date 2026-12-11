@@ -1,0 +1,373 @@
+import Synchronization
+
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#elseif canImport(Musl)
+  import Musl
+#endif
+
+#if canImport(FoundationEssentials)
+  import FoundationEssentials
+#else
+  import Foundation
+#endif
+
+public struct TelemetrySessionRecord: Codable, Sendable, Equatable {
+  public let sessionId: String
+  public let pid: Int32
+  public let mode: String
+  public let workspacePath: String
+  public let workspaceName: String
+  public let profile: String
+  public let configurations: [String]
+  public let primaryAgent: String
+  public let image: String
+  public let runtime: String
+  public let startedAt: Date
+  public var endedAt: Date?
+  public var exitCode: Int32?
+  public var errorMessage: String?
+
+  public init(
+    sessionId: String,
+    pid: Int32,
+    mode: String,
+    workspacePath: String,
+    workspaceName: String,
+    profile: String,
+    configurations: [String],
+    primaryAgent: String,
+    image: String,
+    runtime: String,
+    startedAt: Date = Date(),
+    endedAt: Date? = nil,
+    exitCode: Int32? = nil,
+    errorMessage: String? = nil
+  ) {
+    self.sessionId = sessionId
+    self.pid = pid
+    self.mode = mode
+    self.workspacePath = workspacePath
+    self.workspaceName = workspaceName
+    self.profile = profile
+    self.configurations = configurations
+    self.primaryAgent = primaryAgent
+    self.image = image
+    self.runtime = runtime
+    self.startedAt = startedAt
+    self.endedAt = endedAt
+    self.exitCode = exitCode
+    self.errorMessage = errorMessage
+  }
+}
+
+public struct TelemetryEvent: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable {
+    case session
+    case mcp
+    case network
+    case dns
+    case error
+  }
+
+  public let timestamp: Date
+  public let sessionId: String?
+  public let workspacePath: String?
+  public let kind: Kind
+  public let title: String
+  public let detail: String?
+  public let host: String?
+  public let port: Int?
+  public let method: String?
+  public let toolName: String?
+  public let durationMs: Int?
+  public let bytes: Int?
+  public let ok: Bool
+  public let errorMessage: String?
+
+  public init(
+    timestamp: Date = Date(),
+    sessionId: String? = nil,
+    workspacePath: String? = nil,
+    kind: Kind,
+    title: String,
+    detail: String? = nil,
+    host: String? = nil,
+    port: Int? = nil,
+    method: String? = nil,
+    toolName: String? = nil,
+    durationMs: Int? = nil,
+    bytes: Int? = nil,
+    ok: Bool = true,
+    errorMessage: String? = nil
+  ) {
+    self.timestamp = timestamp
+    self.sessionId = sessionId
+    self.workspacePath = workspacePath
+    self.kind = kind
+    self.title = title
+    self.detail = detail
+    self.host = host
+    self.port = port
+    self.method = method
+    self.toolName = toolName
+    self.durationMs = durationMs
+    self.bytes = bytes
+    self.ok = ok
+    self.errorMessage = errorMessage
+  }
+}
+
+public final class TelemetryStore: Sendable {
+  public static let shared = TelemetryStore(
+    baseDirectory: defaultTelemetryDirectory()
+  )
+
+  private static let maxEventsFileBytes: Int = 2 * 1024 * 1024
+  private static let keepEventsFileBytes: Int = 1024 * 1024
+  private static let maxStoredSessions: Int = 80
+
+  public let baseDirectory: URL
+  public var sessionsDirectory: URL {
+    baseDirectory.appendingPathComponent("sessions", isDirectory: true)
+  }
+  public var eventsFileURL: URL {
+    baseDirectory.appendingPathComponent("events.jsonl")
+  }
+
+  private let lock = Mutex(())
+
+  public init(baseDirectory: URL) {
+    self.baseDirectory = baseDirectory
+  }
+
+  public static func defaultTelemetryDirectory() -> URL {
+    let home = FileManager.default.homeDirectoryForCurrentUser
+    return home.appendingPathComponent(".agentc/telemetry", isDirectory: true)
+  }
+
+  public static func isProcessAlive(pid: Int32) -> Bool {
+    guard pid > 0 else { return false }
+    if kill(pid, 0) == 0 {
+      return true
+    }
+    return errno == EPERM
+  }
+
+  public static func parseDNSQuestionName(_ message: [UInt8]) -> String? {
+    guard message.count >= 13 else { return nil }
+    let qdCount = (Int(message[4]) << 8) | Int(message[5])
+    guard qdCount >= 1 else { return nil }
+
+    var index = 12
+    var labels: [String] = []
+    var totalLen = 0
+    while index < message.count {
+      let length = Int(message[index])
+      if length == 0 {
+        break
+      }
+      if (length & 0xC0) != 0 {
+        return nil
+      }
+      index += 1
+      guard index + length <= message.count else { return nil }
+      totalLen += length + 1
+      guard totalLen <= 255 else { return nil }
+      let slice = message[index..<(index + length)]
+      guard let part = String(bytes: slice, encoding: .utf8), !part.isEmpty else {
+        return nil
+      }
+      labels.append(part)
+      index += length
+    }
+    guard !labels.isEmpty else { return nil }
+    return labels.joined(separator: ".").lowercased()
+  }
+
+  public func recordSessionStart(_ session: TelemetrySessionRecord) {
+    lock.withLock { _ in
+      ensureDirectories()
+      let file = sessionsDirectory.appendingPathComponent("\(session.sessionId).json")
+      let encoder = makeEncoder()
+      if let data = try? encoder.encode(session) {
+        try? data.write(to: file, options: .atomic)
+      }
+      pruneOldSessionsLocked()
+    }
+    recordEvent(
+      TelemetryEvent(
+        sessionId: session.sessionId,
+        workspacePath: session.workspacePath,
+        kind: .session,
+        title: session.mode == "sh" ? "Shell started" : "Started \(session.primaryAgent)",
+        detail: "\(session.workspaceName) · \(session.image)",
+        ok: true
+      )
+    )
+  }
+
+  public func recordSessionEnd(
+    sessionId: String,
+    exitCode: Int32,
+    errorMessage: String? = nil
+  ) {
+    var updatedSession: TelemetrySessionRecord?
+    lock.withLock { _ in
+      let file = sessionsDirectory.appendingPathComponent("\(sessionId).json")
+      guard let data = try? Data(contentsOf: file),
+        var session = try? makeDecoder().decode(TelemetrySessionRecord.self, from: data)
+      else { return }
+      session.endedAt = Date()
+      session.exitCode = exitCode
+      session.errorMessage = errorMessage
+      if let encoded = try? makeEncoder().encode(session) {
+        try? encoded.write(to: file, options: .atomic)
+      }
+      updatedSession = session
+    }
+
+    if let session = updatedSession {
+      let ok = exitCode == 0 && errorMessage == nil
+      recordEvent(
+        TelemetryEvent(
+          sessionId: session.sessionId,
+          workspacePath: session.workspacePath,
+          kind: ok ? .session : .error,
+          title: ok
+            ? "Exited \(session.primaryAgent)"
+            : "Session failed (\(exitCode))",
+          detail: errorMessage ?? session.workspaceName,
+          ok: ok,
+          errorMessage: errorMessage
+        )
+      )
+    }
+  }
+
+  public func recordEvent(_ event: TelemetryEvent) {
+    lock.withLock { _ in
+      ensureDirectories()
+      let encoder = makeEncoder()
+      guard var data = try? encoder.encode(event) else { return }
+      data.append(0x0A)
+
+      let fm = FileManager.default
+      if !fm.fileExists(atPath: eventsFileURL.path) {
+        fm.createFile(atPath: eventsFileURL.path, contents: data)
+        return
+      }
+      if let handle = try? FileHandle(forWritingTo: eventsFileURL) {
+        defer { try? handle.close() }
+        _ = try? handle.seekToEnd()
+        try? handle.write(contentsOf: data)
+      }
+      rotateEventsFileIfNeededLocked()
+    }
+  }
+
+  public func loadSessions() -> [TelemetrySessionRecord] {
+    lock.withLock { _ in
+      let fm = FileManager.default
+      guard
+        let files = try? fm.contentsOfDirectory(
+          at: sessionsDirectory,
+          includingPropertiesForKeys: nil,
+          options: [.skipsHiddenFiles]
+        )
+      else { return [] }
+
+      let decoder = makeDecoder()
+      var results: [TelemetrySessionRecord] = []
+      for url in files where url.pathExtension == "json" {
+        guard let data = try? Data(contentsOf: url),
+          let record = try? decoder.decode(TelemetrySessionRecord.self, from: data)
+        else { continue }
+        results.append(record)
+      }
+      return results.sorted { $0.startedAt > $1.startedAt }
+    }
+  }
+
+  public func loadEvents(since: Date? = nil, limit: Int = 500) -> [TelemetryEvent] {
+    lock.withLock { _ in
+      guard let data = try? Data(contentsOf: eventsFileURL), !data.isEmpty,
+        let text = String(data: data, encoding: .utf8)
+      else { return [] }
+
+      let decoder = makeDecoder()
+      var events: [TelemetryEvent] = []
+      for line in text.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
+        guard let lineData = line.data(using: .utf8),
+          let event = try? decoder.decode(TelemetryEvent.self, from: lineData)
+        else { continue }
+        if let since, event.timestamp < since {
+          break
+        }
+        events.append(event)
+        if events.count >= limit {
+          break
+        }
+      }
+      return events
+    }
+  }
+
+  private func ensureDirectories() {
+    let fm = FileManager.default
+    try? fm.createDirectory(at: sessionsDirectory, withIntermediateDirectories: true)
+  }
+
+  private func rotateEventsFileIfNeededLocked() {
+    let fm = FileManager.default
+    guard let attrs = try? fm.attributesOfItem(atPath: eventsFileURL.path),
+      let size = attrs[.size] as? Int,
+      size > Self.maxEventsFileBytes,
+      let data = try? Data(contentsOf: eventsFileURL)
+    else { return }
+
+    let start = max(0, data.count - Self.keepEventsFileBytes)
+    let tail = data[start...]
+    if let firstNewline = tail.firstIndex(of: 0x0A) {
+      let trimmed = Data(tail[(firstNewline + 1)...])
+      try? trimmed.write(to: eventsFileURL, options: .atomic)
+    } else {
+      try? Data(tail).write(to: eventsFileURL, options: .atomic)
+    }
+  }
+
+  private func pruneOldSessionsLocked() {
+    let fm = FileManager.default
+    guard
+      let files = try? fm.contentsOfDirectory(
+        at: sessionsDirectory,
+        includingPropertiesForKeys: [.contentModificationDateKey],
+        options: [.skipsHiddenFiles]
+      ),
+      files.count > Self.maxStoredSessions
+    else { return }
+
+    let sorted = files.sorted { lhs, rhs in
+      let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+      let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+      return lDate > rDate
+    }
+    for old in sorted.dropFirst(Self.maxStoredSessions) {
+      try? fm.removeItem(at: old)
+    }
+  }
+
+  private func makeEncoder() -> JSONEncoder {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    return encoder
+  }
+
+  private func makeDecoder() -> JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return decoder
+  }
+}

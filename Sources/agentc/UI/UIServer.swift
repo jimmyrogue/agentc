@@ -309,6 +309,8 @@ private final class UIHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       case .reveal:
         let payload = try decodeJSON(RevealRequest.self, from: body)
         return encodeJSON(.ok, try await service.reveal(path: payload.path))
+      case .monitor(let window, let workspace):
+        return encodeJSON(.ok, service.monitor(window: window, workspace: workspace))
       }
     } catch let error as UIServiceError {
       return encodeJSON(error.status, APIErrorResponse(error: error.message))

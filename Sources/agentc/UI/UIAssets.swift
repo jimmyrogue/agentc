@@ -254,6 +254,7 @@ enum UIAssets {
   }
 
   .icon-btn {
+    position: relative;
     appearance: none;
     border: 1px solid transparent;
     background: transparent;
@@ -288,6 +289,206 @@ enum UIAssets {
     border-color: var(--ws-icon-border);
     color: var(--accent);
     opacity: 0.9;
+  }
+
+  .icon-btn-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--green);
+    box-shadow: 0 0 0 1.5px var(--bg);
+  }
+
+  .ws-live-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 17px;
+    padding: 0 6px;
+    border-radius: var(--r-tag);
+    background: var(--green-soft);
+    color: var(--green);
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .mon-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  .mon-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .mon-kpi {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mon-kpi-lbl {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mon-kpi-val {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mon-kpi-val.is-err {
+    color: var(--red);
+  }
+
+  .mon-kpi-val.is-ok {
+    color: var(--green);
+  }
+
+  .mon-kpi-sub {
+    font-family: var(--code);
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mon-sec-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    margin: 10px 2px 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mon-sec-title:first-child {
+    margin-top: 2px;
+  }
+
+  .mon-row {
+    min-height: 38px;
+    padding: 7px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .mon-row + .mon-row {
+    border-top: 1px solid var(--line-2);
+  }
+
+  .mon-row-main {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .mon-row-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .mon-row-title {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+
+  .mon-row-title.is-mono {
+    font-family: var(--code);
+    font-size: 11.5px;
+  }
+
+  .mon-row-sub {
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mon-row-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .mon-badge {
+    display: inline-flex;
+    align-items: center;
+    height: 17px;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--recess-bg);
+    border: 1px solid var(--line-2);
+    font-family: var(--code);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--fg-2);
+    white-space: nowrap;
+  }
+
+  .mon-badge.is-green {
+    background: var(--green-soft);
+    border-color: transparent;
+    color: var(--green);
+  }
+
+  .mon-badge.is-red {
+    background: var(--red-soft);
+    border-color: transparent;
+    color: var(--red);
+  }
+
+  .mon-badge.is-accent {
+    background: var(--accent-soft);
+    border-color: transparent;
+    color: var(--accent);
+  }
+
+  .mon-time {
+    font-family: var(--code);
+    font-size: 10.5px;
+    color: var(--muted);
+    white-space: nowrap;
   }
 
   .lang-btn {
@@ -1851,6 +2052,10 @@ enum UIAssets {
     <button type="button" class="icon-btn" id="btn-refresh" data-i18n-title="top.refreshTitle" data-i18n-aria="top.refreshTitle">
       <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72"/><path d="M13.5 2.75v2.75h-2.75"/></svg>
     </button>
+    <button type="button" class="icon-btn" id="btn-monitor" data-i18n-title="top.monitorTitle" data-i18n-aria="top.monitorTitle" aria-pressed="false">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.8 8.2h2.6l1.7-4.4 2.8 8.4 1.8-4h3.5"/></svg>
+      <span class="icon-btn-dot" id="mon-live-dot" hidden></span>
+    </button>
     <button type="button" class="icon-btn" id="btn-settings" data-i18n-title="top.settingsTitle" data-i18n-aria="top.settingsTitle" aria-pressed="false">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
     </button>
@@ -2091,6 +2296,54 @@ enum UIAssets {
 
       <div class="set-hint-line" id="foot-hint" hidden></div>
     </section>
+
+    <section id="view-monitor" hidden>
+      <div class="mon-bar">
+        <button type="button" class="btn-sec btn-sec-xs has-chev" id="btn-mon-ws" aria-haspopup="dialog" aria-expanded="false">
+          <span id="lbl-mon-ws" data-i18n="mon.allWorkspaces">全部工作区</span>
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+        </button>
+        <div class="seg" id="mon-windows" role="group">
+          <button type="button" class="seg-btn active" data-win="24h" data-i18n="mon.win24h">24 小时</button>
+          <button type="button" class="seg-btn" data-win="7d" data-i18n="mon.win7d">7 天</button>
+          <button type="button" class="seg-btn" data-win="all" data-i18n="mon.winAll">全部</button>
+        </div>
+      </div>
+
+      <div class="mon-kpis">
+        <div class="mon-kpi">
+          <span class="mon-kpi-lbl" data-i18n="mon.kpiVm">运行中 VM</span>
+          <span class="mon-kpi-val" id="mon-kpi-vm">0</span>
+          <span class="mon-kpi-sub" id="mon-kpi-vm-sub">0 会话</span>
+        </div>
+        <div class="mon-kpi">
+          <span class="mon-kpi-lbl" data-i18n="mon.kpiTokens">Token · 估算</span>
+          <span class="mon-kpi-val" id="mon-kpi-tokens">0</span>
+          <span class="mon-kpi-sub" id="mon-kpi-cost">$0.00</span>
+        </div>
+        <div class="mon-kpi">
+          <span class="mon-kpi-lbl" data-i18n="mon.kpiSkillMcp">Skill · MCP</span>
+          <span class="mon-kpi-val" id="mon-kpi-skillmcp">0</span>
+          <span class="mon-kpi-sub" id="mon-kpi-tools-sub">0 工具</span>
+        </div>
+        <div class="mon-kpi">
+          <span class="mon-kpi-lbl" data-i18n="mon.kpiNetErr">报错 · 外联</span>
+          <span class="mon-kpi-val" id="mon-kpi-err">0</span>
+          <span class="mon-kpi-sub" id="mon-kpi-net-sub">0 请求</span>
+        </div>
+      </div>
+
+      <div class="set-bar">
+        <div class="seg" id="mon-tabs" role="tablist">
+          <button type="button" class="seg-btn active" role="tab" data-mtab="overview" data-i18n="mon.tabOverview">总览</button>
+          <button type="button" class="seg-btn" role="tab" data-mtab="network" data-i18n="mon.tabNetwork">网络与 MCP</button>
+          <button type="button" class="seg-btn" role="tab" data-mtab="errors" data-i18n="mon.tabErrors">报错</button>
+          <button type="button" class="seg-btn" role="tab" data-mtab="events" data-i18n="mon.tabEvents">事件流</button>
+        </div>
+      </div>
+
+      <div id="mon-body"></div>
+    </section>
   </div>
 </main>
 
@@ -2143,6 +2396,7 @@ enum UIAssets {
   const I18N = {
     zh: {
       'top.backTitle': '返回 (Esc)',
+      'top.monitorTitle': '运行监控 (⌘M)',
       'top.settingsTitle': '高级设置 (⌘,)',
       'top.wsAria': '切换工作区目录',
       'top.langTitle': 'Switch to English',
@@ -2280,10 +2534,39 @@ enum UIAssets {
       'data.copy': '复制',
       'json.copy': '复制',
       'err.requestFailed': '请求失败 ({status})',
-      'err.mcpUpstreamRequired': '设置 MCP 端口或别名时需先填写上游地址'
+      'err.mcpUpstreamRequired': '设置 MCP 端口或别名时需先填写上游地址',
+      'mon.running': '运行中',
+      'mon.exited': '已退出',
+      'mon.failed': '异常',
+      'mon.allWorkspaces': '全部工作区',
+      'mon.win24h': '24 小时',
+      'mon.win7d': '7 天',
+      'mon.winAll': '全部',
+      'mon.kpiVm': '运行中 VM',
+      'mon.kpiTokens': 'Token · 估算',
+      'mon.kpiSkillMcp': 'Skill · MCP',
+      'mon.kpiNetErr': '报错 · 外联',
+      'mon.sessionsFmt': '{count} 会话',
+      'mon.toolsFmt': '{count} 工具调用',
+      'mon.netFmt': '{count} 外联',
+      'mon.tabOverview': '总览',
+      'mon.tabNetwork': '网络与 MCP',
+      'mon.tabErrors': '报错',
+      'mon.tabEvents': '事件流',
+      'mon.secSessions': '虚拟机会话',
+      'mon.secSkills': 'Skill 使用',
+      'mon.secMcp': 'MCP 工具调用',
+      'mon.secDomains': '外联域名与连接',
+      'mon.emptySessions': '暂无虚拟机运行记录，从首页启动后会实时显示',
+      'mon.emptySkills': '该时间段内暂无 Skill 调用记录',
+      'mon.emptyMcp': '该时间段内暂无 MCP 调用记录',
+      'mon.emptyDomains': '暂无外联请求记录（开启 SOCKS5 代理模式后自动采集域名与连接）',
+      'mon.emptyErrors': '该时间段内无报错记录',
+      'mon.emptyEvents': '暂无活动事件'
     },
     en: {
       'top.backTitle': 'Back (Esc)',
+      'top.monitorTitle': 'Activity Monitor (⌘M)',
       'top.settingsTitle': 'Settings (⌘,)',
       'top.wsAria': 'Switch workspace folder',
       'top.langTitle': '切换为中文',
@@ -2421,7 +2704,35 @@ enum UIAssets {
       'data.copy': 'Copy',
       'json.copy': 'Copy',
       'err.requestFailed': 'Request failed ({status})',
-      'err.mcpUpstreamRequired': 'MCP proxy upstream URL is required when port or alias is set'
+      'err.mcpUpstreamRequired': 'MCP proxy upstream URL is required when port or alias is set',
+      'mon.running': 'Running',
+      'mon.exited': 'Exited',
+      'mon.failed': 'Error',
+      'mon.allWorkspaces': 'All Workspaces',
+      'mon.win24h': '24h',
+      'mon.win7d': '7d',
+      'mon.winAll': 'All',
+      'mon.kpiVm': 'Active VMs',
+      'mon.kpiTokens': 'Tokens · Est.',
+      'mon.kpiSkillMcp': 'Skill · MCP',
+      'mon.kpiNetErr': 'Errors · Net',
+      'mon.sessionsFmt': '{count} sessions',
+      'mon.toolsFmt': '{count} tool calls',
+      'mon.netFmt': '{count} outbound',
+      'mon.tabOverview': 'Overview',
+      'mon.tabNetwork': 'Network & MCP',
+      'mon.tabErrors': 'Errors',
+      'mon.tabEvents': 'Events',
+      'mon.secSessions': 'VM Sessions',
+      'mon.secSkills': 'Skills Used',
+      'mon.secMcp': 'MCP Calls',
+      'mon.secDomains': 'Outbound Domains & Connections',
+      'mon.emptySessions': 'No VM sessions yet. Launch an agent from Home to track live runs.',
+      'mon.emptySkills': 'No Skill invocations in this window',
+      'mon.emptyMcp': 'No MCP calls in this window',
+      'mon.emptyDomains': 'No outbound network events yet (recorded automatically in SOCKS5 mode)',
+      'mon.emptyErrors': 'No errors recorded in this window',
+      'mon.emptyEvents': 'No activity events yet'
     }
   };
 
@@ -2457,6 +2768,11 @@ enum UIAssets {
     selectedTerminal: 'copy',
     expandedWorkspace: null,
     agentsExpanded: false,
+    monitorData: null,
+    monitorWindow: '24h',
+    monitorWorkspace: '',
+    monitorTab: 'overview',
+    monitorTimer: null,
     confirmDeleteProfile: null,
     confirmDeleteImage: null,
     popKind: null,
@@ -3399,14 +3715,25 @@ enum UIAssets {
   }
 
   function setView(view) {
-    state.activeView = view === 'settings' ? 'settings' : 'agents';
+    state.activeView = (view === 'settings' || view === 'monitor') ? view : 'agents';
     const inSettings = state.activeView === 'settings';
-    $('view-agents').hidden = inSettings;
+    const inMonitor = state.activeView === 'monitor';
+    $('view-agents').hidden = inSettings || inMonitor;
     $('view-settings').hidden = !inSettings;
-    $('btn-back').hidden = !inSettings;
+    $('view-monitor').hidden = !inMonitor;
+    $('btn-back').hidden = !(inSettings || inMonitor);
     const settingsBtn = $('btn-settings');
     settingsBtn.classList.toggle('active', inSettings);
     settingsBtn.setAttribute('aria-pressed', inSettings ? 'true' : 'false');
+    const monitorBtn = $('btn-monitor');
+    monitorBtn.classList.toggle('active', inMonitor);
+    monitorBtn.setAttribute('aria-pressed', inMonitor ? 'true' : 'false');
+
+    if (state.monitorTimer) {
+      clearInterval(state.monitorTimer);
+      state.monitorTimer = null;
+    }
+
     if (!inSettings) {
       state.activeHintRow = null;
       renderFooterHint();
@@ -3417,6 +3744,277 @@ enum UIAssets {
         loadImages();
       }
     }
+
+    if (inMonitor) {
+      loadMonitor();
+      state.monitorTimer = setInterval(() => {
+        if (state.activeView === 'monitor') loadMonitor();
+      }, 5000);
+    }
+  }
+
+  function formatCompactNumber(n) {
+    const val = Number(n) || 0;
+    if (val >= 1000000) return (val / 1000000).toFixed(val >= 10000000 ? 1 : 2).replace(/\.0+$/, '') + 'M';
+    if (val >= 1000) return (val / 1000).toFixed(val >= 10000 ? 0 : 1).replace(/\.0$/, '') + 'K';
+    return String(val);
+  }
+
+  function formatDurationShort(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    if (s < 60) return s + 's';
+    const m = Math.floor(s / 60);
+    if (m < 60) return m + 'm ' + (s % 60) + 's';
+    const h = Math.floor(m / 60);
+    return h + 'h ' + (m % 60) + 'm';
+  }
+
+  function formatRelTime(isoStr) {
+    if (!isoStr) return '';
+    const d = new Date(isoStr);
+    if (isNaN(d.getTime())) return '';
+    const diff = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+    if (diff < 60) return diff + 's';
+    if (diff < 3600) return Math.floor(diff / 60) + 'm';
+    if (diff < 86400) return Math.floor(diff / 3600) + 'h';
+    return Math.floor(diff / 86400) + 'd';
+  }
+
+  async function loadMonitor() {
+    try {
+      const qs = new URLSearchParams();
+      qs.set('window', state.monitorWindow || '24h');
+      if (state.monitorWorkspace) qs.set('workspace', state.monitorWorkspace);
+      state.monitorData = await api('/api/monitor?' + qs.toString());
+      renderMonitor();
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  function openMonitorWsPop() {
+    openPop('mon-ws', $('btn-mon-ws'), false, (pop) => {
+      pop.innerHTML = '';
+      const list = document.createElement('div');
+      list.className = 'pop-list';
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'pop-item' + (!state.monitorWorkspace ? ' sel' : '');
+      allBtn.innerHTML =
+        '<div class="pop-title-row"><span class="pop-item-title">' + escapeHtml(t('mon.allWorkspaces')) + '</span>' +
+        (!state.monitorWorkspace ? CHECK_SVG : '') + '</div>';
+      allBtn.addEventListener('click', () => {
+        state.monitorWorkspace = '';
+        closePop();
+        loadMonitor();
+      });
+      list.appendChild(allBtn);
+
+      getWorkspaceListItems().forEach((ws) => {
+        const active = state.monitorWorkspace === ws.path;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pop-item' + (active ? ' sel' : '');
+        btn.innerHTML =
+          '<div class="pop-title-row"><span class="pop-item-title">' + escapeHtml(ws.name || basename(ws.path)) + '</span>' +
+          (active ? CHECK_SVG : '') + '</div>';
+        btn.addEventListener('click', () => {
+          state.monitorWorkspace = ws.path;
+          closePop();
+          loadMonitor();
+        });
+        list.appendChild(btn);
+      });
+
+      pop.appendChild(list);
+    });
+  }
+
+  function buildMonitorListCard(rowsHtml, emptyKey) {
+    const card = document.createElement('div');
+    card.className = 'list';
+    if (!rowsHtml.length) {
+      card.innerHTML = '<div class="empty-row">' + escapeHtml(t(emptyKey)) + '</div>';
+    } else {
+      card.innerHTML = rowsHtml.join('');
+    }
+    return card;
+  }
+
+  function renderMonitor() {
+    $('lbl-mon-ws').textContent = state.monitorWorkspace ? basename(state.monitorWorkspace) : t('mon.allWorkspaces');
+    document.querySelectorAll('#mon-windows .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.win === state.monitorWindow);
+    });
+    document.querySelectorAll('#mon-tabs .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mtab === state.monitorTab);
+    });
+
+    const d = state.monitorData;
+    const body = $('mon-body');
+    if (!d) {
+      body.innerHTML = '';
+      return;
+    }
+
+    const tot = d.totals || {};
+    $('mon-live-dot').hidden = !(tot.runningSessions > 0);
+    const vmVal = $('mon-kpi-vm');
+    vmVal.textContent = String(tot.runningSessions || 0);
+    vmVal.className = 'mon-kpi-val' + (tot.runningSessions > 0 ? ' is-ok' : '');
+    $('mon-kpi-vm-sub').textContent = t('mon.sessionsFmt', { count: tot.totalSessions || 0 });
+
+    $('mon-kpi-tokens').textContent = formatCompactNumber(tot.totalTokens || 0);
+    $('mon-kpi-cost').textContent = '$' + Number(tot.estimatedCostUSD || 0).toFixed(2);
+
+    $('mon-kpi-skillmcp').textContent = String((tot.skillCalls || 0) + (tot.mcpCalls || 0));
+    $('mon-kpi-tools-sub').textContent = t('mon.toolsFmt', { count: tot.toolCalls || 0 });
+
+    const errVal = $('mon-kpi-err');
+    errVal.textContent = String(tot.errorCount || 0);
+    errVal.className = 'mon-kpi-val' + ((tot.errorCount || 0) > 0 ? ' is-err' : '');
+    $('mon-kpi-net-sub').textContent = t('mon.netFmt', { count: tot.networkRequests || 0 });
+
+    body.innerHTML = '';
+
+    const addSection = (titleKey, card) => {
+      const h = document.createElement('div');
+      h.className = 'mon-sec-title';
+      h.textContent = t(titleKey);
+      body.append(h, card);
+    };
+
+    if (state.monitorTab === 'overview') {
+      const sessRows = (d.sessions || []).slice(0, 10).map((s) => {
+        const badgeCls = s.status === 'running' ? 'is-green' : (s.status === 'error' ? 'is-red' : '');
+        const badgeTxt = s.status === 'running' ? t('mon.running') : (s.status === 'error' ? t('mon.failed') : t('mon.exited'));
+        return '<div class="mon-row">' +
+          '<div class="mon-row-main">' +
+            '<div class="mon-row-top">' +
+              '<span class="mon-row-title">' + escapeHtml(s.workspaceName + ' · ' + s.primaryAgent) + '</span>' +
+              '<span class="mon-badge ' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
+            '</div>' +
+            '<div class="mon-row-sub">' + escapeHtml((s.errorMessage || s.image || '') + (s.runtime ? ' · ' + s.runtime : '')) + '</div>' +
+          '</div>' +
+          '<div class="mon-row-right">' +
+            '<span class="mon-time">' + escapeHtml(formatDurationShort(s.durationSeconds)) + '</span>' +
+          '</div>' +
+        '</div>';
+      });
+      addSection('mon.secSessions', buildMonitorListCard(sessRows, 'mon.emptySessions'));
+
+      const skillRows = (d.skills || []).slice(0, 10).map((sk) =>
+        '<div class="mon-row">' +
+          '<div class="mon-row-main">' +
+            '<div class="mon-row-top">' +
+              '<span class="mon-row-title is-mono">' + escapeHtml(sk.name) + '</span>' +
+              (sk.subtitle ? '<span class="mon-badge">' + escapeHtml(sk.subtitle) + '</span>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="mon-row-right">' +
+            '<span class="mon-badge is-accent">' + sk.count + '×</span>' +
+            '<span class="mon-time">' + escapeHtml(formatRelTime(sk.lastUsedAt)) + '</span>' +
+          '</div>' +
+        '</div>'
+      );
+      addSection('mon.secSkills', buildMonitorListCard(skillRows, 'mon.emptySkills'));
+
+      const mcpRows = (d.mcpTools || []).slice(0, 10).map((m) =>
+        '<div class="mon-row">' +
+          '<div class="mon-row-main">' +
+            '<div class="mon-row-top">' +
+              '<span class="mon-row-title is-mono">' + escapeHtml(m.name) + '</span>' +
+              (m.errorCount > 0 ? '<span class="mon-badge is-red">' + m.errorCount + ' err</span>' : '') +
+            '</div>' +
+            (m.subtitle ? '<div class="mon-row-sub">' + escapeHtml(m.subtitle) + '</div>' : '') +
+          '</div>' +
+          '<div class="mon-row-right">' +
+            '<span class="mon-badge">' + m.count + '×</span>' +
+            '<span class="mon-time">' + escapeHtml(formatRelTime(m.lastUsedAt)) + '</span>' +
+          '</div>' +
+        '</div>'
+      );
+      addSection('mon.secMcp', buildMonitorListCard(mcpRows, 'mon.emptyMcp'));
+      return;
+    }
+
+    if (state.monitorTab === 'network') {
+      const domRows = (d.domains || []).slice(0, 25).map((dom) =>
+        '<div class="mon-row">' +
+          '<div class="mon-row-main">' +
+            '<div class="mon-row-top">' +
+              '<span class="mon-row-title is-mono">' + escapeHtml(dom.host + (dom.port && dom.port !== 53 ? ':' + dom.port : '')) + '</span>' +
+              '<span class="mon-badge">' + escapeHtml((dom.kind || 'net').toUpperCase()) + '</span>' +
+              (dom.errorCount > 0 ? '<span class="mon-badge is-red">' + dom.errorCount + ' err</span>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="mon-row-right">' +
+            '<span class="mon-badge">' + dom.count + '×</span>' +
+            '<span class="mon-time">' + escapeHtml(formatRelTime(dom.lastSeenAt)) + '</span>' +
+          '</div>' +
+        '</div>'
+      );
+      addSection('mon.secDomains', buildMonitorListCard(domRows, 'mon.emptyDomains'));
+
+      const mcpRows = (d.mcpTools || []).slice(0, 25).map((m) =>
+        '<div class="mon-row">' +
+          '<div class="mon-row-main">' +
+            '<div class="mon-row-top">' +
+              '<span class="mon-row-title is-mono">' + escapeHtml(m.name) + '</span>' +
+              (m.errorCount > 0 ? '<span class="mon-badge is-red">' + m.errorCount + ' err</span>' : '') +
+            '</div>' +
+            (m.subtitle ? '<div class="mon-row-sub">' + escapeHtml(m.subtitle) + '</div>' : '') +
+          '</div>' +
+          '<div class="mon-row-right">' +
+            '<span class="mon-badge">' + m.count + '×</span>' +
+            '<span class="mon-time">' + escapeHtml(formatRelTime(m.lastUsedAt)) + '</span>' +
+          '</div>' +
+        '</div>'
+      );
+      addSection('mon.secMcp', buildMonitorListCard(mcpRows, 'mon.emptyMcp'));
+      return;
+    }
+
+    if (state.monitorTab === 'errors') {
+      const errRows = (d.errors || []).map((e) =>
+        '<div class="mon-row">' +
+          '<div class="mon-row-main">' +
+            '<div class="mon-row-top">' +
+              '<span class="mon-badge is-red">' + escapeHtml(e.source) + '</span>' +
+              '<span class="mon-row-title">' + escapeHtml(e.title) + '</span>' +
+            '</div>' +
+            '<div class="mon-row-sub" title="' + escapeHtml(e.detail || '') + '">' +
+              escapeHtml((e.workspace ? '[' + e.workspace + '] ' : '') + (e.detail || '')) +
+            '</div>' +
+          '</div>' +
+          '<div class="mon-row-right">' +
+            '<span class="mon-time">' + escapeHtml(formatRelTime(e.timestamp)) + '</span>' +
+          '</div>' +
+        '</div>'
+      );
+      body.appendChild(buildMonitorListCard(errRows, 'mon.emptyErrors'));
+      return;
+    }
+
+    const evtRows = (d.events || []).map((ev) => {
+      const badgeCls = !ev.ok ? 'is-red' : (ev.kind === 'skill' ? 'is-accent' : (ev.kind === 'session' ? 'is-green' : ''));
+      return '<div class="mon-row">' +
+        '<div class="mon-row-main">' +
+          '<div class="mon-row-top">' +
+            '<span class="mon-badge ' + badgeCls + '">' + escapeHtml(ev.kind) + '</span>' +
+            '<span class="mon-row-title is-mono">' + escapeHtml(ev.title) + '</span>' +
+          '</div>' +
+          (ev.detail || ev.workspace
+            ? '<div class="mon-row-sub">' + escapeHtml((ev.workspace ? '[' + ev.workspace + '] ' : '') + (ev.detail || '')) + '</div>'
+            : '') +
+        '</div>' +
+        '<div class="mon-row-right">' +
+          '<span class="mon-time">' + escapeHtml(formatRelTime(ev.timestamp)) + '</span>' +
+        '</div>' +
+      '</div>';
+    });
+    body.appendChild(buildMonitorListCard(evtRows, 'mon.emptyEvents'));
   }
 
   function setTab(tab) {
@@ -3925,6 +4523,8 @@ enum UIAssets {
   function renderWorkspacesList() {
     const host = $('workspaces-list');
     const items = getWorkspaceListItems();
+    const runningSet = new Set((state.workspaces && state.workspaces.runningWorkspaces) || []);
+    $('mon-live-dot').hidden = runningSet.size === 0;
     $('ws-count').textContent = String(items.length);
 
     const existingRows = Array.from(host.querySelectorAll(':scope > .ws-item'));
@@ -3962,6 +4562,16 @@ enum UIAssets {
 
         const titleLine = itemEl.querySelector('.ws-title-line');
         if (titleLine) {
+          const isRunning = runningSet.has(ws.path);
+          const liveChip = titleLine.querySelector('.ws-live-chip');
+          if (isRunning && !liveChip) {
+            const chip = document.createElement('span');
+            chip.className = 'ws-live-chip';
+            chip.innerHTML = '<span class="dot green" aria-hidden="true"></span><span>' + escapeHtml(t('mon.running')) + '</span>';
+            titleLine.appendChild(chip);
+          } else if (!isRunning && liveChip) {
+            liveChip.remove();
+          }
           const hasDot = Boolean(titleLine.querySelector('.dot.amber'));
           const needDot = (isCurrent ? (state.projectIssues || []).length : (ws.issueCount || 0)) > 0;
           if (needDot && !hasDot) {
@@ -4008,6 +4618,9 @@ enum UIAssets {
         '<div class="ws-meta">' +
           '<div class="ws-title-line">' +
             '<span class="ws-name">' + escapeHtml(ws.name || basename(ws.path)) + '</span>' +
+            (runningSet.has(ws.path)
+              ? '<span class="ws-live-chip"><span class="dot green" aria-hidden="true"></span><span>' + escapeHtml(t('mon.running')) + '</span></span>'
+              : '') +
             (ws.issueCount > 0 ? '<span class="dot amber" aria-hidden="true"></span>' : '') +
           '</div>' +
           '<div class="ws-path" title="' + escapeHtml(ws.path) + '">' + escapeHtml(shortenHomePath(ws.path)) + '</div>' +
@@ -4925,7 +5538,9 @@ enum UIAssets {
 
   async function refreshAll(announce = false) {
     loadImages(true);
-    await Promise.all([loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles()]);
+    const tasks = [loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles()];
+    if (state.activeView === 'monitor') tasks.push(loadMonitor());
+    await Promise.all(tasks);
     if (announce) setStatus(t('status.refreshed'));
   }
 
@@ -4955,6 +5570,7 @@ enum UIAssets {
     syncUI();
     renderDataTab();
     renderFooterHint();
+    if (state.activeView === 'monitor') renderMonitor();
     refreshOpenPop();
   }
 
@@ -4962,9 +5578,29 @@ enum UIAssets {
     closePop();
     setView('agents');
   });
+  $('btn-monitor').addEventListener('click', () => {
+    closePop();
+    setView(state.activeView === 'monitor' ? 'agents' : 'monitor');
+  });
   $('btn-settings').addEventListener('click', () => {
     closePop();
     setView(state.activeView === 'settings' ? 'agents' : 'settings');
+  });
+  $('btn-mon-ws').addEventListener('click', (e) => {
+    e.stopPropagation();
+    openMonitorWsPop();
+  });
+  document.querySelectorAll('#mon-windows .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.monitorWindow = btn.dataset.win;
+      loadMonitor();
+    });
+  });
+  document.querySelectorAll('#mon-tabs .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.monitorTab = btn.dataset.mtab;
+      renderMonitor();
+    });
   });
   $('btn-add-workspace').addEventListener('click', (e) => {
     e.stopPropagation();
@@ -5017,6 +5653,12 @@ enum UIAssets {
         setView(state.activeView === 'settings' ? 'agents' : 'settings');
         return;
       }
+      if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        closePop();
+        setView(state.activeView === 'monitor' ? 'agents' : 'monitor');
+        return;
+      }
       if (e.key.toLowerCase() === 'k') {
         e.preventDefault();
         closePop();
@@ -5051,7 +5693,7 @@ enum UIAssets {
         renderDataTab();
         return;
       }
-      if (state.activeView === 'settings') {
+      if (state.activeView === 'settings' || state.activeView === 'monitor') {
         e.preventDefault();
         setView('agents');
       }

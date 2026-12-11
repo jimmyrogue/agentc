@@ -519,12 +519,101 @@ struct UIServerTests {
     #expect(shLaunch.command.hasSuffix(" sh"))
   }
 
+  @Test("TelemetryStore parses DNS question names and aggregates monitor snapshot")
+  func telemetryAndMonitorEndpoint() async throws {
+    let env = try TestEnvironment()
+    defer { env.cleanup() }
+
+    let dnsPacket: [UInt8] = [
+      0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      3, 0x61, 0x70, 0x69,
+      9, 0x61, 0x6e, 0x74, 0x68, 0x72, 0x6f, 0x70, 0x69, 0x63,
+      3, 0x63, 0x6f, 0x6d,
+      0x00, 0x00, 0x01, 0x00, 0x01,
+    ]
+    #expect(TelemetryStore.parseDNSQuestionName(dnsPacket) == "api.anthropic.com")
+
+    env.telemetryStore.recordSessionStart(
+      TelemetrySessionRecord(
+        sessionId: "sess-live-1",
+        pid: getpid(),
+        mode: "run",
+        workspacePath: env.workspaceDir.path,
+        workspaceName: env.workspaceDir.lastPathComponent,
+        profile: "default",
+        configurations: ["claude"],
+        primaryAgent: "claude",
+        image: "ghcr.io/laosb/claudec:latest",
+        runtime: "apple-container"
+      )
+    )
+    env.telemetryStore.recordEvent(
+      TelemetryEvent(
+        sessionId: "sess-live-1",
+        workspacePath: env.workspaceDir.path,
+        kind: .mcp,
+        title: "memory_search",
+        method: "tools/call",
+        toolName: "memory_search",
+        durationMs: 42,
+        ok: true
+      )
+    )
+    env.telemetryStore.recordEvent(
+      TelemetryEvent(
+        sessionId: "sess-live-1",
+        workspacePath: env.workspaceDir.path,
+        kind: .dns,
+        title: "api.anthropic.com",
+        host: "api.anthropic.com",
+        port: 53,
+        ok: true
+      )
+    )
+
+    let claudeProjectDir = env.profilesDir
+      .appendingPathComponent("default/home/.claude/projects/demo", isDirectory: true)
+    try FileManager.default.createDirectory(at: claudeProjectDir, withIntermediateDirectories: true)
+    let nowIso = ISO8601DateFormatter().string(from: Date())
+    let claudeJSONL = """
+      {"timestamp":"\(nowIso)","cwd":"\(env.workspaceDir.path)","message":{"id":"msg_1","model":"claude-sonnet-4-6","usage":{"input_tokens":1200,"output_tokens":300,"cache_read_input_tokens":500,"cache_creation_input_tokens":100},"content":[{"type":"tool_use","name":"Skill","input":{"skill":"ui"}},{"type":"tool_use","name":"mcp__context7__query-docs","input":{}}]}}
+      {"timestamp":"\(nowIso)","cwd":"\(env.workspaceDir.path)","message":{"content":[{"type":"tool_result","is_error":true,"content":"Permission denied"}]}}
+      """
+    try claudeJSONL.write(
+      to: claudeProjectDir.appendingPathComponent("session.jsonl"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    let (data, resp) = try await env.request(path: "/api/monitor?window=24h")
+    #expect(resp.statusCode == 200)
+    let monitor = try JSONDecoder().decode(MonitorResponse.self, from: data)
+    #expect(monitor.totals.runningSessions == 1)
+    #expect(monitor.totals.inputTokens == 1200)
+    #expect(monitor.totals.outputTokens == 300)
+    #expect(monitor.totals.totalTokens == 2100)
+    #expect(monitor.totals.estimatedCostUSD > 0)
+    #expect(monitor.totals.skillCalls == 1)
+    #expect(monitor.totals.mcpCalls == 2)
+    #expect(monitor.totals.networkRequests == 1)
+    #expect(monitor.totals.errorCount == 1)
+    #expect(monitor.skills.first?.name == "ui")
+    #expect(monitor.domains.first?.host == "api.anthropic.com")
+    #expect(monitor.errors.first?.detail?.contains("Permission denied") == true)
+
+    let (wsData, wsResp) = try await env.request(path: "/api/workspaces")
+    #expect(wsResp.statusCode == 200)
+    let wsPayload = try JSONDecoder().decode(WorkspacesResponse.self, from: wsData)
+    #expect(wsPayload.runningWorkspaces.contains(env.workspaceDir.path))
+  }
+
   private final class TestEnvironment {
     let root: URL
     let workspaceDir: URL
     let profilesDir: URL
     let configsDir: URL
     let uiStateFile: URL
+    let telemetryStore: TelemetryStore
     let server: UIServer
 
     init() throws {
@@ -534,6 +623,8 @@ struct UIServerTests {
       profilesDir = root.appendingPathComponent("profiles", isDirectory: true)
       configsDir = root.appendingPathComponent("configurations", isDirectory: true)
       uiStateFile = root.appendingPathComponent("ui-state.json")
+      telemetryStore = TelemetryStore(
+        baseDirectory: root.appendingPathComponent("telemetry", isDirectory: true))
 
       try FileManager.default.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
       try FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
@@ -546,7 +637,8 @@ struct UIServerTests {
         runtime: .docker,
         dockerEndpoint: nil,
         storagePath: nil,
-        uiStateFile: uiStateFile
+        uiStateFile: uiStateFile,
+        telemetryStore: telemetryStore
       )
       server = try UIServer.start(port: 0, service: UIService(config: config))
     }

@@ -368,21 +368,35 @@
 
     private func connect(slot: UInt32, generation: UInt64) async {
       guard let flow = flows[slot], active(slot, generation) else { return }
+      let isHostMCP =
+        flow.tuple.destination == identity.gatewayIP
+        && hostMCPPort != nil
+        && flow.tuple.destinationPort == (guestMCPPort ?? hostMCPPort)
+      let isGatewayDNS =
+        flow.tuple.destination == identity.gatewayIP && flow.tuple.destinationPort == 53
+      let targetHost = flow.tuple.address
+      let targetPort = Int(flow.tuple.destinationPort)
       do {
         let connection: SOCKS5Connection
-        if flow.tuple.destination == identity.gatewayIP,
-          let hostMCPPort,
-          flow.tuple.destinationPort == (guestMCPPort ?? hostMCPPort)
-        {
+        if isHostMCP, let hostMCPPort {
           connection = try await SOCKS5Connection.connectHostMCP(port: hostMCPPort)
         } else {
           // The gateway is a DNS service, not a literal upstream host. TCP
           // fallback after a truncated UDP answer uses the same fixed resolver.
-          let gatewayDNS =
-            flow.tuple.destination == identity.gatewayIP && flow.tuple.destinationPort == 53
           connection = try await SOCKS5Connection.connect(
-            proxy: proxy, destination: gatewayDNS ? proxy.dns.host : flow.tuple.address,
-            port: gatewayDNS ? proxy.dns.port : flow.tuple.destinationPort)
+            proxy: proxy, destination: isGatewayDNS ? proxy.dns.host : flow.tuple.address,
+            port: isGatewayDNS ? proxy.dns.port : flow.tuple.destinationPort)
+        }
+        if !isHostMCP && !isGatewayDNS {
+          TelemetryStore.shared.recordEvent(
+            TelemetryEvent(
+              kind: .network,
+              title: "\(targetHost):\(targetPort)",
+              host: targetHost,
+              port: targetPort,
+              ok: true
+            )
+          )
         }
         guard active(slot, generation), !Task.isCancelled else {
           await connection.close()
@@ -394,6 +408,18 @@
         let down = Task { await self.download(slot, generation, connection) }
         flows[slot]?.tasks.append(contentsOf: [up, down])
       } catch {
+        if !isHostMCP && !isGatewayDNS {
+          TelemetryStore.shared.recordEvent(
+            TelemetryEvent(
+              kind: .network,
+              title: "\(targetHost):\(targetPort)",
+              host: targetHost,
+              port: targetPort,
+              ok: false,
+              errorMessage: "\(error)"
+            )
+          )
+        }
         if active(slot, generation) { retire(slot) }
       }
     }
@@ -595,6 +621,7 @@
     }
 
     private func resolve(_ query: Packet.DNSQuery, id: UInt64) async {
+      let qname = TelemetryStore.parseDNSQuestionName(query.message)
       var connection: SOCKS5Connection?
       do {
         let socket = try await SOCKS5Connection.connect(
@@ -618,8 +645,31 @@
         {
           output.append(frame)
           wakeups?.signal()
+          if let qname {
+            TelemetryStore.shared.recordEvent(
+              TelemetryEvent(
+                kind: .dns,
+                title: qname,
+                host: qname,
+                port: 53,
+                ok: true
+              )
+            )
+          }
         }
       } catch {
+        if let qname {
+          TelemetryStore.shared.recordEvent(
+            TelemetryEvent(
+              kind: .dns,
+              title: qname,
+              host: qname,
+              port: 53,
+              ok: false,
+              errorMessage: "\(error)"
+            )
+          )
+        }
         // Fail closed. The guest retries/times out; never consult a host resolver.
       }
       if let connection { await connection.close() }

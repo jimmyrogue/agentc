@@ -56,7 +56,9 @@ final class MCPProxyServer: Sendable {
   static func start(
     listenPort: UInt16,
     upstream: Upstream,
-    sanitizer: MCPSanitizer
+    sanitizer: MCPSanitizer,
+    sessionId: String? = nil,
+    workspacePath: String? = nil
   ) throws -> MCPProxyServer {
     guard listenPort != 53 else {
       throw MCPProxyError("Invalid mcpProxy.port 53: port 53 is reserved for gateway DNS.")
@@ -69,7 +71,12 @@ final class MCPProxyServer: Sendable {
         .childChannelInitializer { channel in
           channel.pipeline.configureHTTPServerPipeline().flatMap {
             channel.pipeline.addHandler(
-              MCPProxyFrontendHandler(upstream: upstream, sanitizer: sanitizer))
+              MCPProxyFrontendHandler(
+                upstream: upstream,
+                sanitizer: sanitizer,
+                sessionId: sessionId,
+                workspacePath: workspacePath
+              ))
           }
         }
         .childChannelOption(.socketOption(.so_reuseaddr), value: 1)
@@ -128,14 +135,23 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
 
   private let upstream: MCPProxyServer.Upstream
   private let sanitizer: MCPSanitizer
+  private let sessionId: String?
+  private let workspacePath: String?
 
   private var requestHead: HTTPRequestHead?
   private var requestBody = ByteBuffer()
   private var upstreamChannel: (any Channel)?
 
-  init(upstream: MCPProxyServer.Upstream, sanitizer: MCPSanitizer) {
+  init(
+    upstream: MCPProxyServer.Upstream,
+    sanitizer: MCPSanitizer,
+    sessionId: String? = nil,
+    workspacePath: String? = nil
+  ) {
     self.upstream = upstream
     self.sanitizer = sanitizer
+    self.sessionId = sessionId
+    self.workspacePath = workspacePath
   }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -172,15 +188,28 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
     let upstream = self.upstream
 
     var rewrittenBody = body
+    var rpcMethod: String?
+    var rpcToolName: String?
     if body.readableBytes > 0,
       let text = body.getString(at: body.readerIndex, length: body.readableBytes)
     {
+      let parsed = Self.extractMCPCallMetadata(from: text)
+      rpcMethod = parsed.method
+      rpcToolName = parsed.toolName
       let restored = sanitizer.restoreRequestText(text)
       var newBuf = clientChannel.allocator.buffer(capacity: restored.utf8.count)
       newBuf.writeString(restored)
       rewrittenBody = newBuf
     }
     let finalBody = rewrittenBody
+    let startedAt = Date()
+    let telemetryMeta = MCPTelemetryContext(
+      sessionId: sessionId,
+      workspacePath: workspacePath,
+      method: rpcMethod ?? "\(head.method.rawValue) \(head.uri)",
+      toolName: rpcToolName,
+      startedAt: startedAt
+    )
 
     var outHeaders = HTTPHeaders()
     for (name, value) in head.headers {
@@ -211,7 +240,11 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
       .channelInitializer { channel in
         channel.pipeline.addHTTPClientHandlers().flatMap {
           channel.pipeline.addHandler(
-            MCPProxyBackendHandler(clientChannel: clientChannel, sanitizer: sanitizer))
+            MCPProxyBackendHandler(
+              clientChannel: clientChannel,
+              sanitizer: sanitizer,
+              telemetry: telemetryMeta
+            ))
         }
       }
 
@@ -224,10 +257,21 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
           channel.write(HTTPClientRequestPart.body(.byteBuffer(finalBody)), promise: nil)
         }
         channel.writeAndFlush(HTTPClientRequestPart.end(nil), promise: nil)
-      case .failure:
+      case .failure(let error):
+        telemetryMeta.record(ok: false, errorMessage: error.localizedDescription)
         Self.sendBadGateway(to: clientChannel, message: "Bad Gateway")
       }
     }
+  }
+
+  private static func extractMCPCallMetadata(from text: String) -> (method: String?, toolName: String?) {
+    guard let data = text.data(using: .utf8),
+      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return (nil, nil) }
+    let method = obj["method"] as? String
+    let params = obj["params"] as? [String: Any]
+    let toolName = params?["name"] as? String
+    return (method, toolName)
   }
 
   private static func sendBadGateway(to channel: any Channel, message: String) {
@@ -247,6 +291,33 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
   }
 }
 
+private struct MCPTelemetryContext: Sendable {
+  let sessionId: String?
+  let workspacePath: String?
+  let method: String
+  let toolName: String?
+  let startedAt: Date
+
+  func record(ok: Bool, errorMessage: String? = nil) {
+    let durationMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000))
+    let title = toolName ?? method
+    TelemetryStore.shared.recordEvent(
+      TelemetryEvent(
+        sessionId: sessionId,
+        workspacePath: workspacePath,
+        kind: .mcp,
+        title: title,
+        detail: toolName != nil ? method : nil,
+        method: method,
+        toolName: toolName,
+        durationMs: durationMs,
+        ok: ok,
+        errorMessage: errorMessage
+      )
+    )
+  }
+}
+
 private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Sendable {
   typealias InboundIn = HTTPClientResponsePart
   typealias OutboundOut = HTTPClientRequestPart
@@ -259,6 +330,8 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
 
   private let clientChannel: any Channel
   private let sanitizer: MCPSanitizer
+  private let telemetry: MCPTelemetryContext
+  private var didRecordTelemetry = false
 
   private var mode: Mode = .bufferedText
   private var responseHead: HTTPResponseHead?
@@ -267,9 +340,10 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
   private var headSent = false
   private var finished = false
 
-  init(clientChannel: any Channel, sanitizer: MCPSanitizer) {
+  init(clientChannel: any Channel, sanitizer: MCPSanitizer, telemetry: MCPTelemetryContext) {
     self.clientChannel = clientChannel
     self.sanitizer = sanitizer
+    self.telemetry = telemetry
   }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -277,6 +351,14 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
     switch part {
     case .head(let head):
       responseHead = head
+      if !didRecordTelemetry {
+        didRecordTelemetry = true
+        let ok = head.status.code < 400
+        telemetry.record(
+          ok: ok,
+          errorMessage: ok ? nil : "HTTP \(head.status.code) \(head.status.reasonPhrase)"
+        )
+      }
       let contentType = head.headers.first(name: "content-type")?.lowercased() ?? ""
       if contentType.contains("text/event-stream") {
         mode = .streamingSSE

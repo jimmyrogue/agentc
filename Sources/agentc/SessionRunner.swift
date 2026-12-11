@@ -81,7 +81,7 @@ enum SessionRunner {
       try HostBridgeBroker.validate(hostBinaries)
     }
 
-    let (_, profileDir) = options.resolveProfile(projectSettings: projectSettings)
+    let (profileName, profileDir) = options.resolveProfile(projectSettings: projectSettings)
     let profileHomeDir = profileDir.appending(path: "home")
     let (workspace, workingSubdirectory) = options.resolveWorkspaceAndSubdirectory(
       located: locatedSettings)
@@ -179,6 +179,28 @@ enum SessionRunner {
     }
     defer { bridge?.stop() }
 
+    let sessionId = UUID().uuidString
+    let knownAgents: Set<String> = ["claude", "codex", "copilot", "agy"]
+    let primaryAgent =
+      entrypoint != nil
+      ? "shell"
+      : (configNames.last(where: { knownAgents.contains($0) }) ?? configNames.last ?? "claude")
+    let runtimeName = RuntimeChoice.resolve(explicit: options.runtime).rawValue
+    TelemetryStore.shared.recordSessionStart(
+      TelemetrySessionRecord(
+        sessionId: sessionId,
+        pid: getpid(),
+        mode: entrypoint != nil ? "sh" : "run",
+        workspacePath: workspace.path,
+        workspaceName: workspace.lastPathComponent,
+        profile: profileName,
+        configurations: configNames,
+        primaryAgent: primaryAgent,
+        image: resolvedImage,
+        runtime: runtimeName
+      )
+    )
+
     var mcpProxy: MCPProxyServer?
     var effectiveGuestMCPPort: UInt16? = context?.hostMCPPort
     if context?.hostMCPPort == nil, let proxySettings = projectSettings?.agent?.mcpProxy {
@@ -215,48 +237,65 @@ enum SessionRunner {
       // Bind an ephemeral host port so concurrent agentc sessions never collide,
       // while each container still reaches `mcp.internal:<guestPort>`.
       mcpProxy = try MCPProxyServer.start(
-        listenPort: 0, upstream: upstream, sanitizer: sanitizer)
+        listenPort: 0,
+        upstream: upstream,
+        sanitizer: sanitizer,
+        sessionId: sessionId,
+        workspacePath: workspace.path
+      )
       effectiveGuestMCPPort = guestPort
     }
     defer { mcpProxy?.stop() }
 
     let effectiveHostMCPPort = context?.hostMCPPort ?? mcpProxy?.port
 
-    if (bridge != nil || mcpProxy != nil) && context == nil {
-      // ACP already owns connection-wide signal handling. Ordinary run/sh need
-      // a cancellation path too, otherwise SIGTERM would orphan host children.
-      let snapshot = BridgeOptionsSnapshot(options: options)
-      let config = isolationConfig
-      let guestPort = effectiveGuestMCPPort
-      let task = Task {
-        try await dispatchToRuntime(
-          options: snapshot.options, config: config, entrypoint: entrypoint,
+    do {
+      let exitCode: Int32
+      if (bridge != nil || mcpProxy != nil) && context == nil {
+        // ACP already owns connection-wide signal handling. Ordinary run/sh need
+        // a cancellation path too, otherwise SIGTERM would orphan host children.
+        let snapshot = BridgeOptionsSnapshot(options: options)
+        let config = isolationConfig
+        let guestPort = effectiveGuestMCPPort
+        let task = Task {
+          try await dispatchToRuntime(
+            options: snapshot.options, config: config, entrypoint: entrypoint,
+            projectSettings: projectSettings, diagnostics: diagnostics,
+            hostMCPPort: effectiveHostMCPPort, guestMCPPort: guestPort)
+        }
+        let numbers = [SIGINT, SIGTERM]
+        let previous = numbers.map { signal($0, SIG_IGN) }
+        let sources = numbers.map { number in
+          let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+          source.setEventHandler { task.cancel() }
+          source.resume()
+          return source
+        }
+        defer {
+          for source in sources { source.cancel() }
+          for (number, handler) in zip(numbers, previous) { signal(number, handler) }
+        }
+        exitCode = try await withTaskCancellationHandler {
+          try await task.value
+        } onCancel: {
+          task.cancel()
+        }
+      } else {
+        exitCode = try await dispatchToRuntime(
+          options: options, config: isolationConfig, entrypoint: entrypoint,
           projectSettings: projectSettings, diagnostics: diagnostics,
-          hostMCPPort: effectiveHostMCPPort, guestMCPPort: guestPort)
+          hostMCPPort: effectiveHostMCPPort, guestMCPPort: effectiveGuestMCPPort)
       }
-      let numbers = [SIGINT, SIGTERM]
-      let previous = numbers.map { signal($0, SIG_IGN) }
-      let sources = numbers.map { number in
-        let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-        source.setEventHandler { task.cancel() }
-        source.resume()
-        return source
-      }
-      defer {
-        for source in sources { source.cancel() }
-        for (number, handler) in zip(numbers, previous) { signal(number, handler) }
-      }
-      return try await withTaskCancellationHandler {
-        try await task.value
-      } onCancel: {
-        task.cancel()
-      }
+      TelemetryStore.shared.recordSessionEnd(sessionId: sessionId, exitCode: exitCode)
+      return exitCode
+    } catch {
+      TelemetryStore.shared.recordSessionEnd(
+        sessionId: sessionId,
+        exitCode: 1,
+        errorMessage: error.localizedDescription
+      )
+      throw error
     }
-
-    return try await dispatchToRuntime(
-      options: options, config: isolationConfig, entrypoint: entrypoint,
-      projectSettings: projectSettings, diagnostics: diagnostics,
-      hostMCPPort: effectiveHostMCPPort, guestMCPPort: effectiveGuestMCPPort)
   }
 
   // ArgumentParser wrappers are not Sendable; this immutable snapshot is only
