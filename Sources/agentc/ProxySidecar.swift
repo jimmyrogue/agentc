@@ -784,22 +784,33 @@ final class ProxySidecar: Sendable {
     var finalExitName = primaryName
 
     if let rawLanding = config.landingProxy?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !rawLanding.isEmpty
+      !rawLanding.isEmpty,
+      rawLanding != node.name
     {
-      let parsedLanding = try VMProxyParser.parseLandingSocks5(rawLanding)
       let landingName = "__agentc_landing__"
-      var landingDict: [String: Any] = [
-        "name": landingName,
-        "type": "socks5",
-        "server": parsedLanding.host,
-        "port": parsedLanding.port,
-        "udp": true,
-        "dialer-proxy": primaryName,
-      ]
-      if let user = parsedLanding.username { landingDict["username"] = user }
-      if let pass = parsedLanding.password { landingDict["password"] = pass }
-      proxies.append(landingDict)
-      finalExitName = landingName
+      if let landingNode = config.nodes.first(where: { $0.name == rawLanding }),
+        let landingData = landingNode.rawConfigJSON.data(using: .utf8),
+        var landingDict = try? JSONSerialization.jsonObject(with: landingData) as? [String: Any]
+      {
+        landingDict["name"] = landingName
+        landingDict["dialer-proxy"] = primaryName
+        proxies.append(landingDict)
+        finalExitName = landingName
+      } else {
+        let parsedLanding = try VMProxyParser.parseLandingSocks5(rawLanding)
+        var landingDict: [String: Any] = [
+          "name": landingName,
+          "type": "socks5",
+          "server": parsedLanding.host,
+          "port": parsedLanding.port,
+          "udp": true,
+          "dialer-proxy": primaryName,
+        ]
+        if let user = parsedLanding.username { landingDict["username"] = user }
+        if let pass = parsedLanding.password { landingDict["password"] = pass }
+        proxies.append(landingDict)
+        finalExitName = landingName
+      }
     }
 
     let port = try allocateEphemeralLoopbackPort()

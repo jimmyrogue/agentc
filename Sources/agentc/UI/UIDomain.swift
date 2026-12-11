@@ -679,10 +679,12 @@ final class UIService: Sendable {
     if let landing = request.landingProxy {
       let trimmed = landing.trimmingCharacters(in: .whitespacesAndNewlines)
       if !trimmed.isEmpty {
-        do {
-          _ = try VMProxyParser.parseLandingSocks5(trimmed)
-        } catch {
-          throw UIServiceError(.badRequest, "Invalid landing SOCKS5 proxy: \(error.localizedDescription)")
+        if !nodes.contains(where: { $0.name == trimmed }) {
+          do {
+            _ = try VMProxyParser.parseLandingSocks5(trimmed)
+          } catch {
+            throw UIServiceError(.badRequest, "Invalid landing proxy: \(error.localizedDescription)")
+          }
         }
         cfg.landingProxy = trimmed
       } else {
@@ -727,10 +729,12 @@ final class UIService: Sendable {
       if trimmed.isEmpty {
         cfg.landingProxy = nil
       } else {
-        do {
-          _ = try VMProxyParser.parseLandingSocks5(trimmed)
-        } catch {
-          throw UIServiceError(.badRequest, "Invalid landing SOCKS5 proxy: \(error.localizedDescription)")
+        if !cfg.nodes.contains(where: { $0.name == trimmed }) {
+          do {
+            _ = try VMProxyParser.parseLandingSocks5(trimmed)
+          } catch {
+            throw UIServiceError(.badRequest, "Invalid landing proxy: \(error.localizedDescription)")
+          }
         }
         cfg.landingProxy = trimmed
       }
