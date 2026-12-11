@@ -8,11 +8,12 @@
     /// Runs exactly once in a private child process. Descriptors are borrowed,
     /// never closed. Any control byte or control EOF terminates the engine.
     public static func run(
-      proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?
+      proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
+      guestMCPPort: UInt16? = nil
     ) async throws {
       let engine = PacketEngine(
         proxy: proxy, packetFD: packetFD,
-        controlFD: controlFD, hostMCPPort: hostMCPPort)
+        controlFD: controlFD, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort)
       try await engine.run()
     }
   }
@@ -75,6 +76,7 @@
     private let packetFD: Int32
     private let controlFD: Int32
     private let hostMCPPort: UInt16?
+    private let guestMCPPort: UInt16?
     private let output = LWIPOutput()
     private let clock = ContinuousClock()
     private var flows: [UInt32: Flow] = [:]
@@ -87,15 +89,22 @@
     private var wakeups: PacketEngineWakeups?
     private var progress: UInt64 = 0
 
-    init(proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?) {
+    init(
+      proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
+      guestMCPPort: UInt16? = nil
+    ) {
       self.proxy = proxy
       self.packetFD = packetFD
       self.controlFD = controlFD
       self.hostMCPPort = hostMCPPort
+      self.guestMCPPort = guestMCPPort
     }
 
     func run() async throws {
       guard hostMCPPort != 0 && hostMCPPort != 53 else {
+        throw PacketEngineError.invalidHostMCPPort
+      }
+      guard guestMCPPort != 0 && guestMCPPort != 53 else {
         throw PacketEngineError.invalidHostMCPPort
       }
       let packetFlags = fcntl(packetFD, F_GETFL)
@@ -352,7 +361,8 @@
       do {
         let connection: SOCKS5Connection
         if flow.tuple.destination == Packet.gateway,
-          let hostMCPPort, flow.tuple.destinationPort == hostMCPPort
+          let hostMCPPort,
+          flow.tuple.destinationPort == (guestMCPPort ?? hostMCPPort)
         {
           connection = try await SOCKS5Connection.connectHostMCP(port: hostMCPPort)
         } else {

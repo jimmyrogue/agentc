@@ -29,6 +29,7 @@
     public static func launch(
       proxy: SOCKS5Proxy,
       hostMCPPort: UInt16? = nil,
+      guestMCPPort: UInt16? = nil,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
     ) async throws -> SOCKSNetworkHelper {
@@ -39,8 +40,8 @@
           continuation.resume(
             with: Result {
               try start(
-                proxy: proxy, hostMCPPort: hostMCPPort, executableURL: executableURL,
-                startupTimeout: startupTimeout)
+                proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
+                executableURL: executableURL, startupTimeout: startupTimeout)
             })
         }
       }
@@ -59,13 +60,15 @@
     public static func start(
       proxy: SOCKS5Proxy,
       hostMCPPort: UInt16? = nil,
+      guestMCPPort: UInt16? = nil,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
     ) throws -> SOCKSNetworkHelper {
       guard startupTimeout.isFinite, startupTimeout > 0, startupTimeout <= 60 else {
         throw HelperError.invalidConfiguration
       }
-      let configuration = Configuration(proxy: proxy, hostMCPPort: hostMCPPort)
+      let configuration = Configuration(
+        proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort)
       try configuration.validate()
       let frame = try configuration.frame()
       guard let executable = executableURL ?? Bundle.main.executableURL,
@@ -198,7 +201,8 @@
         try configureSocket(STDOUT_FILENO)
         try await SOCKSNetworkEngine.run(
           proxy: configuration.proxy, packetFD: STDIN_FILENO,
-          controlFD: STDOUT_FILENO, hostMCPPort: configuration.hostMCPPort)
+          controlFD: STDOUT_FILENO, hostMCPPort: configuration.hostMCPPort,
+          guestMCPPort: configuration.guestMCPPort)
         return 0
       } catch {
         try? FileHandle.standardError.write(
@@ -212,11 +216,13 @@
       let version: Int
       let proxy: SOCKS5Proxy
       let hostMCPPort: UInt16?
+      let guestMCPPort: UInt16?
 
-      init(proxy: SOCKS5Proxy, hostMCPPort: UInt16?) {
+      init(proxy: SOCKS5Proxy, hostMCPPort: UInt16?, guestMCPPort: UInt16? = nil) {
         version = 1
         self.proxy = proxy
         self.hostMCPPort = hostMCPPort
+        self.guestMCPPort = guestMCPPort
       }
 
       func validate() throws {
@@ -224,6 +230,7 @@
         // representation again before passing it to the networking engine.
         guard version == 1, !proxy.host.isEmpty, proxy.host.utf8.count <= 1024,
           !proxy.host.contains("\0"), proxy.port != 0, hostMCPPort != 0,
+          guestMCPPort != 0, guestMCPPort != 53,
           (proxy.username == nil) == (proxy.password == nil),
           [proxy.username, proxy.password].compactMap({ $0 }).allSatisfy({
             (1...255).contains($0.utf8.count) && !$0.contains("\0")

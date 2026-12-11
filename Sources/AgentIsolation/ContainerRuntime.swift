@@ -131,6 +131,7 @@ public struct ContainerRuntimeConfiguration: Sendable {
   /// Explicit exception for agentc's authenticated host stdio MCP listener.
   /// Proxy networking permits only gateway:port -> macOS loopback:port.
   public var hostMCPPort: UInt16?
+  public var guestMCPPort: UInt16?
 
   public init(
     storagePath: String,
@@ -140,7 +141,8 @@ public struct ContainerRuntimeConfiguration: Sendable {
     diagnostics: StartupDiagnostics? = nil,
     rootfsCacheEnabled: Bool = true,
     socks5Proxy: SOCKS5Proxy? = nil,
-    hostMCPPort: UInt16? = nil
+    hostMCPPort: UInt16? = nil,
+    guestMCPPort: UInt16? = nil
   ) {
     self.storagePath = storagePath
     self.endpoint = endpoint
@@ -150,6 +152,7 @@ public struct ContainerRuntimeConfiguration: Sendable {
     self.rootfsCacheEnabled = rootfsCacheEnabled
     self.socks5Proxy = socks5Proxy
     self.hostMCPPort = hostMCPPort
+    self.guestMCPPort = guestMCPPort
   }
 }
 

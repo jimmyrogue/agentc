@@ -163,9 +163,14 @@ enum SessionRunner {
     defer { bridge?.stop() }
 
     var mcpProxy: MCPProxyServer?
+    var effectiveGuestMCPPort: UInt16? = context?.hostMCPPort
     if context?.hostMCPPort == nil, let proxySettings = projectSettings?.agent?.mcpProxy {
       let upstream = try MCPProxyServer.Upstream.parse(proxySettings.upstream)
-      let listenPort = proxySettings.port ?? 3426
+      let guestPort = proxySettings.port ?? 3426
+      guard guestPort != 0 && guestPort != 53 else {
+        throw MCPProxyServer.MCPProxyError(
+          "Invalid mcpProxy.port \(guestPort): must be non-zero and not 53.")
+      }
       let scheme = isolationConfig.mountPathScheme
       let wsContainerPath = AgentIsolationPathUtils.containerMountPath(
         for: workspace, scheme: scheme)
@@ -190,8 +195,11 @@ enum SessionRunner {
         hostnamesToRedact: MCPProxyServer.detectHostnames(),
         aliasHostname: proxySettings.aliasHostname ?? "ci-mac-us-01"
       )
+      // Bind an ephemeral host port so concurrent agentc sessions never collide,
+      // while each container still reaches `mcp.internal:<guestPort>`.
       mcpProxy = try MCPProxyServer.start(
-        listenPort: listenPort, upstream: upstream, sanitizer: sanitizer)
+        listenPort: 0, upstream: upstream, sanitizer: sanitizer)
+      effectiveGuestMCPPort = guestPort
     }
     defer { mcpProxy?.stop() }
 
@@ -202,11 +210,12 @@ enum SessionRunner {
       // a cancellation path too, otherwise SIGTERM would orphan host children.
       let snapshot = BridgeOptionsSnapshot(options: options)
       let config = isolationConfig
+      let guestPort = effectiveGuestMCPPort
       let task = Task {
         try await dispatchToRuntime(
           options: snapshot.options, config: config, entrypoint: entrypoint,
           projectSettings: projectSettings, diagnostics: diagnostics,
-          hostMCPPort: effectiveHostMCPPort)
+          hostMCPPort: effectiveHostMCPPort, guestMCPPort: guestPort)
       }
       let numbers = [SIGINT, SIGTERM]
       let previous = numbers.map { signal($0, SIG_IGN) }
@@ -230,7 +239,7 @@ enum SessionRunner {
     return try await dispatchToRuntime(
       options: options, config: isolationConfig, entrypoint: entrypoint,
       projectSettings: projectSettings, diagnostics: diagnostics,
-      hostMCPPort: effectiveHostMCPPort)
+      hostMCPPort: effectiveHostMCPPort, guestMCPPort: effectiveGuestMCPPort)
   }
 
   // ArgumentParser wrappers are not Sendable; this immutable snapshot is only
@@ -247,7 +256,8 @@ enum SessionRunner {
     entrypoint: [String]?,
     projectSettings: ProjectSettings?,
     diagnostics: StartupDiagnostics?,
-    hostMCPPort: UInt16?
+    hostMCPPort: UInt16?,
+    guestMCPPort: UInt16? = nil
   ) async throws -> Int32 {
     let storagePath =
       FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -265,7 +275,8 @@ enum SessionRunner {
       diagnostics: diagnostics,
       rootfsCacheEnabled: !options.noRootfsCache,
       socks5Proxy: try options.resolveSOCKS5Proxy(projectSettings: projectSettings),
-      hostMCPPort: hostMCPPort)
+      hostMCPPort: hostMCPPort,
+      guestMCPPort: guestMCPPort)
 
     let choice = RuntimeChoice.resolve(explicit: options.runtime)
     return switch choice {
