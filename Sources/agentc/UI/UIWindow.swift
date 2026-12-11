@@ -1,5 +1,6 @@
 #if os(macOS) && canImport(AppKit) && canImport(WebKit)
   import AppKit
+  import UniformTypeIdentifiers
   import WebKit
 
   enum UIWindow {
@@ -144,6 +145,24 @@
       panel.canChooseFiles = false
       panel.allowsMultipleSelection = false
       panel.prompt = "Open Workspace"
+      if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+        let response = await panel.beginSheetModal(for: window)
+        return response == .OK ? panel.url : nil
+      }
+      return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    @MainActor
+    static func pickYAMLFile() async -> URL? {
+      let panel = NSOpenPanel()
+      panel.canChooseDirectories = false
+      panel.canChooseFiles = true
+      panel.allowsMultipleSelection = false
+      panel.prompt = "Import YAML"
+      var types: [UTType] = []
+      if let yaml = UTType(filenameExtension: "yaml") { types.append(yaml) }
+      if let yml = UTType(filenameExtension: "yml") { types.append(yml) }
+      if !types.isEmpty { panel.allowedContentTypes = types }
       if let window = NSApp.keyWindow ?? NSApp.mainWindow {
         let response = await panel.beginSheetModal(for: window)
         return response == .OK ? panel.url : nil

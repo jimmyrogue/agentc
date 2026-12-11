@@ -76,7 +76,8 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     func runNativeWindowOnMainThread() throws {
       let (server, service) = try startServer(
         isNativeWindow: true,
-        pickWorkspaceFolder: { await UIWindow.pickFolder() }
+        pickWorkspaceFolder: { await UIWindow.pickFolder() },
+        pickProxyFile: { await UIWindow.pickYAMLFile() }
       )
       defer { server.stop() }
       guard let url = URL(string: server.url) else {
@@ -90,7 +91,8 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
 
   private func startServer(
     isNativeWindow: Bool = false,
-    pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil
+    pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil,
+    pickProxyFile: (@Sendable () async -> URL?)? = nil
   ) throws -> (server: UIServer, service: UIService) {
     let workspaceURL: URL
     if let workspace, !workspace.isEmpty {
@@ -112,7 +114,8 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
       dockerEndpoint: dockerEndpoint,
       storagePath: storagePath,
       isNativeWindow: isNativeWindow,
-      pickWorkspaceFolder: pickWorkspaceFolder
+      pickWorkspaceFolder: pickWorkspaceFolder,
+      pickProxyFile: pickProxyFile
     )
 
     let service = UIService(config: config)

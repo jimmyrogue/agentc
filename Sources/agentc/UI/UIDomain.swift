@@ -31,6 +31,7 @@ struct UIServiceConfig: Sendable {
   let proxyConfigFile: URL
   let isNativeWindow: Bool
   let pickWorkspaceFolder: (@Sendable () async -> URL?)?
+  let pickProxyFile: (@Sendable () async -> URL?)?
 
   init(
     workspace: URL,
@@ -43,7 +44,8 @@ struct UIServiceConfig: Sendable {
     telemetryStore: TelemetryStore = .shared,
     proxyConfigFile: URL = VMProxyStore.defaultConfigURL,
     isNativeWindow: Bool = false,
-    pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil
+    pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil,
+    pickProxyFile: (@Sendable () async -> URL?)? = nil
   ) {
     self.workspace = workspace
     self.profilesDir = profilesDir
@@ -56,6 +58,7 @@ struct UIServiceConfig: Sendable {
     self.proxyConfigFile = proxyConfigFile
     self.isNativeWindow = isNativeWindow
     self.pickWorkspaceFolder = pickWorkspaceFolder
+    self.pickProxyFile = pickProxyFile
   }
 }
 
@@ -103,6 +106,7 @@ enum UIRoute: Equatable, Sendable {
   case getProxy
   case updateProxy
   case importProxy
+  case pickProxyFile
 
   enum RouteMatch: Equatable, Sendable {
     case matched(UIRoute)
@@ -121,7 +125,7 @@ enum UIRoute: Equatable, Sendable {
       .listImages, .deleteImage,
       .getProject, .saveProject,
       .launch, .reveal, .monitor, .setupStatus, .setupPrepare,
-      .getProxy, .updateProxy, .importProxy:
+      .getProxy, .updateProxy, .importProxy, .pickProxyFile:
       return true
     }
   }
@@ -212,6 +216,8 @@ enum UIRoute: Equatable, Sendable {
       }
     case "/api/proxy/import":
       return method == .POST ? .matched(.importProxy) : .methodNotAllowed
+    case "/api/proxy/pick-file":
+      return method == .POST ? .matched(.pickProxyFile) : .methodNotAllowed
     default:
       let profilesPrefix = "/api/profiles/"
       if path.hasPrefix(profilesPrefix) {
@@ -687,6 +693,19 @@ final class UIService: Sendable {
     cfg.updatedAt = ISO8601DateFormatter().string(from: Date())
     try VMProxyStore.save(cfg, to: config.proxyConfigFile)
     return makeProxyStatusResponse(cfg)
+  }
+
+  func pickProxyYAMLFile() async throws -> VMProxyStatusResponse {
+    guard let picker = config.pickProxyFile else {
+      throw UIServiceError(
+        .notImplemented, "Native file picker is only available in the macOS app window.")
+    }
+    guard let fileURL = await picker() else {
+      return getProxyStatus()
+    }
+    return try await importProxy(
+      request: ImportProxyRequest(sourceInput: fileURL.path, landingProxy: nil)
+    )
   }
 
   func updateProxy(request: UpdateProxyRequest) throws -> VMProxyStatusResponse {

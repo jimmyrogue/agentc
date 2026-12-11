@@ -2253,8 +2253,9 @@ enum UIAssets {
 
         <div class="set-row" id="row-builtin-proxy-source" data-tab="network" data-keywords="proxy node subscription vless trojan ss hysteria2 节点 订阅 链接" data-hint-zh="粘贴 vless:// / ss:// / trojan:// / hy2:// 节点链接或 Clash 订阅地址后点击导入" data-hint-en="Paste a vless://, ss://, trojan://, hy2:// link or Clash subscription URL and click Import">
           <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅</label>
-          <div class="row-actions" style="max-width:62%;flex:1;justify-content:flex-end">
-            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="vless://... 或订阅 URL" spellcheck="false">
+          <div class="row-actions" style="max-width:66%;flex:1;justify-content:flex-end">
+            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="vless://... 或订阅 / YAML 路径" spellcheck="false">
+            <button type="button" class="btn-sec" id="btn-proxy-pick-file" data-i18n="set.proxyPickFile" hidden>选 YAML</button>
             <button type="button" class="btn-sec" id="btn-proxy-import" data-i18n="set.proxyImport">导入</button>
           </div>
         </div>
@@ -2613,8 +2614,9 @@ enum UIAssets {
       'set.removeEnvAria': '移除环境变量',
       'set.socks5Proxy': '工作区 SOCKS5 覆盖',
       'set.builtinProxy': '内置全局代理',
-      'set.proxySource': '节点 / 订阅',
-      'set.proxySourcePlaceholder': 'vless://... 或 Clash 订阅地址',
+      'set.proxySource': '节点 / 订阅 / YAML',
+      'set.proxySourcePlaceholder': 'vless://...、订阅地址或 YAML 路径',
+      'set.proxyPickFile': '选 YAML',
       'set.proxyImport': '导入',
       'set.proxyImporting': '导入中...',
       'set.proxyNode': '出口节点',
@@ -2802,8 +2804,9 @@ enum UIAssets {
       'set.removeEnvAria': 'Remove variable',
       'set.socks5Proxy': 'Workspace SOCKS5 override',
       'set.builtinProxy': 'Built-in global proxy',
-      'set.proxySource': 'Node / Subscription',
-      'set.proxySourcePlaceholder': 'vless://... or Clash subscription URL',
+      'set.proxySource': 'Node / Sub / YAML',
+      'set.proxySourcePlaceholder': 'vless://..., subscription URL, or YAML path',
+      'set.proxyPickFile': 'YAML…',
       'set.proxyImport': 'Import',
       'set.proxyImporting': 'Importing...',
       'set.proxyNode': 'Exit node',
@@ -4285,6 +4288,10 @@ enum UIAssets {
   }
 
   function renderProxySettings() {
+    const pickBtn = $('btn-proxy-pick-file');
+    if (pickBtn) {
+      pickBtn.hidden = !(state.overview && state.overview.canPickFolder);
+    }
     const d = state.proxyData;
     if (!d) return;
     $('f-builtin-proxy-enabled').checked = Boolean(d.enabled);
@@ -4307,6 +4314,24 @@ enum UIAssets {
       state.proxyData = await api('/api/proxy');
       renderProxySettings();
     } catch {}
+  }
+
+  async function pickProxyYAMLFile() {
+    const btn = $('btn-proxy-pick-file');
+    btn.disabled = true;
+    try {
+      const prevUpdated = state.proxyData ? state.proxyData.updatedAt : null;
+      state.proxyData = await api('/api/proxy/pick-file', { method: 'POST' });
+      renderProxySettings();
+      if (state.proxyData.updatedAt && state.proxyData.updatedAt !== prevUpdated) {
+        pulseFlash($('row-builtin-proxy-source'));
+        setStatus(t('status.proxyImported', { count: (state.proxyData.nodes || []).length }));
+      }
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   async function importProxySource() {
@@ -5482,6 +5507,7 @@ enum UIAssets {
 
     renderSetupBanner();
     renderIssuesBanner();
+    renderProxySettings();
 
     renderWorkspacesList();
 
@@ -5933,6 +5959,7 @@ enum UIAssets {
   $('f-builtin-proxy-enabled').addEventListener('change', () => {
     updateProxyConfig({ enabled: $('f-builtin-proxy-enabled').checked }, $('row-builtin-proxy-enabled'));
   });
+  $('btn-proxy-pick-file').addEventListener('click', () => pickProxyYAMLFile());
   $('btn-proxy-import').addEventListener('click', () => importProxySource());
   $('f-builtin-proxy-source').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {

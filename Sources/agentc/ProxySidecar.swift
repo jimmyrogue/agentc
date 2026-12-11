@@ -165,6 +165,25 @@ enum VMProxyParser {
       return nodes
     }
 
+    if !trimmed.contains("\n") {
+      let expandedPath: String
+      if trimmed.hasPrefix("~/") {
+        expandedPath = MigrationCheck.homeDir.appendingPathComponent(String(trimmed.dropFirst(2))).path
+      } else {
+        expandedPath = trimmed
+      }
+      var isDir: ObjCBool = false
+      if FileManager.default.fileExists(atPath: expandedPath, isDirectory: &isDir), !isDir.boolValue,
+        let fileText = try? String(contentsOfFile: expandedPath, encoding: .utf8)
+      {
+        let nodes = parsePayload(fileText)
+        guard !nodes.isEmpty else {
+          throw ProxySidecarError.noNodesFound("YAML file did not contain recognizable proxy nodes.")
+        }
+        return nodes
+      }
+    }
+
     let nodes = parsePayload(trimmed)
     guard !nodes.isEmpty else {
       throw ProxySidecarError.noNodesFound(
@@ -488,14 +507,26 @@ enum VMProxyParser {
     return makeNode(name: name, type: "socks5", server: host, port: port, dict: dict)
   }
 
-  /// Parses Clash / Mihomo YAML `proxies:` entries (both inline `{...}` flow maps and simple block maps).
+  /// Parses Clash / Mihomo YAML `proxies:` entries (both inline `{...}` flow maps and multi-line block maps).
   private static func parseClashYAMLProxies(_ yaml: String) -> [VMProxyNode] {
     var nodes: [VMProxyNode] = []
     let lines = yaml.components(separatedBy: .newlines)
     var inProxiesSection = !yaml.contains("proxies:")
     var currentBlock: [String: Any]? = nil
+    var blockFieldIndent = 0
+    var nestedKey: String? = nil
+    var nestedDict: [String: Any] = [:]
+
+    func flushNested() {
+      if let key = nestedKey, !nestedDict.isEmpty {
+        currentBlock?[key] = nestedDict
+      }
+      nestedKey = nil
+      nestedDict = [:]
+    }
 
     func flushBlock() {
+      flushNested()
       guard let dict = currentBlock else { return }
       currentBlock = nil
       if let name = dict["name"] as? String,
@@ -511,8 +542,9 @@ enum VMProxyParser {
     for rawLine in lines {
       let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
       if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+      let indent = rawLine.prefix { $0 == " " || $0 == "\t" }.count
 
-      if !rawLine.hasPrefix(" ") && !rawLine.hasPrefix("\t") && !trimmed.hasPrefix("-") {
+      if indent == 0 && !trimmed.hasPrefix("-") {
         flushBlock()
         inProxiesSection = trimmed.hasPrefix("proxies:")
         continue
@@ -536,12 +568,29 @@ enum VMProxyParser {
 
       if trimmed.hasPrefix("- ") {
         flushBlock()
+        blockFieldIndent = indent + 2
         let rest = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
         if let (k, v) = parseKeyValue(rest) {
           currentBlock = [k: v]
+        } else if rest.hasSuffix(":") {
+          currentBlock = [:]
         }
-      } else if currentBlock != nil, let (k, v) = parseKeyValue(trimmed) {
-        currentBlock?[k] = v
+      } else if currentBlock != nil {
+        if indent > blockFieldIndent, let _ = nestedKey, let (k, v) = parseKeyValue(trimmed) {
+          nestedDict[k] = v
+        } else {
+          flushNested()
+          if trimmed.hasSuffix(":"), let colon = trimmed.firstIndex(of: ":") {
+            let key = String(trimmed[..<colon]).trimmingCharacters(in: .whitespaces)
+              .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            if !key.isEmpty {
+              nestedKey = key
+              nestedDict = [:]
+            }
+          } else if let (k, v) = parseKeyValue(trimmed) {
+            currentBlock?[k] = v
+          }
+        }
       }
     }
     flushBlock()
