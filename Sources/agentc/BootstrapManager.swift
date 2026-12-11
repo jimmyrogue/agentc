@@ -97,6 +97,13 @@ enum BootstrapManager {
       return binaryPath
     }
 
+    if let bundled = bundledBootstrapPath(),
+      FileManager.default.fileExists(atPath: bundled.path)
+    {
+      try installBundledBootstrap(from: bundled, to: binaryPath, verbose: verbose)
+      return binaryPath
+    }
+
     guard BuildInfo.version != "dev" else {
       throw AgentcError.bootstrapNotFound(
         """
@@ -172,6 +179,45 @@ enum BootstrapManager {
 
     if verbose {
       logger.debug("Bootstrap binary installed to \(destination.path)")
+    }
+  }
+
+  private static func bundledBootstrapPath() -> URL? {
+    #if os(macOS)
+      if let resURL = Bundle.main.resourceURL {
+        let candidate = resURL.appendingPathComponent("bootstrap")
+        if FileManager.default.fileExists(atPath: candidate.path) {
+          return candidate
+        }
+      }
+    #endif
+    if let arg0 = CommandLine.arguments.first, !arg0.isEmpty {
+      let resolvedExe = URL(fileURLWithPath: arg0).resolvingSymlinksInPath()
+      let sibling = resolvedExe
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appendingPathComponent("Resources/bootstrap")
+      if FileManager.default.fileExists(atPath: sibling.path) {
+        return sibling
+      }
+    }
+    return nil
+  }
+
+  private static func installBundledBootstrap(
+    from source: URL,
+    to destination: URL,
+    verbose: Bool
+  ) throws {
+    let destDir = destination.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+    try? FileManager.default.removeItem(at: destination)
+    try FileManager.default.copyItem(at: source, to: destination)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: 0o755], ofItemAtPath: destination.path)
+    writeDescriptor(for: destination, version: BuildInfo.version)
+    if verbose {
+      logger.debug("Installed bundled bootstrap binary to \(destination.path)")
     }
   }
 }

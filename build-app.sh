@@ -85,6 +85,15 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BINARY_SRC}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
+BOOTSTRAP_SRC="${BOOTSTRAP_BINARY:-${HOME}/.agentc/bin/bootstrap}"
+if [[ -f "${BOOTSTRAP_SRC}" ]]; then
+    echo "Bundling Linux bootstrap binary from ${BOOTSTRAP_SRC}..."
+    cp "${BOOTSTRAP_SRC}" "${RESOURCES_DIR}/bootstrap"
+    chmod +x "${RESOURCES_DIR}/bootstrap"
+else
+    echo "Warning: bootstrap binary not found at ${BOOTSTRAP_SRC}; target Macs will need ~/.agentc/bin/bootstrap." >&2
+fi
+
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "${TMP_DIR}"' EXIT
 ICONSET_DIR="${TMP_DIR}/AppIcon.iconset"
