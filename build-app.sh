@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Package agentc as a standalone macOS .app bundle (dist/agentc.app).
+# Package agentc as a standalone macOS .app bundle (dist/agentc.app) and optional .dmg.
 #
 # Usage:
-#   ./build-app.sh [--debug] [--install] [--skip-build]
+#   ./build-app.sh [--debug] [--install] [--dmg] [--skip-build] [--sign IDENTITY]
 #
 # Options:
-#   --debug       Build debug binary instead of release
-#   --install     Install the signed bundle to /Applications/agentc.app
-#   --skip-build  Reuse the existing ./agentc binary instead of running ./build.sh
+#   --debug          Build debug binary instead of release
+#   --install        Install the signed bundle to /Applications/agentc.app
+#   --dmg            Also create a drag-to-Applications dist/agentc.dmg
+#   --skip-build     Reuse the existing ./agentc binary instead of running ./build.sh
+#   --sign IDENTITY  Code-signing identity (default: "-" ad-hoc; enables Hardened Runtime if non-adhoc)
 set -euo pipefail
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -19,7 +21,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENTITLEMENTS="${SCRIPT_DIR}/signing/agentc.entitlements"
 BUILD_FLAGS=()
 INSTALL=false
+MAKE_DMG=false
 SKIP_BUILD=false
+SIGN_IDENTITY="-"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -31,8 +35,20 @@ while [[ $# -gt 0 ]]; do
             INSTALL=true
             shift
             ;;
+        --dmg)
+            MAKE_DMG=true
+            shift
+            ;;
         --skip-build)
             SKIP_BUILD=true
+            shift
+            ;;
+        --sign)
+            SIGN_IDENTITY="$2"
+            shift 2
+            ;;
+        --sign=*)
+            SIGN_IDENTITY="${1#*=}"
             shift
             ;;
         *)
@@ -209,10 +225,29 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "Signing ${APP_BUNDLE}..."
-codesign --sign - --entitlements "${ENTITLEMENTS}" --force --deep "${APP_BUNDLE}"
+echo "Signing ${APP_BUNDLE} with identity '${SIGN_IDENTITY}'..."
+SIGN_ARGS=(--sign "${SIGN_IDENTITY}" --entitlements "${ENTITLEMENTS}" --force --deep)
+if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+    SIGN_ARGS+=(--options runtime --timestamp)
+fi
+codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}"
 codesign --verify --deep --strict "${APP_BUNDLE}"
 echo "Done → ${APP_BUNDLE}"
+
+if [[ "${MAKE_DMG}" == true ]]; then
+    DMG_PATH="${DIST_DIR}/${APP_NAME}.dmg"
+    DMG_STAGE="${TMP_DIR}/dmg-stage"
+    mkdir -p "${DMG_STAGE}"
+    cp -R "${APP_BUNDLE}" "${DMG_STAGE}/"
+    ln -s /Applications "${DMG_STAGE}/Applications"
+    rm -f "${DMG_PATH}"
+    echo "Creating ${DMG_PATH}..."
+    hdiutil create -volname "${APP_NAME}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_PATH}" >/dev/null
+    if [[ "${SIGN_IDENTITY}" != "-" ]]; then
+        codesign --sign "${SIGN_IDENTITY}" --timestamp --force "${DMG_PATH}"
+    fi
+    echo "Done → ${DMG_PATH}"
+fi
 
 if [[ "${INSTALL}" == true ]]; then
     TARGET="/Applications/${APP_NAME}.app"
