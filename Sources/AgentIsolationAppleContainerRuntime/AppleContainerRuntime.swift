@@ -630,6 +630,24 @@
 
     // MARK: - Kernel
 
+    public static func isKernelInstalled(storagePath: String) -> Bool {
+      let appKernelLink =
+        Self.containerAppDataRoot
+        .appendingPathComponent("kernels")
+        .appendingPathComponent("default.kernel-arm64")
+      let appKernelResolved = appKernelLink.resolvingSymlinksInPath()
+      if FileManager.default.fileExists(atPath: appKernelResolved.path),
+        AppleContainerDefaultKernel.isCurrentOrNewer(
+          filename: appKernelResolved.lastPathComponent)
+      {
+        return true
+      }
+      let ourKernelBinary = URL(fileURLWithPath: storagePath)
+        .appendingPathComponent("kernels")
+        .appendingPathComponent(AppleContainerDefaultKernel.filename)
+      return FileManager.default.fileExists(atPath: ourKernelBinary.path)
+    }
+
     private func getOrDownloadKernel() async throws -> Kernel {
       // 1. Reuse Apple Container's installed kernel when it is at least as new as
       // Apple's current default. Older kernels are skipped and upgraded in our cache.

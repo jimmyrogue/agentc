@@ -1152,6 +1152,78 @@ enum UIAssets {
     margin-bottom: 8px;
   }
 
+  .setup-card {
+    margin-bottom: 10px;
+    padding: 11px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .setup-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .setup-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .setup-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .setup-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .setup-sub.is-err {
+    color: var(--red);
+  }
+
+  .setup-steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .setup-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: var(--r-tag);
+    background: var(--recess-bg);
+    border: 1px solid var(--line-2);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+
+  .setup-step.is-done {
+    background: var(--green-soft);
+    border-color: transparent;
+    color: var(--green);
+  }
+
+  .setup-step.is-active {
+    background: var(--accent-soft);
+    border-color: var(--ws-icon-border);
+    color: var(--accent);
+  }
+
   .banner-row {
     min-height: 40px;
     padding: 0 14px;
@@ -2067,14 +2139,16 @@ enum UIAssets {
     <h1 class="sr-only">agentc</h1>
 
     <section id="view-agents">
-      <div class="list banner-card" id="preset-banner" hidden>
-        <div class="banner-row">
-          <div class="banner-left">
-            <span class="dot amber"></span>
-            <span data-i18n="home.presetBanner">首次使用需下载 Agent 预设</span>
+      <div class="list setup-card" id="setup-banner" hidden>
+        <div class="setup-head">
+          <div class="setup-title-wrap">
+            <span class="dot amber" id="setup-dot"></span>
+            <span class="setup-title" id="setup-title" data-i18n="setup.title">首次使用需初始化运行环境</span>
           </div>
-          <button type="button" class="btn-sec" id="btn-banner-clone" data-i18n="home.downloadPresets">下载预设</button>
+          <button type="button" class="btn-sec" id="btn-setup-prepare" data-i18n="setup.prepareBtn">一键准备</button>
         </div>
+        <div class="setup-steps" id="setup-steps"></div>
+        <div class="setup-sub" id="setup-sub" hidden></div>
       </div>
 
       <div class="list warn-card" id="issues-banner" hidden>
@@ -2417,6 +2491,15 @@ enum UIAssets {
       'ws.open': '打开',
       'home.presetBanner': '首次使用需下载 Agent 预设',
       'home.downloadPresets': '下载预设',
+      'setup.title': '首次使用需初始化运行环境',
+      'setup.prepareBtn': '一键准备',
+      'setup.preparingBtn': '准备中...',
+      'setup.step.bootstrap': '引导程序',
+      'setup.step.presets': 'Agent 预设',
+      'setup.step.kernel': 'Linux 内核',
+      'setup.step.image': '基础镜像',
+      'setup.runningStep': '正在准备 {step}（首次下载约需 1–2 分钟）...',
+      'setup.done': '运行环境已准备就绪',
       'home.downloading': '下载中...',
       'home.recommendedBadge': '推荐',
       'home.issueMount': '失效挂载目录: {path}',
@@ -2587,6 +2670,15 @@ enum UIAssets {
       'ws.open': 'Open',
       'home.presetBanner': 'Download agent presets before first launch',
       'home.downloadPresets': 'Download presets',
+      'setup.title': 'Initial environment setup required',
+      'setup.prepareBtn': 'Prepare All',
+      'setup.preparingBtn': 'Preparing...',
+      'setup.step.bootstrap': 'Bootstrap',
+      'setup.step.presets': 'Presets',
+      'setup.step.kernel': 'Linux Kernel',
+      'setup.step.image': 'Base Image',
+      'setup.runningStep': 'Installing {step} (first-time download may take 1-2 min)...',
+      'setup.done': 'Environment is ready',
       'home.downloading': 'Downloading...',
       'home.recommendedBadge': 'Recommended',
       'home.issueMount': 'Missing mount: {path}',
@@ -2773,6 +2865,8 @@ enum UIAssets {
     monitorWorkspace: '',
     monitorTab: 'overview',
     monitorTimer: null,
+    setupData: null,
+    setupTimer: null,
     confirmDeleteProfile: null,
     confirmDeleteImage: null,
     popKind: null,
@@ -4143,6 +4237,78 @@ enum UIAssets {
     });
   }
 
+  function renderSetupBanner() {
+    const banner = $('setup-banner');
+    const d = state.setupData;
+    if (!d || (d.ready && !d.running && !d.error)) {
+      banner.hidden = true;
+      return;
+    }
+    banner.hidden = false;
+    $('setup-dot').className = 'dot ' + (d.error ? 'red' : (d.running ? 'green' : 'amber'));
+    const btn = $('btn-setup-prepare');
+    btn.disabled = Boolean(d.running);
+    btn.textContent = d.running ? t('setup.preparingBtn') : t('setup.prepareBtn');
+
+    const stepsHost = $('setup-steps');
+    stepsHost.innerHTML = (d.items || []).map((item) => {
+      const isActive = d.running && d.currentStep === item.id;
+      const cls = item.installed ? 'is-done' : (isActive ? 'is-active' : '');
+      const mark = item.installed ? '✓' : (isActive ? '…' : '○');
+      const label = t('setup.step.' + item.id);
+      return '<span class="setup-step ' + cls + '"><span>' + mark + '</span><span>' + escapeHtml(label) + '</span></span>';
+    }).join('');
+
+    const sub = $('setup-sub');
+    if (d.error) {
+      sub.hidden = false;
+      sub.className = 'setup-sub is-err';
+      sub.textContent = d.error;
+    } else if (d.running && d.currentStep) {
+      sub.hidden = false;
+      sub.className = 'setup-sub';
+      sub.textContent = t('setup.runningStep', { step: t('setup.step.' + d.currentStep) });
+    } else {
+      sub.hidden = true;
+    }
+  }
+
+  async function loadSetupStatus() {
+    try {
+      const wasRunning = Boolean(state.setupData && state.setupData.running);
+      state.setupData = await api('/api/setup');
+      renderSetupBanner();
+      if (state.setupData.running) {
+        if (!state.setupTimer) {
+          state.setupTimer = setInterval(loadSetupStatus, 1200);
+        }
+      } else {
+        if (state.setupTimer) {
+          clearInterval(state.setupTimer);
+          state.setupTimer = null;
+        }
+        if (wasRunning && state.setupData.ready) {
+          setStatus(t('setup.done'));
+          pulseFlash($('primary-stage'));
+          loadImages(true);
+          Promise.all([loadConfigs(), loadProject()]);
+        }
+      }
+    } catch {}
+  }
+
+  async function triggerSetupPrepare() {
+    try {
+      state.setupData = await api('/api/setup/prepare', { method: 'POST' });
+      renderSetupBanner();
+      if (state.setupData.running && !state.setupTimer) {
+        state.setupTimer = setInterval(loadSetupStatus, 1200);
+      }
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
   function renderIssuesBanner() {
     const banner = $('issues-banner');
     const issues = state.projectIssues || [];
@@ -5169,7 +5335,7 @@ enum UIAssets {
       $('runtime-dot').className = 'dot ' + (state.overview.runtime ? 'green' : 'amber');
     }
 
-    $('preset-banner').hidden = !(state.configsLoaded && state.configsData && !state.configsData.isCloned);
+    renderSetupBanner();
     renderIssuesBanner();
 
     renderWorkspacesList();
@@ -5538,7 +5704,7 @@ enum UIAssets {
 
   async function refreshAll(announce = false) {
     loadImages(true);
-    const tasks = [loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles()];
+    const tasks = [loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles(), loadSetupStatus()];
     if (state.activeView === 'monitor') tasks.push(loadMonitor());
     await Promise.all(tasks);
     if (announce) setStatus(t('status.refreshed'));
@@ -5618,7 +5784,7 @@ enum UIAssets {
   $('btn-refresh').addEventListener('click', () => refreshAll(true));
   window.addEventListener('agentc-refresh', () => refreshAll(false));
 
-  $('btn-banner-clone').addEventListener('click', () => triggerConfigsUpdate($('btn-banner-clone')));
+  $('btn-setup-prepare').addEventListener('click', () => triggerSetupPrepare());
   $('btn-cfg-update').addEventListener('click', () => triggerConfigsUpdate($('btn-cfg-update')));
 
   $('btn-fix-issues').addEventListener('click', async () => {
@@ -5707,7 +5873,7 @@ enum UIAssets {
     updateSettingsFilter();
     syncUI();
     loadImages(true);
-    Promise.all([loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles()]);
+    Promise.all([loadOverview(), loadWorkspaces(), loadProject(), loadConfigs(), loadProfiles(), loadSetupStatus()]);
   }
   init();
 })();

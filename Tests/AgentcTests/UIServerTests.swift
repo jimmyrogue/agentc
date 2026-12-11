@@ -605,6 +605,12 @@ struct UIServerTests {
     #expect(wsResp.statusCode == 200)
     let wsPayload = try JSONDecoder().decode(WorkspacesResponse.self, from: wsData)
     #expect(wsPayload.runningWorkspaces.contains(env.workspaceDir.path))
+
+    let (setupData, setupResp) = try await env.request(path: "/api/setup")
+    #expect(setupResp.statusCode == 200)
+    let setupPayload = try JSONDecoder().decode(SetupStatusResponse.self, from: setupData)
+    #expect(setupPayload.items.contains(where: { $0.id == "bootstrap" }))
+    #expect(setupPayload.items.contains(where: { $0.id == "presets" && !$0.installed }))
   }
 
   private final class TestEnvironment {

@@ -3,6 +3,10 @@ import NIOHTTP1
 import Subprocess
 import Synchronization
 
+#if os(macOS) && ContainerRuntimeAppleContainer
+  import AgentIsolationAppleContainerRuntime
+#endif
+
 #if canImport(System)
   import System
 #else
@@ -91,6 +95,8 @@ enum UIRoute: Equatable, Sendable {
   case launch
   case reveal
   case monitor(window: String?, workspace: String?)
+  case setupStatus
+  case setupPrepare
 
   enum RouteMatch: Equatable, Sendable {
     case matched(UIRoute)
@@ -108,7 +114,7 @@ enum UIRoute: Equatable, Sendable {
       .getConfigs, .updateConfigs,
       .listImages, .deleteImage,
       .getProject, .saveProject,
-      .launch, .reveal, .monitor:
+      .launch, .reveal, .monitor, .setupStatus, .setupPrepare:
       return true
     }
   }
@@ -184,6 +190,10 @@ enum UIRoute: Equatable, Sendable {
       let window = extractQueryParam(named: "window", from: queryString)
       let workspace = extractQueryParam(named: "workspace", from: queryString)
       return .matched(.monitor(window: window, workspace: workspace))
+    case "/api/setup":
+      return method == .GET ? .matched(.setupStatus) : .methodNotAllowed
+    case "/api/setup/prepare":
+      return method == .POST ? .matched(.setupPrepare) : .methodNotAllowed
     default:
       let profilesPrefix = "/api/profiles/"
       if path.hasPrefix(profilesPrefix) {
@@ -314,6 +324,20 @@ struct RevealResponse: Codable, Sendable, Equatable {
   let path: String
 }
 
+struct SetupCheckItem: Codable, Sendable, Equatable {
+  let id: String
+  let installed: Bool
+  let required: Bool
+}
+
+struct SetupStatusResponse: Codable, Sendable, Equatable {
+  let ready: Bool
+  let running: Bool
+  let currentStep: String?
+  let error: String?
+  let items: [SetupCheckItem]
+}
+
 struct ConfigurationItem: Codable, Sendable, Equatable {
   let name: String
   let dependsOn: [String]
@@ -417,6 +441,13 @@ final class UIService: Sendable {
   let config: UIServiceConfig
   private let activeWorkspace: Mutex<URL>
   private let stateLock = Mutex<Void>(())
+  private let setupState = Mutex(SetupProgressState())
+
+  private struct SetupProgressState: Sendable {
+    var running: Bool = false
+    var currentStep: String? = nil
+    var error: String? = nil
+  }
 
   private static let maxRecentWorkspaces = 8
 
@@ -576,6 +607,130 @@ final class UIService: Sendable {
       window: window,
       workspaceFilter: workspace
     )
+  }
+
+  private func effectiveRuntimeStoragePath() -> String {
+    if let explicit = config.storagePath, !explicit.isEmpty {
+      return explicit
+    }
+    return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+      .first!
+      .appendingPathComponent("sb.lao.agentc")
+      .path
+  }
+
+  func getSetupStatus() async -> SetupStatusResponse {
+    let fm = FileManager.default
+    let bootstrapInstalled = fm.fileExists(atPath: BootstrapManager.bootstrapBinaryPath.path)
+    let presetsInstalled = fm.fileExists(
+      atPath: config.configurationsDir.appendingPathComponent(".git").path
+    )
+
+    var items: [SetupCheckItem] = [
+      SetupCheckItem(id: "bootstrap", installed: bootstrapInstalled, required: true),
+      SetupCheckItem(id: "presets", installed: presetsInstalled, required: true),
+    ]
+
+    let resolvedRuntime = RuntimeChoice.resolve(explicit: config.runtime)
+    #if os(macOS) && ContainerRuntimeAppleContainer
+      if resolvedRuntime == .appleContainer {
+        let storagePath = effectiveRuntimeStoragePath()
+        let kernelInstalled = AppleContainerRuntime.isKernelInstalled(storagePath: storagePath)
+        items.append(SetupCheckItem(id: "kernel", installed: kernelInstalled, required: true))
+
+        let imgs = await listImages()
+        let hasUserImage = imgs.images.contains { !$0.name.lowercased().contains("vminit") }
+        items.append(SetupCheckItem(id: "image", installed: hasUserImage, required: false))
+      }
+    #endif
+
+    let progress = setupState.withLock { $0 }
+    let ready = items.allSatisfy { $0.installed }
+    return SetupStatusResponse(
+      ready: ready,
+      running: progress.running,
+      currentStep: progress.currentStep,
+      error: progress.error,
+      items: items
+    )
+  }
+
+  func startSetupPrepare() async -> SetupStatusResponse {
+    let shouldStart = setupState.withLock { state -> Bool in
+      if state.running { return false }
+      state.running = true
+      state.currentStep = "bootstrap"
+      state.error = nil
+      return true
+    }
+
+    if shouldStart {
+      Task.detached(priority: .userInitiated) { [self] in
+        await self.runSetupPrepareTask()
+      }
+    }
+
+    return await getSetupStatus()
+  }
+
+  private func runSetupPrepareTask() async {
+    let fm = FileManager.default
+    do {
+      if !fm.fileExists(atPath: BootstrapManager.bootstrapBinaryPath.path) {
+        setupState.withLock { $0.currentStep = "bootstrap" }
+        _ = try await BootstrapManager.resolveBootstrapBinary()
+      }
+
+      if !fm.fileExists(atPath: config.configurationsDir.appendingPathComponent(".git").path) {
+        setupState.withLock { $0.currentStep = "presets" }
+        try await ConfigurationsManager.ensureRepo(
+          at: config.configurationsDir,
+          repoURL: ConfigurationsManager.defaultRepo,
+          updateInterval: 0
+        )
+      }
+
+      #if os(macOS) && ContainerRuntimeAppleContainer
+        if RuntimeChoice.resolve(explicit: config.runtime) == .appleContainer {
+          let storagePath = effectiveRuntimeStoragePath()
+          let runtimeConfig = ContainerRuntimeConfiguration(
+            storagePath: storagePath,
+            endpoint: config.dockerEndpoint,
+            ociRuntime: nil,
+            warningHandler: { _ in },
+            diagnostics: nil,
+            rootfsCacheEnabled: true
+          )
+          let runtime = AppleContainerRuntime(config: runtimeConfig)
+          defer { Task { try? await runtime.shutdown() } }
+
+          if !AppleContainerRuntime.isKernelInstalled(storagePath: storagePath) {
+            setupState.withLock { $0.currentStep = "kernel" }
+            try await runtime.prepare()
+          }
+
+          let imgs = await listImages()
+          let hasUserImage = imgs.images.contains { !$0.name.lowercased().contains("vminit") }
+          if !hasUserImage {
+            setupState.withLock { $0.currentStep = "image" }
+            try await runtime.prepare()
+            _ = try await runtime.pullImage(ref: "ghcr.io/laosb/claudec:latest")
+          }
+        }
+      #endif
+
+      setupState.withLock {
+        $0.running = false
+        $0.currentStep = nil
+        $0.error = nil
+      }
+    } catch {
+      setupState.withLock {
+        $0.running = false
+        $0.currentStep = nil
+        $0.error = error.localizedDescription
+      }
+    }
   }
 
   private func buildWorkspaceSummaries(paths: [String]) -> [WorkspaceSummary] {
