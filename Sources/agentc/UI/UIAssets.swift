@@ -2246,21 +2246,25 @@ enum UIAssets {
           </div>
         </div>
 
-        <div class="set-row" id="row-builtin-proxy-enabled" data-tab="network" data-keywords="builtin global proxy mihomo 内置 全局 代理 订阅 节点" data-hint-zh="启用后，所有虚拟机自动走独立全局代理（100% 强制代理、无直连规则，不改宿主机 Mihomo 配置）" data-hint-en="Route all VMs through an isolated built-in global proxy (100% proxied, zero host proxy config changes)">
-          <label class="row-title" for="f-builtin-proxy-enabled" data-i18n="set.builtinProxy">内置全局代理</label>
-          <input id="f-builtin-proxy-enabled" name="builtin-proxy-enabled" type="checkbox" class="switch">
+        <div class="set-row" id="row-proxy-mode" data-tab="network" data-keywords="proxy mode builtin socks5 direct 代理 模式 全局 直连" data-hint-zh="三选一：内置全局代理（所有工作区共享，无需改宿主机 Mihomo）、自定义 SOCKS5（仅当前工作区）或直连" data-hint-en="Choose one: Built-in Global Proxy (shared), Custom SOCKS5 (workspace only), or Direct">
+          <span class="row-title" data-i18n="set.proxyMode">代理模式</span>
+          <div class="seg" id="seg-proxy-mode" role="group">
+            <button type="button" class="seg-btn" data-pmode="direct" data-i18n="set.proxyMode.direct">直连</button>
+            <button type="button" class="seg-btn" data-pmode="builtin" data-i18n="set.proxyMode.builtin">内置全局</button>
+            <button type="button" class="seg-btn" data-pmode="custom" data-i18n="set.proxyMode.custom">自定义 SOCKS5</button>
+          </div>
         </div>
 
-        <div class="set-row" id="row-builtin-proxy-source" data-tab="network" data-keywords="proxy node subscription vless trojan ss hysteria2 节点 订阅 链接" data-hint-zh="粘贴 vless:// / ss:// / trojan:// / hy2:// 节点链接或 Clash 订阅地址后点击导入" data-hint-en="Paste a vless://, ss://, trojan://, hy2:// link or Clash subscription URL and click Import">
-          <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅</label>
+        <div class="set-row" id="row-builtin-proxy-source" data-tab="network" data-proxy-group="builtin" data-keywords="proxy node subscription vless trojan ss hysteria2 yaml 节点 订阅 链接" data-hint-zh="粘贴 vless:// / ss:// / trojan:// / hy2:// 链接、订阅地址或选择本地 Clash YAML 文件" data-hint-en="Paste a share link, subscription URL, or pick a local Clash YAML file">
+          <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅 / YAML</label>
           <div class="row-actions" style="max-width:66%;flex:1;justify-content:flex-end">
-            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="vless://... 或订阅 / YAML 路径" spellcheck="false">
+            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="vless://...、订阅地址或 YAML 路径" spellcheck="false">
             <button type="button" class="btn-sec" id="btn-proxy-pick-file" data-i18n="set.proxyPickFile" hidden>选 YAML</button>
             <button type="button" class="btn-sec" id="btn-proxy-import" data-i18n="set.proxyImport">导入</button>
           </div>
         </div>
 
-        <div class="set-row" id="row-builtin-proxy-node" data-tab="network" data-keywords="proxy exit node 出口 节点" data-hint-zh="选择虚拟机全局流量使用的出口节点" data-hint-en="Choose the exit node for all VM traffic">
+        <div class="set-row" id="row-builtin-proxy-node" data-tab="network" data-proxy-group="builtin" data-keywords="proxy exit node 出口 节点" data-hint-zh="选择虚拟机全局流量使用的出口节点" data-hint-en="Choose the exit node for all VM traffic">
           <span class="row-title" data-i18n="set.proxyNode">出口节点</span>
           <button type="button" class="field has-chev" id="btn-proxy-node" aria-haspopup="dialog" aria-expanded="false" disabled>
             <span id="lbl-proxy-node" data-i18n="set.proxyNodeEmpty">未导入节点</span>
@@ -2268,7 +2272,7 @@ enum UIAssets {
           </button>
         </div>
 
-        <div class="set-row" id="row-builtin-proxy-landing" data-tab="network" data-keywords="landing residential socks5 dialer 链式 落地 住宅" data-hint-zh="可选第二跳落地节点（从已导入节点选择或填 socks5://user:pass@ip:port，自动通过出口节点中转）" data-hint-en="Optional second-hop landing node (pick from imported nodes or enter socks5://user:pass@ip:port)">
+        <div class="set-row" id="row-builtin-proxy-landing" data-tab="network" data-proxy-group="builtin" data-keywords="landing residential socks5 dialer 链式 落地 住宅" data-hint-zh="可选第二跳落地节点（从已导入节点选择或填 socks5://user:pass@ip:port，自动通过出口节点中转）" data-hint-en="Optional second-hop landing node (pick from imported nodes or enter socks5://user:pass@ip:port)">
           <span class="row-title" data-i18n="set.proxyLanding">链式落地</span>
           <button type="button" class="field has-chev" id="btn-proxy-landing" aria-haspopup="dialog" aria-expanded="false">
             <span id="lbl-proxy-landing" data-i18n="set.proxyLandingNone">不使用</span>
@@ -2276,12 +2280,12 @@ enum UIAssets {
           </button>
         </div>
 
-        <div class="set-row" id="row-socks5-proxy" data-tab="network" data-keywords="socks5 proxy network 代理 网络" data-hint-zh="容器全部出站流量经此 SOCKS5 代理转发" data-hint-en="Route all outbound container traffic through this SOCKS5 proxy">
-          <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">SOCKS5 代理</label>
+        <div class="set-row" id="row-socks5-proxy" data-tab="network" data-proxy-group="custom" data-keywords="socks5 proxy network 代理 网络" data-hint-zh="仅当前工作区生效：容器全部出站流量经此 SOCKS5 代理转发" data-hint-en="Workspace only: route all outbound container traffic through this SOCKS5 proxy">
+          <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">SOCKS5 地址</label>
           <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-socks5-dns" data-tab="network" data-keywords="socks5 dns resolver 域名解析" data-hint-zh="通过代理隧道解析 DNS，需同时配置 SOCKS5 代理" data-hint-en="Upstream DNS server tunneled over SOCKS5 (requires SOCKS5 proxy)">
+        <div class="set-row" id="row-socks5-dns" data-tab="network" data-proxy-group="custom" data-keywords="socks5 dns resolver 域名解析" data-hint-zh="通过代理隧道解析 DNS，需同时配置 SOCKS5 代理" data-hint-en="Upstream DNS server tunneled over SOCKS5 (requires SOCKS5 proxy)">
           <label class="row-title" for="f-socks5-dns" data-i18n="set.socks5Dns">SOCKS5 DNS</label>
           <input id="f-socks5-dns" name="socks5-dns" class="set-input" placeholder="1.1.1.1:53" spellcheck="false">
         </div>
@@ -2615,8 +2619,11 @@ enum UIAssets {
       'set.envKeyPlaceholder': 'KEY',
       'set.envValPlaceholder': 'VALUE',
       'set.removeEnvAria': '移除环境变量',
-      'set.socks5Proxy': '工作区 SOCKS5 覆盖',
-      'set.builtinProxy': '内置全局代理',
+      'set.socks5Proxy': 'SOCKS5 地址',
+      'set.proxyMode': '代理模式',
+      'set.proxyMode.direct': '直连',
+      'set.proxyMode.builtin': '内置全局',
+      'set.proxyMode.custom': '自定义 SOCKS5',
       'set.proxySource': '节点 / 订阅 / YAML',
       'set.proxySourcePlaceholder': 'vless://...、订阅地址或 YAML 路径',
       'set.proxyPickFile': '选 YAML',
@@ -2806,8 +2813,11 @@ enum UIAssets {
       'set.envKeyPlaceholder': 'KEY',
       'set.envValPlaceholder': 'VALUE',
       'set.removeEnvAria': 'Remove variable',
-      'set.socks5Proxy': 'Workspace SOCKS5 override',
-      'set.builtinProxy': 'Built-in global proxy',
+      'set.socks5Proxy': 'SOCKS5 address',
+      'set.proxyMode': 'Proxy mode',
+      'set.proxyMode.direct': 'Direct',
+      'set.proxyMode.builtin': 'Built-in Global',
+      'set.proxyMode.custom': 'Custom SOCKS5',
       'set.proxySource': 'Node / Sub / YAML',
       'set.proxySourcePlaceholder': 'vless://..., subscription URL, or YAML path',
       'set.proxyPickFile': 'YAML…',
@@ -2922,6 +2932,7 @@ enum UIAssets {
     setupData: null,
     setupTimer: null,
     proxyData: null,
+    proxyModeOverride: null,
     confirmDeleteProfile: null,
     confirmDeleteImage: null,
     popKind: null,
@@ -4210,6 +4221,7 @@ enum UIAssets {
 
     let visibleCount = 0;
     let firstAssigned = false;
+    const activeProxyMode = getEffectiveProxyMode();
     const items = document.querySelectorAll('#set-list > [data-tab]');
     items.forEach((el) => {
       let match = false;
@@ -4223,6 +4235,9 @@ enum UIAssets {
         match = hay.includes(query);
       } else {
         match = el.dataset.tab === state.activeTab;
+        if (match && el.dataset.proxyGroup) {
+          match = el.dataset.proxyGroup === activeProxyMode;
+        }
       }
 
       if (el.id === 'env-rows' && searching) {
@@ -4294,25 +4309,78 @@ enum UIAssets {
     });
   }
 
+  function getEffectiveProxyMode() {
+    if (state.proxyModeOverride) return state.proxyModeOverride;
+    const wsSocks = (getDraftAgent().socks5Proxy || '').trim();
+    if (wsSocks) return 'custom';
+    if (state.proxyData && state.proxyData.enabled) return 'builtin';
+    return 'direct';
+  }
+
+  async function selectProxyMode(mode) {
+    closePop();
+    state.proxyModeOverride = mode;
+    const a = getDraftAgent();
+    if (mode === 'builtin') {
+      const hadWsSocks = Boolean((a.socks5Proxy || '').trim() || (a.socks5Dns || '').trim());
+      if (hadWsSocks) {
+        a.socks5Proxy = null;
+        a.socks5Dns = null;
+        await commitProject({ silent: true, force: true });
+      }
+      await updateProxyConfig({ enabled: true }, $('row-proxy-mode'));
+      state.proxyModeOverride = null;
+    } else if (mode === 'custom') {
+      if (state.proxyData && state.proxyData.enabled) {
+        await updateProxyConfig({ enabled: false });
+      }
+      renderProxySettings();
+      const inp = $('f-socks5-proxy');
+      if (inp) inp.focus();
+    } else {
+      state.proxyModeOverride = null;
+      const hadWsSocks = Boolean((a.socks5Proxy || '').trim() || (a.socks5Dns || '').trim());
+      if (hadWsSocks) {
+        a.socks5Proxy = null;
+        a.socks5Dns = null;
+        await commitProject({ silent: true, force: true });
+      }
+      if (state.proxyData && state.proxyData.enabled) {
+        await updateProxyConfig({ enabled: false }, $('row-proxy-mode'));
+      } else {
+        renderProxySettings();
+        pulseFlash($('row-proxy-mode'));
+      }
+    }
+    updateSettingsFilter();
+  }
+
   function renderProxySettings() {
     const pickBtn = $('btn-proxy-pick-file');
     if (pickBtn) {
       pickBtn.hidden = !(state.overview && state.overview.canPickFolder);
     }
+    const mode = getEffectiveProxyMode();
+    document.querySelectorAll('#seg-proxy-mode .seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.pmode === mode);
+    });
     const d = state.proxyData;
-    if (!d) return;
-    $('f-builtin-proxy-enabled').checked = Boolean(d.enabled);
-    const srcInput = $('f-builtin-proxy-source');
-    if (document.activeElement !== srcInput) {
-      srcInput.value = d.sourceInput || '';
+    if (d) {
+      const srcInput = $('f-builtin-proxy-source');
+      if (document.activeElement !== srcInput) {
+        srcInput.value = d.sourceInput || '';
+      }
+      const nodes = Array.isArray(d.nodes) ? d.nodes : [];
+      const nodeBtn = $('btn-proxy-node');
+      nodeBtn.disabled = nodes.length === 0;
+      $('lbl-proxy-node').textContent = d.selectedNode || (nodes[0] ? nodes[0].name : t('set.proxyNodeEmpty'));
+      const landLbl = $('lbl-proxy-landing');
+      if (landLbl) {
+        landLbl.textContent = d.landingProxy ? d.landingProxy : t('set.proxyLandingNone');
+      }
     }
-    const nodes = Array.isArray(d.nodes) ? d.nodes : [];
-    const nodeBtn = $('btn-proxy-node');
-    nodeBtn.disabled = nodes.length === 0;
-    $('lbl-proxy-node').textContent = d.selectedNode || (nodes[0] ? nodes[0].name : t('set.proxyNodeEmpty'));
-    const landLbl = $('lbl-proxy-landing');
-    if (landLbl) {
-      landLbl.textContent = d.landingProxy ? d.landingProxy : t('set.proxyLandingNone');
+    if (state.activeView === 'settings' && state.activeTab === 'network') {
+      updateSettingsFilter();
     }
   }
 
@@ -6035,8 +6103,8 @@ enum UIAssets {
   window.addEventListener('agentc-refresh', () => refreshAll(false));
 
   $('btn-setup-prepare').addEventListener('click', () => triggerSetupPrepare());
-  $('f-builtin-proxy-enabled').addEventListener('change', () => {
-    updateProxyConfig({ enabled: $('f-builtin-proxy-enabled').checked }, $('row-builtin-proxy-enabled'));
+  document.querySelectorAll('#seg-proxy-mode .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => selectProxyMode(btn.dataset.pmode));
   });
   $('btn-proxy-pick-file').addEventListener('click', () => pickProxyYAMLFile());
   $('btn-proxy-import').addEventListener('click', () => importProxySource());
