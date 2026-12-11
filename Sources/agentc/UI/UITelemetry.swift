@@ -456,7 +456,12 @@ enum UITelemetry {
       )
     }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
 
-    let domains = domainMap.map { key, acc -> MonitorDomainItem in
+    let domains = domainMap.sorted { lhs, rhs in
+      let lDate = lhs.value.lastSeen ?? .distantPast
+      let rDate = rhs.value.lastSeen ?? .distantPast
+      if lDate != rDate { return lDate > rDate }
+      return lhs.value.count != rhs.value.count ? lhs.value.count > rhs.value.count : lhs.key < rhs.key
+    }.map { key, acc -> MonitorDomainItem in
       let stripped = String(key.dropFirst(4))
       let rawHost: String
       if key.hasPrefix("dns:") {
@@ -475,7 +480,7 @@ enum UITelemetry {
         errorCount: acc.errorCount,
         lastSeenAt: acc.lastSeen.map(formatDate)
       )
-    }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.host < $1.host }
+    }
 
     let sortedErrors = rawErrors.sorted { $0.date > $1.date }.prefix(80).map { err in
       MonitorErrorItem(
