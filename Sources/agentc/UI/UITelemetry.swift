@@ -51,6 +51,7 @@ struct MonitorDomainItem: Codable, Sendable, Equatable {
   let host: String
   let port: Int?
   let kind: String
+  let route: String?
   let count: Int
   let errorCount: Int
   let lastSeenAt: String?
@@ -100,6 +101,7 @@ enum UITelemetry {
   private struct DomainAcc {
     var port: Int?
     var kind: String
+    var route: String?
     var count: Int = 0
     var errorCount: Int = 0
     var lastSeen: Date?
@@ -301,8 +303,9 @@ enum UITelemetry {
         networkRequests += 1
         let host = event.host ?? event.title
         let mapKey = event.kind == .dns ? "dns:\(host)" : "tcp:\(host):\(event.port ?? 0)"
-        var acc = domainMap[mapKey] ?? DomainAcc(port: event.port, kind: event.kind.rawValue)
+        var acc = domainMap[mapKey] ?? DomainAcc(port: event.port, kind: event.kind.rawValue, route: event.detail)
         acc.count += 1
+        if let d = event.detail, !d.isEmpty { acc.route = d }
         if !event.ok { acc.errorCount += 1 }
         if acc.lastSeen == nil || event.timestamp > acc.lastSeen! { acc.lastSeen = event.timestamp }
         domainMap[mapKey] = acc
@@ -467,6 +470,7 @@ enum UITelemetry {
         host: rawHost,
         port: acc.port,
         kind: acc.kind,
+        route: acc.route,
         count: acc.count,
         errorCount: acc.errorCount,
         lastSeenAt: acc.lastSeen.map(formatDate)

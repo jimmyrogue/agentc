@@ -783,6 +783,8 @@ final class ProxySidecar: Sendable {
     var proxies: [[String: Any]] = [primaryProxy]
     var finalExitName = primaryName
 
+    var routeLabel = node.name
+
     if let rawLanding = config.landingProxy?.trimmingCharacters(in: .whitespacesAndNewlines),
       !rawLanding.isEmpty,
       rawLanding != node.name
@@ -796,6 +798,7 @@ final class ProxySidecar: Sendable {
         landingDict["dialer-proxy"] = primaryName
         proxies.append(landingDict)
         finalExitName = landingName
+        routeLabel = "\(node.name) → \(landingNode.name)"
       } else {
         let parsedLanding = try VMProxyParser.parseLandingSocks5(rawLanding)
         var landingDict: [String: Any] = [
@@ -810,6 +813,7 @@ final class ProxySidecar: Sendable {
         if let pass = parsedLanding.password { landingDict["password"] = pass }
         proxies.append(landingDict)
         finalExitName = landingName
+        routeLabel = "\(node.name) → \(parsedLanding.host):\(parsedLanding.port)"
       }
     }
 
@@ -869,7 +873,11 @@ final class ProxySidecar: Sendable {
       )
     }
 
-    let socks = try SOCKS5Proxy(url: "socks5://127.0.0.1:\(port)", dns: dns)
+    let socks = try SOCKS5Proxy(
+      url: "socks5://127.0.0.1:\(port)",
+      dns: dns,
+      routeLabel: routeLabel
+    )
     return ProxySidecar(
       socks5Proxy: socks,
       selectedNodeName: node.name,

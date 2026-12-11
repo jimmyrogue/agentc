@@ -84,6 +84,7 @@
     private var flows: [UInt32: Flow] = [:]
     private var tuples: [Packet.Tuple: UInt32] = [:]
     private var dns: [UInt64: DNSJob] = [:]
+    private var ipToDomain: [String: String] = [:]
     private var udpFlows: [Packet.Tuple: UDPFlow] = [:]
     private var udpUnavailableUntil: ContinuousClock.Instant?
     private var serial: UInt64 = 0
@@ -388,11 +389,14 @@
             port: isGatewayDNS ? proxy.dns.port : flow.tuple.destinationPort)
         }
         if !isHostMCP && !isGatewayDNS {
+          let resolvedHost = ipToDomain[targetHost] ?? targetHost
+          let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
               kind: .network,
-              title: "\(targetHost):\(targetPort)",
-              host: targetHost,
+              title: "\(resolvedHost):\(targetPort)",
+              detail: route,
+              host: resolvedHost,
               port: targetPort,
               ok: true
             )
@@ -409,11 +413,14 @@
         flows[slot]?.tasks.append(contentsOf: [up, down])
       } catch {
         if !isHostMCP && !isGatewayDNS {
+          let resolvedHost = ipToDomain[targetHost] ?? targetHost
+          let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
               kind: .network,
-              title: "\(targetHost):\(targetPort)",
-              host: targetHost,
+              title: "\(resolvedHost):\(targetPort)",
+              detail: route,
+              host: resolvedHost,
               port: targetPort,
               ok: false,
               errorMessage: "\(error)"
@@ -646,10 +653,15 @@
           output.append(frame)
           wakeups?.signal()
           if let qname {
+            for ip in TelemetryStore.parseDNSAnswerIPv4s(answer) {
+              ipToDomain[ip] = qname
+            }
+            let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
             TelemetryStore.shared.recordEvent(
               TelemetryEvent(
                 kind: .dns,
                 title: qname,
+                detail: route,
                 host: qname,
                 port: 53,
                 ok: true
@@ -659,10 +671,12 @@
         }
       } catch {
         if let qname {
+          let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
               kind: .dns,
               title: qname,
+              detail: route,
               host: qname,
               port: 53,
               ok: false,

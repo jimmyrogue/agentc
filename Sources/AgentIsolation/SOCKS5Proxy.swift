@@ -11,9 +11,13 @@ public struct SOCKS5Proxy: Codable, Sendable, Equatable {
   public let username: String?
   public let password: String?
   public let dns: SOCKS5DNS
+  public let routeLabel: String?
 
   public init(
-    url: String, environment: [String: String] = [:], dns: SOCKS5DNS = .default
+    url: String,
+    environment: [String: String] = [:],
+    dns: SOCKS5DNS = .default,
+    routeLabel: String? = nil
   ) throws {
     guard let parts = URLComponents(string: url),
       parts.scheme == "socks5", let host = parts.host, !host.isEmpty,
@@ -41,9 +45,10 @@ public struct SOCKS5Proxy: Codable, Sendable, Equatable {
     self.username = username
     self.password = password
     self.dns = dns
+    self.routeLabel = routeLabel
   }
 
-  private enum CodingKeys: String, CodingKey { case host, port, username, password, dns }
+  private enum CodingKeys: String, CodingKey { case host, port, username, password, dns, routeLabel }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,6 +59,7 @@ public struct SOCKS5Proxy: Codable, Sendable, Equatable {
     // Older helper fixtures omit DNS. A supplied but invalid value (including
     // null) must never silently fall back to the default resolver.
     dns = try values.contains(.dns) ? values.decode(SOCKS5DNS.self, forKey: .dns) : .default
+    routeLabel = try values.decodeIfPresent(String.self, forKey: .routeLabel)
   }
 
   public struct ConfigurationError: Error, CustomStringConvertible, Sendable {

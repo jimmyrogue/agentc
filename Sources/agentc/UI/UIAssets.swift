@@ -4089,21 +4089,23 @@ enum UIAssets {
     }
 
     if (state.monitorTab === 'network') {
-      const domRows = (d.domains || []).slice(0, 25).map((dom) =>
-        '<div class="mon-row">' +
+      const domRows = (d.domains || []).slice(0, 25).map((dom) => {
+        const routeText = dom.route ? ('→ ' + dom.route) : '';
+        return '<div class="mon-row">' +
           '<div class="mon-row-main">' +
             '<div class="mon-row-top">' +
               '<span class="mon-row-title is-mono">' + escapeHtml(dom.host + (dom.port && dom.port !== 53 ? ':' + dom.port : '')) + '</span>' +
               '<span class="mon-badge">' + escapeHtml((dom.kind || 'net').toUpperCase()) + '</span>' +
               (dom.errorCount > 0 ? '<span class="mon-badge is-red">' + dom.errorCount + ' err</span>' : '') +
             '</div>' +
+            (routeText ? '<div class="mon-row-sub" style="font-family:var(--code)">' + escapeHtml(routeText) + '</div>' : '') +
           '</div>' +
           '<div class="mon-row-right">' +
             '<span class="mon-badge">' + dom.count + '×</span>' +
             '<span class="mon-time">' + escapeHtml(formatRelTime(dom.lastSeenAt)) + '</span>' +
           '</div>' +
-        '</div>'
-      );
+        '</div>';
+      });
       addSection('mon.secDomains', buildMonitorListCard(domRows, 'mon.emptyDomains'));
 
       const mcpRows = (d.mcpTools || []).slice(0, 25).map((m) =>

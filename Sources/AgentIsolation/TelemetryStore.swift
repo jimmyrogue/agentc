@@ -187,6 +187,52 @@ public final class TelemetryStore: Sendable {
     return labels.joined(separator: ".").lowercased()
   }
 
+  public static func parseDNSAnswerIPv4s(_ message: [UInt8]) -> [String] {
+    guard message.count >= 12 else { return [] }
+    let qdCount = (Int(message[4]) << 8) | Int(message[5])
+    let anCount = (Int(message[6]) << 8) | Int(message[7])
+    guard anCount > 0 else { return [] }
+
+    var idx = 12
+    func skipName() -> Bool {
+      var hops = 0
+      while idx < message.count && hops < 128 {
+        hops += 1
+        let len = Int(message[idx])
+        if len == 0 {
+          idx += 1
+          return true
+        }
+        if (len & 0xC0) == 0xC0 {
+          guard idx + 2 <= message.count else { return false }
+          idx += 2
+          return true
+        }
+        idx += 1 + len
+      }
+      return false
+    }
+
+    for _ in 0..<qdCount {
+      guard skipName(), idx + 4 <= message.count else { return [] }
+      idx += 4
+    }
+
+    var ips: [String] = []
+    for _ in 0..<anCount {
+      guard skipName(), idx + 10 <= message.count else { break }
+      let rtype = (Int(message[idx]) << 8) | Int(message[idx + 1])
+      let rdlen = (Int(message[idx + 8]) << 8) | Int(message[idx + 9])
+      idx += 10
+      guard idx + rdlen <= message.count else { break }
+      if rtype == 1 && rdlen == 4 {
+        ips.append("\(message[idx]).\(message[idx + 1]).\(message[idx + 2]).\(message[idx + 3])")
+      }
+      idx += rdlen
+    }
+    return ips
+  }
+
   public func recordSessionStart(_ session: TelemetrySessionRecord) {
     lock.withLock { _ in
       ensureDirectories()
