@@ -4311,9 +4311,9 @@ enum UIAssets {
 
   function getEffectiveProxyMode() {
     if (state.proxyModeOverride) return state.proxyModeOverride;
+    if (state.proxyData && state.proxyData.enabled) return 'builtin';
     const wsSocks = (getDraftAgent().socks5Proxy || '').trim();
     if (wsSocks) return 'custom';
-    if (state.proxyData && state.proxyData.enabled) return 'builtin';
     return 'direct';
   }
 

@@ -71,18 +71,19 @@ enum SessionRunner {
     let hostBinaries = projectSettings?.agent?.hostBinaries ?? []
     // Validate before downloads/setup. Host-execution bridges remain explicit
     // exceptions: their processes run on macOS, outside the guest network policy.
-    var socks5Proxy = try options.resolveSOCKS5Proxy(projectSettings: projectSettings)
+    // Priority: explicit CLI --socks5-proxy > built-in global proxy > workspace socks5Proxy.
+    var socks5Proxy: SOCKS5Proxy?
     var proxySidecar: ProxySidecar?
-    if socks5Proxy == nil {
-      let vmProxyConfig = VMProxyStore.load()
-      if vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
-        let sidecar = try await ProxySidecar.start(config: vmProxyConfig)
-        proxySidecar = sidecar
-        socks5Proxy = sidecar.socks5Proxy
-        logger.info(
-          "Started built-in VM global proxy on 127.0.0.1:\(sidecar.socks5Proxy.port) via '\(sidecar.selectedNodeName)'"
-        )
-      }
+    let vmProxyConfig = VMProxyStore.load()
+    if options.socks5Proxy == nil, vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
+      let sidecar = try await ProxySidecar.start(config: vmProxyConfig)
+      proxySidecar = sidecar
+      socks5Proxy = sidecar.socks5Proxy
+      logger.info(
+        "Started built-in VM global proxy on 127.0.0.1:\(sidecar.socks5Proxy.port) via '\(sidecar.selectedNodeName)'"
+      )
+    } else {
+      socks5Proxy = try options.resolveSOCKS5Proxy(projectSettings: projectSettings)
     }
     defer { proxySidecar?.stop() }
     if !hostBinaries.isEmpty {
