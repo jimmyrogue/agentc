@@ -812,15 +812,60 @@ enum UIAssets {
     flex-direction: column;
   }
 
-  #view-settings {
+  #view-settings,
+  #view-monitor {
     flex: 1;
     min-height: 0;
     display: flex;
     border-top: 1px solid var(--line);
   }
 
-  #view-settings[hidden] {
+  #view-settings[hidden],
+  #view-monitor[hidden] {
     display: none;
+  }
+
+  .mon-side-win {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .mon-side-win .seg-btn {
+    padding: 0 4px;
+    font-size: 11px;
+    text-align: center;
+  }
+
+  .mon-side-foot {
+    margin-top: auto;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .mon-side-act {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .set-nav-count {
+    margin-left: auto;
+    font-family: var(--code);
+    font-size: 10.5px;
+    padding: 0 5px;
+    height: 17px;
+    line-height: 17px;
+    border-radius: 99px;
+    background: var(--recess-bg);
+    color: var(--muted);
+  }
+
+  .set-nav-count.is-red {
+    background: var(--red-soft);
+    color: var(--red);
   }
 
   .set-sidebar {
@@ -1056,7 +1101,8 @@ enum UIAssets {
   }
 
   @media (max-width: 560px) {
-    #view-settings {
+    #view-settings,
+    #view-monitor {
       flex-direction: column;
     }
     .set-sidebar {
@@ -2989,55 +3035,91 @@ enum UIAssets {
     </section>
 
     <section id="view-monitor" hidden>
-      <div class="mon-bar">
-        <button type="button" class="btn-sec btn-sec-xs has-chev" id="btn-mon-ws" aria-haspopup="dialog" aria-expanded="false">
-          <span id="lbl-mon-ws" data-i18n="mon.allWorkspaces">全部工作区</span>
-          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-        </button>
-        <div class="mon-bar-right">
-          <div class="seg" id="mon-windows" role="group">
+      <aside class="set-sidebar" aria-label="Monitor navigation">
+        <div class="set-nav-sec">
+          <div class="set-nav-cap" data-i18n="mon.filterScope">筛选范围</div>
+          <button type="button" class="set-nav-ws" id="btn-mon-ws" aria-haspopup="dialog" aria-expanded="false">
+            <span class="set-nav-ws-left">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
+              <span class="set-nav-ws-name" id="lbl-mon-ws" data-i18n="mon.allWorkspaces">全部工作区</span>
+            </span>
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          </button>
+          <div class="seg mon-side-win" id="mon-windows" role="group">
             <button type="button" class="seg-btn active" data-win="24h" data-i18n="mon.win24h">24 小时</button>
             <button type="button" class="seg-btn" data-win="7d" data-i18n="mon.win7d">7 天</button>
             <button type="button" class="seg-btn" data-win="all" data-i18n="mon.winAll">全部</button>
           </div>
-          <button type="button" class="btn-sec btn-sec-xs" id="btn-mon-logs" data-i18n="mon.openLogs">日志目录</button>
-          <button type="button" class="btn-sec btn-sec-xs" id="btn-mon-clear" data-i18n="mon.clearBtn">清空</button>
+        </div>
+
+        <div class="set-nav-sep" aria-hidden="true"></div>
+
+        <div class="set-nav-sec" id="mon-tabs" role="tablist">
+          <div class="set-nav-cap" data-i18n="mon.viewsCap">监控视图</div>
+          <button type="button" class="set-nav-btn active" role="tab" data-mtab="overview">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx="1"/><rect x="9" y="2.2" width="4.8" height="4.8" rx="1"/><rect x="2.2" y="9" width="4.8" height="4.8" rx="1"/><rect x="9" y="9" width="4.8" height="4.8" rx="1"/></svg>
+            <span data-i18n="mon.tabOverview">总览</span>
+            <span class="set-nav-dot" id="mon-nav-live-dot" hidden></span>
+          </button>
+          <button type="button" class="set-nav-btn" role="tab" data-mtab="network">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M2.2 8h11.6M8 2a9.2 9.2 0 0 1 0 12M8 2a9.2 9.2 0 0 0 0 12"/></svg>
+            <span data-i18n="mon.tabNetwork">网络与 MCP</span>
+            <span class="set-nav-count" id="mon-cnt-net" hidden>0</span>
+          </button>
+          <button type="button" class="set-nav-btn" role="tab" data-mtab="errors">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.4 13.8 13H2.2L8 2.4Z"/><path d="M8 6.4v3.2M8 11.4h.01"/></svg>
+            <span data-i18n="mon.tabErrors">报错</span>
+            <span class="set-nav-count is-red" id="mon-cnt-err" hidden>0</span>
+          </button>
+          <button type="button" class="set-nav-btn" role="tab" data-mtab="events">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h7.5"/></svg>
+            <span data-i18n="mon.tabEvents">事件流</span>
+            <span class="set-nav-count" id="mon-cnt-evt" hidden>0</span>
+          </button>
+        </div>
+
+        <div class="mon-side-foot">
+          <button type="button" class="btn-sec btn-sec-xs mon-side-act" id="btn-mon-logs" data-i18n="mon.openLogs">打开日志目录</button>
+          <button type="button" class="btn-sec btn-sec-xs mon-side-act" id="btn-mon-clear" data-i18n="mon.clearBtn">清空统计日志</button>
+        </div>
+      </aside>
+
+      <div class="set-main">
+        <div class="set-main-inner">
+          <div class="set-page-head">
+            <div class="set-page-title-row">
+              <span class="set-page-title" id="mon-page-title">总览</span>
+              <span class="set-scope-pill" id="mon-page-scope">全部工作区 · 24 小时</span>
+            </div>
+            <div class="set-page-desc" id="mon-page-desc">虚拟机活跃会话、Token 估算与 Skill / MCP 调用概览</div>
+          </div>
+
+          <div class="mon-kpis" id="mon-kpis-wrap">
+            <div class="mon-kpi">
+              <span class="mon-kpi-lbl" data-i18n="mon.kpiVm">运行中 VM</span>
+              <span class="mon-kpi-val" id="mon-kpi-vm">0</span>
+              <span class="mon-kpi-sub" id="mon-kpi-vm-sub">0 会话</span>
+            </div>
+            <div class="mon-kpi">
+              <span class="mon-kpi-lbl" data-i18n="mon.kpiTokens">Token · 估算</span>
+              <span class="mon-kpi-val" id="mon-kpi-tokens">0</span>
+              <span class="mon-kpi-sub" id="mon-kpi-cost">$0.00</span>
+            </div>
+            <div class="mon-kpi">
+              <span class="mon-kpi-lbl" data-i18n="mon.kpiSkillMcp">Skill · MCP</span>
+              <span class="mon-kpi-val" id="mon-kpi-skillmcp">0</span>
+              <span class="mon-kpi-sub" id="mon-kpi-tools-sub">0 工具</span>
+            </div>
+            <div class="mon-kpi">
+              <span class="mon-kpi-lbl" data-i18n="mon.kpiNetErr">报错 · 外联</span>
+              <span class="mon-kpi-val" id="mon-kpi-err">0</span>
+              <span class="mon-kpi-sub" id="mon-kpi-net-sub">0 请求</span>
+            </div>
+          </div>
+
+          <div id="mon-body"></div>
         </div>
       </div>
-
-      <div class="mon-kpis">
-        <div class="mon-kpi">
-          <span class="mon-kpi-lbl" data-i18n="mon.kpiVm">运行中 VM</span>
-          <span class="mon-kpi-val" id="mon-kpi-vm">0</span>
-          <span class="mon-kpi-sub" id="mon-kpi-vm-sub">0 会话</span>
-        </div>
-        <div class="mon-kpi">
-          <span class="mon-kpi-lbl" data-i18n="mon.kpiTokens">Token · 估算</span>
-          <span class="mon-kpi-val" id="mon-kpi-tokens">0</span>
-          <span class="mon-kpi-sub" id="mon-kpi-cost">$0.00</span>
-        </div>
-        <div class="mon-kpi">
-          <span class="mon-kpi-lbl" data-i18n="mon.kpiSkillMcp">Skill · MCP</span>
-          <span class="mon-kpi-val" id="mon-kpi-skillmcp">0</span>
-          <span class="mon-kpi-sub" id="mon-kpi-tools-sub">0 工具</span>
-        </div>
-        <div class="mon-kpi">
-          <span class="mon-kpi-lbl" data-i18n="mon.kpiNetErr">报错 · 外联</span>
-          <span class="mon-kpi-val" id="mon-kpi-err">0</span>
-          <span class="mon-kpi-sub" id="mon-kpi-net-sub">0 请求</span>
-        </div>
-      </div>
-
-      <div class="set-bar">
-        <div class="seg" id="mon-tabs" role="tablist">
-          <button type="button" class="seg-btn active" role="tab" data-mtab="overview" data-i18n="mon.tabOverview">总览</button>
-          <button type="button" class="seg-btn" role="tab" data-mtab="network" data-i18n="mon.tabNetwork">网络与 MCP</button>
-          <button type="button" class="seg-btn" role="tab" data-mtab="errors" data-i18n="mon.tabErrors">报错</button>
-          <button type="button" class="seg-btn" role="tab" data-mtab="events" data-i18n="mon.tabEvents">事件流</button>
-        </div>
-      </div>
-
-      <div id="mon-body"></div>
     </section>
   </div>
 </main>
@@ -3332,8 +3414,14 @@ enum UIAssets {
       'mon.emptyDomains': '暂无外联请求记录（开启 SOCKS5 代理模式后自动采集域名与连接）',
       'mon.emptyErrors': '该时间段内无报错记录',
       'mon.emptyEvents': '暂无活动事件',
-      'mon.openLogs': '日志目录',
-      'mon.clearBtn': '清空',
+      'mon.openLogs': '打开日志目录',
+      'mon.clearBtn': '清空统计日志',
+      'mon.filterScope': '筛选范围',
+      'mon.viewsCap': '监控视图',
+      'mon.desc.overview': '虚拟机活跃会话、Token 估算与 Skill / MCP 调用概览，点击任意行展开详情',
+      'mon.desc.network': '虚拟机外联域名、实际代理出口链路与 MCP 工具调用记录，按最新时间排序',
+      'mon.desc.errors': '虚拟机运行、网络代理、MCP 与 Agent 工具执行产生的全部报错',
+      'mon.desc.events': '按时间倒序汇总的实时活动事件流，可按分类筛选并展开复制原始调试信息',
       'mon.cleared': '已清空统计日志',
       'mon.debugTitle': '调试详情',
       'mon.copyDetail': '复制',
@@ -3589,8 +3677,14 @@ enum UIAssets {
       'mon.emptyDomains': 'No outbound network events yet (recorded automatically in SOCKS5 mode)',
       'mon.emptyErrors': 'No errors recorded in this window',
       'mon.emptyEvents': 'No activity events yet',
-      'mon.openLogs': 'Logs folder',
-      'mon.clearBtn': 'Clear',
+      'mon.openLogs': 'Open logs folder',
+      'mon.clearBtn': 'Clear logs',
+      'mon.filterScope': 'Filter',
+      'mon.viewsCap': 'Views',
+      'mon.desc.overview': 'Active VM sessions, token estimates, and Skill / MCP usage. Click any row for debug details.',
+      'mon.desc.network': 'Outbound domains, proxy exit routes, and MCP tool calls sorted by latest activity.',
+      'mon.desc.errors': 'All recorded errors from VM lifecycle, network proxy, MCP, and agent tools.',
+      'mon.desc.events': 'Chronological event stream filterable by category with expandable debug details.',
       'mon.cleared': 'Monitor logs cleared',
       'mon.debugTitle': 'Debug detail',
       'mon.copyDetail': 'Copy',
@@ -4595,7 +4689,7 @@ enum UIAssets {
     $('view-agents').hidden = inSettings || inMonitor;
     $('view-settings').hidden = !inSettings;
     $('view-monitor').hidden = !inMonitor;
-    $('canvas-wrap').classList.toggle('is-settings', inSettings);
+    $('canvas-wrap').classList.toggle('is-settings', inSettings || inMonitor);
     $('btn-back').hidden = !(inSettings || inMonitor);
     const settingsBtn = $('btn-settings');
     settingsBtn.classList.toggle('active', inSettings);
@@ -4801,13 +4895,32 @@ enum UIAssets {
   }
 
   function renderMonitor() {
-    $('lbl-mon-ws').textContent = state.monitorWorkspace ? basename(state.monitorWorkspace) : t('mon.allWorkspaces');
+    const wsLabel = state.monitorWorkspace ? basename(state.monitorWorkspace) : t('mon.allWorkspaces');
+    $('lbl-mon-ws').textContent = wsLabel;
     document.querySelectorAll('#mon-windows .seg-btn').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.win === state.monitorWindow);
     });
-    document.querySelectorAll('#mon-tabs .seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mtab === state.monitorTab);
+    document.querySelectorAll('#mon-tabs .set-nav-btn').forEach((btn) => {
+      const active = btn.dataset.mtab === state.monitorTab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+
+    const tabTitleMap = {
+      overview: 'mon.tabOverview',
+      network: 'mon.tabNetwork',
+      errors: 'mon.tabErrors',
+      events: 'mon.tabEvents'
+    };
+    const winLabelMap = { '24h': 'mon.win24h', '7d': 'mon.win7d', all: 'mon.winAll' };
+    const mTitle = $('mon-page-title');
+    if (mTitle) mTitle.textContent = t(tabTitleMap[state.monitorTab] || 'mon.tabOverview');
+    const mScope = $('mon-page-scope');
+    if (mScope) mScope.textContent = wsLabel + ' · ' + t(winLabelMap[state.monitorWindow] || 'mon.win24h');
+    const mDesc = $('mon-page-desc');
+    if (mDesc) mDesc.textContent = t('mon.desc.' + (state.monitorTab || 'overview'));
+    const kpiWrap = $('mon-kpis-wrap');
+    if (kpiWrap) kpiWrap.hidden = state.monitorTab !== 'overview';
 
     const d = state.monitorData;
     const body = $('mon-body');
@@ -4818,6 +4931,27 @@ enum UIAssets {
 
     const tot = d.totals || {};
     $('mon-live-dot').hidden = !(tot.runningSessions > 0);
+    const navLive = $('mon-nav-live-dot');
+    if (navLive) navLive.hidden = !(tot.runningSessions > 0);
+
+    const cntNet = $('mon-cnt-net');
+    if (cntNet) {
+      const n = (d.domains || []).length;
+      cntNet.textContent = String(n);
+      cntNet.hidden = n === 0;
+    }
+    const cntErr = $('mon-cnt-err');
+    if (cntErr) {
+      const n = tot.errorCount || 0;
+      cntErr.textContent = String(n);
+      cntErr.hidden = n === 0;
+    }
+    const cntEvt = $('mon-cnt-evt');
+    if (cntEvt) {
+      const n = (d.events || []).length;
+      cntEvt.textContent = String(n);
+      cntEvt.hidden = n === 0;
+    }
     const vmVal = $('mon-kpi-vm');
     vmVal.textContent = String(tot.runningSessions || 0);
     vmVal.className = 'mon-kpi-val' + (tot.runningSessions > 0 ? ' is-ok' : '');
@@ -7018,7 +7152,7 @@ enum UIAssets {
       loadMonitor();
     });
   });
-  document.querySelectorAll('#mon-tabs .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#mon-tabs .set-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.monitorTab = btn.dataset.mtab;
       renderMonitor();
