@@ -104,7 +104,7 @@
       // If locale-gen is installed and the requested locale is non-default, try generating it
       // quietly; if unavailable and not C.UTF-8/en_US.UTF-8, keep /etc/default/locale consistent.
       if lang != "C.UTF-8", lang != "en_US.UTF-8", Helpers.commandExists("locale-gen") {
-        try? Helpers.run(command: "locale-gen", arguments: [lang], output: .discarded)
+        _ = try? Helpers.run(command: "locale-gen", arguments: [lang], output: .discarded)
       }
       Helpers.mkdirp("/etc/default")
       try? Data("LANG=\(lang)\n".utf8).write(to: URL(fileURLWithPath: "/etc/default/locale"))
