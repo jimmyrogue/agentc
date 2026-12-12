@@ -1706,8 +1706,8 @@ enum UIAssets {
   }
 
   .set-row {
-    height: 44px;
-    padding: 0 14px;
+    min-height: 50px;
+    padding: 9px 14px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1715,8 +1715,79 @@ enum UIAssets {
     border-top: 1px solid var(--line-2);
   }
 
-  .set-row.first-visible {
+  .set-row.first-visible,
+  .set-sec-head.first-visible {
     border-top: 0;
+  }
+
+  .row-meta {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .row-desc {
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.38;
+  }
+
+  .set-sec-head {
+    padding: 7px 14px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--card-2);
+    border-top: 1px solid var(--line-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .set-expert-btn {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    background: var(--card-2);
+    padding: 9px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    border-top: 1px solid var(--line-2);
+    text-align: left;
+  }
+
+  .set-expert-btn:hover {
+    color: var(--fg);
+  }
+
+  .set-expert-btn .chev {
+    transition: transform 150ms ease;
+  }
+
+  .set-expert-btn[aria-expanded="true"] .chev {
+    transform: rotate(180deg);
+  }
+
+  .sec-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin: -3px 2px 6px;
+  }
+
+  .set-ws-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
   }
 
   .set-input {
@@ -2262,12 +2333,15 @@ enum UIAssets {
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="set-ws-ico" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
           <span class="set-ws-name" id="set-ws-name">workspace</span>
           <span class="set-ws-sep" aria-hidden="true">·</span>
-          <span class="set-ws-path" id="set-ws-path">~/.agentc/settings.json</span>
+          <span class="set-ws-path" id="set-ws-path">.agentc/settings.json</span>
         </div>
-        <button type="button" class="btn-sec btn-sec-xs has-chev" id="btn-set-workspace" data-i18n-aria="top.wsAria" aria-haspopup="dialog" aria-expanded="false">
-          <span data-i18n="ws.switch">切换</span>
-          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-        </button>
+        <div class="set-ws-actions">
+          <button type="button" class="btn-sec btn-sec-xs" id="btn-set-json" data-i18n="set.tab.json">JSON</button>
+          <button type="button" class="btn-sec btn-sec-xs has-chev" id="btn-set-workspace" data-i18n-aria="top.wsAria" aria-haspopup="dialog" aria-expanded="false">
+            <span data-i18n="ws.switch">切换</span>
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          </button>
+        </div>
       </div>
 
       <div class="set-ws-bar" id="set-global-bar" hidden>
@@ -2275,17 +2349,17 @@ enum UIAssets {
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="set-ws-ico" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M2.5 8h11M8 2.2a9 9 0 0 1 0 11.6M8 2.2a9 9 0 0 0 0 11.6"/></svg>
           <span class="set-ws-name" data-i18n="set.globalTitle">本机全局</span>
           <span class="set-ws-sep" aria-hidden="true">·</span>
-          <span class="set-ws-path" data-i18n="set.globalDesc">方案、预设与本地镜像，所有工作区共享</span>
+          <span class="set-ws-path" id="set-global-desc" data-i18n="set.globalProxyDesc">所有工作区共享，无需修改宿主机代理</span>
         </div>
       </div>
 
       <div class="set-bar">
         <div class="seg" id="set-tabs" role="tablist">
-          <button type="button" class="seg-btn active" role="tab" data-tab="mounts" data-i18n="set.tab.mounts">文件与环境</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="network" data-i18n="set.tab.network">网络</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="advanced" data-i18n="set.tab.advanced">容器与桥接</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="json" data-i18n="set.tab.json">JSON</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="data" data-i18n="set.tab.data">本机全局</button>
+          <button type="button" class="seg-btn active" role="tab" data-tab="proxy" data-i18n="set.tab.proxy">全局代理</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="mounts" data-i18n="set.tab.mounts">文件</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="identity" data-i18n="set.tab.identity">伪装</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="advanced" data-i18n="set.tab.advanced">桥接与高级</button>
+          <button type="button" class="seg-btn" role="tab" data-tab="data" data-i18n="set.tab.data">本机资源</button>
         </div>
         <div class="search-wrap">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="search-ico" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.5 10.5 2.8 2.8"/></svg>
@@ -2294,30 +2368,101 @@ enum UIAssets {
       </div>
 
       <div class="list" id="set-list">
-        <div class="set-row" id="row-mount-scheme" data-tab="mounts" data-keywords="mount path scheme workspace host 挂载 路径" data-hint-zh="控制工作区在容器内的挂载路径 (/workspace 或宿主机原路径)" data-hint-en="Controls how the workspace path appears inside the container">
-          <span class="row-title" data-i18n="set.mountScheme">挂载路径模式</span>
+        <div class="set-sec-head" data-tab="proxy" data-sec="1" data-i18n="set.sec.globalProxy">虚拟机全局出口（所有工作区共享）</div>
+
+        <div class="set-row" id="row-proxy-mode" data-tab="proxy" data-keywords="proxy mode builtin direct 代理 模式 全局 直连">
+          <div class="row-meta">
+            <span class="row-title" data-i18n="set.proxyMode">内置全局代理</span>
+            <div class="row-desc" data-i18n="set.proxyModeDesc">开启后虚拟机所有出站流量自动走内置 Mihomo，与宿主机分流互不干扰</div>
+          </div>
+          <div class="seg" id="seg-proxy-mode" role="group">
+            <button type="button" class="seg-btn" data-pmode="direct" data-i18n="set.proxyMode.direct">关闭</button>
+            <button type="button" class="seg-btn" data-pmode="builtin" data-i18n="set.proxyMode.builtin">开启</button>
+          </div>
+        </div>
+
+        <div class="set-row" id="row-builtin-proxy-source" data-tab="proxy" data-proxy-group="builtin" data-keywords="proxy node subscription vless trojan ss hysteria2 yaml 节点 订阅 链接">
+          <div class="row-meta">
+            <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅 / YAML</label>
+            <div class="row-desc" data-i18n="set.proxySourceDesc">支持 vless/hy2/ss/trojan 链接、机场订阅或本地 Clash YAML 文件</div>
+          </div>
+          <div class="row-actions" style="max-width:56%;flex:1;justify-content:flex-end">
+            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="粘贴链接或选择 YAML" spellcheck="false">
+            <button type="button" class="btn-sec" id="btn-proxy-pick-file" data-i18n="set.proxyPickFile" hidden>选 YAML</button>
+            <button type="button" class="btn-sec" id="btn-proxy-import" data-i18n="set.proxyImport">导入</button>
+          </div>
+        </div>
+
+        <div class="set-row" id="row-builtin-proxy-node" data-tab="proxy" data-proxy-group="builtin" data-keywords="proxy exit node 出口 节点">
+          <div class="row-meta">
+            <span class="row-title" data-i18n="set.proxyNode">前置 / 出口节点</span>
+            <div class="row-desc" data-i18n="set.proxyNodeDesc">虚拟机出站与 DNS 解析所使用的海外代理节点</div>
+          </div>
+          <button type="button" class="field has-chev" id="btn-proxy-node" aria-haspopup="dialog" aria-expanded="false" disabled>
+            <span id="lbl-proxy-node" data-i18n="set.proxyNodeEmpty">未导入节点</span>
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          </button>
+        </div>
+
+        <div class="set-row" id="row-builtin-proxy-landing" data-tab="proxy" data-proxy-group="builtin" data-keywords="landing residential socks5 dialer 链式 落地 住宅">
+          <div class="row-meta">
+            <span class="row-title" data-i18n="set.proxyLanding">链式落地（可选）</span>
+            <div class="row-desc" data-i18n="set.proxyLandingDesc">第二跳住宅/ISP 节点，自动通过前置节点中转，对外隐藏机房 IP</div>
+          </div>
+          <button type="button" class="field has-chev" id="btn-proxy-landing" aria-haspopup="dialog" aria-expanded="false">
+            <span id="lbl-proxy-landing" data-i18n="set.proxyLandingNone">不使用</span>
+            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          </button>
+        </div>
+
+        <div class="set-row" id="row-builtin-proxy-test" data-tab="proxy" data-proxy-group="builtin" data-keywords="test connectivity ping dns latency ip 测试 连通性 测速">
+          <div class="row-meta">
+            <div class="row-title" data-i18n="set.proxyTestTitle">连通性测试</div>
+            <div id="lbl-proxy-test-result" class="row-desc" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-i18n="set.proxyTestIdle">模拟虚拟机真实路径验证 DNS 解析与最终出口 IP</div>
+          </div>
+          <button type="button" class="btn-sec" id="btn-proxy-test" data-i18n="set.proxyTestBtn" disabled>测试</button>
+        </div>
+
+        <div class="set-sec-head" data-tab="mounts" data-sec="1" data-i18n="set.sec.files">目录隔离与挂载</div>
+
+        <div class="set-row" id="row-excludes" data-tab="mounts" data-keywords="excludes excluded folders mask 排除 遮蔽 目录">
+          <div class="row-meta">
+            <label class="row-title" for="f-excludes" data-i18n="set.excludes">排除目录</label>
+            <div class="row-desc" data-i18n="set.excludesDesc">用空目录遮蔽敏感文件夹，Agent 无法读取，多个用逗号分隔</div>
+          </div>
+          <input id="f-excludes" name="excludes" class="set-input" data-i18n-placeholder="set.excludesPlaceholder" placeholder=".env, secrets" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-mounts" data-tab="mounts" data-keywords="additional mounts bind volume 额外 挂载">
+          <div class="row-meta">
+            <label class="row-title" for="f-mounts" data-i18n="set.mounts">额外挂载</label>
+            <div class="row-desc" data-i18n="set.mountsDesc">把宿主机其他目录或文件映射进容器，多个用逗号分隔</div>
+          </div>
+          <input id="f-mounts" name="additional-mounts" class="set-input" data-i18n-placeholder="set.mountsPlaceholder" placeholder="~/.gitconfig, ~/docs" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-mount-scheme" data-tab="mounts" data-keywords="mount path scheme workspace host 挂载 路径">
+          <div class="row-meta">
+            <span class="row-title" data-i18n="set.mountScheme">挂载路径模式</span>
+            <div class="row-desc" data-i18n="set.mountSchemeDesc">工作区在容器内的目录路径，默认映射为 /workspace（隐藏本机用户名）</div>
+          </div>
           <button type="button" class="field has-chev" id="btn-mount-scheme" aria-haspopup="dialog" aria-expanded="false">
             <span id="lbl-mount-scheme">默认 (/workspace)</span>
             <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
           </button>
         </div>
 
-        <div class="set-row" id="row-excludes" data-tab="mounts" data-keywords="excludes excluded folders mask 排除 遮蔽 目录" data-hint-zh="以空目录遮蔽敏感子目录，多个路径用逗号分隔" data-hint-en="Mask sensitive subdirectories inside the container, comma-separated">
-          <label class="row-title" for="f-excludes" data-i18n="set.excludes">排除目录</label>
-          <input id="f-excludes" name="excludes" class="set-input" data-i18n-placeholder="set.excludesPlaceholder" placeholder=".env, secrets" spellcheck="false">
-        </div>
+        <div class="set-sec-head" data-tab="mounts" data-sec="1" data-i18n="set.sec.env">环境变量</div>
 
-        <div class="set-row" id="row-mounts" data-tab="mounts" data-keywords="additional mounts bind volume 额外 挂载" data-hint-zh="挂载到容器的额外宿主机路径，多个路径用逗号分隔" data-hint-en="Extra host paths mounted into the container, comma-separated">
-          <label class="row-title" for="f-mounts" data-i18n="set.mounts">额外挂载</label>
-          <input id="f-mounts" name="additional-mounts" class="set-input" data-i18n-placeholder="set.mountsPlaceholder" placeholder="~/.gitconfig, ~/docs" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-env-head" data-tab="mounts" data-keywords="environment variables env 环境变量" data-hint-zh="注入容器会话的自定义环境变量键值对" data-hint-en="Custom environment variables passed into the container session">
-          <span class="row-title" data-i18n="set.env">环境变量</span>
+        <div class="set-row" id="row-env-head" data-tab="mounts" data-keywords="environment variables env 环境变量">
+          <div class="row-meta">
+            <span class="row-title" data-i18n="set.env">自定义环境变量</span>
+            <div class="row-desc" data-i18n="set.envDesc">仅注入当前工作区容器的键值对，修改后自动保存</div>
+          </div>
           <button type="button" class="btn-sec" id="btn-add-env" data-i18n="set.addEnv">＋ 添加变量</button>
         </div>
 
-        <div class="env-list-wrap" id="env-rows" data-tab="mounts" data-keywords="environment variables env key value 环境变量" data-hint-zh="修改键值对后离开输入框或按回车即自动保存" data-hint-en="Variables save automatically on blur or Enter">
+        <div class="env-list-wrap" id="env-rows" data-tab="mounts" data-keywords="environment variables env key value 环境变量">
           <div class="env-row">
             <input name="env-key" class="set-input env-key" placeholder="KEY" spellcheck="false">
             <span class="env-eq">=</span>
@@ -2328,142 +2473,163 @@ enum UIAssets {
           </div>
         </div>
 
-        <div class="set-row" id="row-proxy-mode" data-tab="network" data-keywords="proxy mode builtin socks5 direct 代理 模式 全局 直连" data-hint-zh="三选一：内置全局代理（所有工作区共享，无需改宿主机 Mihomo）、自定义 SOCKS5（仅当前工作区）或直连" data-hint-en="Choose one: Built-in Global Proxy (shared), Custom SOCKS5 (workspace only), or Direct">
-          <span class="row-title" data-i18n="set.proxyMode">代理模式</span>
-          <div class="seg" id="seg-proxy-mode" role="group">
-            <button type="button" class="seg-btn" data-pmode="direct" data-i18n="set.proxyMode.direct">直连</button>
-            <button type="button" class="seg-btn" data-pmode="builtin" data-i18n="set.proxyMode.builtin">内置全局</button>
-            <button type="button" class="seg-btn" data-pmode="custom" data-i18n="set.proxyMode.custom">自定义 SOCKS5</button>
+        <div class="set-sec-head" data-tab="identity" data-sec="1" data-i18n="set.sec.identity">系统环境伪装（仅当前工作区）</div>
+
+        <div class="set-row" id="row-hostname" data-tab="identity" data-keywords="hostname guest 主机名">
+          <div class="row-meta">
+            <label class="row-title" for="f-hostname" data-i18n="set.hostname">主机名</label>
+            <div class="row-desc" data-i18n="set.hostnameDesc">容器内显示的电脑名称，留空默认 dev</div>
           </div>
-        </div>
-
-        <div class="set-row" id="row-builtin-proxy-source" data-tab="network" data-proxy-group="builtin" data-keywords="proxy node subscription vless trojan ss hysteria2 yaml 节点 订阅 链接" data-hint-zh="粘贴 vless:// / ss:// / trojan:// / hy2:// 链接、订阅地址或选择本地 Clash YAML 文件" data-hint-en="Paste a share link, subscription URL, or pick a local Clash YAML file">
-          <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅 / YAML</label>
-          <div class="row-actions" style="max-width:66%;flex:1;justify-content:flex-end">
-            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="vless://...、订阅地址或 YAML 路径" spellcheck="false">
-            <button type="button" class="btn-sec" id="btn-proxy-pick-file" data-i18n="set.proxyPickFile" hidden>选 YAML</button>
-            <button type="button" class="btn-sec" id="btn-proxy-import" data-i18n="set.proxyImport">导入</button>
-          </div>
-        </div>
-
-        <div class="set-row" id="row-builtin-proxy-node" data-tab="network" data-proxy-group="builtin" data-keywords="proxy exit node 出口 节点" data-hint-zh="选择虚拟机全局流量使用的出口节点" data-hint-en="Choose the exit node for all VM traffic">
-          <span class="row-title" data-i18n="set.proxyNode">出口节点</span>
-          <button type="button" class="field has-chev" id="btn-proxy-node" aria-haspopup="dialog" aria-expanded="false" disabled>
-            <span id="lbl-proxy-node" data-i18n="set.proxyNodeEmpty">未导入节点</span>
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-          </button>
-        </div>
-
-        <div class="set-row" id="row-builtin-proxy-landing" data-tab="network" data-proxy-group="builtin" data-keywords="landing residential socks5 dialer 链式 落地 住宅" data-hint-zh="可选第二跳落地节点（从已导入节点选择或填 socks5://user:pass@ip:port，自动通过出口节点中转）" data-hint-en="Optional second-hop landing node (pick from imported nodes or enter socks5://user:pass@ip:port)">
-          <span class="row-title" data-i18n="set.proxyLanding">链式落地</span>
-          <button type="button" class="field has-chev" id="btn-proxy-landing" aria-haspopup="dialog" aria-expanded="false">
-            <span id="lbl-proxy-landing" data-i18n="set.proxyLandingNone">不使用</span>
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-          </button>
-        </div>
-
-        <div class="set-row" id="row-builtin-proxy-test" data-tab="network" data-proxy-group="builtin" data-keywords="test connectivity ping dns latency ip 测试 连通性 测速" data-hint-zh="模拟虚拟机真实路径测试 DNS (1.1.1.1:53) 与 HTTPS 出口 IP" data-hint-en="Probe VM DNS-over-TCP (1.1.1.1:53) and HTTPS exit IP through the selected route">
-          <div style="min-width:0;flex:1;padding-right:12px">
-            <div class="row-title" data-i18n="set.proxyTestTitle">连通性测试</div>
-            <div id="lbl-proxy-test-result" style="font-size:11.5px;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-i18n="set.proxyTestIdle">验证 DNS 解析与出口 IP</div>
-          </div>
-          <button type="button" class="btn-sec" id="btn-proxy-test" data-i18n="set.proxyTestBtn" disabled>测试</button>
-        </div>
-
-        <div class="set-row" id="row-socks5-proxy" data-tab="network" data-proxy-group="custom" data-keywords="socks5 proxy network 代理 网络" data-hint-zh="仅当前工作区生效：容器全部出站流量经此 SOCKS5 代理转发" data-hint-en="Workspace only: route all outbound container traffic through this SOCKS5 proxy">
-          <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">SOCKS5 地址</label>
-          <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-socks5-dns" data-tab="network" data-proxy-group="custom" data-keywords="socks5 dns resolver 域名解析" data-hint-zh="通过代理隧道解析 DNS，需同时配置 SOCKS5 代理" data-hint-en="Upstream DNS server tunneled over SOCKS5 (requires SOCKS5 proxy)">
-          <label class="row-title" for="f-socks5-dns" data-i18n="set.socks5Dns">SOCKS5 DNS</label>
-          <input id="f-socks5-dns" name="socks5-dns" class="set-input" placeholder="1.1.1.1:53" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-hostname" data-tab="network" data-keywords="hostname guest 主机名" data-hint-zh="容器内主机名，留空使用默认值 dev" data-hint-en="Container guest hostname (defaults to dev when empty)">
-          <label class="row-title" for="f-hostname" data-i18n="set.hostname">主机名</label>
           <input id="f-hostname" name="hostname" class="set-input set-input-sm" placeholder="dev" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-timezone" data-tab="network" data-keywords="timezone tz 时区" data-hint-zh="容器 IANA 时区标识，例如 America/Los_Angeles" data-hint-en="Container IANA timezone identifier (e.g. America/Los_Angeles)">
-          <label class="row-title" for="f-timezone" data-i18n="set.timezone">时区</label>
+        <div class="set-row" id="row-timezone" data-tab="identity" data-keywords="timezone tz 时区">
+          <div class="row-meta">
+            <label class="row-title" for="f-timezone" data-i18n="set.timezone">时区</label>
+            <div class="row-desc" data-i18n="set.timezoneDesc">容器内系统时区，留空在代理模式下默认 America/Los_Angeles</div>
+          </div>
           <input id="f-timezone" name="timezone" class="set-input" placeholder="America/Los_Angeles" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-locale" data-tab="network" data-keywords="locale lang 区域 语言" data-hint-zh="容器 POSIX 区域语言标识，例如 en_US.UTF-8" data-hint-en="Container POSIX locale identifier (e.g. en_US.UTF-8)">
-          <label class="row-title" for="f-locale" data-i18n="set.locale">区域语言</label>
+        <div class="set-row" id="row-locale" data-tab="identity" data-keywords="locale lang 区域 语言">
+          <div class="row-meta">
+            <label class="row-title" for="f-locale" data-i18n="set.locale">区域语言</label>
+            <div class="row-desc" data-i18n="set.localeDesc">容器内 POSIX 语言，留空在代理模式下默认 en_US.UTF-8</div>
+          </div>
           <input id="f-locale" name="locale" class="set-input set-input-sm" placeholder="en_US.UTF-8" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-raw-configs" data-tab="advanced" data-keywords="configurations presets layers combo 配置 预设 组合 环境" data-hint-zh="按顺序叠加的配置预设列表，最后一项作为容器启动入口 (如 node24, claude)" data-hint-en="Ordered configuration presets; the last item provides the container entrypoint (e.g. node24, claude)">
-          <label class="row-title" for="f-raw-configs" data-i18n="set.rawConfigs">配置组合</label>
-          <input id="f-raw-configs" name="configurations" class="set-input" placeholder="node24, claude" spellcheck="false">
+        <div class="set-sec-head" data-tab="identity" data-sec="1" data-i18n="set.sec.wsProxy">单独 SOCKS5 覆盖（仅关闭全局代理时生效）</div>
+
+        <div class="set-row" id="row-socks5-proxy" data-tab="identity" data-keywords="socks5 proxy network 代理 网络">
+          <div class="row-meta">
+            <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">自定义 SOCKS5 地址</label>
+            <div class="row-desc" data-i18n="set.socks5ProxyDesc">仅当「全局代理」关闭时生效，留空则直连</div>
+          </div>
+          <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-image" data-tab="advanced" data-keywords="container image ghcr 镜像" data-hint-zh="覆盖默认容器镜像引用" data-hint-en="Override the default container image reference">
-          <label class="row-title" for="f-image" data-i18n="set.image">容器镜像</label>
-          <input id="f-image" name="image" class="set-input" placeholder="ghcr.io/laosb/claudec:latest" spellcheck="false">
+        <div class="set-row" id="row-socks5-dns" data-tab="identity" data-keywords="socks5 dns resolver 域名解析">
+          <div class="row-meta">
+            <label class="row-title" for="f-socks5-dns" data-i18n="set.socks5Dns">SOCKS5 DNS</label>
+            <div class="row-desc" data-i18n="set.socks5DnsDesc">配合自定义 SOCKS5 使用的远端 DNS，留空默认 1.1.1.1:53</div>
+          </div>
+          <input id="f-socks5-dns" name="socks5-dns" class="set-input" placeholder="1.1.1.1:53" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-docker-runtime" data-tab="advanced" data-keywords="docker runtime oci runsc kata runc 运行时" data-hint-zh="指定 Docker OCI 运行时名称，例如 kata、runsc 或 runc" data-hint-en="OCI runtime passed to Docker (e.g. kata, runsc, or runc)">
-          <label class="row-title" for="f-docker-runtime" data-i18n="set.dockerRuntime">Docker 运行时</label>
-          <input id="f-docker-runtime" name="docker-runtime" class="set-input set-input-sm" placeholder="runsc" spellcheck="false">
+        <div class="set-sec-head" data-tab="advanced" data-sec="1" data-i18n="set.sec.mcp">宿主机 MCP 桥接</div>
+
+        <div class="set-row" id="row-mcp-upstream" data-tab="advanced" data-keywords="mcp proxy upstream localhost 上游">
+          <div class="row-meta">
+            <label class="row-title" for="f-mcp-upstream" data-i18n="set.mcpUpstream">MCP 代理上游</label>
+            <div class="row-desc" data-i18n="set.mcpUpstreamDesc">把宿主机本地 HTTP MCP 服务安全转发进容器（不需要可留空）</div>
+          </div>
+          <input id="f-mcp-upstream" name="mcp-upstream" class="set-input" placeholder="http://127.0.0.1:3425" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-bootstrap" data-tab="advanced" data-keywords="bootstrap init script 启动 脚本" data-hint-zh="容器启动后在主命令前执行的初始化脚本路径" data-hint-en="Script executed inside the container before the main command">
-          <label class="row-title" for="f-bootstrap" data-i18n="set.bootstrap">启动脚本</label>
+        <div class="set-row" id="row-mcp-port" data-tab="advanced" data-keywords="mcp proxy port 端口">
+          <div class="row-meta">
+            <label class="row-title" for="f-mcp-port" data-i18n="set.mcpPort">容器内 MCP 端口</label>
+            <div class="row-desc" data-i18n="set.mcpPortDesc">容器里访问 mcp.internal 时使用的端口，默认 3426</div>
+          </div>
+          <input id="f-mcp-port" name="mcp-port" class="set-input set-input-sm" type="number" min="1" max="65535" placeholder="3426">
+        </div>
+
+        <div class="set-row" id="row-mcp-alias" data-tab="advanced" data-keywords="mcp proxy alias hostname 别名">
+          <div class="row-meta">
+            <label class="row-title" for="f-mcp-alias" data-i18n="set.mcpAlias">MCP 脱敏主机名</label>
+            <div class="row-desc" data-i18n="set.mcpAliasDesc">在 MCP 返回内容里替换本机真实电脑名，防止泄露宿主机身份</div>
+          </div>
+          <input id="f-mcp-alias" name="mcp-alias" class="set-input set-input-sm" placeholder="dev-host" spellcheck="false">
+        </div>
+
+        <div class="set-sec-head" data-tab="advanced" data-sec="1" data-i18n="set.sec.args">Agent 启动参数</div>
+
+        <div class="set-row" id="row-default-args" data-tab="advanced" data-keywords="default arguments cli 默认 参数">
+          <div class="row-meta">
+            <label class="row-title" for="f-default-args" data-i18n="set.defaultArgs">默认参数</label>
+            <div class="row-desc" data-i18n="set.defaultArgsDesc">启动时未额外传参才使用的默认参数，逗号分隔</div>
+          </div>
+          <input id="f-default-args" name="default-args" class="set-input" placeholder="--model, opus" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-additional-args" data-tab="advanced" data-keywords="additional arguments extra cli 附加 参数">
+          <div class="row-meta">
+            <label class="row-title" for="f-additional-args" data-i18n="set.additionalArgs">附加参数</label>
+            <div class="row-desc" data-i18n="set.additionalArgsDesc">每次启动都会固定追加的命令行参数，逗号分隔</div>
+          </div>
+          <input id="f-additional-args" name="additional-args" class="set-input" placeholder="--verbose" spellcheck="false">
+        </div>
+
+        <button type="button" class="set-expert-btn" id="btn-toggle-expert" data-tab="advanced" data-sec="1" aria-expanded="false">
+          <span data-i18n="set.sec.expert">专家选项（一般无需修改）</span>
+          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+        </button>
+
+        <div class="set-row" id="row-bootstrap" data-tab="advanced" data-expert="1" data-keywords="bootstrap init script 启动 脚本">
+          <div class="row-meta">
+            <label class="row-title" for="f-bootstrap" data-i18n="set.bootstrap">启动初始化脚本</label>
+            <div class="row-desc" data-i18n="set.bootstrapDesc">容器就绪后、主 Agent 运行前执行的自定义脚本路径</div>
+          </div>
           <input id="f-bootstrap" name="bootstrap" class="set-input" placeholder=".agentc/bootstrap.sh" spellcheck="false">
         </div>
 
-        <div class="set-row" id="row-respect-entrypoint" data-tab="advanced" data-keywords="respect image entrypoint 入口点" data-hint-zh="启用后保留自定义容器镜像原有的 ENTRYPOINT" data-hint-en="Preserve the custom container image ENTRYPOINT on launch">
-          <label class="row-title" for="f-respect-entrypoint" data-i18n="set.respectEntrypoint">保留镜像入口点</label>
+        <div class="set-row" id="row-respect-entrypoint" data-tab="advanced" data-expert="1" data-keywords="respect image entrypoint 入口点">
+          <div class="row-meta">
+            <label class="row-title" for="f-respect-entrypoint" data-i18n="set.respectEntrypoint">保留镜像入口点</label>
+            <div class="row-desc" data-i18n="set.respectEntrypointDesc">跳过 agentc 引导，直接执行自定义镜像自带的 ENTRYPOINT</div>
+          </div>
           <label class="lib-switch">
             <input type="checkbox" id="f-respect-entrypoint" name="respect-entrypoint">
             <span class="lib-switch-track"></span>
           </label>
         </div>
 
-        <div class="set-row" id="row-default-args" data-tab="advanced" data-keywords="default arguments cli 默认 参数" data-hint-zh="未传入命令行参数时使用的默认参数，多个参数用逗号分隔" data-hint-en="Fallback arguments when none are given on CLI, comma-separated">
-          <label class="row-title" for="f-default-args" data-i18n="set.defaultArgs">默认参数</label>
-          <input id="f-default-args" name="default-args" class="set-input" placeholder="--model, opus" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-additional-args" data-tab="advanced" data-keywords="additional arguments extra cli 附加 参数" data-hint-zh="每次启动都会追加的命令行参数，多个参数用逗号分隔" data-hint-en="Arguments appended to every invocation, comma-separated">
-          <label class="row-title" for="f-additional-args" data-i18n="set.additionalArgs">附加参数</label>
-          <input id="f-additional-args" name="additional-args" class="set-input" placeholder="--verbose" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-mcp-upstream" data-tab="advanced" data-keywords="mcp proxy upstream localhost 上游" data-hint-zh="转发到容器内的宿主机本地 HTTP MCP 服务地址" data-hint-en="Host loopback HTTP MCP upstream URL forwarded into the container">
-          <label class="row-title" for="f-mcp-upstream" data-i18n="set.mcpUpstream">MCP 代理上游</label>
-          <input id="f-mcp-upstream" name="mcp-upstream" class="set-input" placeholder="http://127.0.0.1:3425" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-mcp-port" data-tab="advanced" data-keywords="mcp proxy port 端口" data-hint-zh="容器内通过 mcp.internal 暴露的端口，默认 3426" data-hint-en="Container-facing port exposed on mcp.internal (default 3426)">
-          <label class="row-title" for="f-mcp-port" data-i18n="set.mcpPort">MCP 代理端口</label>
-          <input id="f-mcp-port" name="mcp-port" class="set-input set-input-sm" type="number" min="1" max="65535" placeholder="3426">
-        </div>
-
-        <div class="set-row" id="row-mcp-alias" data-tab="advanced" data-keywords="mcp proxy alias hostname 别名" data-hint-zh="在 MCP 响应中替换宿主机真实名称的中性主机名" data-hint-en="Neutral hostname replacing the real host machine name in MCP responses">
-          <label class="row-title" for="f-mcp-alias" data-i18n="set.mcpAlias">MCP 别名主机名</label>
-          <input id="f-mcp-alias" name="mcp-alias" class="set-input set-input-sm" placeholder="dev-host" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-acp-bridge" data-tab="advanced" data-keywords="acp stdio bridge mcp 桥接" data-hint-zh="允许在容器外宿主机执行客户端传入的 stdio MCP 命令" data-hint-en="Allow running client-provided stdio MCP commands on the host">
-          <label class="row-title" for="f-acp-bridge" data-i18n="set.acpBridge">ACP 标准流桥接</label>
+        <div class="set-row" id="row-acp-bridge" data-tab="advanced" data-expert="1" data-keywords="acp stdio bridge mcp 桥接">
+          <div class="row-meta">
+            <label class="row-title" for="f-acp-bridge" data-i18n="set.acpBridge">ACP 标准流桥接</label>
+            <div class="row-desc" data-i18n="set.acpBridgeDesc">允许在宿主机执行 ACP 客户端传入的 stdio MCP 命令</div>
+          </div>
           <label class="lib-switch">
             <input type="checkbox" id="f-acp-bridge" name="acp-bridge">
             <span class="lib-switch-track"></span>
           </label>
         </div>
 
+        <div class="set-row" id="row-raw-configs" data-tab="advanced" data-expert="1" data-keywords="configurations presets layers combo 配置 预设 组合 环境">
+          <div class="row-meta">
+            <label class="row-title" for="f-raw-configs" data-i18n="set.rawConfigs">原始配置组合</label>
+            <div class="row-desc" data-i18n="set.rawConfigsDesc">与首页工具环境同步，最后一项决定容器默认启动的 Agent</div>
+          </div>
+          <input id="f-raw-configs" name="configurations" class="set-input" placeholder="node24, claude" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-image" data-tab="advanced" data-expert="1" data-keywords="container image ghcr 镜像">
+          <div class="row-meta">
+            <label class="row-title" for="f-image" data-i18n="set.image">原始容器镜像</label>
+            <div class="row-desc" data-i18n="set.imageDesc">与首页镜像选择同步，留空使用默认基础镜像</div>
+          </div>
+          <input id="f-image" name="image" class="set-input" placeholder="ghcr.io/laosb/claudec:latest" spellcheck="false">
+        </div>
+
+        <div class="set-row" id="row-docker-runtime" data-tab="advanced" data-expert="1" data-keywords="docker runtime oci runsc kata runc 运行时">
+          <div class="row-meta">
+            <label class="row-title" for="f-docker-runtime" data-i18n="set.dockerRuntime">Docker OCI 运行时</label>
+            <div class="row-desc" data-i18n="set.dockerRuntimeDesc">仅切换为 Docker 引擎时生效（如 runsc、kata）；Apple 虚拟机下无效</div>
+          </div>
+          <input id="f-docker-runtime" name="docker-runtime" class="set-input set-input-sm" placeholder="runsc" spellcheck="false">
+        </div>
+
         <div class="empty-row" id="set-empty-row" data-i18n="set.noMatch" hidden>无匹配设置项</div>
       </div>
 
       <div id="panel-data" hidden>
-        <div class="sec-cap" data-i18n="data.profilesCap">方案存储</div>
+        <div class="sec-cap" data-i18n="data.profilesCap">账号数据方案 (Profiles)</div>
+        <div class="sec-sub" data-i18n="data.profilesDesc">每个方案对应独立的容器 /home/agent 目录，保存登录态与历史对话</div>
         <div class="list" id="data-profiles-list"></div>
 
-        <div class="sec-cap" data-i18n="data.configsCap">预设仓库</div>
+        <div class="sec-cap" data-i18n="data.configsCap">官方预设仓库</div>
+        <div class="sec-sub" data-i18n="data.configsDesc">内置 Claude / Codex / agy / Node 等自动安装脚本，可随时拉取更新</div>
         <div class="list" id="data-configs-list">
           <div class="data-row" id="row-data-configs">
             <div class="data-main">
@@ -2478,7 +2644,8 @@ enum UIAssets {
           </div>
         </div>
 
-        <div class="sec-cap" data-i18n="data.imagesCap">本地容器镜像</div>
+        <div class="sec-cap" data-i18n="data.imagesCap">本地容器镜像缓存</div>
+        <div class="sec-sub" data-i18n="data.imagesDesc">本机已下载的 Linux 虚拟机镜像，可清理旧版本释放空间</div>
         <div class="list" id="data-images-list"></div>
       </div>
 
@@ -2692,72 +2859,109 @@ enum UIAssets {
       'status.refreshed': '已同步最新状态',
       'status.revealed': '已在访达中显示',
       'set.globalTitle': '本机全局',
-      'set.globalDesc': '方案、预设与本地镜像，所有工作区共享',
-      'set.tab.mounts': '文件与环境',
-      'set.tab.network': '网络',
-      'set.tab.data': '本机全局',
-      'set.tab.advanced': '容器与桥接',
+      'set.globalDesc': '账号数据、预设仓库与本地镜像，所有工作区共享',
+      'set.globalProxyDesc': '所有工作区共享的虚拟机全局网络出口，无需修改宿主机代理',
+      'set.tab.proxy': '全局代理',
+      'set.tab.mounts': '文件',
+      'set.tab.identity': '伪装',
+      'set.tab.advanced': '桥接与高级',
+      'set.tab.data': '本机资源',
       'set.tab.json': 'JSON',
+      'set.sec.globalProxy': '虚拟机全局出口（所有工作区共享）',
+      'set.sec.files': '目录隔离与挂载',
+      'set.sec.env': '环境变量',
+      'set.sec.identity': '系统环境伪装（仅当前工作区）',
+      'set.sec.wsProxy': '单独 SOCKS5 覆盖（仅关闭全局代理时生效）',
+      'set.sec.mcp': '宿主机 MCP 桥接',
+      'set.sec.args': 'Agent 启动参数',
+      'set.sec.expert': '专家选项（一般无需修改）',
       'set.searchPlaceholder': '查找设置',
       'set.noMatch': '无匹配设置项',
       'set.mountScheme': '挂载路径模式',
+      'set.mountSchemeDesc': '工作区在容器内的目录路径，默认映射为 /workspace（隐藏本机用户名）',
       'set.mountScheme.default': '默认 (/workspace)',
       'set.mountScheme.workspace': '/workspace',
       'set.mountScheme.host': '宿主机路径',
       'set.excludes': '排除目录',
+      'set.excludesDesc': '用空目录遮蔽敏感文件夹，Agent 无法读取，多个用逗号分隔',
       'set.excludesPlaceholder': '.env, secrets',
       'set.mounts': '额外挂载',
+      'set.mountsDesc': '把宿主机其他目录或文件映射进容器，多个用逗号分隔',
       'set.mountsPlaceholder': '~/.gitconfig, ~/docs',
-      'set.env': '环境变量',
+      'set.env': '自定义环境变量',
+      'set.envDesc': '仅注入当前工作区容器的键值对，修改后自动保存',
       'set.addEnv': '＋ 添加变量',
       'set.envKeyPlaceholder': 'KEY',
       'set.envValPlaceholder': 'VALUE',
       'set.removeEnvAria': '移除环境变量',
-      'set.socks5Proxy': 'SOCKS5 地址',
-      'set.proxyMode': '代理模式',
-      'set.proxyMode.direct': '直连',
-      'set.proxyMode.builtin': '内置全局',
+      'set.socks5Proxy': '自定义 SOCKS5 地址',
+      'set.socks5ProxyDesc': '仅当「全局代理」关闭时生效，留空则直连',
+      'set.proxyMode': '内置全局代理',
+      'set.proxyModeDesc': '开启后虚拟机所有出站流量自动走内置 Mihomo，与宿主机分流互不干扰',
+      'set.proxyMode.direct': '关闭',
+      'set.proxyMode.builtin': '开启',
       'set.proxyMode.custom': '自定义 SOCKS5',
       'set.proxySource': '节点 / 订阅 / YAML',
-      'set.proxySourcePlaceholder': 'vless://...、订阅地址或 YAML 路径',
+      'set.proxySourceDesc': '支持 vless/hy2/ss/trojan 链接、机场订阅或本地 Clash YAML 文件',
+      'set.proxySourcePlaceholder': '粘贴链接或选择 YAML',
       'set.proxyPickFile': '选 YAML',
       'set.proxyImport': '导入',
       'set.proxyImporting': '导入中...',
-      'set.proxyNode': '出口节点',
+      'set.proxyNode': '前置 / 出口节点',
+      'set.proxyNodeDesc': '虚拟机出站与 DNS 解析所使用的海外代理节点',
       'set.proxyNodeEmpty': '未导入节点',
-      'set.proxyLanding': '链式落地',
+      'set.proxyLanding': '链式落地（可选）',
+      'set.proxyLandingDesc': '第二跳住宅/ISP 节点，自动通过前置节点中转，对外隐藏机房 IP',
       'set.proxyLandingNone': '不使用',
       'set.proxyLandingPlaceholder': '手动输入 socks5://user:pass@ip:port',
       'set.proxyTestTitle': '连通性测试',
-      'set.proxyTestIdle': '验证 DNS 解析与出口 IP',
+      'set.proxyTestIdle': '模拟虚拟机真实路径验证 DNS 解析与最终出口 IP',
       'set.proxyTestBtn': '测试',
       'set.proxyTesting': '测试中…',
       'set.proxyTestPass': '可用 · DNS {dns}ms · HTTPS {http}ms · 出口 {ip}',
       'set.proxyTestFail': '失败 · {err}',
       'status.proxyImported': '已导入 {count} 个节点并启用全局代理',
       'set.socks5Dns': 'SOCKS5 DNS',
+      'set.socks5DnsDesc': '配合自定义 SOCKS5 使用的远端 DNS，留空默认 1.1.1.1:53',
       'set.hostname': '主机名',
+      'set.hostnameDesc': '容器内显示的电脑名称，留空默认 dev',
       'set.timezone': '时区',
+      'set.timezoneDesc': '容器内系统时区，留空在代理模式下默认 America/Los_Angeles',
       'set.locale': '区域语言',
-      'set.rawConfigs': '配置组合',
-      'set.image': '容器镜像',
-      'set.dockerRuntime': 'Docker 运行时',
-      'set.bootstrap': '启动脚本',
+      'set.localeDesc': '容器内 POSIX 语言，留空在代理模式下默认 en_US.UTF-8',
+      'set.rawConfigs': '原始配置组合',
+      'set.rawConfigsDesc': '与首页工具环境同步，最后一项决定容器默认启动的 Agent',
+      'set.image': '原始容器镜像',
+      'set.imageDesc': '与首页镜像选择同步，留空使用默认基础镜像',
+      'set.dockerRuntime': 'Docker OCI 运行时',
+      'set.dockerRuntimeDesc': '仅切换为 Docker 引擎时生效（如 runsc、kata）；Apple 虚拟机下无效',
+      'set.bootstrap': '启动初始化脚本',
+      'set.bootstrapDesc': '容器就绪后、主 Agent 运行前执行的自定义脚本路径',
       'set.respectEntrypoint': '保留镜像入口点',
+      'set.respectEntrypointDesc': '跳过 agentc 引导，直接执行自定义镜像自带的 ENTRYPOINT',
       'set.defaultArgs': '默认参数',
+      'set.defaultArgsDesc': '启动时未额外传参才使用的默认参数，逗号分隔',
       'set.additionalArgs': '附加参数',
+      'set.additionalArgsDesc': '每次启动都会固定追加的命令行参数，逗号分隔',
       'set.mcpUpstream': 'MCP 代理上游',
-      'set.mcpPort': 'MCP 代理端口',
-      'set.mcpAlias': 'MCP 别名主机名',
+      'set.mcpUpstreamDesc': '把宿主机本地 HTTP MCP 服务安全转发进容器（不需要可留空）',
+      'set.mcpPort': '容器内 MCP 端口',
+      'set.mcpPortDesc': '容器里访问 mcp.internal 时使用的端口，默认 3426',
+      'set.mcpAlias': 'MCP 脱敏主机名',
+      'set.mcpAliasDesc': '在 MCP 返回内容里替换本机真实电脑名，防止泄露宿主机身份',
       'set.acpBridge': 'ACP 标准流桥接',
-      'data.profilesCap': '方案存储',
+      'set.acpBridgeDesc': '允许在宿主机执行 ACP 客户端传入的 stdio MCP 命令',
+      'data.profilesCap': '账号数据方案 (Profiles)',
+      'data.profilesDesc': '每个方案对应独立的容器 /home/agent 目录，保存登录态与历史对话',
       'data.profilesEmpty': '暂无已保存方案',
-      'data.configsCap': '预设仓库',
+      'data.configsCap': '官方预设仓库',
+      'data.configsDesc': '内置 Claude / Codex / agy / Node 等自动安装脚本，可随时拉取更新',
       'data.configsRow': '官方配置预设',
       'data.notCloned': '未下载',
       'data.update': '更新',
       'data.updating': '更新中...',
-      'data.imagesCap': '本地容器镜像',
+      'data.imagesCap': '本地容器镜像缓存',
+      'data.imagesDesc': '本机已下载的 Linux 虚拟机镜像，可清理旧版本释放空间',
       'data.imagesEmpty': '暂无托管镜像',
       'data.dockerNotice': 'Docker 运行时请通过 docker images 管理镜像',
       'data.finder': '访达',
@@ -2906,71 +3110,108 @@ enum UIAssets {
       'status.revealed': 'Revealed in Finder',
       'set.globalTitle': 'Global',
       'set.globalDesc': 'Profiles, presets, and cached images shared across workspaces',
-      'set.tab.mounts': 'Files & Env',
-      'set.tab.network': 'Network',
-      'set.tab.data': 'Global',
-      'set.tab.advanced': 'Container',
+      'set.globalProxyDesc': 'VM-only global proxy shared across all workspaces without touching host proxy',
+      'set.tab.proxy': 'Global Proxy',
+      'set.tab.mounts': 'Files',
+      'set.tab.identity': 'Persona',
+      'set.tab.advanced': 'MCP & Adv',
+      'set.tab.data': 'Resources',
       'set.tab.json': 'JSON',
+      'set.sec.globalProxy': 'VM global exit (shared across all workspaces)',
+      'set.sec.files': 'Directory isolation & mounts',
+      'set.sec.env': 'Environment variables',
+      'set.sec.identity': 'Guest persona (current workspace only)',
+      'set.sec.wsProxy': 'Per-workspace SOCKS5 override (used only when Global Proxy is off)',
+      'set.sec.mcp': 'Host MCP bridge',
+      'set.sec.args': 'Agent launch arguments',
+      'set.sec.expert': 'Expert options (rarely needed)',
       'set.searchPlaceholder': 'Find setting',
       'set.noMatch': 'No matching settings',
       'set.mountScheme': 'Mount path scheme',
+      'set.mountSchemeDesc': 'How the workspace path appears inside the container (default /workspace hides host username)',
       'set.mountScheme.default': 'Default (/workspace)',
       'set.mountScheme.workspace': '/workspace',
       'set.mountScheme.host': 'Host path',
       'set.excludes': 'Excluded folders',
+      'set.excludesDesc': 'Mask sensitive subdirectories with empty overlays, comma-separated',
       'set.excludesPlaceholder': '.env, secrets',
       'set.mounts': 'Additional mounts',
+      'set.mountsDesc': 'Map extra host directories or files into the container, comma-separated',
       'set.mountsPlaceholder': '~/.gitconfig, ~/docs',
-      'set.env': 'Environment variables',
+      'set.env': 'Custom environment variables',
+      'set.envDesc': 'Key-value pairs injected only into this workspace container',
       'set.addEnv': '+ Add variable',
       'set.envKeyPlaceholder': 'KEY',
       'set.envValPlaceholder': 'VALUE',
       'set.removeEnvAria': 'Remove variable',
-      'set.socks5Proxy': 'SOCKS5 address',
-      'set.proxyMode': 'Proxy mode',
-      'set.proxyMode.direct': 'Direct',
-      'set.proxyMode.builtin': 'Built-in Global',
+      'set.socks5Proxy': 'Custom SOCKS5 address',
+      'set.socks5ProxyDesc': 'Active only when Global Proxy is off; leave blank for direct connection',
+      'set.proxyMode': 'Built-in global proxy',
+      'set.proxyModeDesc': 'Routes all VM traffic through bundled Mihomo without modifying host proxy rules',
+      'set.proxyMode.direct': 'Off',
+      'set.proxyMode.builtin': 'On',
       'set.proxyMode.custom': 'Custom SOCKS5',
       'set.proxySource': 'Node / Sub / YAML',
-      'set.proxySourcePlaceholder': 'vless://..., subscription URL, or YAML path',
+      'set.proxySourceDesc': 'Paste vless/hy2/ss/trojan links, subscription URL, or pick a local Clash YAML',
+      'set.proxySourcePlaceholder': 'Paste link or pick YAML',
       'set.proxyPickFile': 'YAML…',
       'set.proxyImport': 'Import',
       'set.proxyImporting': 'Importing...',
-      'set.proxyNode': 'Exit node',
+      'set.proxyNode': 'Primary / exit node',
+      'set.proxyNodeDesc': 'Overseas proxy node used for VM traffic and DNS resolution',
       'set.proxyNodeEmpty': 'No nodes imported',
-      'set.proxyLanding': 'Chained landing',
+      'set.proxyLanding': 'Chained landing (optional)',
+      'set.proxyLandingDesc': 'Second-hop residential/ISP node tunneled through the primary node',
       'set.proxyLandingNone': 'None',
       'set.proxyLandingPlaceholder': 'Or socks5://user:pass@ip:port',
       'set.proxyTestTitle': 'Connectivity test',
-      'set.proxyTestIdle': 'Verify VM DNS resolution and exit IP',
+      'set.proxyTestIdle': 'Probe VM DNS resolution and final exit IP',
       'set.proxyTestBtn': 'Test',
       'set.proxyTesting': 'Testing…',
       'set.proxyTestPass': 'OK · DNS {dns}ms · HTTPS {http}ms · Exit {ip}',
       'set.proxyTestFail': 'Failed · {err}',
       'status.proxyImported': 'Imported {count} node(s) and enabled global proxy',
       'set.socks5Dns': 'SOCKS5 DNS',
+      'set.socks5DnsDesc': 'Upstream DNS tunneled over custom SOCKS5 (default 1.1.1.1:53)',
       'set.hostname': 'Hostname',
+      'set.hostnameDesc': 'Machine name inside the container (default dev)',
       'set.timezone': 'Timezone',
+      'set.timezoneDesc': 'Guest IANA timezone (defaults to America/Los_Angeles in proxy mode)',
       'set.locale': 'Locale',
-      'set.rawConfigs': 'Configurations',
-      'set.image': 'Container image',
-      'set.dockerRuntime': 'Docker runtime',
+      'set.localeDesc': 'Guest POSIX locale (defaults to en_US.UTF-8 in proxy mode)',
+      'set.rawConfigs': 'Raw configurations',
+      'set.rawConfigsDesc': 'Synced with Home presets; last entry sets the default container entrypoint',
+      'set.image': 'Raw container image',
+      'set.imageDesc': 'Synced with Home image picker; leave blank for default image',
+      'set.dockerRuntime': 'Docker OCI runtime',
+      'set.dockerRuntimeDesc': 'Used only with Docker engine (e.g. runsc, kata); ignored under Apple VM',
       'set.bootstrap': 'Bootstrap script',
+      'set.bootstrapDesc': 'Custom init script executed inside the container before the main agent',
       'set.respectEntrypoint': 'Respect image entrypoint',
+      'set.respectEntrypointDesc': 'Skip agentc bootstrap and run the image ENTRYPOINT directly',
       'set.defaultArgs': 'Default arguments',
+      'set.defaultArgsDesc': 'Fallback CLI arguments when none are passed, comma-separated',
       'set.additionalArgs': 'Additional arguments',
+      'set.additionalArgsDesc': 'CLI arguments appended to every launch, comma-separated',
       'set.mcpUpstream': 'MCP proxy upstream',
-      'set.mcpPort': 'MCP proxy port',
+      'set.mcpUpstreamDesc': 'Forward a local host HTTP MCP server into the container (leave blank if unused)',
+      'set.mcpPort': 'Container MCP port',
+      'set.mcpPortDesc': 'Port exposed on mcp.internal inside the container (default 3426)',
       'set.mcpAlias': 'MCP alias hostname',
+      'set.mcpAliasDesc': 'Neutral hostname replacing the real Mac name in MCP responses',
       'set.acpBridge': 'ACP stdio bridge',
-      'data.profilesCap': 'Profiles',
+      'set.acpBridgeDesc': 'Allow executing client-provided stdio MCP commands on the host',
+      'data.profilesCap': 'Account profiles',
+      'data.profilesDesc': 'Isolated /home/agent directories storing logins, credentials, and chat history',
       'data.profilesEmpty': 'No saved profiles',
       'data.configsCap': 'Preset repository',
+      'data.configsDesc': 'Official install scripts for Claude, Codex, agy, Node, and toolchains',
       'data.configsRow': 'Agent configurations',
       'data.notCloned': 'Not cloned',
       'data.update': 'Update',
       'data.updating': 'Updating...',
       'data.imagesCap': 'Local container images',
+      'data.imagesDesc': 'Cached Linux VM images on disk; remove unused tags to free space',
       'data.imagesEmpty': 'No managed images',
       'data.dockerNotice': 'Docker runtime manages images via docker images',
       'data.finder': 'Finder',
@@ -3036,7 +3277,8 @@ enum UIAssets {
   const state = {
     lang: detectInitialLang(),
     activeView: 'agents',
-    activeTab: 'mounts',
+    activeTab: 'proxy',
+    showExpertSettings: false,
     overview: null,
     workspaces: null,
     saved: {},
@@ -4476,6 +4718,10 @@ enum UIAssets {
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+    const jsonBtn = $('btn-set-json');
+    if (jsonBtn) {
+      jsonBtn.classList.toggle('is-active', tab === 'json');
+    }
     updateSettingsFilter();
     if (tab === 'data') {
       loadProfiles();
@@ -4487,12 +4733,17 @@ enum UIAssets {
   function updateSettingsFilter() {
     const query = $('set-search').value.trim().toLowerCase();
     const searching = query.length > 0;
-    const isGlobalTab = !searching && state.activeTab === 'data';
+    const isGlobalTab = !searching && (state.activeTab === 'data' || state.activeTab === 'proxy');
     $('set-tabs').hidden = searching;
     $('set-ws-bar').hidden = isGlobalTab;
     $('set-global-bar').hidden = !isGlobalTab;
 
-    if (isGlobalTab) {
+    const globalDescEl = $('set-global-desc');
+    if (globalDescEl) {
+      globalDescEl.textContent = state.activeTab === 'proxy' ? t('set.globalProxyDesc') : t('set.globalDesc');
+    }
+
+    if (!searching && state.activeTab === 'data') {
       $('set-list').hidden = true;
       $('panel-data').hidden = false;
       $('panel-json').hidden = true;
@@ -4509,6 +4760,11 @@ enum UIAssets {
     $('panel-data').hidden = true;
     $('panel-json').hidden = true;
 
+    const expertBtn = $('btn-toggle-expert');
+    if (expertBtn) {
+      expertBtn.setAttribute('aria-expanded', state.showExpertSettings ? 'true' : 'false');
+    }
+
     let visibleCount = 0;
     let firstAssigned = false;
     const activeProxyMode = getEffectiveProxyMode();
@@ -4516,17 +4772,22 @@ enum UIAssets {
     items.forEach((el) => {
       let match = false;
       if (searching) {
-        const hay = [
-          el.textContent || '',
-          el.dataset.keywords || '',
-          el.dataset.hintZh || '',
-          el.dataset.hintEn || ''
-        ].join(' ').toLowerCase();
-        match = hay.includes(query);
+        if (el.dataset.sec === '1') {
+          match = false;
+        } else {
+          const hay = [
+            el.textContent || '',
+            el.dataset.keywords || ''
+          ].join(' ').toLowerCase();
+          match = hay.includes(query);
+        }
       } else {
         match = el.dataset.tab === state.activeTab;
         if (match && el.dataset.proxyGroup) {
           match = el.dataset.proxyGroup === activeProxyMode;
+        }
+        if (match && el.dataset.expert === '1' && !state.showExpertSettings) {
+          match = false;
         }
       }
 
@@ -4600,48 +4861,17 @@ enum UIAssets {
   }
 
   function getEffectiveProxyMode() {
-    if (state.proxyModeOverride) return state.proxyModeOverride;
-    if (state.proxyData && state.proxyData.enabled) return 'builtin';
-    const wsSocks = (getDraftAgent().socks5Proxy || '').trim();
-    if (wsSocks) return 'custom';
-    return 'direct';
+    return (state.proxyData && state.proxyData.enabled) ? 'builtin' : 'direct';
   }
 
   async function selectProxyMode(mode) {
     closePop();
-    state.proxyModeOverride = mode;
-    const a = getDraftAgent();
-    if (mode === 'builtin') {
-      const hadWsSocks = Boolean((a.socks5Proxy || '').trim() || (a.socks5Dns || '').trim());
-      if (hadWsSocks) {
-        a.socks5Proxy = null;
-        a.socks5Dns = null;
-        await commitProject({ silent: true, force: true });
-      }
-      await updateProxyConfig({ enabled: true }, $('row-proxy-mode'));
-      state.proxyModeOverride = null;
-    } else if (mode === 'custom') {
-      if (state.proxyData && state.proxyData.enabled) {
-        await updateProxyConfig({ enabled: false });
-      }
+    const enable = mode === 'builtin';
+    if (Boolean(state.proxyData && state.proxyData.enabled) === enable) {
       renderProxySettings();
-      const inp = $('f-socks5-proxy');
-      if (inp) inp.focus();
-    } else {
-      state.proxyModeOverride = null;
-      const hadWsSocks = Boolean((a.socks5Proxy || '').trim() || (a.socks5Dns || '').trim());
-      if (hadWsSocks) {
-        a.socks5Proxy = null;
-        a.socks5Dns = null;
-        await commitProject({ silent: true, force: true });
-      }
-      if (state.proxyData && state.proxyData.enabled) {
-        await updateProxyConfig({ enabled: false }, $('row-proxy-mode'));
-      } else {
-        renderProxySettings();
-        pulseFlash($('row-proxy-mode'));
-      }
+      return;
     }
+    await updateProxyConfig({ enabled: enable }, $('row-proxy-mode'));
     updateSettingsFilter();
   }
 
@@ -4673,7 +4903,7 @@ enum UIAssets {
         testBtn.disabled = nodes.length === 0;
       }
     }
-    if (state.activeView === 'settings' && state.activeTab === 'network') {
+    if (state.activeView === 'settings' && state.activeTab === 'proxy') {
       updateSettingsFilter();
     }
   }
@@ -6492,6 +6722,13 @@ enum UIAssets {
 
   document.querySelectorAll('#set-tabs .seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => setTab(btn.dataset.tab));
+  });
+  $('btn-set-json').addEventListener('click', () => {
+    setTab(state.activeTab === 'json' ? 'mounts' : 'json');
+  });
+  $('btn-toggle-expert').addEventListener('click', () => {
+    state.showExpertSettings = !state.showExpertSettings;
+    updateSettingsFilter();
   });
   $('set-search').addEventListener('input', updateSettingsFilter);
 
