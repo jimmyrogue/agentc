@@ -266,7 +266,7 @@
     func applicationDidFinishLaunching(_ notification: Notification) {
       logger.debug("UIWindow: applicationDidFinishLaunching for \(url.absoluteString)")
       setupStatusBarItem()
-      let contentRect = NSRect(x: 0, y: 0, width: 540, height: 408)
+      let contentRect = NSRect(x: 0, y: 0, width: 680, height: 500)
       let config = WKWebViewConfiguration()
       config.websiteDataStore = .nonPersistent()
       config.userContentController.add(self, name: "windowDrag")
@@ -298,7 +298,7 @@
       window.titleVisibility = .hidden
       window.titlebarSeparatorStyle = .none
       window.isMovableByWindowBackground = false
-      window.minSize = NSSize(width: 460, height: 400)
+      window.minSize = NSSize(width: 560, height: 420)
       window.contentView = container
       window.delegate = self
       window.center()

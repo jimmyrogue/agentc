@@ -789,11 +789,282 @@ enum UIAssets {
     padding: 0 16px;
   }
 
+  .canvas-wrap.is-settings {
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
   .canvas {
     max-width: 640px;
     width: 100%;
     margin: 0 auto;
     padding: 4px 0 12px;
+  }
+
+  .canvas-wrap.is-settings .canvas {
+    max-width: none;
+    flex: 1;
+    min-height: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #view-settings {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    border-top: 1px solid var(--line);
+  }
+
+  #view-settings[hidden] {
+    display: none;
+  }
+
+  .set-sidebar {
+    width: 186px;
+    flex-shrink: 0;
+    background: var(--card-2);
+    border-right: 1px solid var(--line);
+    padding: 10px 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+  }
+
+  .set-side-search {
+    position: relative;
+  }
+
+  .set-side-search .set-search {
+    width: 100%;
+  }
+
+  .set-nav-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .set-nav-cap {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+    padding: 0 8px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .set-nav-sep {
+    height: 1px;
+    background: var(--line);
+    margin: 2px 4px;
+  }
+
+  .set-nav-ws {
+    width: 100%;
+    height: 29px;
+    padding: 0 8px;
+    margin-bottom: 4px;
+    border-radius: var(--r-ctl);
+    border: 1px solid var(--ctl-border);
+    background: var(--card);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    cursor: pointer;
+    box-shadow: var(--btn-sec-shadow);
+  }
+
+  .set-nav-ws-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .set-nav-ws-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .set-nav-btn {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-ctl);
+    background: transparent;
+    color: var(--ctl-fg);
+    font-size: 12.5px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 110ms ease, color 110ms ease;
+  }
+
+  .set-nav-btn:hover {
+    background: rgba(128, 128, 128, 0.1);
+    color: var(--fg);
+  }
+
+  .set-nav-btn.active {
+    background: var(--card);
+    color: var(--fg);
+    box-shadow: var(--seg-edge);
+  }
+
+  .set-nav-btn svg {
+    flex-shrink: 0;
+    opacity: 0.72;
+  }
+
+  .set-nav-btn.active svg {
+    opacity: 1;
+    color: var(--accent);
+  }
+
+  .set-nav-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .set-main {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 16px 20px 24px;
+    background: var(--bg);
+  }
+
+  .set-main-inner {
+    max-width: 580px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .set-page-head {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 0 2px 2px;
+  }
+
+  .set-page-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .set-page-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--fg);
+    letter-spacing: -0.01em;
+  }
+
+  .set-scope-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 19px;
+    padding: 0 7px;
+    border-radius: 99px;
+    font-size: 10.5px;
+    font-weight: 500;
+    background: var(--recess-bg);
+    color: var(--muted);
+    border: 1px solid var(--line);
+  }
+
+  .set-scope-pill.is-global {
+    background: rgba(59, 130, 246, 0.1);
+    color: var(--accent);
+    border-color: rgba(59, 130, 246, 0.22);
+  }
+
+  .set-page-desc {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+
+  .set-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .set-group[hidden] {
+    display: none;
+  }
+
+  .set-group-cap {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 0 2px;
+  }
+
+  .set-expert-card-btn {
+    width: 100%;
+    appearance: none;
+    border: 1px solid var(--line);
+    border-radius: var(--r-card);
+    background: var(--card);
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .set-expert-card-btn:hover {
+    color: var(--fg);
+  }
+
+  .set-expert-card-btn .chev {
+    transition: transform 150ms ease;
+  }
+
+  .set-expert-card-btn[aria-expanded="true"] .chev {
+    transform: rotate(180deg);
+  }
+
+  @media (max-width: 560px) {
+    #view-settings {
+      flex-direction: column;
+    }
+    .set-sidebar {
+      width: 100%;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+      max-height: 180px;
+    }
   }
 
   .list {
@@ -2328,338 +2599,393 @@ enum UIAssets {
     </section>
 
     <section id="view-settings" hidden>
-      <div class="set-ws-bar" id="set-ws-bar">
-        <div class="set-ws-left">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="set-ws-ico" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
-          <span class="set-ws-name" id="set-ws-name">workspace</span>
-          <span class="set-ws-sep" aria-hidden="true">·</span>
-          <span class="set-ws-path" id="set-ws-path">.agentc/settings.json</span>
-        </div>
-        <div class="set-ws-actions">
-          <button type="button" class="btn-sec btn-sec-xs" id="btn-set-json" data-i18n="set.tab.json">JSON</button>
-          <button type="button" class="btn-sec btn-sec-xs has-chev" id="btn-set-workspace" data-i18n-aria="top.wsAria" aria-haspopup="dialog" aria-expanded="false">
-            <span data-i18n="ws.switch">切换</span>
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-          </button>
-        </div>
-      </div>
-
-      <div class="set-ws-bar" id="set-global-bar" hidden>
-        <div class="set-ws-left">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="set-ws-ico" aria-hidden="true"><circle cx="8" cy="8" r="5.8"/><path d="M2.5 8h11M8 2.2a9 9 0 0 1 0 11.6M8 2.2a9 9 0 0 0 0 11.6"/></svg>
-          <span class="set-ws-name" data-i18n="set.globalTitle">本机全局</span>
-          <span class="set-ws-sep" aria-hidden="true">·</span>
-          <span class="set-ws-path" id="set-global-desc" data-i18n="set.globalProxyDesc">所有工作区共享，无需修改宿主机代理</span>
-        </div>
-      </div>
-
-      <div class="set-bar">
-        <div class="seg" id="set-tabs" role="tablist">
-          <button type="button" class="seg-btn active" role="tab" data-tab="proxy" data-i18n="set.tab.proxy">全局代理</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="mounts" data-i18n="set.tab.mounts">文件</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="identity" data-i18n="set.tab.identity">伪装</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="advanced" data-i18n="set.tab.advanced">桥接与高级</button>
-          <button type="button" class="seg-btn" role="tab" data-tab="data" data-i18n="set.tab.data">本机资源</button>
-        </div>
-        <div class="search-wrap">
+      <aside class="set-sidebar" aria-label="Settings navigation">
+        <div class="set-side-search">
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" class="search-ico" aria-hidden="true"><circle cx="7.2" cy="7.2" r="4.4"/><path d="m10.5 10.5 2.8 2.8"/></svg>
           <input type="search" name="settings-search" class="set-search" id="set-search" data-i18n-placeholder="set.searchPlaceholder" placeholder="查找设置" spellcheck="false">
         </div>
-      </div>
 
-      <div class="list" id="set-list">
-        <div class="set-sec-head" data-tab="proxy" data-sec="1" data-i18n="set.sec.globalProxy">虚拟机全局出口（所有工作区共享）</div>
+        <div class="set-nav-sec" id="set-tabs" role="tablist">
+          <div class="set-nav-cap" data-i18n="set.globalTitle">本机全局</div>
+          <button type="button" class="set-nav-btn active" role="tab" data-tab="proxy">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M2.2 8h11.6M8 2a9.2 9.2 0 0 1 0 12M8 2a9.2 9.2 0 0 0 0 12"/></svg>
+            <span data-i18n="set.tab.proxy">全局代理</span>
+            <span class="set-nav-dot" id="nav-proxy-dot" hidden></span>
+          </button>
+          <button type="button" class="set-nav-btn" role="tab" data-tab="data">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.2 8 2.3l5.5 2.9L8 8.1 2.5 5.2Z"/><path d="M2.5 8.4 8 11.3l5.5-2.9M2.5 11.4 8 14.3l5.5-2.9"/></svg>
+            <span data-i18n="set.tab.data">本机资源</span>
+          </button>
 
-        <div class="set-row" id="row-proxy-mode" data-tab="proxy" data-keywords="proxy mode builtin direct 代理 模式 全局 直连">
-          <div class="row-meta">
-            <span class="row-title" data-i18n="set.proxyMode">内置全局代理</span>
-            <div class="row-desc" data-i18n="set.proxyModeDesc">开启后虚拟机所有出站流量自动走内置 Mihomo，与宿主机分流互不干扰</div>
-          </div>
-          <div class="seg" id="seg-proxy-mode" role="group">
-            <button type="button" class="seg-btn" data-pmode="direct" data-i18n="set.proxyMode.direct">关闭</button>
-            <button type="button" class="seg-btn" data-pmode="builtin" data-i18n="set.proxyMode.builtin">开启</button>
-          </div>
-        </div>
+          <div class="set-nav-sep" aria-hidden="true"></div>
 
-        <div class="set-row" id="row-builtin-proxy-source" data-tab="proxy" data-proxy-group="builtin" data-keywords="proxy node subscription vless trojan ss hysteria2 yaml 节点 订阅 链接">
-          <div class="row-meta">
-            <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅 / YAML</label>
-            <div class="row-desc" data-i18n="set.proxySourceDesc">支持 vless/hy2/ss/trojan 链接、机场订阅或本地 Clash YAML 文件</div>
-          </div>
-          <div class="row-actions" style="max-width:56%;flex:1;justify-content:flex-end">
-            <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="粘贴链接或选择 YAML" spellcheck="false">
-            <button type="button" class="btn-sec" id="btn-proxy-pick-file" data-i18n="set.proxyPickFile" hidden>选 YAML</button>
-            <button type="button" class="btn-sec" id="btn-proxy-import" data-i18n="set.proxyImport">导入</button>
-          </div>
-        </div>
-
-        <div class="set-row" id="row-builtin-proxy-node" data-tab="proxy" data-proxy-group="builtin" data-keywords="proxy exit node 出口 节点">
-          <div class="row-meta">
-            <span class="row-title" data-i18n="set.proxyNode">前置 / 出口节点</span>
-            <div class="row-desc" data-i18n="set.proxyNodeDesc">虚拟机出站与 DNS 解析所使用的海外代理节点</div>
-          </div>
-          <button type="button" class="field has-chev" id="btn-proxy-node" aria-haspopup="dialog" aria-expanded="false" disabled>
-            <span id="lbl-proxy-node" data-i18n="set.proxyNodeEmpty">未导入节点</span>
+          <div class="set-nav-cap" data-i18n="set.scopeWorkspace">工作区</div>
+          <button type="button" class="set-nav-ws" id="btn-set-workspace" data-i18n-aria="top.wsAria" aria-haspopup="dialog" aria-expanded="false">
+            <span class="set-nav-ws-left">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6a1.5 1.5 0 0 1 1.1.48l.82.9A1 1 0 0 0 8.76 4.7H12.5A1.5 1.5 0 0 1 14 6.2v5.3a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>
+              <span class="set-nav-ws-name" id="set-ws-name">workspace</span>
+            </span>
             <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
           </button>
-        </div>
+          <span id="set-ws-path" hidden>.agentc/settings.json</span>
 
-        <div class="set-row" id="row-builtin-proxy-landing" data-tab="proxy" data-proxy-group="builtin" data-keywords="landing residential socks5 dialer 链式 落地 住宅">
-          <div class="row-meta">
-            <span class="row-title" data-i18n="set.proxyLanding">链式落地（可选）</span>
-            <div class="row-desc" data-i18n="set.proxyLandingDesc">第二跳住宅/ISP 节点，自动通过前置节点中转，对外隐藏机房 IP</div>
-          </div>
-          <button type="button" class="field has-chev" id="btn-proxy-landing" aria-haspopup="dialog" aria-expanded="false">
-            <span id="lbl-proxy-landing" data-i18n="set.proxyLandingNone">不使用</span>
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          <button type="button" class="set-nav-btn" role="tab" data-tab="mounts">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.5h5.8L12.5 5.7V13a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z"/><path d="M9 2.5v3.5h3.5"/></svg>
+            <span data-i18n="set.tab.mounts">文件与环境</span>
+          </button>
+          <button type="button" class="set-nav-btn" role="tab" data-tab="identity">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 13 4.4v3.4c0 3.1-2.1 5.4-5 6.2-2.9-.8-5-3.1-5-6.2V4.4L8 2.2Z"/></svg>
+            <span data-i18n="set.tab.identity">伪装与网络</span>
+          </button>
+          <button type="button" class="set-nav-btn" role="tab" data-tab="advanced">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--card)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--card)"/><circle cx="6.5" cy="11.5" r="1.4" fill="var(--card)"/></svg>
+            <span data-i18n="set.tab.advanced">MCP 与高级</span>
+          </button>
+          <button type="button" class="set-nav-btn" role="tab" data-tab="json">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 3.5c-1 0-1.5.5-1.5 1.5v1.8c0 .7-.4 1.2-1 1.2.6 0 1 .5 1 1.2V11c0 1 .5 1.5 1.5 1.5M10.5 3.5c1 0 1.5.5 1.5 1.5v1.8c0 .7.4 1.2 1 1.2-.6 0-1 .5-1 1.2V11c0 1-.5 1.5-1.5 1.5"/></svg>
+            <span data-i18n="set.tab.json">原始 JSON</span>
           </button>
         </div>
+      </aside>
 
-        <div class="set-row" id="row-builtin-proxy-test" data-tab="proxy" data-proxy-group="builtin" data-keywords="test connectivity ping dns latency ip 测试 连通性 测速">
-          <div class="row-meta">
-            <div class="row-title" data-i18n="set.proxyTestTitle">连通性测试</div>
-            <div id="lbl-proxy-test-result" class="row-desc" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-i18n="set.proxyTestIdle">模拟虚拟机真实路径验证 DNS 解析与最终出口 IP</div>
-          </div>
-          <button type="button" class="btn-sec" id="btn-proxy-test" data-i18n="set.proxyTestBtn" disabled>测试</button>
-        </div>
-
-        <div class="set-sec-head" data-tab="mounts" data-sec="1" data-i18n="set.sec.files">目录隔离与挂载</div>
-
-        <div class="set-row" id="row-excludes" data-tab="mounts" data-keywords="excludes excluded folders mask 排除 遮蔽 目录">
-          <div class="row-meta">
-            <label class="row-title" for="f-excludes" data-i18n="set.excludes">排除目录</label>
-            <div class="row-desc" data-i18n="set.excludesDesc">用空目录遮蔽敏感文件夹，Agent 无法读取，多个用逗号分隔</div>
-          </div>
-          <input id="f-excludes" name="excludes" class="set-input" data-i18n-placeholder="set.excludesPlaceholder" placeholder=".env, secrets" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-mounts" data-tab="mounts" data-keywords="additional mounts bind volume 额外 挂载">
-          <div class="row-meta">
-            <label class="row-title" for="f-mounts" data-i18n="set.mounts">额外挂载</label>
-            <div class="row-desc" data-i18n="set.mountsDesc">把宿主机其他目录或文件映射进容器，多个用逗号分隔</div>
-          </div>
-          <input id="f-mounts" name="additional-mounts" class="set-input" data-i18n-placeholder="set.mountsPlaceholder" placeholder="~/.gitconfig, ~/docs" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-mount-scheme" data-tab="mounts" data-keywords="mount path scheme workspace host 挂载 路径">
-          <div class="row-meta">
-            <span class="row-title" data-i18n="set.mountScheme">挂载路径模式</span>
-            <div class="row-desc" data-i18n="set.mountSchemeDesc">工作区在容器内的目录路径，默认映射为 /workspace（隐藏本机用户名）</div>
-          </div>
-          <button type="button" class="field has-chev" id="btn-mount-scheme" aria-haspopup="dialog" aria-expanded="false">
-            <span id="lbl-mount-scheme">默认 (/workspace)</span>
-            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-          </button>
-        </div>
-
-        <div class="set-sec-head" data-tab="mounts" data-sec="1" data-i18n="set.sec.env">环境变量</div>
-
-        <div class="set-row" id="row-env-head" data-tab="mounts" data-keywords="environment variables env 环境变量">
-          <div class="row-meta">
-            <span class="row-title" data-i18n="set.env">自定义环境变量</span>
-            <div class="row-desc" data-i18n="set.envDesc">仅注入当前工作区容器的键值对，修改后自动保存</div>
-          </div>
-          <button type="button" class="btn-sec" id="btn-add-env" data-i18n="set.addEnv">＋ 添加变量</button>
-        </div>
-
-        <div class="env-list-wrap" id="env-rows" data-tab="mounts" data-keywords="environment variables env key value 环境变量">
-          <div class="env-row">
-            <input name="env-key" class="set-input env-key" placeholder="KEY" spellcheck="false">
-            <span class="env-eq">=</span>
-            <input name="env-val" class="set-input env-val" placeholder="VALUE" spellcheck="false">
-            <button type="button" class="icon-btn env-del" aria-label="Remove">
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6M9 3l-6 6"/></svg>
-            </button>
-          </div>
-        </div>
-
-        <div class="set-sec-head" data-tab="identity" data-sec="1" data-i18n="set.sec.identity">系统环境伪装（仅当前工作区）</div>
-
-        <div class="set-row" id="row-hostname" data-tab="identity" data-keywords="hostname guest 主机名">
-          <div class="row-meta">
-            <label class="row-title" for="f-hostname" data-i18n="set.hostname">主机名</label>
-            <div class="row-desc" data-i18n="set.hostnameDesc">容器内显示的电脑名称，留空默认 dev</div>
-          </div>
-          <input id="f-hostname" name="hostname" class="set-input set-input-sm" placeholder="dev" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-timezone" data-tab="identity" data-keywords="timezone tz 时区">
-          <div class="row-meta">
-            <label class="row-title" for="f-timezone" data-i18n="set.timezone">时区</label>
-            <div class="row-desc" data-i18n="set.timezoneDesc">容器内系统时区，留空在代理模式下默认 America/Los_Angeles</div>
-          </div>
-          <input id="f-timezone" name="timezone" class="set-input" placeholder="America/Los_Angeles" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-locale" data-tab="identity" data-keywords="locale lang 区域 语言">
-          <div class="row-meta">
-            <label class="row-title" for="f-locale" data-i18n="set.locale">区域语言</label>
-            <div class="row-desc" data-i18n="set.localeDesc">容器内 POSIX 语言，留空在代理模式下默认 en_US.UTF-8</div>
-          </div>
-          <input id="f-locale" name="locale" class="set-input set-input-sm" placeholder="en_US.UTF-8" spellcheck="false">
-        </div>
-
-        <div class="set-sec-head" data-tab="identity" data-sec="1" data-i18n="set.sec.wsProxy">单独 SOCKS5 覆盖（仅关闭全局代理时生效）</div>
-
-        <div class="set-row" id="row-socks5-proxy" data-tab="identity" data-keywords="socks5 proxy network 代理 网络">
-          <div class="row-meta">
-            <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">自定义 SOCKS5 地址</label>
-            <div class="row-desc" data-i18n="set.socks5ProxyDesc">仅当「全局代理」关闭时生效，留空则直连</div>
-          </div>
-          <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-socks5-dns" data-tab="identity" data-keywords="socks5 dns resolver 域名解析">
-          <div class="row-meta">
-            <label class="row-title" for="f-socks5-dns" data-i18n="set.socks5Dns">SOCKS5 DNS</label>
-            <div class="row-desc" data-i18n="set.socks5DnsDesc">配合自定义 SOCKS5 使用的远端 DNS，留空默认 1.1.1.1:53</div>
-          </div>
-          <input id="f-socks5-dns" name="socks5-dns" class="set-input" placeholder="1.1.1.1:53" spellcheck="false">
-        </div>
-
-        <div class="set-sec-head" data-tab="advanced" data-sec="1" data-i18n="set.sec.mcp">宿主机 MCP 桥接</div>
-
-        <div class="set-row" id="row-mcp-upstream" data-tab="advanced" data-keywords="mcp proxy upstream localhost 上游">
-          <div class="row-meta">
-            <label class="row-title" for="f-mcp-upstream" data-i18n="set.mcpUpstream">MCP 代理上游</label>
-            <div class="row-desc" data-i18n="set.mcpUpstreamDesc">把宿主机本地 HTTP MCP 服务安全转发进容器（不需要可留空）</div>
-          </div>
-          <input id="f-mcp-upstream" name="mcp-upstream" class="set-input" placeholder="http://127.0.0.1:3425" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-mcp-port" data-tab="advanced" data-keywords="mcp proxy port 端口">
-          <div class="row-meta">
-            <label class="row-title" for="f-mcp-port" data-i18n="set.mcpPort">容器内 MCP 端口</label>
-            <div class="row-desc" data-i18n="set.mcpPortDesc">容器里访问 mcp.internal 时使用的端口，默认 3426</div>
-          </div>
-          <input id="f-mcp-port" name="mcp-port" class="set-input set-input-sm" type="number" min="1" max="65535" placeholder="3426">
-        </div>
-
-        <div class="set-row" id="row-mcp-alias" data-tab="advanced" data-keywords="mcp proxy alias hostname 别名">
-          <div class="row-meta">
-            <label class="row-title" for="f-mcp-alias" data-i18n="set.mcpAlias">MCP 脱敏主机名</label>
-            <div class="row-desc" data-i18n="set.mcpAliasDesc">在 MCP 返回内容里替换本机真实电脑名，防止泄露宿主机身份</div>
-          </div>
-          <input id="f-mcp-alias" name="mcp-alias" class="set-input set-input-sm" placeholder="dev-host" spellcheck="false">
-        </div>
-
-        <div class="set-sec-head" data-tab="advanced" data-sec="1" data-i18n="set.sec.args">Agent 启动参数</div>
-
-        <div class="set-row" id="row-default-args" data-tab="advanced" data-keywords="default arguments cli 默认 参数">
-          <div class="row-meta">
-            <label class="row-title" for="f-default-args" data-i18n="set.defaultArgs">默认参数</label>
-            <div class="row-desc" data-i18n="set.defaultArgsDesc">启动时未额外传参才使用的默认参数，逗号分隔</div>
-          </div>
-          <input id="f-default-args" name="default-args" class="set-input" placeholder="--model, opus" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-additional-args" data-tab="advanced" data-keywords="additional arguments extra cli 附加 参数">
-          <div class="row-meta">
-            <label class="row-title" for="f-additional-args" data-i18n="set.additionalArgs">附加参数</label>
-            <div class="row-desc" data-i18n="set.additionalArgsDesc">每次启动都会固定追加的命令行参数，逗号分隔</div>
-          </div>
-          <input id="f-additional-args" name="additional-args" class="set-input" placeholder="--verbose" spellcheck="false">
-        </div>
-
-        <button type="button" class="set-expert-btn" id="btn-toggle-expert" data-tab="advanced" data-sec="1" aria-expanded="false">
-          <span data-i18n="set.sec.expert">专家选项（一般无需修改）</span>
-          <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-        </button>
-
-        <div class="set-row" id="row-bootstrap" data-tab="advanced" data-expert="1" data-keywords="bootstrap init script 启动 脚本">
-          <div class="row-meta">
-            <label class="row-title" for="f-bootstrap" data-i18n="set.bootstrap">启动初始化脚本</label>
-            <div class="row-desc" data-i18n="set.bootstrapDesc">容器就绪后、主 Agent 运行前执行的自定义脚本路径</div>
-          </div>
-          <input id="f-bootstrap" name="bootstrap" class="set-input" placeholder=".agentc/bootstrap.sh" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-respect-entrypoint" data-tab="advanced" data-expert="1" data-keywords="respect image entrypoint 入口点">
-          <div class="row-meta">
-            <label class="row-title" for="f-respect-entrypoint" data-i18n="set.respectEntrypoint">保留镜像入口点</label>
-            <div class="row-desc" data-i18n="set.respectEntrypointDesc">跳过 agentc 引导，直接执行自定义镜像自带的 ENTRYPOINT</div>
-          </div>
-          <label class="lib-switch">
-            <input type="checkbox" id="f-respect-entrypoint" name="respect-entrypoint">
-            <span class="lib-switch-track"></span>
-          </label>
-        </div>
-
-        <div class="set-row" id="row-acp-bridge" data-tab="advanced" data-expert="1" data-keywords="acp stdio bridge mcp 桥接">
-          <div class="row-meta">
-            <label class="row-title" for="f-acp-bridge" data-i18n="set.acpBridge">ACP 标准流桥接</label>
-            <div class="row-desc" data-i18n="set.acpBridgeDesc">允许在宿主机执行 ACP 客户端传入的 stdio MCP 命令</div>
-          </div>
-          <label class="lib-switch">
-            <input type="checkbox" id="f-acp-bridge" name="acp-bridge">
-            <span class="lib-switch-track"></span>
-          </label>
-        </div>
-
-        <div class="set-row" id="row-raw-configs" data-tab="advanced" data-expert="1" data-keywords="configurations presets layers combo 配置 预设 组合 环境">
-          <div class="row-meta">
-            <label class="row-title" for="f-raw-configs" data-i18n="set.rawConfigs">原始配置组合</label>
-            <div class="row-desc" data-i18n="set.rawConfigsDesc">与首页工具环境同步，最后一项决定容器默认启动的 Agent</div>
-          </div>
-          <input id="f-raw-configs" name="configurations" class="set-input" placeholder="node24, claude" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-image" data-tab="advanced" data-expert="1" data-keywords="container image ghcr 镜像">
-          <div class="row-meta">
-            <label class="row-title" for="f-image" data-i18n="set.image">原始容器镜像</label>
-            <div class="row-desc" data-i18n="set.imageDesc">与首页镜像选择同步，留空使用默认基础镜像</div>
-          </div>
-          <input id="f-image" name="image" class="set-input" placeholder="ghcr.io/laosb/claudec:latest" spellcheck="false">
-        </div>
-
-        <div class="set-row" id="row-docker-runtime" data-tab="advanced" data-expert="1" data-keywords="docker runtime oci runsc kata runc 运行时">
-          <div class="row-meta">
-            <label class="row-title" for="f-docker-runtime" data-i18n="set.dockerRuntime">Docker OCI 运行时</label>
-            <div class="row-desc" data-i18n="set.dockerRuntimeDesc">仅切换为 Docker 引擎时生效（如 runsc、kata）；Apple 虚拟机下无效</div>
-          </div>
-          <input id="f-docker-runtime" name="docker-runtime" class="set-input set-input-sm" placeholder="runsc" spellcheck="false">
-        </div>
-
-        <div class="empty-row" id="set-empty-row" data-i18n="set.noMatch" hidden>无匹配设置项</div>
-      </div>
-
-      <div id="panel-data" hidden>
-        <div class="sec-cap" data-i18n="data.profilesCap">账号数据方案 (Profiles)</div>
-        <div class="sec-sub" data-i18n="data.profilesDesc">每个方案对应独立的容器 /home/agent 目录，保存登录态与历史对话</div>
-        <div class="list" id="data-profiles-list"></div>
-
-        <div class="sec-cap" data-i18n="data.configsCap">官方预设仓库</div>
-        <div class="sec-sub" data-i18n="data.configsDesc">内置 Claude / Codex / agy / Node 等自动安装脚本，可随时拉取更新</div>
-        <div class="list" id="data-configs-list">
-          <div class="data-row" id="row-data-configs">
-            <div class="data-main">
-              <span class="dot" id="cfg-dot"></span>
-              <span class="data-name" data-i18n="data.configsRow">官方配置预设</span>
-              <span class="mono-tag" id="cfg-commit">...</span>
+      <div class="set-main">
+        <div class="set-main-inner">
+          <div class="set-page-head" id="set-page-head">
+            <div class="set-page-title-row">
+              <span class="set-page-title" id="set-page-title">全局代理</span>
+              <span class="set-scope-pill is-global" id="set-page-scope">本机全局</span>
             </div>
-            <div class="row-actions">
-              <button type="button" class="btn-ghost" id="btn-cfg-finder" data-i18n="data.finder" hidden>访达</button>
-              <button type="button" class="btn-sec" id="btn-cfg-update" data-i18n="data.update">更新</button>
+            <div class="set-page-desc" id="set-page-desc">所有工作区共享的虚拟机网络出口，无需修改宿主机代理</div>
+          </div>
+
+          <div id="set-list" style="display:flex;flex-direction:column;gap:14px">
+            <div class="set-group" data-tab="proxy">
+              <div class="list">
+                <div class="set-row first-visible" id="row-proxy-mode" data-tab="proxy" data-keywords="proxy mode builtin direct 代理 模式 全局 直连">
+                  <div class="row-meta">
+                    <span class="row-title" data-i18n="set.proxyMode">内置全局代理</span>
+                    <div class="row-desc" data-i18n="set.proxyModeDesc">开启后虚拟机所有出站流量自动走内置 Mihomo，与宿主机分流互不干扰</div>
+                  </div>
+                  <div class="seg" id="seg-proxy-mode" role="group">
+                    <button type="button" class="seg-btn" data-pmode="direct" data-i18n="set.proxyMode.direct">关闭</button>
+                    <button type="button" class="seg-btn" data-pmode="builtin" data-i18n="set.proxyMode.builtin">开启</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="proxy" data-proxy-group="builtin">
+              <div class="set-group-cap" data-i18n="set.sec.proxyRoute">节点与出口链路</div>
+              <div class="list">
+                <div class="set-row" id="row-builtin-proxy-source" data-tab="proxy" data-proxy-group="builtin" data-keywords="proxy node subscription vless trojan ss hysteria2 yaml 节点 订阅 链接">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-builtin-proxy-source" data-i18n="set.proxySource">节点 / 订阅 / YAML</label>
+                    <div class="row-desc" data-i18n="set.proxySourceDesc">支持 vless/hy2/ss/trojan 链接、机场订阅或本地 Clash YAML 文件</div>
+                  </div>
+                  <div class="row-actions" style="max-width:56%;flex:1;justify-content:flex-end">
+                    <input id="f-builtin-proxy-source" name="builtin-proxy-source" class="set-input" style="max-width:none;flex:1" data-i18n-placeholder="set.proxySourcePlaceholder" placeholder="粘贴链接或选择 YAML" spellcheck="false">
+                    <button type="button" class="btn-sec" id="btn-proxy-pick-file" data-i18n="set.proxyPickFile" hidden>选 YAML</button>
+                    <button type="button" class="btn-sec" id="btn-proxy-import" data-i18n="set.proxyImport">导入</button>
+                  </div>
+                </div>
+
+                <div class="set-row" id="row-builtin-proxy-node" data-tab="proxy" data-proxy-group="builtin" data-keywords="proxy exit node 出口 节点">
+                  <div class="row-meta">
+                    <span class="row-title" data-i18n="set.proxyNode">前置 / 出口节点</span>
+                    <div class="row-desc" data-i18n="set.proxyNodeDesc">虚拟机出站与 DNS 解析所使用的海外代理节点</div>
+                  </div>
+                  <button type="button" class="field has-chev" id="btn-proxy-node" aria-haspopup="dialog" aria-expanded="false" disabled>
+                    <span id="lbl-proxy-node" data-i18n="set.proxyNodeEmpty">未导入节点</span>
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                  </button>
+                </div>
+
+                <div class="set-row" id="row-builtin-proxy-landing" data-tab="proxy" data-proxy-group="builtin" data-keywords="landing residential socks5 dialer 链式 落地 住宅">
+                  <div class="row-meta">
+                    <span class="row-title" data-i18n="set.proxyLanding">链式落地（可选）</span>
+                    <div class="row-desc" data-i18n="set.proxyLandingDesc">第二跳住宅/ISP 节点，自动通过前置节点中转，对外隐藏机房 IP</div>
+                  </div>
+                  <button type="button" class="field has-chev" id="btn-proxy-landing" aria-haspopup="dialog" aria-expanded="false">
+                    <span id="lbl-proxy-landing" data-i18n="set.proxyLandingNone">不使用</span>
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                  </button>
+                </div>
+
+                <div class="set-row" id="row-builtin-proxy-test" data-tab="proxy" data-proxy-group="builtin" data-keywords="test connectivity ping dns latency ip 测试 连通性 测速">
+                  <div class="row-meta">
+                    <div class="row-title" data-i18n="set.proxyTestTitle">连通性测试</div>
+                    <div id="lbl-proxy-test-result" class="row-desc" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-i18n="set.proxyTestIdle">模拟虚拟机真实路径验证 DNS 解析与最终出口 IP</div>
+                  </div>
+                  <button type="button" class="btn-sec" id="btn-proxy-test" data-i18n="set.proxyTestBtn" disabled>测试</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="mounts">
+              <div class="set-group-cap" data-i18n="set.sec.files">目录隔离与挂载</div>
+              <div class="list">
+                <div class="set-row" id="row-excludes" data-tab="mounts" data-keywords="excludes excluded folders mask 排除 遮蔽 目录">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-excludes" data-i18n="set.excludes">排除目录</label>
+                    <div class="row-desc" data-i18n="set.excludesDesc">用空目录遮蔽敏感文件夹，Agent 无法读取，多个用逗号分隔</div>
+                  </div>
+                  <input id="f-excludes" name="excludes" class="set-input" data-i18n-placeholder="set.excludesPlaceholder" placeholder=".env, secrets" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-mounts" data-tab="mounts" data-keywords="additional mounts bind volume 额外 挂载">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-mounts" data-i18n="set.mounts">额外挂载</label>
+                    <div class="row-desc" data-i18n="set.mountsDesc">把宿主机其他目录或文件映射进容器，多个用逗号分隔</div>
+                  </div>
+                  <input id="f-mounts" name="additional-mounts" class="set-input" data-i18n-placeholder="set.mountsPlaceholder" placeholder="~/.gitconfig, ~/docs" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-mount-scheme" data-tab="mounts" data-keywords="mount path scheme workspace host 挂载 路径">
+                  <div class="row-meta">
+                    <span class="row-title" data-i18n="set.mountScheme">挂载路径模式</span>
+                    <div class="row-desc" data-i18n="set.mountSchemeDesc">工作区在容器内的目录路径，默认映射为 /workspace（隐藏本机用户名）</div>
+                  </div>
+                  <button type="button" class="field has-chev" id="btn-mount-scheme" aria-haspopup="dialog" aria-expanded="false">
+                    <span id="lbl-mount-scheme">默认 (/workspace)</span>
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="mounts">
+              <div class="set-group-cap" data-i18n="set.sec.env">环境变量</div>
+              <div class="list">
+                <div class="set-row" id="row-env-head" data-tab="mounts" data-keywords="environment variables env 环境变量">
+                  <div class="row-meta">
+                    <span class="row-title" data-i18n="set.env">自定义环境变量</span>
+                    <div class="row-desc" data-i18n="set.envDesc">仅注入当前工作区容器的键值对，修改后自动保存</div>
+                  </div>
+                  <button type="button" class="btn-sec" id="btn-add-env" data-i18n="set.addEnv">＋ 添加变量</button>
+                </div>
+
+                <div class="env-list-wrap" id="env-rows" data-tab="mounts" data-keywords="environment variables env key value 环境变量">
+                  <div class="env-row">
+                    <input name="env-key" class="set-input env-key" placeholder="KEY" spellcheck="false">
+                    <span class="env-eq">=</span>
+                    <input name="env-val" class="set-input env-val" placeholder="VALUE" spellcheck="false">
+                    <button type="button" class="icon-btn env-del" aria-label="Remove">
+                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m3 3 6 6M9 3l-6 6"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="identity">
+              <div class="set-group-cap" data-i18n="set.sec.identity">系统环境伪装</div>
+              <div class="list">
+                <div class="set-row" id="row-hostname" data-tab="identity" data-keywords="hostname guest 主机名">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-hostname" data-i18n="set.hostname">主机名</label>
+                    <div class="row-desc" data-i18n="set.hostnameDesc">容器内显示的电脑名称，留空默认 dev</div>
+                  </div>
+                  <input id="f-hostname" name="hostname" class="set-input set-input-sm" placeholder="dev" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-timezone" data-tab="identity" data-keywords="timezone tz 时区">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-timezone" data-i18n="set.timezone">时区</label>
+                    <div class="row-desc" data-i18n="set.timezoneDesc">容器内系统时区，留空在代理模式下默认 America/Los_Angeles</div>
+                  </div>
+                  <input id="f-timezone" name="timezone" class="set-input" placeholder="America/Los_Angeles" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-locale" data-tab="identity" data-keywords="locale lang 区域 语言">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-locale" data-i18n="set.locale">区域语言</label>
+                    <div class="row-desc" data-i18n="set.localeDesc">容器内 POSIX 语言，留空在代理模式下默认 en_US.UTF-8</div>
+                  </div>
+                  <input id="f-locale" name="locale" class="set-input set-input-sm" placeholder="en_US.UTF-8" spellcheck="false">
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="identity">
+              <div class="set-group-cap" data-i18n="set.sec.wsProxy">单独 SOCKS5 覆盖（仅关闭全局代理时生效）</div>
+              <div class="list">
+                <div class="set-row" id="row-socks5-proxy" data-tab="identity" data-keywords="socks5 proxy network 代理 网络">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">自定义 SOCKS5 地址</label>
+                    <div class="row-desc" data-i18n="set.socks5ProxyDesc">仅当「全局代理」关闭时生效，留空则直连</div>
+                  </div>
+                  <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-socks5-dns" data-tab="identity" data-keywords="socks5 dns resolver 域名解析">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-socks5-dns" data-i18n="set.socks5Dns">SOCKS5 DNS</label>
+                    <div class="row-desc" data-i18n="set.socks5DnsDesc">配合自定义 SOCKS5 使用的远端 DNS，留空默认 1.1.1.1:53</div>
+                  </div>
+                  <input id="f-socks5-dns" name="socks5-dns" class="set-input" placeholder="1.1.1.1:53" spellcheck="false">
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="advanced">
+              <div class="set-group-cap" data-i18n="set.sec.mcp">宿主机 MCP 桥接</div>
+              <div class="list">
+                <div class="set-row" id="row-mcp-upstream" data-tab="advanced" data-keywords="mcp proxy upstream localhost 上游">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-mcp-upstream" data-i18n="set.mcpUpstream">MCP 代理上游</label>
+                    <div class="row-desc" data-i18n="set.mcpUpstreamDesc">把宿主机本地 HTTP MCP 服务安全转发进容器（不需要可留空）</div>
+                  </div>
+                  <input id="f-mcp-upstream" name="mcp-upstream" class="set-input" placeholder="http://127.0.0.1:3425" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-mcp-port" data-tab="advanced" data-keywords="mcp proxy port 端口">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-mcp-port" data-i18n="set.mcpPort">容器内 MCP 端口</label>
+                    <div class="row-desc" data-i18n="set.mcpPortDesc">容器里访问 mcp.internal 时使用的端口，默认 3426</div>
+                  </div>
+                  <input id="f-mcp-port" name="mcp-port" class="set-input set-input-sm" type="number" min="1" max="65535" placeholder="3426">
+                </div>
+
+                <div class="set-row" id="row-mcp-alias" data-tab="advanced" data-keywords="mcp proxy alias hostname 别名">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-mcp-alias" data-i18n="set.mcpAlias">MCP 脱敏主机名</label>
+                    <div class="row-desc" data-i18n="set.mcpAliasDesc">在 MCP 返回内容里替换本机真实电脑名，防止泄露宿主机身份</div>
+                  </div>
+                  <input id="f-mcp-alias" name="mcp-alias" class="set-input set-input-sm" placeholder="dev-host" spellcheck="false">
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="advanced">
+              <div class="set-group-cap" data-i18n="set.sec.args">Agent 启动参数</div>
+              <div class="list">
+                <div class="set-row" id="row-default-args" data-tab="advanced" data-keywords="default arguments cli 默认 参数">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-default-args" data-i18n="set.defaultArgs">默认参数</label>
+                    <div class="row-desc" data-i18n="set.defaultArgsDesc">启动时未额外传参才使用的默认参数，逗号分隔</div>
+                  </div>
+                  <input id="f-default-args" name="default-args" class="set-input" placeholder="--model, opus" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-additional-args" data-tab="advanced" data-keywords="additional arguments extra cli 附加 参数">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-additional-args" data-i18n="set.additionalArgs">附加参数</label>
+                    <div class="row-desc" data-i18n="set.additionalArgsDesc">每次启动都会固定追加的命令行参数，逗号分隔</div>
+                  </div>
+                  <input id="f-additional-args" name="additional-args" class="set-input" placeholder="--verbose" spellcheck="false">
+                </div>
+              </div>
+            </div>
+
+            <div class="set-group" data-tab="advanced" id="group-expert-toggle">
+              <button type="button" class="set-expert-card-btn" id="btn-toggle-expert" aria-expanded="false">
+                <span data-i18n="set.sec.expert">专家选项（一般无需修改）</span>
+                <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+              </button>
+            </div>
+
+            <div class="set-group" data-tab="advanced" data-expert-group="1">
+              <div class="list">
+                <div class="set-row" id="row-bootstrap" data-tab="advanced" data-expert="1" data-keywords="bootstrap init script 启动 脚本">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-bootstrap" data-i18n="set.bootstrap">启动初始化脚本</label>
+                    <div class="row-desc" data-i18n="set.bootstrapDesc">容器就绪后、主 Agent 运行前执行的自定义脚本路径</div>
+                  </div>
+                  <input id="f-bootstrap" name="bootstrap" class="set-input" placeholder=".agentc/bootstrap.sh" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-respect-entrypoint" data-tab="advanced" data-expert="1" data-keywords="respect image entrypoint 入口点">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-respect-entrypoint" data-i18n="set.respectEntrypoint">保留镜像入口点</label>
+                    <div class="row-desc" data-i18n="set.respectEntrypointDesc">跳过 agentc 引导，直接执行自定义镜像自带的 ENTRYPOINT</div>
+                  </div>
+                  <label class="lib-switch">
+                    <input type="checkbox" id="f-respect-entrypoint" name="respect-entrypoint">
+                    <span class="lib-switch-track"></span>
+                  </label>
+                </div>
+
+                <div class="set-row" id="row-acp-bridge" data-tab="advanced" data-expert="1" data-keywords="acp stdio bridge mcp 桥接">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-acp-bridge" data-i18n="set.acpBridge">ACP 标准流桥接</label>
+                    <div class="row-desc" data-i18n="set.acpBridgeDesc">允许在宿主机执行 ACP 客户端传入的 stdio MCP 命令</div>
+                  </div>
+                  <label class="lib-switch">
+                    <input type="checkbox" id="f-acp-bridge" name="acp-bridge">
+                    <span class="lib-switch-track"></span>
+                  </label>
+                </div>
+
+                <div class="set-row" id="row-raw-configs" data-tab="advanced" data-expert="1" data-keywords="configurations presets layers combo 配置 预设 组合 环境">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-raw-configs" data-i18n="set.rawConfigs">原始配置组合</label>
+                    <div class="row-desc" data-i18n="set.rawConfigsDesc">与首页工具环境同步，最后一项决定容器默认启动的 Agent</div>
+                  </div>
+                  <input id="f-raw-configs" name="configurations" class="set-input" placeholder="node24, claude" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-image" data-tab="advanced" data-expert="1" data-keywords="container image ghcr 镜像">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-image" data-i18n="set.image">原始容器镜像</label>
+                    <div class="row-desc" data-i18n="set.imageDesc">与首页镜像选择同步，留空使用默认基础镜像</div>
+                  </div>
+                  <input id="f-image" name="image" class="set-input" placeholder="ghcr.io/laosb/claudec:latest" spellcheck="false">
+                </div>
+
+                <div class="set-row" id="row-docker-runtime" data-tab="advanced" data-expert="1" data-keywords="docker runtime oci runsc kata runc 运行时">
+                  <div class="row-meta">
+                    <label class="row-title" for="f-docker-runtime" data-i18n="set.dockerRuntime">Docker OCI 运行时</label>
+                    <div class="row-desc" data-i18n="set.dockerRuntimeDesc">仅切换为 Docker 引擎时生效（如 runsc、kata）；Apple 虚拟机下无效</div>
+                  </div>
+                  <input id="f-docker-runtime" name="docker-runtime" class="set-input set-input-sm" placeholder="runsc" spellcheck="false">
+                </div>
+              </div>
+            </div>
+
+            <div class="list" id="set-empty-card" hidden>
+              <div class="empty-row" id="set-empty-row" data-i18n="set.noMatch">无匹配设置项</div>
             </div>
           </div>
-        </div>
 
-        <div class="sec-cap" data-i18n="data.imagesCap">本地容器镜像缓存</div>
-        <div class="sec-sub" data-i18n="data.imagesDesc">本机已下载的 Linux 虚拟机镜像，可清理旧版本释放空间</div>
-        <div class="list" id="data-images-list"></div>
-      </div>
+          <div id="panel-data" hidden>
+            <div class="sec-cap" data-i18n="data.profilesCap">账号数据方案 (Profiles)</div>
+            <div class="sec-sub" data-i18n="data.profilesDesc">每个方案对应独立的容器 /home/agent 目录，保存登录态与历史对话</div>
+            <div class="list" id="data-profiles-list"></div>
 
-      <div id="panel-json" hidden>
-        <div class="list json-box">
-          <div class="json-head">
-            <span class="json-path" id="json-path">.agentc/settings.json</span>
-            <button type="button" class="btn-sec" id="btn-copy-json" data-i18n="json.copy">复制</button>
+            <div class="sec-cap" data-i18n="data.configsCap">官方预设仓库</div>
+            <div class="sec-sub" data-i18n="data.configsDesc">内置 Claude / Codex / agy / Node 等自动安装脚本，可随时拉取更新</div>
+            <div class="list" id="data-configs-list">
+              <div class="data-row" id="row-data-configs">
+                <div class="data-main">
+                  <span class="dot" id="cfg-dot"></span>
+                  <span class="data-name" data-i18n="data.configsRow">官方配置预设</span>
+                  <span class="mono-tag" id="cfg-commit">...</span>
+                </div>
+                <div class="row-actions">
+                  <button type="button" class="btn-ghost" id="btn-cfg-finder" data-i18n="data.finder" hidden>访达</button>
+                  <button type="button" class="btn-sec" id="btn-cfg-update" data-i18n="data.update">更新</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sec-cap" data-i18n="data.imagesCap">本地容器镜像缓存</div>
+            <div class="sec-sub" data-i18n="data.imagesDesc">本机已下载的 Linux 虚拟机镜像，可清理旧版本释放空间</div>
+            <div class="list" id="data-images-list"></div>
           </div>
-          <pre class="json-pre"><code id="json-code">{}</code></pre>
+
+          <div id="panel-json" hidden>
+            <div class="list json-box">
+              <div class="json-head">
+                <span class="json-path" id="json-path">.agentc/settings.json</span>
+                <button type="button" class="btn-sec" id="btn-copy-json" data-i18n="json.copy">复制</button>
+              </div>
+              <pre class="json-pre"><code id="json-code">{}</code></pre>
+            </div>
+          </div>
+
+          <div class="set-hint-line" id="foot-hint" hidden></div>
         </div>
       </div>
-
-      <div class="set-hint-line" id="foot-hint" hidden></div>
     </section>
 
     <section id="view-monitor" hidden>
@@ -2861,12 +3187,19 @@ enum UIAssets {
       'set.globalTitle': '本机全局',
       'set.globalDesc': '账号数据、预设仓库与本地镜像，所有工作区共享',
       'set.globalProxyDesc': '所有工作区共享的虚拟机全局网络出口，无需修改宿主机代理',
+      'set.scopeWorkspace': '当前工作区',
       'set.tab.proxy': '全局代理',
-      'set.tab.mounts': '文件',
-      'set.tab.identity': '伪装',
-      'set.tab.advanced': '桥接与高级',
+      'set.tab.mounts': '文件与环境',
+      'set.tab.identity': '伪装与网络',
+      'set.tab.advanced': 'MCP 与高级',
       'set.tab.data': '本机资源',
-      'set.tab.json': 'JSON',
+      'set.tab.json': '原始 JSON',
+      'set.pageDesc.mounts': '控制当前工作区哪些目录对容器可见，以及注入的环境变量',
+      'set.pageDesc.identity': '设置当前工作区容器内的主机名、时区、语言与单独 SOCKS5 覆盖',
+      'set.pageDesc.advanced': '配置宿主机 MCP 桥接、Agent 启动参数与底层专家选项',
+      'set.pageDesc.json': '只读查看并复制当前工作区的 .agentc/settings.json 原始配置',
+      'set.pageDesc.search': '跨全局与当前工作区的全部匹配设置项',
+      'set.sec.proxyRoute': '节点与出口链路',
       'set.sec.globalProxy': '虚拟机全局出口（所有工作区共享）',
       'set.sec.files': '目录隔离与挂载',
       'set.sec.env': '环境变量',
@@ -3111,12 +3444,19 @@ enum UIAssets {
       'set.globalTitle': 'Global',
       'set.globalDesc': 'Profiles, presets, and cached images shared across workspaces',
       'set.globalProxyDesc': 'VM-only global proxy shared across all workspaces without touching host proxy',
+      'set.scopeWorkspace': 'Workspace',
       'set.tab.proxy': 'Global Proxy',
-      'set.tab.mounts': 'Files',
+      'set.tab.mounts': 'Files & Env',
       'set.tab.identity': 'Persona',
       'set.tab.advanced': 'MCP & Adv',
       'set.tab.data': 'Resources',
-      'set.tab.json': 'JSON',
+      'set.tab.json': 'Raw JSON',
+      'set.pageDesc.mounts': 'Control which directories are visible to the container and custom env vars',
+      'set.pageDesc.identity': 'Configure guest hostname, timezone, locale, and per-workspace SOCKS5 override',
+      'set.pageDesc.advanced': 'Host MCP bridge, default launch arguments, and expert container options',
+      'set.pageDesc.json': 'Inspect and copy the current workspace .agentc/settings.json',
+      'set.pageDesc.search': 'Matching settings across global and current workspace scopes',
+      'set.sec.proxyRoute': 'Nodes & exit route',
       'set.sec.globalProxy': 'VM global exit (shared across all workspaces)',
       'set.sec.files': 'Directory isolation & mounts',
       'set.sec.env': 'Environment variables',
@@ -4255,6 +4595,7 @@ enum UIAssets {
     $('view-agents').hidden = inSettings || inMonitor;
     $('view-settings').hidden = !inSettings;
     $('view-monitor').hidden = !inMonitor;
+    $('canvas-wrap').classList.toggle('is-settings', inSettings);
     $('btn-back').hidden = !(inSettings || inMonitor);
     const settingsBtn = $('btn-settings');
     settingsBtn.classList.toggle('active', inSettings);
@@ -4713,15 +5054,11 @@ enum UIAssets {
 
   function setTab(tab) {
     state.activeTab = tab;
-    document.querySelectorAll('#set-tabs .seg-btn').forEach((btn) => {
+    document.querySelectorAll('#set-tabs .set-nav-btn').forEach((btn) => {
       const active = btn.dataset.tab === tab;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
     });
-    const jsonBtn = $('btn-set-json');
-    if (jsonBtn) {
-      jsonBtn.classList.toggle('is-active', tab === 'json');
-    }
     updateSettingsFilter();
     if (tab === 'data') {
       loadProfiles();
@@ -4734,13 +5071,27 @@ enum UIAssets {
     const query = $('set-search').value.trim().toLowerCase();
     const searching = query.length > 0;
     const isGlobalTab = !searching && (state.activeTab === 'data' || state.activeTab === 'proxy');
-    $('set-tabs').hidden = searching;
-    $('set-ws-bar').hidden = isGlobalTab;
-    $('set-global-bar').hidden = !isGlobalTab;
 
-    const globalDescEl = $('set-global-desc');
-    if (globalDescEl) {
-      globalDescEl.textContent = state.activeTab === 'proxy' ? t('set.globalProxyDesc') : t('set.globalDesc');
+    const titleEl = $('set-page-title');
+    const scopeEl = $('set-page-scope');
+    const descEl = $('set-page-desc');
+    const wsName = $('set-ws-name') ? $('set-ws-name').textContent : 'workspace';
+    if (searching) {
+      titleEl.textContent = t('set.searchPlaceholder') + ' · "' + $('set-search').value.trim() + '"';
+      scopeEl.textContent = t('set.globalTitle') + ' + ' + wsName;
+      scopeEl.classList.remove('is-global');
+      descEl.textContent = t('set.pageDesc.search');
+    } else {
+      titleEl.textContent = t('set.tab.' + state.activeTab);
+      if (isGlobalTab) {
+        scopeEl.textContent = t('set.globalTitle');
+        scopeEl.classList.add('is-global');
+        descEl.textContent = state.activeTab === 'proxy' ? t('set.globalProxyDesc') : t('set.globalDesc');
+      } else {
+        scopeEl.textContent = wsName;
+        scopeEl.classList.remove('is-global');
+        descEl.textContent = t('set.pageDesc.' + state.activeTab);
+      }
     }
 
     if (!searching && state.activeTab === 'data') {
@@ -4765,49 +5116,54 @@ enum UIAssets {
       expertBtn.setAttribute('aria-expanded', state.showExpertSettings ? 'true' : 'false');
     }
 
-    let visibleCount = 0;
-    let firstAssigned = false;
+    let totalVisible = 0;
     const activeProxyMode = getEffectiveProxyMode();
-    const items = document.querySelectorAll('#set-list > [data-tab]');
-    items.forEach((el) => {
-      let match = false;
-      if (searching) {
-        if (el.dataset.sec === '1') {
-          match = false;
-        } else {
+    const groups = document.querySelectorAll('#set-list > .set-group');
+    groups.forEach((group) => {
+      if (group.id === 'group-expert-toggle') {
+        group.hidden = searching || state.activeTab !== 'advanced';
+        return;
+      }
+      const rows = group.querySelectorAll('.set-row, .env-list-wrap');
+      let groupVisible = 0;
+      let firstRowAssigned = false;
+      rows.forEach((row) => {
+        let match = false;
+        if (searching) {
           const hay = [
-            el.textContent || '',
-            el.dataset.keywords || ''
+            row.textContent || '',
+            row.dataset.keywords || ''
           ].join(' ').toLowerCase();
           match = hay.includes(query);
+        } else {
+          match = row.dataset.tab === state.activeTab;
+          if (match && row.dataset.proxyGroup) {
+            match = row.dataset.proxyGroup === activeProxyMode;
+          }
+          if (match && row.dataset.expert === '1' && !state.showExpertSettings) {
+            match = false;
+          }
         }
-      } else {
-        match = el.dataset.tab === state.activeTab;
-        if (match && el.dataset.proxyGroup) {
-          match = el.dataset.proxyGroup === activeProxyMode;
+        if (row.id === 'env-rows' && searching) {
+          const envHead = $('row-env-head');
+          if (envHead && !envHead.hidden) match = true;
         }
-        if (match && el.dataset.expert === '1' && !state.showExpertSettings) {
-          match = false;
+        row.hidden = !match;
+        row.classList.remove('first-visible');
+        if (match) {
+          groupVisible++;
+          totalVisible++;
+          if (!firstRowAssigned) {
+            row.classList.add('first-visible');
+            firstRowAssigned = true;
+          }
         }
-      }
-
-      if (el.id === 'env-rows' && searching) {
-        const envHead = $('row-env-head');
-        if (envHead && !envHead.hidden) match = true;
-      }
-
-      el.hidden = !match;
-      el.classList.remove('first-visible');
-      if (match) {
-        visibleCount++;
-        if (!firstAssigned) {
-          el.classList.add('first-visible');
-          firstAssigned = true;
-        }
-      }
+      });
+      group.hidden = groupVisible === 0;
     });
 
-    $('set-empty-row').hidden = visibleCount > 0;
+    const emptyCard = $('set-empty-card');
+    if (emptyCard) emptyCard.hidden = totalVisible > 0;
   }
 
   function renderFooterHint() {
@@ -4902,6 +5258,10 @@ enum UIAssets {
       if (testBtn && !state.proxyTesting) {
         testBtn.disabled = nodes.length === 0;
       }
+    }
+    const navProxyDot = $('nav-proxy-dot');
+    if (navProxyDot) {
+      navProxyDot.hidden = mode !== 'builtin';
     }
     if (state.activeView === 'settings' && state.activeTab === 'proxy') {
       updateSettingsFilter();
@@ -6230,6 +6590,7 @@ enum UIAssets {
     renderSetupBanner();
     renderIssuesBanner();
     renderProxySettings();
+    if (state.activeView === 'settings') updateSettingsFilter();
 
     renderWorkspacesList();
 
@@ -6720,11 +7081,8 @@ enum UIAssets {
     }
   });
 
-  document.querySelectorAll('#set-tabs .seg-btn').forEach((btn) => {
+  document.querySelectorAll('#set-tabs .set-nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => setTab(btn.dataset.tab));
-  });
-  $('btn-set-json').addEventListener('click', () => {
-    setTab(state.activeTab === 'json' ? 'mounts' : 'json');
   });
   $('btn-toggle-expert').addEventListener('click', () => {
     state.showExpertSettings = !state.showExpertSettings;
