@@ -19,7 +19,15 @@
                   Spacer()
                   let runningCount = model.runningWorkspaceSet.count
                   if runningCount > 0 {
-                    NativeBadge(text: "\(runningCount)", color: NativePalette.success)
+                    Text("\(runningCount)")
+                      .font(.caption2.weight(.semibold).monospacedDigit())
+                      .foregroundStyle(model.route == .workspaces ? .white : NativePalette.success)
+                      .padding(.horizontal, 6)
+                      .padding(.vertical, 1.5)
+                      .background(
+                        (model.route == .workspaces ? Color.white.opacity(0.22) : NativePalette.success.opacity(0.13)),
+                        in: Capsule()
+                      )
                   }
                 }
                 .tag(NativeRoute.workspaces)
@@ -138,6 +146,7 @@
           .transaction { $0.animation = nil }
         }
         .navigationSplitViewStyle(.balanced)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
 
         if let toast = model.toast {
           HStack(spacing: 8) {

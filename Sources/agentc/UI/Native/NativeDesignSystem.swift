@@ -68,7 +68,7 @@
       Image(systemName: systemName)
         .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
         .symbolRenderingMode(.hierarchical)
-        .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
+        .foregroundStyle(isSelected ? .primary : .secondary)
         .frame(width: 18, height: 18)
     }
   }

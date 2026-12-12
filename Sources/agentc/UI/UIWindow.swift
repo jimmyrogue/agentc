@@ -274,6 +274,8 @@
       window.title = title
       window.titleVisibility = .hidden
       window.toolbarStyle = .unified
+      window.titlebarAppearsTransparent = true
+      window.titlebarSeparatorStyle = .none
       window.minSize = NSSize(width: 640, height: 440)
       window.contentViewController = hostingController
       window.setContentSize(contentRect.size)
