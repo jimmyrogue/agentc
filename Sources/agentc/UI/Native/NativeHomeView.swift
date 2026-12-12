@@ -6,103 +6,85 @@
     @Bindable var model: NativeAppModel
 
     var body: some View {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          if let setup = model.setupStatus, (!setup.ready || setup.running || setup.error != nil) {
-            SetupBannerCard(model: model, setup: setup)
+      NativePageScaffold(
+        title: model.L("工作区", "Workspaces"),
+        scopeBadge: "\(workspaceItems.count)",
+        scopeIsGlobal: false,
+        subtitle: model.L("选择一个本地代码目录，在独立隔离的 Linux 虚拟机中启动 Agent。", "Launch isolated Linux VM agent sessions for your local projects.")
+      ) {
+        HStack(spacing: 8) {
+          if let proxy = model.proxyStatus, proxy.enabled {
+            Button {
+              model.route = .proxy
+            } label: {
+              HStack(spacing: 5) {
+                Circle().fill(.green).frame(width: 6, height: 6)
+                Text(proxy.selectedNode ?? model.L("全局代理", "Global Proxy"))
+                  .lineLimit(1)
+              }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
           }
 
-          VStack(alignment: .leading, spacing: 10) {
-            HStack {
-              HStack(spacing: 7) {
-                Text(model.L("工作区", "Workspaces"))
-                  .font(.title3.weight(.semibold))
-                Text("\(workspaceItems.count)")
-                  .font(.caption.weight(.semibold).monospacedDigit())
-                  .foregroundStyle(.secondary)
-                  .padding(.horizontal, 7)
-                  .padding(.vertical, 2)
-                  .background(.quaternary, in: Capsule())
-              }
+          Button {
+            Task { await model.pickAndAddWorkspace() }
+          } label: {
+            Label(model.L("添加工作区", "Add Workspace"), systemImage: "plus")
+          }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.small)
+        }
+      } content: {
+        if let setup = model.setupStatus, (!setup.ready || setup.running || setup.error != nil) {
+          SetupBannerCard(model: model, setup: setup)
+        }
 
-              Spacer()
-
-              if let proxy = model.proxyStatus, proxy.enabled {
-                Button {
-                  model.activeSection = .settings
-                  model.settingsSection = .proxy
-                } label: {
-                  HStack(spacing: 5) {
-                    Circle().fill(.green).frame(width: 6, height: 6)
-                    Text(proxy.selectedNode ?? model.L("全局代理已开", "Global Proxy"))
-                      .font(.caption)
-                      .lineLimit(1)
-                  }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-              }
-
-              Button {
+        NativeSection(model.L("已添加的工作区", "Configured Workspaces")) {
+          if workspaceItems.isEmpty {
+            VStack(spacing: 10) {
+              Image(systemName: "folder.badge.plus")
+                .font(.system(size: 28))
+                .foregroundStyle(.secondary)
+              Text(model.L("暂无工作区", "No Workspaces"))
+                .font(.headline)
+              Text(model.L("点击右上角「添加工作区」，选择一个代码目录即可开始。", "Click Add Workspace to pick a project directory."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              Button(model.L("添加工作区", "Add Workspace")) {
                 Task { await model.pickAndAddWorkspace() }
-              } label: {
-                Label(model.L("添加工作区", "Add Workspace"), systemImage: "plus")
               }
-              .buttonStyle(.bordered)
+              .buttonStyle(.borderedProminent)
               .controlSize(.small)
+              .padding(.top, 2)
             }
-
-            if workspaceItems.isEmpty {
-              ContentUnavailableView {
-                Label(model.L("暂无工作区", "No Workspaces"), systemImage: "folder.badge.plus")
-              } description: {
-                Text(model.L("选择一个本地代码目录，即可在隔离虚拟机中启动 Agent。", "Pick a local folder to launch an isolated agent session."))
-              } actions: {
-                Button(model.L("添加工作区", "Add Workspace")) {
-                  Task { await model.pickAndAddWorkspace() }
-                }
-                .buttonStyle(.borderedProminent)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 34)
+          } else {
+            ForEach(Array(workspaceItems.enumerated()), id: \.element.path) { index, ws in
+              if index > 0 {
+                Divider().padding(.leading, 56)
               }
-              .frame(maxWidth: .infinity)
-              .padding(.vertical, 40)
-              .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            } else {
-              VStack(spacing: 0) {
-                ForEach(Array(workspaceItems.enumerated()), id: \.element.path) { index, ws in
-                  if index > 0 {
-                    Divider().padding(.leading, 54)
-                  }
-                  WorkspaceRowView(
-                    model: model,
-                    workspace: ws,
-                    isRunning: model.runningWorkspaceSet.contains(ws.path),
-                    isExpanded: model.expandedWorkspacePath == ws.path,
-                    onToggleExpand: {
-                      withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
-                        if model.expandedWorkspacePath == ws.path {
-                          model.expandedWorkspacePath = nil
-                        } else {
-                          model.expandedWorkspacePath = ws.path
-                          _ = model.loadProject(for: ws.path)
-                        }
-                      }
+              WorkspaceRowView(
+                model: model,
+                workspace: ws,
+                isRunning: model.runningWorkspaceSet.contains(ws.path),
+                isExpanded: model.expandedWorkspacePath == ws.path,
+                onToggleExpand: {
+                  withAnimation(.snappy(duration: 0.24)) {
+                    if model.expandedWorkspacePath == ws.path {
+                      model.expandedWorkspacePath = nil
+                    } else {
+                      model.expandedWorkspacePath = ws.path
+                      _ = model.loadProject(for: ws.path)
                     }
-                  )
+                  }
                 }
-              }
-              .background(.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                  .strokeBorder(.separator.opacity(0.6), lineWidth: 0.75)
               )
             }
           }
         }
-        .padding(20)
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity)
       }
-      .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var workspaceItems: [WorkspaceSummary] {
@@ -115,61 +97,59 @@
     let setup: SetupStatusResponse
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack {
-          Label {
-            Text(model.L("首次使用需初始化运行环境", "First-run environment setup required"))
-              .font(.headline)
-          } icon: {
-            Image(systemName: setup.error != nil ? "exclamationmark.triangle.fill" : "sparkles")
-              .foregroundStyle(setup.error != nil ? .red : .orange)
-          }
-          Spacer()
-          Button {
-            Task { await model.prepareSetup() }
-          } label: {
-            if setup.running || model.isPreparingSetup {
-              HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text(model.L("准备中…", "Preparing…"))
+      NativeSection(model.L("运行环境初始化", "Environment Setup")) {
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Label {
+              Text(model.L("首次使用需下载基础组件与 Linux 内核", "First-run setup downloads bootstrap, presets, and Linux kernel"))
+                .font(.body.weight(.medium))
+            } icon: {
+              Image(systemName: setup.error != nil ? "exclamationmark.triangle.fill" : "sparkles")
+                .foregroundStyle(setup.error != nil ? .red : .orange)
+            }
+            Spacer()
+            Button {
+              Task { await model.prepareSetup() }
+            } label: {
+              if setup.running || model.isPreparingSetup {
+                HStack(spacing: 6) {
+                  ProgressView().controlSize(.small)
+                  Text(model.L("准备中…", "Preparing…"))
+                }
+              } else {
+                Text(model.L("一键准备", "Prepare Now"))
               }
-            } else {
-              Text(model.L("一键准备", "Prepare Now"))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(setup.running || model.isPreparingSetup)
+          }
+
+          HStack(spacing: 8) {
+            ForEach(setup.items, id: \.id) { item in
+              HStack(spacing: 5) {
+                Image(systemName: item.installed ? "checkmark.circle.fill" : "circle.dashed")
+                  .foregroundStyle(item.installed ? .green : .secondary)
+                  .font(.caption)
+                Text(stepLabel(item.id))
+                  .font(.caption)
+                  .foregroundStyle(item.installed ? .primary : .secondary)
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 3)
+              .background(.quaternary.opacity(0.6), in: Capsule())
             }
           }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.small)
-          .disabled(setup.running || model.isPreparingSetup)
-        }
 
-        HStack(spacing: 8) {
-          ForEach(setup.items, id: \.id) { item in
-            HStack(spacing: 5) {
-              Image(systemName: item.installed ? "checkmark.circle.fill" : "circle.dashed")
-                .foregroundStyle(item.installed ? .green : .secondary)
-                .font(.caption)
-              Text(stepLabel(item.id))
-                .font(.caption)
-                .foregroundStyle(item.installed ? .primary : .secondary)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.quaternary.opacity(0.6), in: Capsule())
+          if let err = setup.error, !err.isEmpty {
+            Text(err)
+              .font(.caption)
+              .foregroundStyle(.red)
           }
         }
-
-        if let err = setup.error, !err.isEmpty {
-          Text(err)
-            .font(.caption)
-            .foregroundStyle(.red)
-        }
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .padding(.vertical, NativeMetrics.rowPadV)
       }
-      .padding(14)
-      .background(.background, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-          .strokeBorder(Color.orange.opacity(0.4), lineWidth: 1)
-      )
     }
 
     private func stepLabel(_ id: String) -> String {
@@ -197,7 +177,7 @@
         HStack(spacing: 12) {
           ZStack(alignment: .bottomTrailing) {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-              .fill(.quaternary.opacity(0.7))
+              .fill(.quaternary.opacity(0.75))
               .frame(width: 34, height: 34)
               .overlay(
                 Image(systemName: "folder.fill")
@@ -208,7 +188,7 @@
               Circle()
                 .fill(.green)
                 .frame(width: 9, height: 9)
-                .overlay(Circle().stroke(.background, lineWidth: 1.5))
+                .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5))
                 .offset(x: 2, y: 2)
             }
           }
@@ -219,20 +199,10 @@
                 .font(.body.weight(.medium))
                 .lineLimit(1)
               if isRunning {
-                Text(model.L("运行中", "Running"))
-                  .font(.caption2.weight(.semibold))
-                  .foregroundStyle(.green)
-                  .padding(.horizontal, 6)
-                  .padding(.vertical, 1)
-                  .background(Color.green.opacity(0.12), in: Capsule())
+                NativeBadge(text: model.L("运行中", "Running"), color: .green)
               }
               if workspace.issueCount > 0 {
-                Text(model.L("\(workspace.issueCount) 警告", "\(workspace.issueCount) issues"))
-                  .font(.caption2.weight(.medium))
-                  .foregroundStyle(.orange)
-                  .padding(.horizontal, 6)
-                  .padding(.vertical, 1)
-                  .background(Color.orange.opacity(0.12), in: Capsule())
+                NativeBadge(text: model.L("\(workspace.issueCount) 警告", "\(workspace.issueCount) issues"), color: .orange)
               }
             }
             Text(model.shortenPath(workspace.path))
@@ -245,7 +215,6 @@
           Spacer(minLength: 8)
 
           HStack(spacing: 6) {
-            // Native split launch control: primary click launches selected agent, chevron picks another agent or Shell
             HStack(spacing: 0) {
               Button {
                 Task { await model.launch(workspacePath: workspace.path, mode: "run", agentId: effectiveAgent.id) }
@@ -258,11 +227,11 @@
                     .font(.callout.weight(.medium))
                 }
                 .padding(.horizontal, 10)
-                .frame(height: 28)
+                .frame(height: 26)
               }
               .buttonStyle(.plain)
 
-              Divider().frame(height: 16)
+              Divider().frame(height: 15)
 
               Menu {
                 ForEach(model.orderedAgents) { agent in
@@ -282,36 +251,36 @@
                 }
               } label: {
                 Image(systemName: "chevron.down")
-                  .font(.system(size: 10, weight: .semibold))
+                  .font(.system(size: 9.5, weight: .semibold))
                   .foregroundStyle(.secondary)
-                  .frame(width: 24, height: 28)
+                  .frame(width: 24, height: 26)
               }
               .menuStyle(.borderlessButton)
               .menuIndicator(.hidden)
               .fixedSize()
             }
-            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-              RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(.separator, lineWidth: 0.75)
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.75)
             )
 
             Button(action: onToggleExpand) {
               Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isExpanded ? Color.accentColor : Color.secondary)
-                .frame(width: 28, height: 28)
+                .frame(width: 26, height: 26)
                 .background(
-                  RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isExpanded ? Color.accentColor.opacity(0.12) : Color.clear)
+                  RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isExpanded ? Color.accentColor.opacity(0.13) : Color.clear)
                 )
             }
             .buttonStyle(.plain)
             .help(model.L("运行参数", "Launch parameters"))
           }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .padding(.vertical, NativeMetrics.rowPadV)
         .contentShape(Rectangle())
         .contextMenu {
           Button {
@@ -321,8 +290,7 @@
           }
           Button {
             model.selectWorkspace(path: workspace.path)
-            model.activeSection = .settings
-            model.settingsSection = .files
+            model.route = .files
           } label: {
             Label(model.L("工作区设置…", "Workspace Settings…"), systemImage: "gearshape")
           }
@@ -341,7 +309,7 @@
 
         if isExpanded {
           WorkspaceParamsDrawer(model: model, workspace: workspace)
-            .transition(.opacity.combined(with: .move(edge: .top)))
+            .transition(.opacity)
         }
       }
       .onAppear {
@@ -382,12 +350,12 @@
       VStack(alignment: .leading, spacing: 10) {
         Divider()
 
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-          // Image row
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
           GridRow {
             Text(model.L("容器镜像", "Image"))
               .font(.caption.weight(.medium))
               .foregroundStyle(.secondary)
+              .frame(width: 72, alignment: .leading)
             Picker("", selection: imageBinding) {
               Text(model.L("官方默认 (claudec:latest)", "Official Default (claudec:latest)")).tag("")
               ForEach(availableImageRefs, id: \.self) { ref in
@@ -396,9 +364,9 @@
             }
             .labelsHidden()
             .controlSize(.small)
+            .frame(maxWidth: 320, alignment: .leading)
           }
 
-          // Compute row
           GridRow {
             Text(model.L("虚拟机算力", "Compute"))
               .font(.caption.weight(.medium))
@@ -412,7 +380,7 @@
               }
               .labelsHidden()
               .controlSize(.small)
-              .frame(width: 90)
+              .frame(width: 96)
 
               Picker("", selection: memBinding) {
                 Text("2 GB").tag(2048)
@@ -422,11 +390,10 @@
               }
               .labelsHidden()
               .controlSize(.small)
-              .frame(width: 90)
+              .frame(width: 96)
             }
           }
 
-          // Terminal + Profile row
           GridRow {
             Text(model.L("终端与方案", "Terminal"))
               .font(.caption.weight(.medium))
@@ -440,7 +407,7 @@
               }
               .labelsHidden()
               .controlSize(.small)
-              .frame(maxWidth: 160)
+              .frame(width: 150)
 
               Picker("", selection: profileBinding) {
                 Text("default").tag("")
@@ -450,11 +417,10 @@
               }
               .labelsHidden()
               .controlSize(.small)
-              .frame(maxWidth: 130)
+              .frame(width: 120)
             }
           }
 
-          // Environment layers row
           if !model.nonInteractiveEnvPresets.isEmpty {
             GridRow {
               Text(model.L("工具环境", "Toolchains"))
@@ -487,16 +453,15 @@
           Spacer()
           Button {
             model.selectWorkspace(path: workspace.path)
-            model.activeSection = .settings
-            model.settingsSection = .files
+            model.route = .files
           } label: {
-            Label(model.L("更多工作区设置…", "More Workspace Settings…"), systemImage: "gearshape")
+            Label(model.L("完整工作区配置…", "All Workspace Settings…"), systemImage: "gearshape")
               .font(.caption)
           }
           .buttonStyle(.link)
         }
       }
-      .padding(.horizontal, 14)
+      .padding(.horizontal, NativeMetrics.rowPadH)
       .padding(.bottom, 12)
       .background(.quaternary.opacity(0.25))
     }

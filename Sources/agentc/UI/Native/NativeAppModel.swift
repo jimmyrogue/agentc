@@ -5,14 +5,9 @@
   import Observation
   import SwiftUI
 
-  enum NativeTopSection: String, CaseIterable, Identifiable {
+  enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
     case monitor
-    case settings
-    var id: String { rawValue }
-  }
-
-  enum NativeSettingsSection: String, CaseIterable, Identifiable, Hashable {
     case proxy
     case resources
     case files
@@ -20,10 +15,6 @@
     case advanced
     case json
     var id: String { rawValue }
-
-    var isGlobal: Bool {
-      self == .proxy || self == .resources
-    }
   }
 
   enum NativeMonitorSection: String, CaseIterable, Identifiable, Hashable {
@@ -71,22 +62,14 @@
       }
     }
 
-    var activeSection: NativeTopSection = .workspaces {
+    var route: NativeRoute = .workspaces {
       didSet {
-        if activeSection == .monitor {
+        if route == .monitor {
           startMonitorPolling()
         } else {
           stopMonitorPolling()
         }
-        if activeSection == .settings && settingsSection == .resources {
-          Task { await refreshResources() }
-        }
-      }
-    }
-
-    var settingsSection: NativeSettingsSection = .proxy {
-      didSet {
-        if settingsSection == .resources {
+        if route == .resources {
           Task { await refreshResources() }
         }
       }
@@ -177,7 +160,7 @@
       self.images = await imgs
 
       reloadActiveProject()
-      if activeSection == .monitor {
+      if route == .monitor {
         refreshMonitor()
       }
       if setupStatus?.running == true {
