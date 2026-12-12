@@ -101,6 +101,7 @@ enum UIRoute: Equatable, Sendable {
   case launch
   case reveal
   case monitor(window: String?, workspace: String?)
+  case clearMonitor
   case setupStatus
   case setupPrepare
   case getProxy
@@ -125,7 +126,7 @@ enum UIRoute: Equatable, Sendable {
       .getConfigs, .updateConfigs,
       .listImages, .deleteImage,
       .getProject, .saveProject,
-      .launch, .reveal, .monitor, .setupStatus, .setupPrepare,
+      .launch, .reveal, .monitor, .clearMonitor, .setupStatus, .setupPrepare,
       .getProxy, .updateProxy, .importProxy, .pickProxyFile, .testProxy:
       return true
     }
@@ -202,6 +203,8 @@ enum UIRoute: Equatable, Sendable {
       let window = extractQueryParam(named: "window", from: queryString)
       let workspace = extractQueryParam(named: "workspace", from: queryString)
       return .matched(.monitor(window: window, workspace: workspace))
+    case "/api/monitor/clear":
+      return method == .POST ? .matched(.clearMonitor) : .methodNotAllowed
     case "/api/setup":
       return method == .GET ? .matched(.setupStatus) : .methodNotAllowed
     case "/api/setup/prepare":
@@ -662,6 +665,11 @@ final class UIService: Sendable {
       window: window,
       workspaceFilter: workspace
     )
+  }
+
+  func clearMonitorLogs() -> MonitorResponse {
+    config.telemetryStore.clearLogs()
+    return monitor(window: "24h", workspace: nil)
   }
 
   func getProxyStatus() -> VMProxyStatusResponse {
@@ -1260,6 +1268,7 @@ final class UIService: Sendable {
       currentWorkspaceURL(),
       config.profilesDir,
       config.configurationsDir,
+      config.telemetryStore.baseDirectory,
     ].map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
 
     guard allowedRoots.contains(where: { Self.path(target, isInsideOrEqualTo: $0) }) else {

@@ -136,6 +136,9 @@ public final class TelemetryStore: Sendable {
   public var eventsFileURL: URL {
     baseDirectory.appendingPathComponent("events.jsonl")
   }
+  public var clearedAtFileURL: URL {
+    baseDirectory.appendingPathComponent("cleared-at.txt")
+  }
 
   private let lock = Mutex(())
 
@@ -358,6 +361,50 @@ public final class TelemetryStore: Sendable {
         }
       }
       return events
+    }
+  }
+
+  public func clearedAt() -> Date? {
+    lock.withLock { _ in
+      guard let raw = try? String(contentsOf: clearedAtFileURL, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+        !raw.isEmpty
+      else { return nil }
+      let fmt = ISO8601DateFormatter()
+      fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      let basic = ISO8601DateFormatter()
+      basic.formatOptions = [.withInternetDateTime]
+      return fmt.date(from: raw) ?? basic.date(from: raw)
+    }
+  }
+
+  public func clearLogs() {
+    lock.withLock { _ in
+      ensureDirectories()
+      let fm = FileManager.default
+      try? fm.removeItem(at: eventsFileURL)
+
+      if let files = try? fm.contentsOfDirectory(
+        at: sessionsDirectory,
+        includingPropertiesForKeys: nil,
+        options: [.skipsHiddenFiles]
+      ) {
+        let decoder = makeDecoder()
+        for url in files where url.pathExtension == "json" {
+          if let data = try? Data(contentsOf: url),
+            let rec = try? decoder.decode(TelemetrySessionRecord.self, from: data),
+            rec.endedAt == nil && Self.isProcessAlive(pid: rec.pid)
+          {
+            continue
+          }
+          try? fm.removeItem(at: url)
+        }
+      }
+
+      let fmt = ISO8601DateFormatter()
+      fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      let stamp = fmt.string(from: Date()) + "\n"
+      try? stamp.data(using: .utf8)?.write(to: clearedAtFileURL, options: .atomic)
     }
   }
 

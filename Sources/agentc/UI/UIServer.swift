@@ -311,6 +311,8 @@ private final class UIHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         return encodeJSON(.ok, try await service.reveal(path: payload.path))
       case .monitor(let window, let workspace):
         return encodeJSON(.ok, service.monitor(window: window, workspace: workspace))
+      case .clearMonitor:
+        return encodeJSON(.ok, service.clearMonitorLogs())
       case .setupStatus:
         return encodeJSON(.ok, await service.getSetupStatus())
       case .setupPrepare:

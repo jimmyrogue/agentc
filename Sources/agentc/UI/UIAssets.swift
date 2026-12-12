@@ -323,6 +323,88 @@ enum UIAssets {
     justify-content: space-between;
     gap: 8px;
     margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+
+  .mon-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mon-item + .mon-item {
+    border-top: 1px solid var(--line-2);
+  }
+
+  .mon-row.is-clickable {
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+
+  .mon-row.is-clickable:hover {
+    background: var(--row-hover, rgba(0, 0, 0, .025));
+  }
+
+  .mon-detail {
+    background: var(--recess-bg);
+    border-top: 1px dashed var(--line-2);
+    padding: 8px 12px 10px;
+    font-family: var(--code);
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--fg);
+  }
+
+  .mon-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+
+  .mon-detail-grid {
+    display: grid;
+    grid-template-columns: 78px minmax(0, 1fr);
+    gap: 3px 10px;
+  }
+
+  .mon-detail-k {
+    color: var(--muted);
+    user-select: none;
+  }
+
+  .mon-detail-v {
+    color: var(--fg);
+    word-break: break-all;
+    white-space: pre-wrap;
+  }
+
+  .mon-filter-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+
+  .mon-pill {
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--muted);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+
+  .mon-pill.active {
+    background: var(--fg);
+    color: var(--card);
+    border-color: var(--fg);
   }
 
   .mon-kpis {
@@ -2419,10 +2501,14 @@ enum UIAssets {
           <span id="lbl-mon-ws" data-i18n="mon.allWorkspaces">全部工作区</span>
           <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="chev" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>
-        <div class="seg" id="mon-windows" role="group">
-          <button type="button" class="seg-btn active" data-win="24h" data-i18n="mon.win24h">24 小时</button>
-          <button type="button" class="seg-btn" data-win="7d" data-i18n="mon.win7d">7 天</button>
-          <button type="button" class="seg-btn" data-win="all" data-i18n="mon.winAll">全部</button>
+        <div class="mon-bar-right">
+          <div class="seg" id="mon-windows" role="group">
+            <button type="button" class="seg-btn active" data-win="24h" data-i18n="mon.win24h">24 小时</button>
+            <button type="button" class="seg-btn" data-win="7d" data-i18n="mon.win7d">7 天</button>
+            <button type="button" class="seg-btn" data-win="all" data-i18n="mon.winAll">全部</button>
+          </div>
+          <button type="button" class="btn-sec btn-sec-xs" id="btn-mon-logs" data-i18n="mon.openLogs">日志目录</button>
+          <button type="button" class="btn-sec btn-sec-xs" id="btn-mon-clear" data-i18n="mon.clearBtn">清空</button>
         </div>
       </div>
 
@@ -2708,7 +2794,20 @@ enum UIAssets {
       'mon.emptyMcp': '该时间段内暂无 MCP 调用记录',
       'mon.emptyDomains': '暂无外联请求记录（开启 SOCKS5 代理模式后自动采集域名与连接）',
       'mon.emptyErrors': '该时间段内无报错记录',
-      'mon.emptyEvents': '暂无活动事件'
+      'mon.emptyEvents': '暂无活动事件',
+      'mon.openLogs': '日志目录',
+      'mon.clearBtn': '清空',
+      'mon.cleared': '已清空统计日志',
+      'mon.debugTitle': '调试详情',
+      'mon.copyDetail': '复制',
+      'mon.copied': '已复制详情',
+      'mon.filterAll': '全部',
+      'mon.filterNetwork': '网络',
+      'mon.filterDns': 'DNS',
+      'mon.filterMcp': 'MCP',
+      'mon.filterSkill': 'Skill',
+      'mon.filterError': '报错',
+      'mon.filterSession': '会话'
     },
     en: {
       'top.backTitle': 'Back (Esc)',
@@ -2908,7 +3007,20 @@ enum UIAssets {
       'mon.emptyMcp': 'No MCP calls in this window',
       'mon.emptyDomains': 'No outbound network events yet (recorded automatically in SOCKS5 mode)',
       'mon.emptyErrors': 'No errors recorded in this window',
-      'mon.emptyEvents': 'No activity events yet'
+      'mon.emptyEvents': 'No activity events yet',
+      'mon.openLogs': 'Logs folder',
+      'mon.clearBtn': 'Clear',
+      'mon.cleared': 'Monitor logs cleared',
+      'mon.debugTitle': 'Debug detail',
+      'mon.copyDetail': 'Copy',
+      'mon.copied': 'Copied detail',
+      'mon.filterAll': 'All',
+      'mon.filterNetwork': 'Network',
+      'mon.filterDns': 'DNS',
+      'mon.filterMcp': 'MCP',
+      'mon.filterSkill': 'Skill',
+      'mon.filterError': 'Error',
+      'mon.filterSession': 'Session'
     }
   };
 
@@ -4011,14 +4123,97 @@ enum UIAssets {
     });
   }
 
-  function buildMonitorListCard(rowsHtml, emptyKey) {
+  function formatAbsTime(iso) {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    const pad = (n) => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+      ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  async function clearMonitorLogs() {
+    const btn = $('btn-mon-clear');
+    if (btn) btn.disabled = true;
+    try {
+      state.monitorExpandedKey = null;
+      state.monitorData = await api('/api/monitor/clear', { method: 'POST' });
+      renderMonitor();
+      setStatus(t('mon.cleared'));
+    } catch (err) {
+      setStatus(err.message, true);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function openMonitorLogsDir() {
+    const dir = state.monitorData && state.monitorData.telemetryDir;
+    if (!dir) return;
+    try {
+      await api('/api/reveal', {
+        method: 'POST',
+        body: JSON.stringify({ path: dir })
+      });
+    } catch (err) {
+      setStatus(err.message, true);
+    }
+  }
+
+  function buildMonitorExpandableCard(items, emptyKey) {
     const card = document.createElement('div');
     card.className = 'list';
-    if (!rowsHtml.length) {
+    if (!items.length) {
       card.innerHTML = '<div class="empty-row">' + escapeHtml(t(emptyKey)) + '</div>';
-    } else {
-      card.innerHTML = rowsHtml.join('');
+      return card;
     }
+    items.forEach((it) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'mon-item';
+      const row = document.createElement('div');
+      row.className = 'mon-row is-clickable';
+      row.innerHTML = it.rowHtml;
+      row.addEventListener('click', () => {
+        state.monitorExpandedKey = (state.monitorExpandedKey === it.key) ? null : it.key;
+        renderMonitor();
+      });
+      wrap.appendChild(row);
+
+      if (state.monitorExpandedKey === it.key) {
+        const det = document.createElement('div');
+        det.className = 'mon-detail';
+        const head = document.createElement('div');
+        head.className = 'mon-detail-head';
+        const headTitle = document.createElement('span');
+        headTitle.textContent = t('mon.debugTitle');
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn-sec btn-sec-xs';
+        copyBtn.textContent = t('mon.copyDetail');
+        copyBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const txt = typeof it.copyText === 'string' ? it.copyText : JSON.stringify(it.copyText, null, 2);
+          copyText(txt, 'mon.copied');
+        });
+        head.append(headTitle, copyBtn);
+
+        const grid = document.createElement('div');
+        grid.className = 'mon-detail-grid';
+        (it.fields || []).forEach(([k, v]) => {
+          if (v === null || v === undefined || v === '') return;
+          const kEl = document.createElement('div');
+          kEl.className = 'mon-detail-k';
+          kEl.textContent = k;
+          const vEl = document.createElement('div');
+          vEl.className = 'mon-detail-v';
+          vEl.textContent = String(v);
+          grid.append(kEl, vEl);
+        });
+        det.append(head, grid);
+        wrap.appendChild(det);
+      }
+      card.appendChild(wrap);
+    });
     return card;
   }
 
@@ -4065,27 +4260,66 @@ enum UIAssets {
       body.append(h, card);
     };
 
+    const mapMcpItems = (arr, prefix) => arr.map((m, idx) => ({
+      key: prefix + ':' + m.name + ':' + idx,
+      rowHtml:
+        '<div class="mon-row-main">' +
+          '<div class="mon-row-top">' +
+            '<span class="mon-row-title is-mono">' + escapeHtml(m.name) + '</span>' +
+            (m.errorCount > 0 ? '<span class="mon-badge is-red">' + m.errorCount + ' err</span>' : '') +
+          '</div>' +
+          (m.subtitle ? '<div class="mon-row-sub">' + escapeHtml(m.subtitle) + '</div>' : '') +
+        '</div>' +
+        '<div class="mon-row-right">' +
+          '<span class="mon-badge">' + m.count + '×</span>' +
+          '<span class="mon-time">' + escapeHtml(formatRelTime(m.lastUsedAt)) + '</span>' +
+        '</div>',
+      fields: [
+        ['Name', m.name],
+        ['Calls', m.count + (m.errorCount > 0 ? ' (' + m.errorCount + ' errors)' : '')],
+        ['Source', m.subtitle || '-'],
+        ['Last seen', formatAbsTime(m.lastUsedAt)]
+      ],
+      copyText: m
+    }));
+
     if (state.monitorTab === 'overview') {
-      const sessRows = (d.sessions || []).slice(0, 10).map((s) => {
+      const sessItems = (d.sessions || []).slice(0, 15).map((s) => {
         const badgeCls = s.status === 'running' ? 'is-green' : (s.status === 'error' ? 'is-red' : '');
         const badgeTxt = s.status === 'running' ? t('mon.running') : (s.status === 'error' ? t('mon.failed') : t('mon.exited'));
-        return '<div class="mon-row">' +
-          '<div class="mon-row-main">' +
-            '<div class="mon-row-top">' +
-              '<span class="mon-row-title">' + escapeHtml(s.workspaceName + ' · ' + s.primaryAgent) + '</span>' +
-              '<span class="mon-badge ' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
+        return {
+          key: 'sess:' + s.sessionId,
+          rowHtml:
+            '<div class="mon-row-main">' +
+              '<div class="mon-row-top">' +
+                '<span class="mon-row-title">' + escapeHtml(s.workspaceName + ' · ' + s.primaryAgent) + '</span>' +
+                '<span class="mon-badge ' + badgeCls + '">' + escapeHtml(badgeTxt) + '</span>' +
+              '</div>' +
+              '<div class="mon-row-sub">' + escapeHtml((s.errorMessage || s.image || '') + (s.runtime ? ' · ' + s.runtime : '')) + '</div>' +
             '</div>' +
-            '<div class="mon-row-sub">' + escapeHtml((s.errorMessage || s.image || '') + (s.runtime ? ' · ' + s.runtime : '')) + '</div>' +
-          '</div>' +
-          '<div class="mon-row-right">' +
-            '<span class="mon-time">' + escapeHtml(formatDurationShort(s.durationSeconds)) + '</span>' +
-          '</div>' +
-        '</div>';
+            '<div class="mon-row-right">' +
+              '<span class="mon-time">' + escapeHtml(formatDurationShort(s.durationSeconds)) + '</span>' +
+            '</div>',
+          fields: [
+            ['Session', s.sessionId],
+            ['Workspace', s.workspacePath],
+            ['Agent', s.primaryAgent + ' (' + s.mode + ')'],
+            ['Profile', s.profile],
+            ['Image', s.image],
+            ['Runtime', s.runtime],
+            ['Started', formatAbsTime(s.startedAt)],
+            ['Ended', s.endedAt ? formatAbsTime(s.endedAt) : 'running'],
+            ['Exit code', s.exitCode != null ? String(s.exitCode) : '-'],
+            ['Error', s.errorMessage || '']
+          ],
+          copyText: s
+        };
       });
-      addSection('mon.secSessions', buildMonitorListCard(sessRows, 'mon.emptySessions'));
+      addSection('mon.secSessions', buildMonitorExpandableCard(sessItems, 'mon.emptySessions'));
 
-      const skillRows = (d.skills || []).slice(0, 10).map((sk) =>
-        '<div class="mon-row">' +
+      const skillItems = (d.skills || []).slice(0, 15).map((sk, idx) => ({
+        key: 'skill:' + sk.name + ':' + idx,
+        rowHtml:
           '<div class="mon-row-main">' +
             '<div class="mon-row-top">' +
               '<span class="mon-row-title is-mono">' + escapeHtml(sk.name) + '</span>' +
@@ -4095,72 +4329,65 @@ enum UIAssets {
           '<div class="mon-row-right">' +
             '<span class="mon-badge is-accent">' + sk.count + '×</span>' +
             '<span class="mon-time">' + escapeHtml(formatRelTime(sk.lastUsedAt)) + '</span>' +
-          '</div>' +
-        '</div>'
-      );
-      addSection('mon.secSkills', buildMonitorListCard(skillRows, 'mon.emptySkills'));
+          '</div>',
+        fields: [
+          ['Skill', sk.name],
+          ['Count', String(sk.count)],
+          ['Agent', sk.subtitle || '-'],
+          ['Last used', formatAbsTime(sk.lastUsedAt)]
+        ],
+        copyText: sk
+      }));
+      addSection('mon.secSkills', buildMonitorExpandableCard(skillItems, 'mon.emptySkills'));
 
-      const mcpRows = (d.mcpTools || []).slice(0, 10).map((m) =>
-        '<div class="mon-row">' +
-          '<div class="mon-row-main">' +
-            '<div class="mon-row-top">' +
-              '<span class="mon-row-title is-mono">' + escapeHtml(m.name) + '</span>' +
-              (m.errorCount > 0 ? '<span class="mon-badge is-red">' + m.errorCount + ' err</span>' : '') +
-            '</div>' +
-            (m.subtitle ? '<div class="mon-row-sub">' + escapeHtml(m.subtitle) + '</div>' : '') +
-          '</div>' +
-          '<div class="mon-row-right">' +
-            '<span class="mon-badge">' + m.count + '×</span>' +
-            '<span class="mon-time">' + escapeHtml(formatRelTime(m.lastUsedAt)) + '</span>' +
-          '</div>' +
-        '</div>'
-      );
-      addSection('mon.secMcp', buildMonitorListCard(mcpRows, 'mon.emptyMcp'));
+      addSection('mon.secMcp', buildMonitorExpandableCard(mapMcpItems((d.mcpTools || []).slice(0, 15), 'ov-mcp'), 'mon.emptyMcp'));
       return;
     }
 
     if (state.monitorTab === 'network') {
-      const domRows = (d.domains || []).slice(0, 25).map((dom) => {
+      const domItems = (d.domains || []).slice(0, 40).map((dom, idx) => {
         const routeText = dom.route ? ('→ ' + dom.route) : '';
-        return '<div class="mon-row">' +
-          '<div class="mon-row-main">' +
-            '<div class="mon-row-top">' +
-              '<span class="mon-row-title is-mono">' + escapeHtml(dom.host + (dom.port && dom.port !== 53 ? ':' + dom.port : '')) + '</span>' +
-              '<span class="mon-badge">' + escapeHtml((dom.kind || 'net').toUpperCase()) + '</span>' +
-              (dom.errorCount > 0 ? '<span class="mon-badge is-red">' + dom.errorCount + ' err</span>' : '') +
+        const target = dom.host + (dom.port && dom.port !== 53 ? ':' + dom.port : '');
+        const recentHits = (d.events || [])
+          .filter((ev) => (ev.kind === 'network' || ev.kind === 'dns') && (ev.title === dom.host || ev.title === target))
+          .slice(0, 6)
+          .map((ev) => formatAbsTime(ev.timestamp) + ' · ' + (ev.ok ? 'OK' : 'ERR') + (ev.detail ? ' · ' + ev.detail : ''))
+          .join('\n');
+        return {
+          key: 'dom:' + dom.kind + ':' + target + ':' + idx,
+          rowHtml:
+            '<div class="mon-row-main">' +
+              '<div class="mon-row-top">' +
+                '<span class="mon-row-title is-mono">' + escapeHtml(target) + '</span>' +
+                '<span class="mon-badge">' + escapeHtml((dom.kind || 'net').toUpperCase()) + '</span>' +
+                (dom.errorCount > 0 ? '<span class="mon-badge is-red">' + dom.errorCount + ' err</span>' : '') +
+              '</div>' +
+              (routeText ? '<div class="mon-row-sub" style="font-family:var(--code)">' + escapeHtml(routeText) + '</div>' : '') +
             '</div>' +
-            (routeText ? '<div class="mon-row-sub" style="font-family:var(--code)">' + escapeHtml(routeText) + '</div>' : '') +
-          '</div>' +
-          '<div class="mon-row-right">' +
-            '<span class="mon-badge">' + dom.count + '×</span>' +
-            '<span class="mon-time">' + escapeHtml(formatRelTime(dom.lastSeenAt)) + '</span>' +
-          '</div>' +
-        '</div>';
+            '<div class="mon-row-right">' +
+              '<span class="mon-badge">' + dom.count + '×</span>' +
+              '<span class="mon-time">' + escapeHtml(formatRelTime(dom.lastSeenAt)) + '</span>' +
+            '</div>',
+          fields: [
+            ['Target', target],
+            ['Type', (dom.kind || 'network').toUpperCase()],
+            ['Route', dom.route || 'direct / unknown'],
+            ['Hits', dom.count + (dom.errorCount > 0 ? ' (' + dom.errorCount + ' errors)' : '')],
+            ['Last seen', formatAbsTime(dom.lastSeenAt)],
+            ['Recent', recentHits]
+          ],
+          copyText: dom
+        };
       });
-      addSection('mon.secDomains', buildMonitorListCard(domRows, 'mon.emptyDomains'));
-
-      const mcpRows = (d.mcpTools || []).slice(0, 25).map((m) =>
-        '<div class="mon-row">' +
-          '<div class="mon-row-main">' +
-            '<div class="mon-row-top">' +
-              '<span class="mon-row-title is-mono">' + escapeHtml(m.name) + '</span>' +
-              (m.errorCount > 0 ? '<span class="mon-badge is-red">' + m.errorCount + ' err</span>' : '') +
-            '</div>' +
-            (m.subtitle ? '<div class="mon-row-sub">' + escapeHtml(m.subtitle) + '</div>' : '') +
-          '</div>' +
-          '<div class="mon-row-right">' +
-            '<span class="mon-badge">' + m.count + '×</span>' +
-            '<span class="mon-time">' + escapeHtml(formatRelTime(m.lastUsedAt)) + '</span>' +
-          '</div>' +
-        '</div>'
-      );
-      addSection('mon.secMcp', buildMonitorListCard(mcpRows, 'mon.emptyMcp'));
+      addSection('mon.secDomains', buildMonitorExpandableCard(domItems, 'mon.emptyDomains'));
+      addSection('mon.secMcp', buildMonitorExpandableCard(mapMcpItems((d.mcpTools || []).slice(0, 30), 'net-mcp'), 'mon.emptyMcp'));
       return;
     }
 
     if (state.monitorTab === 'errors') {
-      const errRows = (d.errors || []).map((e) =>
-        '<div class="mon-row">' +
+      const errItems = (d.errors || []).map((e, idx) => ({
+        key: 'err:' + e.timestamp + ':' + idx,
+        rowHtml:
           '<div class="mon-row-main">' +
             '<div class="mon-row-top">' +
               '<span class="mon-badge is-red">' + escapeHtml(e.source) + '</span>' +
@@ -4172,31 +4399,74 @@ enum UIAssets {
           '</div>' +
           '<div class="mon-row-right">' +
             '<span class="mon-time">' + escapeHtml(formatRelTime(e.timestamp)) + '</span>' +
-          '</div>' +
-        '</div>'
-      );
-      body.appendChild(buildMonitorListCard(errRows, 'mon.emptyErrors'));
+          '</div>',
+        fields: [
+          ['Time', formatAbsTime(e.timestamp)],
+          ['Source', e.source],
+          ['Workspace', e.workspace || '-'],
+          ['Title', e.title],
+          ['Detail', e.detail || '-']
+        ],
+        copyText: e
+      }));
+      body.appendChild(buildMonitorExpandableCard(errItems, 'mon.emptyErrors'));
       return;
     }
 
-    const evtRows = (d.events || []).map((ev) => {
-      const badgeCls = !ev.ok ? 'is-red' : (ev.kind === 'skill' ? 'is-accent' : (ev.kind === 'session' ? 'is-green' : ''));
-      return '<div class="mon-row">' +
-        '<div class="mon-row-main">' +
-          '<div class="mon-row-top">' +
-            '<span class="mon-badge ' + badgeCls + '">' + escapeHtml(ev.kind) + '</span>' +
-            '<span class="mon-row-title is-mono">' + escapeHtml(ev.title) + '</span>' +
-          '</div>' +
-          (ev.detail || ev.workspace
-            ? '<div class="mon-row-sub">' + escapeHtml((ev.workspace ? '[' + ev.workspace + '] ' : '') + (ev.detail || '')) + '</div>'
-            : '') +
-        '</div>' +
-        '<div class="mon-row-right">' +
-          '<span class="mon-time">' + escapeHtml(formatRelTime(ev.timestamp)) + '</span>' +
-        '</div>' +
-      '</div>';
+    const filterKinds = [
+      ['all', 'mon.filterAll'],
+      ['network', 'mon.filterNetwork'],
+      ['dns', 'mon.filterDns'],
+      ['mcp', 'mon.filterMcp'],
+      ['skill', 'mon.filterSkill'],
+      ['error', 'mon.filterError'],
+      ['session', 'mon.filterSession']
+    ];
+    const activeKind = state.monitorEventKind || 'all';
+    const fbar = document.createElement('div');
+    fbar.className = 'mon-filter-bar';
+    filterKinds.forEach(([k, labelKey]) => {
+      const p = document.createElement('button');
+      p.type = 'button';
+      p.className = 'mon-pill' + (activeKind === k ? ' active' : '');
+      p.textContent = t(labelKey);
+      p.addEventListener('click', () => {
+        state.monitorEventKind = k;
+        renderMonitor();
+      });
+      fbar.appendChild(p);
     });
-    body.appendChild(buildMonitorListCard(evtRows, 'mon.emptyEvents'));
+    body.appendChild(fbar);
+
+    const filteredEvents = (d.events || []).filter((ev) => activeKind === 'all' || ev.kind === activeKind);
+    const evtItems = filteredEvents.map((ev, idx) => {
+      const badgeCls = !ev.ok ? 'is-red' : (ev.kind === 'skill' ? 'is-accent' : (ev.kind === 'session' ? 'is-green' : ''));
+      return {
+        key: 'evt:' + ev.timestamp + ':' + ev.kind + ':' + idx,
+        rowHtml:
+          '<div class="mon-row-main">' +
+            '<div class="mon-row-top">' +
+              '<span class="mon-badge ' + badgeCls + '">' + escapeHtml(ev.kind) + '</span>' +
+              '<span class="mon-row-title is-mono">' + escapeHtml(ev.title) + '</span>' +
+            '</div>' +
+            (ev.detail || ev.workspace
+              ? '<div class="mon-row-sub">' + escapeHtml((ev.workspace ? '[' + ev.workspace + '] ' : '') + (ev.detail || '')) + '</div>'
+              : '') +
+          '</div>' +
+          '<div class="mon-row-right">' +
+            '<span class="mon-time">' + escapeHtml(formatRelTime(ev.timestamp)) + '</span>' +
+          '</div>',
+        fields: [
+          ['Time', formatAbsTime(ev.timestamp)],
+          ['Kind', ev.kind + (ev.ok ? ' (ok)' : ' (error)')],
+          ['Workspace', ev.workspace || '-'],
+          ['Title', ev.title],
+          ['Detail', ev.detail || '-']
+        ],
+        copyText: ev
+      };
+    });
+    body.appendChild(buildMonitorExpandableCard(evtItems, 'mon.emptyEvents'));
   }
 
   function setTab(tab) {
@@ -6149,6 +6419,8 @@ enum UIAssets {
     e.stopPropagation();
     openMonitorWsPop();
   });
+  $('btn-mon-logs').addEventListener('click', () => openMonitorLogsDir());
+  $('btn-mon-clear').addEventListener('click', () => clearMonitorLogs());
   document.querySelectorAll('#mon-windows .seg-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.monitorWindow = btn.dataset.win;

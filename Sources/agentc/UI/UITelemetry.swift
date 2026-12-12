@@ -77,6 +77,7 @@ struct MonitorFeedItem: Codable, Sendable, Equatable {
 struct MonitorResponse: Codable, Sendable, Equatable {
   let window: String
   let workspaceFilter: String?
+  let telemetryDir: String
   let totals: MonitorTotals
   let sessions: [MonitorSessionItem]
   let skills: [MonitorCounterItem]
@@ -145,18 +146,30 @@ enum UITelemetry {
     workspaceFilter: String?
   ) -> MonitorResponse {
     let normalizedWindow: String
-    let sinceDate: Date?
+    let windowSince: Date?
     let now = Date()
     switch window?.lowercased() {
     case "7d":
       normalizedWindow = "7d"
-      sinceDate = now.addingTimeInterval(-7 * 86400)
+      windowSince = now.addingTimeInterval(-7 * 86400)
     case "all":
       normalizedWindow = "all"
-      sinceDate = nil
+      windowSince = nil
     default:
       normalizedWindow = "24h"
-      sinceDate = now.addingTimeInterval(-86400)
+      windowSince = now.addingTimeInterval(-86400)
+    }
+    let clearedSince = store.clearedAt()
+    let sinceDate: Date?
+    switch (windowSince, clearedSince) {
+    case (let w?, let c?):
+      sinceDate = max(w, c)
+    case (let w?, nil):
+      sinceDate = w
+    case (nil, let c?):
+      sinceDate = c
+    case (nil, nil):
+      sinceDate = nil
     }
 
     let trimmedFilter = workspaceFilter?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -333,9 +346,21 @@ enum UITelemetry {
           rawFeed.append(
             RawFeed(
               date: event.timestamp,
-              kind: "network",
+              kind: "dns",
               title: host,
-              detail: "DNS",
+              detail: event.detail.map { "DNS → \($0)" } ?? "DNS",
+              workspace: wsName,
+              ok: true
+            )
+          )
+        } else {
+          let target = event.port.map { "\(host):\($0)" } ?? host
+          rawFeed.append(
+            RawFeed(
+              date: event.timestamp,
+              kind: "network",
+              title: target,
+              detail: event.detail.map { "TCP → \($0)" } ?? "TCP",
               workspace: wsName,
               ok: true
             )
@@ -492,7 +517,7 @@ enum UITelemetry {
       )
     }
 
-    let sortedFeed = rawFeed.sorted { $0.date > $1.date }.prefix(120).map { item in
+    let sortedFeed = rawFeed.sorted { $0.date > $1.date }.prefix(200).map { item in
       MonitorFeedItem(
         timestamp: formatDate(item.date),
         kind: item.kind,
@@ -523,6 +548,7 @@ enum UITelemetry {
     return MonitorResponse(
       window: normalizedWindow,
       workspaceFilter: activeFilter,
+      telemetryDir: store.baseDirectory.path,
       totals: totals,
       sessions: Array(sessionItems.prefix(40)),
       skills: Array(skills.prefix(30)),
