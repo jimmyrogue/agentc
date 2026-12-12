@@ -74,25 +74,25 @@
               title: model.L("运行中 VM", "Active VMs"),
               value: "\(data.totals.runningSessions)",
               sub: model.L("\(data.totals.totalSessions) 会话", "\(data.totals.totalSessions) sessions"),
-              accent: data.totals.runningSessions > 0 ? .green : .primary
+              accent: data.totals.runningSessions > 0 ? NativePalette.success : NativePalette.textPrimary
             )
             KPICard(
               title: model.L("Token · 估算", "Tokens · Est."),
               value: compactNumber(data.totals.totalTokens),
               sub: String(format: "$%.2f", data.totals.estimatedCostUSD),
-              accent: .primary
+              accent: NativePalette.textPrimary
             )
             KPICard(
               title: "Skill · MCP",
               value: "\(data.totals.skillCalls + data.totals.mcpCalls)",
               sub: model.L("\(data.totals.toolCalls) 工具调用", "\(data.totals.toolCalls) tools"),
-              accent: .primary
+              accent: NativePalette.textPrimary
             )
             KPICard(
               title: model.L("报错 · 外联", "Errors · Net"),
               value: "\(data.totals.errorCount)",
               sub: model.L("\(data.totals.networkRequests) 请求", "\(data.totals.networkRequests) reqs"),
-              accent: data.totals.errorCount > 0 ? .red : .primary
+              accent: data.totals.errorCount > 0 ? NativePalette.danger : NativePalette.textPrimary
             )
           }
 
@@ -470,12 +470,12 @@
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(12)
       .background(
-        Color(nsColor: .controlBackgroundColor),
+        NativePalette.surface,
         in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
       )
       .overlay(
         RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-          .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.75)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
       )
     }
   }

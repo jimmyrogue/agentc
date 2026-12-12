@@ -1,7 +1,49 @@
 #if os(macOS) && canImport(SwiftUI) && canImport(AppKit)
+  import AppKit
   import SwiftUI
 
-  // MARK: - Design Tokens (Apple HIG macOS Unified Spec)
+  // MARK: - Design System Palette (Aligned to Vercel Geist / Radix Neutral Spec)
+
+  enum NativePalette {
+    private static func dynamic(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {
+      Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let hex = isDark ? dark : light
+        let alpha = isDark ? darkAlpha : lightAlpha
+        let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+        let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+        let b = CGFloat(hex & 0xFF) / 255.0
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+      })
+    }
+
+    // 3-tier neutral surfaces (Geist / Radix Slate)
+    static let canvas = dynamic(light: 0xF7F8FA, dark: 0x111214)
+    static let surface = dynamic(light: 0xFFFFFF, dark: 0x181A1E)
+    static let surfaceSubtle = dynamic(light: 0xF1F3F6, dark: 0x1F2228)
+    static let surfaceHover = dynamic(light: 0xECEFF3, dark: 0x262931)
+
+    // Hairline borders
+    static let border = dynamic(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.09)
+    static let borderStrong = dynamic(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.16, darkAlpha: 0.16)
+
+    // Typography inks
+    static let textPrimary = dynamic(light: 0x111827, dark: 0xF3F4F6)
+    static let textSecondary = dynamic(light: 0x64748B, dark: 0x9CA3AF)
+    static let textTertiary = dynamic(light: 0x94A3B8, dark: 0x6B7280)
+
+    // Primary CTA ink (Geist high-contrast monochrome)
+    static let primaryBg = dynamic(light: 0x18181B, dark: 0xF4F4F5)
+    static let primaryFg = dynamic(light: 0xFFFFFF, dark: 0x111214)
+
+    // Single refined accent (Indigo)
+    static let accent = dynamic(light: 0x4F46E5, dark: 0x818CF8)
+
+    // Desaturated semantic colors (Radix Emerald / Amber / Rose)
+    static let success = dynamic(light: 0x15803D, dark: 0x34D399)
+    static let warning = dynamic(light: 0xB45309, dark: 0xFBBF24)
+    static let danger = dynamic(light: 0xDC2626, dark: 0xF87171)
+  }
 
   enum NativeMetrics {
     static let pagePadding: CGFloat = 22
@@ -16,29 +58,18 @@
     static let controlWidthSmall: CGFloat = 144
   }
 
-  // MARK: - Unified Icon System (Apple Settings Squircle + Brand Marks)
+  // MARK: - Minimalist Monochrome Sidebar Icon & Restrained Agent Badges
 
   struct NativeSidebarIcon: View {
     let systemName: String
-    let color: Color
+    var isSelected: Bool = false
 
     var body: some View {
-      ZStack {
-        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-          .fill(
-            LinearGradient(
-              colors: [color.opacity(0.92), color],
-              startPoint: .top,
-              endPoint: .bottom
-            )
-          )
-          .frame(width: 20, height: 20)
-        Image(systemName: systemName)
-          .font(.system(size: 10.5, weight: .semibold))
-          .symbolRenderingMode(.hierarchical)
-          .foregroundStyle(.white)
-      }
-      .shadow(color: color.opacity(0.22), radius: 2, y: 1)
+      Image(systemName: systemName)
+        .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+        .symbolRenderingMode(.hierarchical)
+        .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
+        .frame(width: 18, height: 18)
     }
   }
 
@@ -53,7 +84,7 @@
     var body: some View {
       ZStack {
         RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-          .fill(descriptor.tint.opacity(0.14))
+          .fill(descriptor.tint.opacity(0.12))
           .frame(width: size, height: size)
         Image(systemName: brandSymbol)
           .font(.system(size: size * 0.56, weight: .semibold))
@@ -73,7 +104,7 @@
     }
   }
 
-  // MARK: - Unified Button Styles (4 Strict Variants)
+  // MARK: - Unified Button Styles (Geist / Radix Monochrome + Semantic)
 
   struct NativePrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
@@ -81,18 +112,14 @@
     func makeBody(configuration: Configuration) -> some View {
       configuration.label
         .font(.callout.weight(.medium))
-        .foregroundStyle(.white)
+        .foregroundStyle(NativePalette.primaryFg)
         .padding(.horizontal, 12)
         .frame(height: NativeMetrics.controlHeight)
         .background(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .fill(Color.accentColor.opacity(configuration.isPressed ? 0.84 : 1.0))
+            .fill(NativePalette.primaryBg.opacity(configuration.isPressed ? 0.82 : 1.0))
         )
-        .overlay(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
-        )
-        .opacity(isEnabled ? 1.0 : 0.45)
+        .opacity(isEnabled ? 1.0 : 0.42)
         .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
         .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
@@ -105,23 +132,22 @@
     func makeBody(configuration: Configuration) -> some View {
       configuration.label
         .font(.callout.weight(.medium))
-        .foregroundStyle(.primary)
+        .foregroundStyle(NativePalette.textPrimary)
         .padding(.horizontal, 11)
         .frame(height: NativeMetrics.controlHeight)
         .background(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
             .fill(
               configuration.isPressed
-                ? Color(nsColor: .selectedControlColor).opacity(0.28)
-                : (hovered ? Color(nsColor: .controlBackgroundColor).opacity(0.95) : Color(nsColor: .controlBackgroundColor))
+                ? NativePalette.surfaceHover
+                : (hovered ? NativePalette.surfaceSubtle : NativePalette.surface)
             )
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .strokeBorder(Color(nsColor: .separatorColor).opacity(hovered ? 0.95 : 0.72), lineWidth: 0.75)
+            .strokeBorder(hovered ? NativePalette.borderStrong : NativePalette.border, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
-        .opacity(isEnabled ? 1.0 : 0.45)
+        .opacity(isEnabled ? 1.0 : 0.42)
         .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
         .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
         .onHover { hovered = $0 }
@@ -135,18 +161,18 @@
     func makeBody(configuration: Configuration) -> some View {
       configuration.label
         .font(.callout.weight(.medium))
-        .foregroundStyle(.red)
+        .foregroundStyle(NativePalette.danger)
         .padding(.horizontal, 11)
         .frame(height: NativeMetrics.controlHeight)
         .background(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .fill(Color.red.opacity(configuration.isPressed ? 0.18 : (hovered ? 0.13 : 0.08)))
+            .fill(NativePalette.danger.opacity(configuration.isPressed ? 0.16 : (hovered ? 0.11 : 0.06)))
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .strokeBorder(Color.red.opacity(0.24), lineWidth: 0.75)
+            .strokeBorder(NativePalette.danger.opacity(0.22), lineWidth: 1)
         )
-        .opacity(isEnabled ? 1.0 : 0.45)
+        .opacity(isEnabled ? 1.0 : 0.42)
         .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
         .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
         .onHover { hovered = $0 }
@@ -160,21 +186,21 @@
 
     func makeBody(configuration: Configuration) -> some View {
       configuration.label
-        .font(.system(size: 12.5, weight: .medium))
+        .font(.system(size: 13, weight: .medium))
         .symbolRenderingMode(.hierarchical)
-        .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+        .foregroundStyle(isActive ? NativePalette.textPrimary : NativePalette.textSecondary)
         .frame(width: NativeMetrics.controlHeight, height: NativeMetrics.controlHeight)
         .background(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
             .fill(
               isActive
-                ? Color.accentColor.opacity(0.14)
+                ? NativePalette.surfaceHover
                 : (configuration.isPressed
-                  ? Color.primary.opacity(0.10)
-                  : (hovered ? Color.primary.opacity(0.06) : Color.clear))
+                  ? NativePalette.surfaceHover
+                  : (hovered ? NativePalette.surfaceSubtle : Color.clear))
             )
         )
-        .opacity(isEnabled ? 1.0 : 0.45)
+        .opacity(isEnabled ? 1.0 : 0.42)
         .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
         .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
         .onHover { hovered = $0 }
@@ -195,16 +221,16 @@
           .frame(height: 25)
           .background(
             RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-              .fill(isSelected ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+              .fill(isSelected ? NativePalette.primaryBg : NativePalette.surface)
           )
           .overlay(
             RoundedRectangle(cornerRadius: 6.5, style: .continuous)
               .strokeBorder(
-                isSelected ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.7),
-                lineWidth: 0.75
+                isSelected ? NativePalette.primaryBg : NativePalette.border,
+                lineWidth: 1
               )
           )
-          .foregroundStyle(isSelected ? Color.white : Color.primary)
+          .foregroundStyle(isSelected ? NativePalette.primaryFg : NativePalette.textSecondary)
       }
       .buttonStyle(.plain)
     }
@@ -244,16 +270,17 @@
               HStack(spacing: 8) {
                 Text(title)
                   .font(.title2.weight(.semibold))
+                  .foregroundStyle(NativePalette.textPrimary)
                 if let scopeBadge, !scopeBadge.isEmpty {
                   NativeBadge(
                     text: scopeBadge,
-                    color: scopeIsGlobal ? .accentColor : .secondary
+                    color: scopeIsGlobal ? NativePalette.accent : NativePalette.textSecondary
                   )
                 }
               }
               Text(subtitle)
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(NativePalette.textSecondary)
             }
             Spacer(minLength: 8)
             trailing()
@@ -265,7 +292,7 @@
         .frame(maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .top)
       }
-      .background(Color(nsColor: .windowBackgroundColor))
+      .background(NativePalette.canvas)
     }
   }
 
@@ -292,8 +319,8 @@
         if let title {
           HStack {
             Text(title)
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(.secondary)
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(NativePalette.textSecondary)
             Spacer()
             headerTrailing()
           }
@@ -304,18 +331,18 @@
           content()
         }
         .background(
-          Color(nsColor: .controlBackgroundColor),
+          NativePalette.surface,
           in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-            .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 0.75)
+            .strokeBorder(NativePalette.border, lineWidth: 1)
         )
 
         if let footer, !footer.isEmpty {
           Text(footer)
             .font(.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(NativePalette.textSecondary)
             .padding(.horizontal, 2)
         }
       }
@@ -342,10 +369,11 @@
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
             .font(.body.weight(.medium))
+            .foregroundStyle(NativePalette.textPrimary)
           if let subtitle, !subtitle.isEmpty {
             Text(subtitle)
               .font(.caption)
-              .foregroundStyle(.secondary)
+              .foregroundStyle(NativePalette.textSecondary)
               .fixedSize(horizontal: false, vertical: true)
           }
         }
@@ -368,7 +396,7 @@
         .foregroundStyle(color)
         .padding(.horizontal, 7)
         .padding(.vertical, 2)
-        .background(color.opacity(0.13), in: Capsule())
+        .background(color.opacity(0.11), in: Capsule())
     }
   }
 
@@ -378,7 +406,7 @@
     var body: some View {
       Text(text)
         .font(.callout)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(NativePalette.textSecondary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 26)
     }

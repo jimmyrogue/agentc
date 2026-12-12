@@ -13,43 +13,43 @@
               set: { if let val = $0 { model.route = val } }
             )) {
               Section(model.L("控制台", "Overview")) {
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "square.stack.fill", color: .blue)
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "square.stack", isSelected: model.route == .workspaces)
                   Text(model.L("工作区", "Workspaces"))
                   Spacer()
                   let runningCount = model.runningWorkspaceSet.count
                   if runningCount > 0 {
-                    NativeBadge(text: "\(runningCount)", color: .green)
+                    NativeBadge(text: "\(runningCount)", color: NativePalette.success)
                   }
                 }
                 .tag(NativeRoute.workspaces)
 
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "waveform.path.ecg", color: .indigo)
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "waveform.path.ecg", isSelected: model.route == .monitor)
                   Text(model.L("运行监控", "Monitor"))
                   Spacer()
                   if (model.monitorData?.totals.errorCount ?? 0) > 0 {
-                    NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: .red)
+                    NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: NativePalette.danger)
                   } else if (model.monitorData?.totals.runningSessions ?? 0) > 0 {
-                    Circle().fill(.green).frame(width: 7, height: 7)
+                    Circle().fill(NativePalette.success).frame(width: 6, height: 6)
                   }
                 }
                 .tag(NativeRoute.monitor)
               }
 
               Section(model.L("本机全局", "Global")) {
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "network", color: .teal)
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "network", isSelected: model.route == .proxy)
                   Text(model.L("全局代理", "Global Proxy"))
                   Spacer()
                   if model.proxyStatus?.enabled == true {
-                    Circle().fill(.green).frame(width: 7, height: 7)
+                    Circle().fill(NativePalette.success).frame(width: 6, height: 6)
                   }
                 }
                 .tag(NativeRoute.proxy)
 
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "shippingbox.fill", color: .orange)
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "shippingbox", isSelected: model.route == .resources)
                   Text(model.L("本机资源", "Resources"))
                 }
                 .tag(NativeRoute.resources)
@@ -66,26 +66,26 @@
                   .controlSize(.small)
                 }
 
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "folder.badge.gearshape", color: .cyan)
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "folder", isSelected: model.route == .files)
                   Text(model.L("文件与环境", "Files & Env"))
                 }
                 .tag(NativeRoute.files)
 
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "shield.checkered", color: .purple)
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "shield", isSelected: model.route == .persona)
                   Text(model.L("伪装与网络", "Persona & Net"))
                 }
                 .tag(NativeRoute.persona)
 
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "wrench.and.screwdriver.fill", color: .gray)
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "slider.horizontal.3", isSelected: model.route == .advanced)
                   Text(model.L("MCP 与高级", "MCP & Advanced"))
                 }
                 .tag(NativeRoute.advanced)
 
-                HStack(spacing: 9) {
-                  NativeSidebarIcon(systemName: "curlybraces", color: Color(red: 0.42, green: 0.45, blue: 0.50))
+                HStack(spacing: 8) {
+                  NativeSidebarIcon(systemName: "curlybraces", isSelected: model.route == .json)
                   Text(model.L("原始 JSON", "Raw JSON"))
                 }
                 .tag(NativeRoute.json)
