@@ -68,8 +68,79 @@
       Image(systemName: systemName)
         .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
         .symbolRenderingMode(.hierarchical)
-        .foregroundStyle(isSelected ? .primary : .secondary)
+        .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
         .frame(width: 18, height: 18)
+    }
+  }
+
+  struct NativeSidebarSectionHeader: View {
+    let title: String
+
+    var body: some View {
+      Text(title)
+        .font(.caption.weight(.medium))
+        .foregroundStyle(NativePalette.textTertiary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+    }
+  }
+
+  struct NativeSidebarRow<Trailing: View>: View {
+    let title: String
+    let systemName: String
+    let isSelected: Bool
+    let action: () -> Void
+    @ViewBuilder let trailing: () -> Trailing
+    @State private var hovered = false
+
+    init(
+      title: String,
+      systemName: String,
+      isSelected: Bool,
+      action: @escaping () -> Void,
+      @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+      self.title = title
+      self.systemName = systemName
+      self.isSelected = isSelected
+      self.action = action
+      self.trailing = trailing
+    }
+
+    var body: some View {
+      Button(action: action) {
+        HStack(spacing: 8) {
+          NativeSidebarIcon(systemName: systemName, isSelected: isSelected)
+          Text(title)
+            .font(.callout.weight(isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .lineLimit(1)
+          Spacer(minLength: 4)
+          trailing()
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .fill(
+              isSelected
+                ? NativePalette.surface
+                : (hovered ? NativePalette.textPrimary.opacity(0.05) : Color.clear)
+            )
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .strokeBorder(isSelected ? NativePalette.border : Color.clear, lineWidth: 0.75)
+        )
+        .shadow(color: isSelected ? .black.opacity(0.05) : .clear, radius: 1, y: 0.5)
+        .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+      .onHover { hovered = $0 }
     }
   }
 
@@ -271,6 +342,7 @@
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .focusEffectDisabled()
         }
       }
       .padding(2)
@@ -391,6 +463,7 @@
         .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
       }
       .buttonStyle(.plain)
+      .focusEffectDisabled()
       .background(NativeDropdownAnchor(anchorView: $anchorView))
       .disabled(isDisabled)
       .opacity(isDisabled ? 0.5 : 1.0)

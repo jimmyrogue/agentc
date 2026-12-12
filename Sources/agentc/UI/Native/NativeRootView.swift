@@ -3,67 +3,69 @@
 
   struct NativeRootView: View {
     @Bindable var model: NativeAppModel
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
       ZStack(alignment: .bottom) {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
           VStack(spacing: 0) {
-            List(selection: Binding(
-              get: { Optional(model.route) },
-              set: { if let val = $0 { model.route = val } }
-            )) {
-              Section(model.L("控制台", "Overview")) {
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "square.stack", isSelected: model.route == .workspaces)
-                  Text(model.L("工作区", "Workspaces"))
-                  Spacer()
+            ScrollView {
+              VStack(spacing: 2) {
+                NativeSidebarSectionHeader(title: model.L("控制台", "Overview"))
+                  .padding(.top, 2)
+
+                NativeSidebarRow(
+                  title: model.L("工作区", "Workspaces"),
+                  systemName: "square.stack",
+                  isSelected: model.route == .workspaces,
+                  action: { model.route = .workspaces }
+                ) {
                   let runningCount = model.runningWorkspaceSet.count
                   if runningCount > 0 {
                     Text("\(runningCount)")
                       .font(.caption2.weight(.semibold).monospacedDigit())
-                      .foregroundStyle(model.route == .workspaces ? .white : NativePalette.success)
+                      .foregroundStyle(NativePalette.success)
                       .padding(.horizontal, 6)
                       .padding(.vertical, 1.5)
-                      .background(
-                        (model.route == .workspaces ? Color.white.opacity(0.22) : NativePalette.success.opacity(0.13)),
-                        in: Capsule()
-                      )
+                      .background(NativePalette.success.opacity(0.13), in: Capsule())
                   }
                 }
-                .tag(NativeRoute.workspaces)
 
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "waveform.path.ecg", isSelected: model.route == .monitor)
-                  Text(model.L("运行监控", "Monitor"))
-                  Spacer()
+                NativeSidebarRow(
+                  title: model.L("运行监控", "Monitor"),
+                  systemName: "waveform.path.ecg",
+                  isSelected: model.route == .monitor,
+                  action: { model.route = .monitor }
+                ) {
                   if (model.monitorData?.totals.errorCount ?? 0) > 0 {
                     NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: NativePalette.danger)
                   } else if (model.monitorData?.totals.runningSessions ?? 0) > 0 {
                     Circle().fill(NativePalette.success).frame(width: 6, height: 6)
                   }
                 }
-                .tag(NativeRoute.monitor)
-              }
 
-              Section(model.L("本机全局", "Global")) {
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "network", isSelected: model.route == .proxy)
-                  Text(model.L("全局代理", "Global Proxy"))
-                  Spacer()
+                NativeSidebarSectionHeader(title: model.L("本机全局", "Global"))
+
+                NativeSidebarRow(
+                  title: model.L("全局代理", "Global Proxy"),
+                  systemName: "network",
+                  isSelected: model.route == .proxy,
+                  action: { model.route = .proxy }
+                ) {
                   if model.proxyStatus?.enabled == true {
                     Circle().fill(NativePalette.success).frame(width: 6, height: 6)
                   }
                 }
-                .tag(NativeRoute.proxy)
 
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "shippingbox", isSelected: model.route == .resources)
-                  Text(model.L("本机资源", "Resources"))
-                }
-                .tag(NativeRoute.resources)
-              }
+                NativeSidebarRow(
+                  title: model.L("本机资源", "Resources"),
+                  systemName: "shippingbox",
+                  isSelected: model.route == .resources,
+                  action: { model.route = .resources }
+                )
 
-              Section(model.L("工作区配置", "Workspace Settings")) {
+                NativeSidebarSectionHeader(title: model.L("工作区配置", "Workspace Settings"))
+
                 if !(model.workspaces?.workspaces ?? []).isEmpty {
                   NativeDropdown(
                     selection: workspaceSelectionBinding,
@@ -72,56 +74,64 @@
                     },
                     leadingIcon: "folder"
                   )
-                  .padding(.bottom, 2)
+                  .padding(.horizontal, 2)
+                  .padding(.bottom, 4)
                 }
 
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "folder", isSelected: model.route == .files)
-                  Text(model.L("文件与环境", "Files & Env"))
-                }
-                .tag(NativeRoute.files)
+                NativeSidebarRow(
+                  title: model.L("文件与环境", "Files & Env"),
+                  systemName: "folder",
+                  isSelected: model.route == .files,
+                  action: { model.route = .files }
+                )
 
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "shield", isSelected: model.route == .persona)
-                  Text(model.L("伪装与网络", "Persona & Net"))
-                }
-                .tag(NativeRoute.persona)
+                NativeSidebarRow(
+                  title: model.L("伪装与网络", "Persona & Net"),
+                  systemName: "shield",
+                  isSelected: model.route == .persona,
+                  action: { model.route = .persona }
+                )
 
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "slider.horizontal.3", isSelected: model.route == .advanced)
-                  Text(model.L("MCP 与高级", "MCP & Advanced"))
-                }
-                .tag(NativeRoute.advanced)
+                NativeSidebarRow(
+                  title: model.L("MCP 与高级", "MCP & Advanced"),
+                  systemName: "slider.horizontal.3",
+                  isSelected: model.route == .advanced,
+                  action: { model.route = .advanced }
+                )
 
-                HStack(spacing: 8) {
-                  NativeSidebarIcon(systemName: "curlybraces", isSelected: model.route == .json)
-                  Text(model.L("原始 JSON", "Raw JSON"))
-                }
-                .tag(NativeRoute.json)
+                NativeSidebarRow(
+                  title: model.L("原始 JSON", "Raw JSON"),
+                  systemName: "curlybraces",
+                  isSelected: model.route == .json,
+                  action: { model.route = .json }
+                )
               }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 6)
             }
-            .listStyle(.sidebar)
+            .scrollIndicators(.hidden)
 
             Divider()
 
             HStack(spacing: 6) {
               Circle()
-                .fill((model.overview?.runtime.isEmpty == false) ? Color.green : Color.orange)
+                .fill((model.overview?.runtime.isEmpty == false) ? NativePalette.success : NativePalette.warning)
                 .frame(width: 7, height: 7)
               Text(runtimeShortLabel)
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(NativePalette.textSecondary)
               Spacer()
               if let ver = model.overview?.version, !ver.isEmpty {
                 Text(ver)
                   .font(.caption2.monospaced())
-                  .foregroundStyle(.tertiary)
+                  .foregroundStyle(NativePalette.textTertiary)
               }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
           }
           .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 240)
+          .toolbar(removing: .sidebarToggle)
         } detail: {
           Group {
             switch model.route {
@@ -168,17 +178,30 @@
       }
       .toolbar {
         ToolbarItem(placement: .navigation) {
-          HStack(spacing: 7) {
-            Text("ac")
-              .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-              .foregroundStyle(.white)
-              .frame(width: 21, height: 21)
-              .background(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                  .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
-              )
-            Text("agentc")
-              .font(.headline)
+          HStack(spacing: 10) {
+            Button {
+              withAnimation(.easeInOut(duration: 0.16)) {
+                columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
+              }
+            } label: {
+              Image(systemName: "sidebar.left")
+            }
+            .buttonStyle(NativeIconButtonStyle())
+            .focusEffectDisabled()
+            .help(model.L("显示或隐藏侧边栏", "Toggle Sidebar"))
+
+            HStack(spacing: 7) {
+              Text("ac")
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(width: 21, height: 21)
+                .background(
+                  RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
+                )
+              Text("agentc")
+                .font(.headline)
+            }
           }
         }
 
@@ -193,6 +216,7 @@
             Image(systemName: "translate")
           }
           .buttonStyle(NativeIconButtonStyle())
+          .focusEffectDisabled()
           .help(model.L("切换界面语言（当前：中文）", "Switch language (Current: EN)"))
 
           Button {
@@ -201,6 +225,7 @@
             Image(systemName: "arrow.clockwise")
           }
           .buttonStyle(NativeIconButtonStyle())
+          .focusEffectDisabled()
           .disabled(model.isRefreshing)
           .help(model.L("刷新状态 (⌘R)", "Refresh (⌘R)"))
           .keyboardShortcut("r", modifiers: .command)

@@ -282,6 +282,7 @@
       window.delegate = self
       window.center()
       window.makeKeyAndOrderFront(nil)
+      window.makeFirstResponder(nil)
 
       self.window = window
       NSApp.activate(ignoringOtherApps: true)
