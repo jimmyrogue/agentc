@@ -94,6 +94,12 @@ enum BootstrapManager {
     let binaryPath = bootstrapBinaryPath
 
     if FileManager.default.fileExists(atPath: binaryPath.path) {
+      if capabilities(of: binaryPath).isEmpty,
+        let bundled = bundledBootstrapPath(),
+        FileManager.default.fileExists(atPath: bundled.path)
+      {
+        try installBundledBootstrap(from: bundled, to: binaryPath, verbose: verbose)
+      }
       return binaryPath
     }
 
