@@ -2280,6 +2280,14 @@ enum UIAssets {
           </button>
         </div>
 
+        <div class="set-row" id="row-builtin-proxy-test" data-tab="network" data-proxy-group="builtin" data-keywords="test connectivity ping dns latency ip 测试 连通性 测速" data-hint-zh="模拟虚拟机真实路径测试 DNS (1.1.1.1:53) 与 HTTPS 出口 IP" data-hint-en="Probe VM DNS-over-TCP (1.1.1.1:53) and HTTPS exit IP through the selected route">
+          <div style="min-width:0;flex:1;padding-right:12px">
+            <div class="row-title" data-i18n="set.proxyTestTitle">连通性测试</div>
+            <div id="lbl-proxy-test-result" style="font-size:11.5px;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" data-i18n="set.proxyTestIdle">验证 DNS 解析与出口 IP</div>
+          </div>
+          <button type="button" class="btn-sec" id="btn-proxy-test" data-i18n="set.proxyTestBtn" disabled>测试</button>
+        </div>
+
         <div class="set-row" id="row-socks5-proxy" data-tab="network" data-proxy-group="custom" data-keywords="socks5 proxy network 代理 网络" data-hint-zh="仅当前工作区生效：容器全部出站流量经此 SOCKS5 代理转发" data-hint-en="Workspace only: route all outbound container traffic through this SOCKS5 proxy">
           <label class="row-title" for="f-socks5-proxy" data-i18n="set.socks5Proxy">SOCKS5 地址</label>
           <input id="f-socks5-proxy" name="socks5-proxy" class="set-input" placeholder="socks5://127.0.0.1:1080" spellcheck="false">
@@ -2634,6 +2642,12 @@ enum UIAssets {
       'set.proxyLanding': '链式落地',
       'set.proxyLandingNone': '不使用',
       'set.proxyLandingPlaceholder': '手动输入 socks5://user:pass@ip:port',
+      'set.proxyTestTitle': '连通性测试',
+      'set.proxyTestIdle': '验证 DNS 解析与出口 IP',
+      'set.proxyTestBtn': '测试',
+      'set.proxyTesting': '测试中…',
+      'set.proxyTestPass': '可用 · DNS {dns}ms · HTTPS {http}ms · 出口 {ip}',
+      'set.proxyTestFail': '失败 · {err}',
       'status.proxyImported': '已导入 {count} 个节点并启用全局代理',
       'set.socks5Dns': 'SOCKS5 DNS',
       'set.hostname': '主机名',
@@ -2828,6 +2842,12 @@ enum UIAssets {
       'set.proxyLanding': 'Chained landing',
       'set.proxyLandingNone': 'None',
       'set.proxyLandingPlaceholder': 'Or socks5://user:pass@ip:port',
+      'set.proxyTestTitle': 'Connectivity test',
+      'set.proxyTestIdle': 'Verify VM DNS resolution and exit IP',
+      'set.proxyTestBtn': 'Test',
+      'set.proxyTesting': 'Testing…',
+      'set.proxyTestPass': 'OK · DNS {dns}ms · HTTPS {http}ms · Exit {ip}',
+      'set.proxyTestFail': 'Failed · {err}',
       'status.proxyImported': 'Imported {count} node(s) and enabled global proxy',
       'set.socks5Dns': 'SOCKS5 DNS',
       'set.hostname': 'Hostname',
@@ -4378,9 +4398,63 @@ enum UIAssets {
       if (landLbl) {
         landLbl.textContent = d.landingProxy ? d.landingProxy : t('set.proxyLandingNone');
       }
+      const testBtn = $('btn-proxy-test');
+      if (testBtn && !state.proxyTesting) {
+        testBtn.disabled = nodes.length === 0;
+      }
     }
     if (state.activeView === 'settings' && state.activeTab === 'network') {
       updateSettingsFilter();
+    }
+  }
+
+  function resetProxyTestResult() {
+    const lbl = $('lbl-proxy-test-result');
+    if (!lbl) return;
+    lbl.textContent = t('set.proxyTestIdle');
+    lbl.style.color = 'var(--t3)';
+    lbl.title = '';
+  }
+
+  async function testProxyConnectivity() {
+    const btn = $('btn-proxy-test');
+    const lbl = $('lbl-proxy-test-result');
+    if (!btn || !lbl || state.proxyTesting) return;
+    state.proxyTesting = true;
+    btn.disabled = true;
+    btn.textContent = t('set.proxyTesting');
+    lbl.textContent = t('set.proxyTesting');
+    lbl.style.color = 'var(--t3)';
+    lbl.title = '';
+    try {
+      const res = await api('/api/proxy/test', { method: 'POST' });
+      if (res && res.ok) {
+        const msg = t('set.proxyTestPass', {
+          dns: res.dnsLatencyMs != null ? res.dnsLatencyMs : '-',
+          http: res.httpLatencyMs != null ? res.httpLatencyMs : '-',
+          ip: res.exitIP || '-'
+        });
+        lbl.textContent = msg;
+        lbl.title = msg;
+        lbl.style.color = 'var(--green)';
+        pulseFlash($('row-builtin-proxy-test'));
+      } else {
+        const errDetail = (res && res.error) || 'Connection failed';
+        const msg = t('set.proxyTestFail', { err: errDetail });
+        lbl.textContent = msg;
+        lbl.title = errDetail;
+        lbl.style.color = 'var(--red)';
+      }
+    } catch (err) {
+      const msg = t('set.proxyTestFail', { err: err.message });
+      lbl.textContent = msg;
+      lbl.title = err.message;
+      lbl.style.color = 'var(--red)';
+    } finally {
+      state.proxyTesting = false;
+      btn.textContent = t('set.proxyTestBtn');
+      const nodes = (state.proxyData && state.proxyData.nodes) || [];
+      btn.disabled = nodes.length === 0;
     }
   }
 
@@ -4441,6 +4515,7 @@ enum UIAssets {
         method: 'PUT',
         body: JSON.stringify(patch)
       });
+      resetProxyTestResult();
       renderProxySettings();
       if (flashRow) pulseFlash(flashRow);
       setStatus(t('status.saved'));
@@ -6122,6 +6197,7 @@ enum UIAssets {
     e.stopPropagation();
     openProxyLandingPop();
   });
+  $('btn-proxy-test').addEventListener('click', () => testProxyConnectivity());
   $('btn-cfg-update').addEventListener('click', () => triggerConfigsUpdate($('btn-cfg-update')));
 
   $('btn-fix-issues').addEventListener('click', async () => {

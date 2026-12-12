@@ -513,16 +513,23 @@ enum VMProxyParser {
     let lines = yaml.components(separatedBy: .newlines)
     var inProxiesSection = !yaml.contains("proxies:")
     var currentBlock: [String: Any]? = nil
+    var itemIndent = 0
     var blockFieldIndent = 0
     var nestedKey: String? = nil
     var nestedDict: [String: Any] = [:]
+    var nestedList: [Any] = []
 
     func flushNested() {
-      if let key = nestedKey, !nestedDict.isEmpty {
-        currentBlock?[key] = nestedDict
+      if let key = nestedKey {
+        if !nestedList.isEmpty {
+          currentBlock?[key] = nestedList
+        } else if !nestedDict.isEmpty {
+          currentBlock?[key] = nestedDict
+        }
       }
       nestedKey = nil
       nestedDict = [:]
+      nestedList = []
     }
 
     func flushBlock() {
@@ -551,7 +558,7 @@ enum VMProxyParser {
       }
       guard inProxiesSection else { continue }
 
-      if trimmed.hasPrefix("- {") && trimmed.hasSuffix("}") {
+      if trimmed.hasPrefix("- {") && trimmed.hasSuffix("}") && (currentBlock == nil || indent <= itemIndent) {
         flushBlock()
         let inner = String(trimmed.dropFirst(2))
         if let dict = parseFlowYAMLMap(inner),
@@ -566,8 +573,9 @@ enum VMProxyParser {
         continue
       }
 
-      if trimmed.hasPrefix("- ") {
+      if trimmed.hasPrefix("- ") && (currentBlock == nil || indent <= itemIndent) {
         flushBlock()
+        itemIndent = indent
         blockFieldIndent = indent + 2
         let rest = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
         if let (k, v) = parseKeyValue(rest) {
@@ -576,7 +584,14 @@ enum VMProxyParser {
           currentBlock = [:]
         }
       } else if currentBlock != nil {
-        if indent > blockFieldIndent, let _ = nestedKey, let (k, v) = parseKeyValue(trimmed) {
+        if nestedKey != nil && trimmed.hasPrefix("- ") && indent >= blockFieldIndent {
+          let itemVal = String(trimmed.dropFirst(2))
+            .trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+          if !itemVal.isEmpty {
+            nestedList.append(itemVal)
+          }
+        } else if indent > blockFieldIndent, nestedKey != nil, let (k, v) = parseKeyValue(trimmed) {
           nestedDict[k] = v
         } else {
           flushNested()
@@ -586,6 +601,7 @@ enum VMProxyParser {
             if !key.isEmpty {
               nestedKey = key
               nestedDict = [:]
+              nestedList = []
             }
           } else if let (k, v) = parseKeyValue(trimmed) {
             currentBlock?[k] = v
@@ -729,27 +745,51 @@ enum VMProxyParser {
   }
 }
 
+struct ProxyConnectivityResult: Codable, Sendable, Equatable {
+  let ok: Bool
+  let route: String
+  let dnsOk: Bool
+  let dnsLatencyMs: Int?
+  let httpOk: Bool
+  let httpLatencyMs: Int?
+  let exitIP: String?
+  let error: String?
+}
+
 final class ProxySidecar: Sendable {
   let socks5Proxy: SOCKS5Proxy
   let selectedNodeName: String
+  let routeLabel: String
   private let process: Process
   private let workDir: URL
+  private let logFile: URL?
   private let stopped = Mutex(false)
 
   private init(
     socks5Proxy: SOCKS5Proxy,
     selectedNodeName: String,
+    routeLabel: String,
     process: Process,
-    workDir: URL
+    workDir: URL,
+    logFile: URL? = nil
   ) {
     self.socks5Proxy = socks5Proxy
     self.selectedNodeName = selectedNodeName
+    self.routeLabel = routeLabel
     self.process = process
     self.workDir = workDir
+    self.logFile = logFile
   }
 
   deinit {
     stop()
+  }
+
+  func readCapturedLogs() -> String {
+    guard let logFile, let text = try? String(contentsOf: logFile, encoding: .utf8) else {
+      return ""
+    }
+    return text
   }
 
   func stop() {
@@ -765,7 +805,11 @@ final class ProxySidecar: Sendable {
     try? FileManager.default.removeItem(at: workDir)
   }
 
-  static func start(config: VMProxyConfig, dns: SOCKS5DNS = .default) async throws -> ProxySidecar {
+  static func start(
+    config: VMProxyConfig,
+    dns: SOCKS5DNS = .default,
+    logLevel: String = "silent"
+  ) async throws -> ProxySidecar {
     guard let mihomoBin = VMProxyStore.resolveMihomoBinary() else {
       throw ProxySidecarError.mihomoNotFound
     }
@@ -823,23 +867,22 @@ final class ProxySidecar: Sendable {
     try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
     // YAML 1.2 is a strict superset of JSON; writing JSON avoids YAML escaping issues
-    // and enforces 100% global proxy routing with zero DIRECT rules.
+    // and enforces 100% proxy routing with zero DIRECT rules.
+    // When chaining through a residential/ISP landing proxy, route port 53 (DNS-over-TCP)
+    // via the primary overseas node so residential proxies that block port 53 never break VM DNS.
+    let rules: [String] =
+      finalExitName != primaryName
+      ? ["DST-PORT,53,\(primaryName)", "MATCH,\(finalExitName)"]
+      : ["MATCH,\(finalExitName)"]
     let mihomoConfig: [String: Any] = [
       "socks-port": Int(port),
       "bind-address": "127.0.0.1",
       "allow-lan": false,
-      "mode": "global",
-      "log-level": "silent",
+      "mode": "rule",
+      "log-level": logLevel,
       "ipv6": false,
       "proxies": proxies,
-      "proxy-groups": [
-        [
-          "name": "GLOBAL",
-          "type": "select",
-          "proxies": [finalExitName],
-        ]
-      ],
-      "rules": ["MATCH,\(finalExitName)"],
+      "rules": rules,
     ]
 
     let configFile = workDir.appendingPathComponent("config.yaml")
@@ -850,9 +893,19 @@ final class ProxySidecar: Sendable {
     let proc = Process()
     proc.executableURL = mihomoBin
     proc.arguments = ["-d", workDir.path, "-f", configFile.path]
-    proc.standardOutput = FileHandle.nullDevice
-    let errPipe = Pipe()
-    proc.standardError = errPipe
+    let logFileURL: URL?
+    if logLevel != "silent" {
+      let lf = workDir.appendingPathComponent("mihomo.log")
+      FileManager.default.createFile(atPath: lf.path, contents: nil)
+      let handle = try FileHandle(forWritingTo: lf)
+      proc.standardOutput = handle
+      proc.standardError = handle
+      logFileURL = lf
+    } else {
+      proc.standardOutput = FileHandle.nullDevice
+      proc.standardError = FileHandle.nullDevice
+      logFileURL = nil
+    }
 
     do {
       try proc.run()
@@ -864,8 +917,8 @@ final class ProxySidecar: Sendable {
     let ready = await waitForLoopbackPort(port: port, process: proc, timeoutSeconds: 4.0)
     guard ready else {
       if proc.isRunning { proc.terminate() }
-      let errData = errPipe.fileHandleForReading.availableData
-      let errText = String(data: errData, encoding: .utf8)?
+      let errText =
+        logFileURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       try? FileManager.default.removeItem(at: workDir)
       throw ProxySidecarError.startupFailed(
@@ -881,9 +934,192 @@ final class ProxySidecar: Sendable {
     return ProxySidecar(
       socks5Proxy: socks,
       selectedNodeName: node.name,
+      routeLabel: routeLabel,
       process: proc,
-      workDir: workDir
+      workDir: workDir,
+      logFile: logFileURL
     )
+  }
+
+  static func testConnectivity(config: VMProxyConfig) async -> ProxyConnectivityResult {
+    let sidecar: ProxySidecar
+    do {
+      sidecar = try await start(config: config, logLevel: "warning")
+    } catch {
+      return ProxyConnectivityResult(
+        ok: false,
+        route: config.selectedNode ?? "",
+        dnsOk: false,
+        dnsLatencyMs: nil,
+        httpOk: false,
+        httpLatencyMs: nil,
+        exitIP: nil,
+        error: error.localizedDescription
+      )
+    }
+    defer { sidecar.stop() }
+
+    let port = sidecar.socks5Proxy.port
+    let route = sidecar.routeLabel
+
+    async let dnsTask: (Bool, Int?, String?) = Task.detached {
+      probeDNSOverSOCKS5(port: port)
+    }.value
+
+    async let httpTask: (Bool, Int?, String?, String?) = Task.detached {
+      probeHTTPExitOverSOCKS5(port: port)
+    }.value
+
+    let (dnsOk, dnsMs, dnsErr) = await dnsTask
+    let (httpOk, httpMs, exitIP, httpErr) = await httpTask
+
+    var errorMessage: String? = nil
+    if !dnsOk || !httpOk {
+      let mihomoHint = extractMihomoErrorHint(from: sidecar.readCapturedLogs())
+      if let mihomoHint {
+        errorMessage = mihomoHint
+      } else if !dnsOk, let dnsErr {
+        errorMessage = "DNS: \(dnsErr)"
+      } else if !httpOk, let httpErr {
+        errorMessage = httpErr
+      }
+    }
+
+    return ProxyConnectivityResult(
+      ok: dnsOk && httpOk,
+      route: route,
+      dnsOk: dnsOk,
+      dnsLatencyMs: dnsMs,
+      httpOk: httpOk,
+      httpLatencyMs: httpMs,
+      exitIP: exitIP,
+      error: errorMessage
+    )
+  }
+
+  private static func extractMihomoErrorHint(from logs: String) -> String? {
+    for line in logs.split(whereSeparator: \.isNewline) {
+      let s = String(line)
+      if let range = s.range(of: "error: ") {
+        var msg = String(s[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        if msg.hasSuffix("\"") { msg.removeLast() }
+        if !msg.isEmpty { return msg }
+      }
+    }
+    return nil
+  }
+
+  private static func probeDNSOverSOCKS5(port: UInt16) -> (Bool, Int?, String?) {
+    let start = DispatchTime.now()
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return (false, nil, "socket failed") }
+    defer { close(fd) }
+
+    var tv = timeval(tv_sec: 6, tv_usec: 0)
+    _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+    var addr = sockaddr_in()
+    #if os(macOS)
+      addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    #endif
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+    let conn = withUnsafePointer(to: &addr) { ptr in
+      ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+        connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard conn == 0 else { return (false, nil, "local SOCKS5 connect failed") }
+
+    func sendAll(_ bytes: [UInt8]) -> Bool {
+      bytes.withUnsafeBytes { buf in
+        var sent = 0
+        while sent < buf.count {
+          let n = Darwin.send(fd, buf.baseAddress!.advanced(by: sent), buf.count - sent, 0)
+          if n <= 0 { return false }
+          sent += n
+        }
+        return true
+      }
+    }
+
+    func recvExact(_ count: Int) -> [UInt8]? {
+      var out = [UInt8](repeating: 0, count: count)
+      var got = 0
+      while got < count {
+        let n = out.withUnsafeMutableBytes { buf in
+          Darwin.recv(fd, buf.baseAddress!.advanced(by: got), count - got, 0)
+        }
+        if n <= 0 { return nil }
+        got += n
+      }
+      return out
+    }
+
+    // SOCKS5 no-auth greeting + CONNECT 1.1.1.1:53
+    guard sendAll([0x05, 0x01, 0x00]),
+      let greet = recvExact(2), greet == [0x05, 0x00],
+      sendAll([0x05, 0x01, 0x00, 0x01, 1, 1, 1, 1, 0x00, 0x35]),
+      let rep = recvExact(10), rep[0] == 0x05, rep[1] == 0x00
+    else {
+      return (false, nil, "SOCKS5 handshake to 1.1.1.1:53 failed")
+    }
+
+    // DNS A query for antigravity.google over TCP (2-byte length prefix)
+    let dnsQuery: [UInt8] = [
+      0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      11, 0x61, 0x6e, 0x74, 0x69, 0x67, 0x72, 0x61, 0x76, 0x69, 0x74, 0x79,
+      6, 0x67, 0x6f, 0x6f, 0x67, 0x6c, 0x65, 0x00,
+      0x00, 0x01, 0x00, 0x01,
+    ]
+    let lenHi = UInt8((dnsQuery.count >> 8) & 0xFF)
+    let lenLo = UInt8(dnsQuery.count & 0xFF)
+    guard sendAll([lenHi, lenLo] + dnsQuery),
+      let hdr = recvExact(2)
+    else {
+      return (false, nil, "DNS 1.1.1.1:53 closed or timed out")
+    }
+    let respLen = Int(hdr[0]) << 8 | Int(hdr[1])
+    guard respLen >= 12, recvExact(respLen) != nil else {
+      return (false, nil, "Invalid DNS response")
+    }
+    let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+    return (true, elapsedMs, nil)
+  }
+
+  private static func probeHTTPExitOverSOCKS5(port: UInt16) -> (Bool, Int?, String?, String?) {
+    let start = DispatchTime.now()
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+    proc.arguments = [
+      "-sS", "--max-time", "8",
+      "--socks5-hostname", "127.0.0.1:\(port)",
+      "https://api.ipify.org",
+    ]
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    proc.standardOutput = outPipe
+    proc.standardError = errPipe
+    do {
+      try proc.run()
+      proc.waitUntilExit()
+    } catch {
+      return (false, nil, nil, error.localizedDescription)
+    }
+    let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+    let outText =
+      String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let errText =
+      String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if proc.terminationStatus == 0 && !outText.isEmpty && outText.count <= 64 {
+      return (true, elapsedMs, outText, nil)
+    }
+    return (false, elapsedMs, nil, errText.isEmpty ? "HTTPS probe failed" : errText)
   }
 
   private static func allocateEphemeralLoopbackPort() throws -> UInt16 {

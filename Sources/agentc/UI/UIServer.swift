@@ -325,6 +325,8 @@ private final class UIHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         return encodeJSON(.ok, try await service.importProxy(request: payload))
       case .pickProxyFile:
         return encodeJSON(.ok, try await service.pickProxyYAMLFile())
+      case .testProxy:
+        return encodeJSON(.ok, await service.testProxyConnectivity())
       }
     } catch let error as UIServiceError {
       return encodeJSON(error.status, APIErrorResponse(error: error.message))

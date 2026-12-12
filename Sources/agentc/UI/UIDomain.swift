@@ -107,6 +107,7 @@ enum UIRoute: Equatable, Sendable {
   case updateProxy
   case importProxy
   case pickProxyFile
+  case testProxy
 
   enum RouteMatch: Equatable, Sendable {
     case matched(UIRoute)
@@ -125,7 +126,7 @@ enum UIRoute: Equatable, Sendable {
       .listImages, .deleteImage,
       .getProject, .saveProject,
       .launch, .reveal, .monitor, .setupStatus, .setupPrepare,
-      .getProxy, .updateProxy, .importProxy, .pickProxyFile:
+      .getProxy, .updateProxy, .importProxy, .pickProxyFile, .testProxy:
       return true
     }
   }
@@ -218,6 +219,8 @@ enum UIRoute: Equatable, Sendable {
       return method == .POST ? .matched(.importProxy) : .methodNotAllowed
     case "/api/proxy/pick-file":
       return method == .POST ? .matched(.pickProxyFile) : .methodNotAllowed
+    case "/api/proxy/test":
+      return method == .POST ? .matched(.testProxy) : .methodNotAllowed
     default:
       let profilesPrefix = "/api/profiles/"
       if path.hasPrefix(profilesPrefix) {
@@ -742,6 +745,11 @@ final class UIService: Sendable {
     cfg.updatedAt = ISO8601DateFormatter().string(from: Date())
     try VMProxyStore.save(cfg, to: config.proxyConfigFile)
     return makeProxyStatusResponse(cfg)
+  }
+
+  func testProxyConnectivity() async -> ProxyConnectivityResult {
+    let cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    return await ProxySidecar.testConnectivity(config: cfg)
   }
 
   private func makeProxyStatusResponse(_ cfg: VMProxyConfig) -> VMProxyStatusResponse {
