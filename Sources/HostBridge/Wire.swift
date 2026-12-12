@@ -17,12 +17,20 @@ public struct BridgeLaunch: Codable, Sendable {
   public var mapping: String
   public var arguments: [String]
   public var environment: [String: String]
+  public var relativeCwd: String?
 
-  public init(token: String, mapping: String, arguments: [String], environment: [String: String]) {
+  public init(
+    token: String,
+    mapping: String,
+    arguments: [String],
+    environment: [String: String],
+    relativeCwd: String? = nil
+  ) {
     self.token = token
     self.mapping = mapping
     self.arguments = arguments
     self.environment = environment
+    self.relativeCwd = relativeCwd
   }
 }
 
@@ -31,6 +39,7 @@ public struct BridgeManifest: Codable, Sendable {
   public static let socketPath = "\(directory)/socket"
   public static let filePath = "\(directory)/manifest.json"
   public var token: String
+  public var workspacePath: String?
   public var entries: [Entry]
 
   public struct Entry: Codable, Sendable {
@@ -45,8 +54,9 @@ public struct BridgeManifest: Codable, Sendable {
     }
   }
 
-  public init(token: String, entries: [Entry]) {
+  public init(token: String, workspacePath: String? = nil, entries: [Entry]) {
     self.token = token
+    self.workspacePath = workspacePath
     self.entries = entries
   }
 }

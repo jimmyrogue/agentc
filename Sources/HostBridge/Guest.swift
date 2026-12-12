@@ -38,10 +38,27 @@ public enum GuestBridge {
       for name in entry.forwardEnvironment {
         if let value = getenv(name) { environment[name] = String(cString: value) }
       }
+      var relativeCwd: String? = nil
+      if let wsRoot = manifest.workspacePath, !wsRoot.isEmpty {
+        var cwdBuf = [CChar](repeating: 0, count: 4096)
+        if cwdBuf.withUnsafeMutableBufferPointer({ getcwd($0.baseAddress, $0.count) != nil }) {
+          let cwd = cwdBuf.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+          let prefix = wsRoot.hasSuffix("/") ? wsRoot : wsRoot + "/"
+          if cwd.hasPrefix(prefix) {
+            let rel = String(cwd.dropFirst(prefix.count))
+            if !rel.isEmpty { relativeCwd = rel }
+          }
+        }
+      }
       let result = try relay(
         socketPath: BridgeManifest.socketPath,
         launch: .init(
-          token: manifest.token, mapping: mapping, arguments: arguments, environment: environment))
+          token: manifest.token,
+          mapping: mapping,
+          arguments: arguments,
+          environment: environment,
+          relativeCwd: relativeCwd
+        ))
       if let name = result.signal,
         let number = BridgePOSIX.signals.first(where: { $0.0 == name })?.1
       {

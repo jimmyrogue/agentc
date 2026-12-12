@@ -207,7 +207,13 @@ enum SessionRunner {
             + "bootstrap, or use --bootstrap <new-binary> --bootstrap-host-bridge. "
             + "Image entrypoints are not supported.")
       }
-      bridge = try HostBridgeBroker(mappings: hostBinaries, workspace: workspace.path)
+      let containerWsPath = AgentIsolationPathUtils.containerMountPath(
+        for: workspace, scheme: isolationConfig.mountPathScheme)
+      bridge = try HostBridgeBroker(
+        mappings: hostBinaries,
+        workspace: workspace.path,
+        containerWorkspacePath: containerWsPath
+      )
       isolationConfig.hostBridge = bridge?.attachment
     }
     defer { bridge?.stop() }

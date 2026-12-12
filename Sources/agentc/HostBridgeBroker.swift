@@ -33,7 +33,11 @@ final class HostBridgeBroker: Sendable {
   private let state = Mutex(State())
   private let workers = DispatchGroup()
 
-  init(mappings declarations: [HostBinaryMapping], workspace: String) throws {
+  init(
+    mappings declarations: [HostBinaryMapping],
+    workspace: String,
+    containerWorkspacePath: String? = nil
+  ) throws {
     try Self.validate(declarations)
     self.workspace = workspace
     self.hostEnvironment = Self.sanitizedHostEnvironment(ProcessInfo.processInfo.environment)
@@ -48,7 +52,11 @@ final class HostBridgeBroker: Sendable {
       )
     }
     self.mappings = mappings
-    manifest = .init(token: UUID().uuidString + UUID().uuidString, entries: entries)
+    manifest = .init(
+      token: UUID().uuidString + UUID().uuidString,
+      workspacePath: containerWorkspacePath,
+      entries: entries
+    )
     // A short path is necessary on Darwin (sun_path is only 104 bytes). The
     // private parent is never mounted; the readable guest subtree is mounted RO.
     root = URL(fileURLWithPath: "/tmp/agentc-bridge-\(UUID().uuidString)")
@@ -212,9 +220,11 @@ final class HostBridgeBroker: Sendable {
         throw BridgeError("Host bridge arguments are not permitted")
       }
       let environment = try Self.environment(for: request, mapping: mapping, host: hostEnvironment)
+      let effectiveCwd = Self.resolveExecutionCwd(
+        workspace: workspace, relativeCwd: request.relativeCwd)
       let process = try HostBridgeProcess(
         command: mapping.hostCommand, arguments: (mapping.arguments ?? []) + request.arguments,
-        environment: environment, cwd: workspace)
+        environment: environment, cwd: effectiveCwd)
       try process.relay(connection)
     } catch {
       // No host paths, environment values, or raw POSIX errors are leaked to the guest.
@@ -222,5 +232,33 @@ final class HostBridgeBroker: Sendable {
       try? connection.enqueue(.init(.failure, Data(message.utf8)))
       try? connection.flush()
     }
+  }
+
+  /// Resolves a guest-supplied workspace-relative subdirectory to a host directory,
+  /// failing closed back to `workspace` if the path escapes the canonical workspace
+  /// root (e.g. via `..`, absolute paths, NUL bytes, or symlinks).
+  static func resolveExecutionCwd(workspace: String, relativeCwd: String?) -> String {
+    guard let raw = relativeCwd, !raw.isEmpty, !raw.hasPrefix("/"), !raw.contains("\0") else {
+      return workspace
+    }
+    let parts = raw.split(separator: "/", omittingEmptySubsequences: false)
+    guard !parts.isEmpty,
+      !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
+    else {
+      return workspace
+    }
+    let canonicalRoot = URL(fileURLWithPath: workspace).resolvingSymlinksInPath().path
+    let candidate = URL(fileURLWithPath: canonicalRoot).appendingPathComponent(raw)
+      .resolvingSymlinksInPath().path
+    guard candidate == canonicalRoot || candidate.hasPrefix(canonicalRoot + "/") else {
+      return workspace
+    }
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir),
+      isDir.boolValue
+    else {
+      return workspace
+    }
+    return candidate
   }
 }
