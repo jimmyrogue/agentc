@@ -342,70 +342,64 @@
           GridRow {
             Text(model.L("容器镜像", "Image"))
               .font(.caption.weight(.medium))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(NativePalette.textSecondary)
               .frame(width: 72, alignment: .leading)
-            Picker("", selection: imageBinding) {
-              Text(model.L("官方默认 (claudec:latest)", "Official Default (claudec:latest)")).tag("")
-              ForEach(availableImageRefs, id: \.self) { ref in
-                Text(ref).tag(ref)
-              }
-            }
-            .labelsHidden()
-            .controlSize(.small)
+            NativeDropdown(
+              selection: imageBinding,
+              options: [
+                .init(value: "", title: model.L("官方默认 (claudec:latest)", "Official Default (claudec:latest)"))
+              ] + availableImageRefs.map { .init(value: $0, title: $0) }
+            )
             .frame(maxWidth: 320, alignment: .leading)
           }
 
           GridRow {
             Text(model.L("虚拟机算力", "Compute"))
               .font(.caption.weight(.medium))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(NativePalette.textSecondary)
             HStack(spacing: 8) {
-              Picker("", selection: cpuBinding) {
-                Text("2 CPU").tag(2)
-                Text("4 CPU").tag(4)
-                Text("6 CPU").tag(6)
-                Text("8 CPU").tag(8)
-              }
-              .labelsHidden()
-              .controlSize(.small)
-              .frame(width: 96)
+              NativeDropdown(
+                selection: cpuBinding,
+                options: [2, 4, 6, 8].map { .init(value: $0, title: "\($0) CPU") }
+              )
+              .frame(width: 100)
 
-              Picker("", selection: memBinding) {
-                Text("2 GB").tag(2048)
-                Text("4 GB").tag(4096)
-                Text("8 GB").tag(8192)
-                Text("16 GB").tag(16384)
-              }
-              .labelsHidden()
-              .controlSize(.small)
-              .frame(width: 96)
+              NativeDropdown(
+                selection: memBinding,
+                options: [
+                  .init(value: 2048, title: "2 GB"),
+                  .init(value: 4096, title: "4 GB"),
+                  .init(value: 8192, title: "8 GB"),
+                  .init(value: 16384, title: "16 GB"),
+                ]
+              )
+              .frame(width: 100)
             }
           }
 
           GridRow {
             Text(model.L("终端与方案", "Terminal"))
               .font(.caption.weight(.medium))
-              .foregroundStyle(.secondary)
+              .foregroundStyle(NativePalette.textSecondary)
             HStack(spacing: 8) {
-              Picker("", selection: terminalBinding) {
-                ForEach(model.terminals?.terminals.filter(\.installed) ?? [], id: \.id) { term in
-                  Text(term.name).tag(term.id)
-                }
-                Text(model.L("仅复制命令", "Copy Command")).tag("copy")
-              }
-              .labelsHidden()
-              .controlSize(.small)
-              .frame(width: 150)
+              NativeDropdown(
+                selection: terminalBinding,
+                options: (model.terminals?.terminals.filter(\.installed) ?? []).map {
+                  .init(value: $0.id, title: $0.name)
+                } + [.init(value: "copy", title: model.L("仅复制命令", "Copy Command"))],
+                leadingIcon: "apple.terminal"
+              )
+              .frame(width: 156)
 
-              Picker("", selection: profileBinding) {
-                Text("default").tag("")
-                ForEach((model.profiles?.profiles.map(\.name) ?? []).filter { $0 != "default" }, id: \.self) { name in
-                  Text(name).tag(name)
-                }
-              }
-              .labelsHidden()
-              .controlSize(.small)
-              .frame(width: 120)
+              NativeDropdown(
+                selection: profileBinding,
+                options: [.init(value: "", title: "default")]
+                  + (model.profiles?.profiles.map(\.name) ?? [])
+                  .filter { $0 != "default" }
+                  .map { .init(value: $0, title: $0) },
+                leadingIcon: "person.crop.circle"
+              )
+              .frame(width: 128)
             }
           }
 

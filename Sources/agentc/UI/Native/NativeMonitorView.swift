@@ -29,41 +29,40 @@
           .buttonStyle(NativeDestructiveButtonStyle())
         }
       } content: {
-        // Unified Filter & Sub-tab Control Bar (stable across all monitor sub-views)
-        HStack(spacing: 10) {
-          Picker("", selection: $model.monitorSection) {
-            Text(model.L("总览", "Overview")).tag(NativeMonitorSection.overview)
-            Text(model.L("网络与 MCP", "Network & MCP")).tag(NativeMonitorSection.network)
-            Text(model.L("报错", "Errors")).tag(NativeMonitorSection.errors)
-            Text(model.L("事件流", "Events")).tag(NativeMonitorSection.events)
-          }
-          .pickerStyle(.segmented)
-          .labelsHidden()
-          .controlSize(.small)
-          .frame(maxWidth: 320)
+        // Unified Filter & Sub-tab Control Bar (Geist/Radix 28pt height spec)
+        HStack(spacing: 8) {
+          NativeSegmentedControl(
+            selection: $model.monitorSection,
+            options: [
+              .init(value: .overview, title: model.L("总览", "Overview")),
+              .init(value: .network, title: model.L("网络与 MCP", "Network & MCP")),
+              .init(value: .errors, title: model.L("报错", "Errors")),
+              .init(value: .events, title: model.L("事件流", "Events")),
+            ]
+          )
 
           Spacer(minLength: 8)
 
-          Picker("", selection: $model.monitorWorkspaceFilter) {
-            Text(model.L("全部工作区", "All Workspaces")).tag("")
-            ForEach(model.workspaces?.workspaces ?? [], id: \.path) { ws in
-              Text(ws.name).tag(ws.path)
-            }
-          }
-          .labelsHidden()
-          .controlSize(.small)
-          .frame(width: 145)
+          NativeDropdown(
+            selection: $model.monitorWorkspaceFilter,
+            options: [
+              .init(value: "", title: model.L("全部工作区", "All Workspaces"))
+            ] + (model.workspaces?.workspaces ?? []).map {
+              .init(value: $0.path, title: $0.name)
+            },
+            leadingIcon: "folder"
+          )
+          .frame(width: 152)
           .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
 
-          Picker("", selection: $model.monitorWindow) {
-            Text("24h").tag("24h")
-            Text(model.L("7天", "7d")).tag("7d")
-            Text(model.L("全部", "All")).tag("all")
-          }
-          .pickerStyle(.segmented)
-          .labelsHidden()
-          .controlSize(.small)
-          .frame(width: 132)
+          NativeSegmentedControl(
+            selection: $model.monitorWindow,
+            options: [
+              .init(value: "24h", title: "24h"),
+              .init(value: "7d", title: model.L("7天", "7d")),
+              .init(value: "all", title: model.L("全部", "All")),
+            ]
+          )
           .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
         }
 

@@ -77,22 +77,16 @@
               model.L("前置 / 出口节点", "Primary / Exit Node"),
               subtitle: model.L("虚拟机出站与 53 端口 DNS 解析使用的海外节点。", "Overseas node used for VM traffic and DNS-over-TCP resolution.")
             ) {
-              Picker("", selection: Binding(
-                get: { proxy.selectedNode ?? proxy.nodes.first?.name ?? "" },
-                set: { if !$0.isEmpty { model.updateProxy(selectedNode: $0) } }
-              )) {
-                if proxy.nodes.isEmpty {
-                  Text(model.L("未导入节点", "No nodes imported")).tag("")
-                } else {
-                  ForEach(proxy.nodes, id: \.name) { node in
-                    Text("\(node.name) (\(node.type))").tag(node.name)
-                  }
-                }
-              }
-              .labelsHidden()
-              .controlSize(.small)
+              NativeDropdown(
+                selection: Binding(
+                  get: { proxy.selectedNode ?? proxy.nodes.first?.name ?? "" },
+                  set: { if !$0.isEmpty { model.updateProxy(selectedNode: $0) } }
+                ),
+                options: proxy.nodes.map { .init(value: $0.name, title: "\($0.name) (\($0.type))") },
+                placeholder: model.L("未导入节点", "No nodes imported"),
+                isDisabled: proxy.nodes.isEmpty
+              )
               .frame(width: NativeMetrics.controlWidth)
-              .disabled(proxy.nodes.isEmpty)
             }
 
             Divider()
@@ -101,20 +95,10 @@
               model.L("链式落地（可选）", "Chained Landing (Optional)"),
               subtitle: model.L("第二跳住宅 / ISP 节点，自动经前置节点中转，对外隐藏机房 IP。", "Second-hop residential/ISP node tunneled through the primary node.")
             ) {
-              Picker("", selection: landingBinding) {
-                Text(model.L("不使用", "None")).tag("")
-                ForEach(proxy.nodes.filter { $0.name != proxy.selectedNode }, id: \.name) { node in
-                  Text("\(node.name) (\(node.type))").tag(node.name)
-                }
-                if let cur = proxy.landingProxy, !cur.isEmpty,
-                  !proxy.nodes.contains(where: { $0.name == cur })
-                {
-                  Text(cur).tag(cur)
-                }
-                Text(model.L("手动输入 SOCKS5…", "Custom SOCKS5…")).tag("__custom__")
-              }
-              .labelsHidden()
-              .controlSize(.small)
+              NativeDropdown(
+                selection: landingBinding,
+                options: landingDropdownOptions
+              )
               .frame(width: NativeMetrics.controlWidth)
             }
 
@@ -196,6 +180,22 @@
       .onChange(of: proxy.sourceInput) { _, newVal in
         if sourceInput.isEmpty { sourceInput = newVal }
       }
+    }
+
+    private var landingDropdownOptions: [NativeDropdown<String>.Option] {
+      var opts: [NativeDropdown<String>.Option] = [
+        .init(value: "", title: model.L("不使用", "None"))
+      ]
+      for node in proxy.nodes where node.name != proxy.selectedNode {
+        opts.append(.init(value: node.name, title: "\(node.name) (\(node.type))"))
+      }
+      if let cur = proxy.landingProxy, !cur.isEmpty,
+        !proxy.nodes.contains(where: { $0.name == cur })
+      {
+        opts.append(.init(value: cur, title: cur))
+      }
+      opts.append(.init(value: "__custom__", title: model.L("手动输入 SOCKS5…", "Custom SOCKS5…")))
+      return opts
     }
 
     private var landingBinding: Binding<String> {
@@ -410,13 +410,14 @@
             model.L("挂载路径模式", "Mount Path Scheme"),
             subtitle: model.L("默认映射为 /workspace，避免暴露本机用户名。", "Defaults to /workspace to hide host username.")
           ) {
-            Picker("", selection: mountSchemeBinding) {
-              Text(model.L("默认 (/workspace)", "Default (/workspace)")).tag("")
-              Text("/workspace").tag("workspace")
-              Text(model.L("宿主机原路径", "Host path")).tag("host")
-            }
-            .labelsHidden()
-            .controlSize(.small)
+            NativeDropdown(
+              selection: mountSchemeBinding,
+              options: [
+                .init(value: "", title: model.L("默认 (/workspace)", "Default (/workspace)")),
+                .init(value: "workspace", title: "/workspace"),
+                .init(value: "host", title: model.L("宿主机原路径", "Host path")),
+              ]
+            )
             .frame(width: NativeMetrics.controlWidth)
           }
         }

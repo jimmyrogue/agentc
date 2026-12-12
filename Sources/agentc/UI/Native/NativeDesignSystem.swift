@@ -218,7 +218,7 @@
         Text(title)
           .font(monospaced ? .caption.monospaced().weight(.medium) : .caption.weight(.medium))
           .padding(.horizontal, 10)
-          .frame(height: 25)
+          .frame(height: 26)
           .background(
             RoundedRectangle(cornerRadius: 6.5, style: .continuous)
               .fill(isSelected ? NativePalette.primaryBg : NativePalette.surface)
@@ -233,6 +233,124 @@
           .foregroundStyle(isSelected ? NativePalette.primaryFg : NativePalette.textSecondary)
       }
       .buttonStyle(.plain)
+    }
+  }
+
+  /// Geist/Radix-styled segmented control matching NativeMetrics.controlHeight (28pt).
+  struct NativeSegmentedControl<Selection: Hashable>: View {
+    struct Option: Identifiable {
+      let value: Selection
+      let title: String
+      var id: Selection { value }
+    }
+
+    @Binding var selection: Selection
+    let options: [Option]
+
+    var body: some View {
+      HStack(spacing: 2) {
+        ForEach(options) { opt in
+          let active = selection == opt.value
+          Button {
+            selection = opt.value
+          } label: {
+            Text(opt.title)
+              .font(.callout.weight(active ? .medium : .regular))
+              .foregroundStyle(active ? NativePalette.textPrimary : NativePalette.textSecondary)
+              .padding(.horizontal, 10)
+              .frame(height: NativeMetrics.controlHeight - 4)
+              .background(
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius - 1.5, style: .continuous)
+                  .fill(active ? NativePalette.surface : Color.clear)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius - 1.5, style: .continuous)
+                  .strokeBorder(active ? NativePalette.border : Color.clear, lineWidth: 0.75)
+              )
+              .shadow(color: active ? .black.opacity(0.05) : .clear, radius: 1, y: 0.5)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      .padding(2)
+      .frame(height: NativeMetrics.controlHeight)
+      .background(
+        NativePalette.surfaceSubtle,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
+    }
+  }
+
+  /// Geist/Radix-styled dropdown menu matching NativeSecondaryButtonStyle (28pt height).
+  struct NativeDropdown<Selection: Hashable>: View {
+    struct Option: Identifiable {
+      let value: Selection
+      let title: String
+      var id: Selection { value }
+    }
+
+    @Binding var selection: Selection
+    let options: [Option]
+    var leadingIcon: String? = nil
+    var placeholder: String = ""
+    var isDisabled: Bool = false
+    @State private var hovered = false
+
+    private var selectedTitle: String {
+      options.first(where: { $0.value == selection })?.title ?? placeholder
+    }
+
+    var body: some View {
+      Menu {
+        ForEach(options) { opt in
+          Button {
+            selection = opt.value
+          } label: {
+            if opt.value == selection {
+              Label(opt.title, systemImage: "checkmark")
+            } else {
+              Text(opt.title)
+            }
+          }
+        }
+      } label: {
+        HStack(spacing: 6) {
+          if let leadingIcon {
+            Image(systemName: leadingIcon)
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+          Text(selectedTitle)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(isDisabled ? NativePalette.textTertiary : NativePalette.textPrimary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+          Spacer(minLength: 4)
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(NativePalette.textTertiary)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: NativeMetrics.controlHeight)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .fill(hovered && !isDisabled ? NativePalette.surfaceSubtle : NativePalette.surface)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .strokeBorder(hovered && !isDisabled ? NativePalette.borderStrong : NativePalette.border, lineWidth: 1)
+        )
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .disabled(isDisabled)
+      .opacity(isDisabled ? 0.5 : 1.0)
+      .onHover { hovered = $0 }
     }
   }
 

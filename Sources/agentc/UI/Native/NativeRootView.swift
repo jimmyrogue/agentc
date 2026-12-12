@@ -65,13 +65,14 @@
 
               Section(model.L("工作区配置", "Workspace Settings")) {
                 if !(model.workspaces?.workspaces ?? []).isEmpty {
-                  Picker(model.L("工作区", "Workspace"), selection: workspaceSelectionBinding) {
-                    ForEach(model.workspaces?.workspaces ?? [], id: \.path) { ws in
-                      Text(ws.name).tag(ws.path)
-                    }
-                  }
-                  .labelsHidden()
-                  .controlSize(.small)
+                  NativeDropdown(
+                    selection: workspaceSelectionBinding,
+                    options: (model.workspaces?.workspaces ?? []).map {
+                      .init(value: $0.path, title: $0.name)
+                    },
+                    leadingIcon: "folder"
+                  )
+                  .padding(.bottom, 2)
                 }
 
                 HStack(spacing: 8) {
