@@ -18,6 +18,7 @@
       try Diagnostics.span("bootstrap.agent_user") { try createAgentUser() }
       Diagnostics.span("bootstrap.sudo") { configureSudo() }
       Diagnostics.span("bootstrap.hostname") { configureHostname() }
+      Diagnostics.span("bootstrap.machine_id") { configureMachineID() }
       Diagnostics.span("bootstrap.timezone") { configureTimezone() }
       Diagnostics.span("bootstrap.locale") { configureLocale() }
       Diagnostics.span("bootstrap.git") { configureGitSafeDirectory() }
@@ -67,6 +68,25 @@
       chmod("/etc/hostname", 0o644)
     }
 
+    private static func configureMachineID() {
+      // Assign a fresh 32-hex machine-id per container boot so isolated sessions
+      // do not share a static base-image identifier.
+      let hex = (0..<16).map { _ in
+        let b = UInt8.random(in: 0...255)
+        let hi = b >> 4
+        let lo = b & 0x0F
+        let chars: [UInt8] = Array("0123456789abcdef".utf8)
+        return String(decoding: [chars[Int(hi)], chars[Int(lo)]], as: UTF8.self)
+      }.joined()
+      let payload = Data("\(hex)\n".utf8)
+      try? payload.write(to: URL(fileURLWithPath: "/etc/machine-id"))
+      chmod("/etc/machine-id", 0o444)
+      if access("/var/lib/dbus", F_OK) == 0 {
+        try? payload.write(to: URL(fileURLWithPath: "/var/lib/dbus/machine-id"))
+        chmod("/var/lib/dbus/machine-id", 0o444)
+      }
+    }
+
     private static func configureTimezone() {
       guard let tz = Helpers.envVar("TZ"), !tz.isEmpty,
         !tz.hasPrefix("/"), !tz.contains("..")
@@ -81,6 +101,11 @@
 
     private static func configureLocale() {
       guard let lang = Helpers.envVar("LANG"), !lang.isEmpty else { return }
+      // If locale-gen is installed and the requested locale is non-default, try generating it
+      // quietly; if unavailable and not C.UTF-8/en_US.UTF-8, keep /etc/default/locale consistent.
+      if lang != "C.UTF-8", lang != "en_US.UTF-8", Helpers.commandExists("locale-gen") {
+        try? Helpers.run(command: "locale-gen", arguments: [lang], output: .discarded)
+      }
       Helpers.mkdirp("/etc/default")
       try? Data("LANG=\(lang)\n".utf8).write(to: URL(fileURLWithPath: "/etc/default/locale"))
       chmod("/etc/default/locale", 0o644)

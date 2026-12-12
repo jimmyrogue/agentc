@@ -69,6 +69,10 @@ enum SessionRunner {
     let projectSettings =
       context != nil ? context!.projectSettings : locatedSettings?.settings
     let hostBinaries = projectSettings?.agent?.hostBinaries ?? []
+    let sessionId = UUID().uuidString
+    let (workspace, workingSubdirectory) = options.resolveWorkspaceAndSubdirectory(
+      located: locatedSettings)
+
     // Validate before downloads/setup. Host-execution bridges remain explicit
     // exceptions: their processes run on macOS, outside the guest network policy.
     // Priority: explicit CLI --socks5-proxy > built-in global proxy > workspace socks5Proxy.
@@ -76,7 +80,13 @@ enum SessionRunner {
     var proxySidecar: ProxySidecar?
     let vmProxyConfig = VMProxyStore.load()
     if options.socks5Proxy == nil, vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
-      let sidecar = try await ProxySidecar.start(config: vmProxyConfig)
+      let sidecar = try await ProxySidecar.start(
+        config: vmProxyConfig,
+        logLevel: "warning",
+        sessionId: sessionId,
+        workspacePath: workspace.path,
+        streamErrorsToTelemetry: true
+      )
       proxySidecar = sidecar
       socks5Proxy = sidecar.socks5Proxy
       logger.info(
@@ -85,6 +95,7 @@ enum SessionRunner {
     } else {
       socks5Proxy = try options.resolveSOCKS5Proxy(projectSettings: projectSettings)
     }
+    socks5Proxy = socks5Proxy?.withTelemetry(sessionId: sessionId, workspacePath: workspace.path)
     defer { proxySidecar?.stop() }
     if !hostBinaries.isEmpty {
       guard options.allowHostBinaries else {
@@ -97,8 +108,6 @@ enum SessionRunner {
 
     let (profileName, profileDir) = options.resolveProfile(projectSettings: projectSettings)
     let profileHomeDir = profileDir.appending(path: "home")
-    let (workspace, workingSubdirectory) = options.resolveWorkspaceAndSubdirectory(
-      located: locatedSettings)
     let configurationsDir = options.resolveConfigurationsDir()
     let configNames = options.resolveConfigurations(
       positional: configurationsPositional, profileDir: profileDir,
@@ -193,7 +202,6 @@ enum SessionRunner {
     }
     defer { bridge?.stop() }
 
-    let sessionId = UUID().uuidString
     let knownAgents: Set<String> = ["claude", "codex", "copilot", "agy"]
     let primaryAgent =
       entrypoint != nil
@@ -279,7 +287,7 @@ enum SessionRunner {
             socks5Proxy: resolvedSocks5Proxy,
             hostMCPPort: effectiveHostMCPPort, guestMCPPort: guestPort)
         }
-        let numbers = [SIGINT, SIGTERM]
+        let numbers = [SIGINT, SIGTERM, SIGHUP]
         let previous = numbers.map { signal($0, SIG_IGN) }
         let sources = numbers.map { number in
           let source = DispatchSource.makeSignalSource(signal: number, queue: .global())

@@ -12,12 +12,16 @@ public struct SOCKS5Proxy: Codable, Sendable, Equatable {
   public let password: String?
   public let dns: SOCKS5DNS
   public let routeLabel: String?
+  public var sessionId: String?
+  public var workspacePath: String?
 
   public init(
     url: String,
     environment: [String: String] = [:],
     dns: SOCKS5DNS = .default,
-    routeLabel: String? = nil
+    routeLabel: String? = nil,
+    sessionId: String? = nil,
+    workspacePath: String? = nil
   ) throws {
     guard let parts = URLComponents(string: url),
       parts.scheme == "socks5", let host = parts.host, !host.isEmpty,
@@ -46,9 +50,20 @@ public struct SOCKS5Proxy: Codable, Sendable, Equatable {
     self.password = password
     self.dns = dns
     self.routeLabel = routeLabel
+    self.sessionId = sessionId
+    self.workspacePath = workspacePath
   }
 
-  private enum CodingKeys: String, CodingKey { case host, port, username, password, dns, routeLabel }
+  public func withTelemetry(sessionId: String?, workspacePath: String?) -> SOCKS5Proxy {
+    var copy = self
+    copy.sessionId = sessionId
+    copy.workspacePath = workspacePath
+    return copy
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case host, port, username, password, dns, routeLabel, sessionId, workspacePath
+  }
 
   public init(from decoder: any Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -60,6 +75,8 @@ public struct SOCKS5Proxy: Codable, Sendable, Equatable {
     // null) must never silently fall back to the default resolver.
     dns = try values.contains(.dns) ? values.decode(SOCKS5DNS.self, forKey: .dns) : .default
     routeLabel = try values.decodeIfPresent(String.self, forKey: .routeLabel)
+    sessionId = try values.decodeIfPresent(String.self, forKey: .sessionId)
+    workspacePath = try values.decodeIfPresent(String.self, forKey: .workspacePath)
   }
 
   public struct ConfigurationError: Error, CustomStringConvertible, Sendable {

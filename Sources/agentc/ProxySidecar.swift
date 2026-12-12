@@ -763,6 +763,7 @@ final class ProxySidecar: Sendable {
   private let process: Process
   private let workDir: URL
   private let logFile: URL?
+  private let logTask: Task<Void, Never>?
   private let stopped = Mutex(false)
 
   private init(
@@ -771,7 +772,8 @@ final class ProxySidecar: Sendable {
     routeLabel: String,
     process: Process,
     workDir: URL,
-    logFile: URL? = nil
+    logFile: URL? = nil,
+    logTask: Task<Void, Never>? = nil
   ) {
     self.socks5Proxy = socks5Proxy
     self.selectedNodeName = selectedNodeName
@@ -779,6 +781,7 @@ final class ProxySidecar: Sendable {
     self.process = process
     self.workDir = workDir
     self.logFile = logFile
+    self.logTask = logTask
   }
 
   deinit {
@@ -799,17 +802,59 @@ final class ProxySidecar: Sendable {
       return true
     }
     guard shouldStop else { return }
+    logTask?.cancel()
     if process.isRunning {
       process.terminate()
     }
     try? FileManager.default.removeItem(at: workDir)
   }
 
+  /// Reaps any orphaned mihomo sidecar processes and deletes temp config dirs
+  /// left behind by a previously crashed or SIGKILL'd agentc process.
+  static func cleanupOrphanedSidecars() {
+    let fm = FileManager.default
+    let tmp = fm.temporaryDirectory
+    guard let entries = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.contentModificationDateKey]) else {
+      return
+    }
+    let now = Date()
+    for dir in entries where dir.lastPathComponent.hasPrefix("agentc-proxy-") {
+      let ownerFile = dir.appendingPathComponent("owner.pid")
+      let mihomoFile = dir.appendingPathComponent("mihomo.pid")
+
+      var ownerDead = false
+      if let rawOwner = try? String(contentsOf: ownerFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+        let ownerPid = Int32(rawOwner), ownerPid > 1
+      {
+        if kill(ownerPid, 0) != 0 && errno == ESRCH {
+          ownerDead = true
+        }
+      } else if let mtime = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+        now.timeIntervalSince(mtime) > 120
+      {
+        ownerDead = true
+      }
+
+      guard ownerDead else { continue }
+
+      if let rawMihomo = try? String(contentsOf: mihomoFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+        let mihomoPid = Int32(rawMihomo), mihomoPid > 1
+      {
+        _ = kill(mihomoPid, SIGTERM)
+      }
+      try? fm.removeItem(at: dir)
+    }
+  }
+
   static func start(
     config: VMProxyConfig,
     dns: SOCKS5DNS = .default,
-    logLevel: String = "silent"
+    logLevel: String = "silent",
+    sessionId: String? = nil,
+    workspacePath: String? = nil,
+    streamErrorsToTelemetry: Bool = false
   ) async throws -> ProxySidecar {
+    cleanupOrphanedSidecars()
     guard let mihomoBin = VMProxyStore.resolveMihomoBinary() else {
       throw ProxySidecarError.mihomoNotFound
     }
@@ -865,6 +910,9 @@ final class ProxySidecar: Sendable {
     let workDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("agentc-proxy-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: workDir.path)
+    try? "\(getpid())\n".write(
+      to: workDir.appendingPathComponent("owner.pid"), atomically: true, encoding: .utf8)
 
     // YAML 1.2 is a strict superset of JSON; writing JSON avoids YAML escaping issues
     // and enforces 100% proxy routing with zero DIRECT rules.
@@ -894,7 +942,14 @@ final class ProxySidecar: Sendable {
     proc.executableURL = mihomoBin
     proc.arguments = ["-d", workDir.path, "-f", configFile.path]
     let logFileURL: URL?
-    if logLevel != "silent" {
+    var logPipe: Pipe?
+    if streamErrorsToTelemetry {
+      let pipe = Pipe()
+      proc.standardOutput = pipe
+      proc.standardError = pipe
+      logPipe = pipe
+      logFileURL = nil
+    } else if logLevel != "silent" {
       let lf = workDir.appendingPathComponent("mihomo.log")
       FileManager.default.createFile(atPath: lf.path, contents: nil)
       let handle = try FileHandle(forWritingTo: lf)
@@ -913,6 +968,8 @@ final class ProxySidecar: Sendable {
       try? FileManager.default.removeItem(at: workDir)
       throw ProxySidecarError.startupFailed(error.localizedDescription)
     }
+    try? "\(proc.processIdentifier)\n".write(
+      to: workDir.appendingPathComponent("mihomo.pid"), atomically: true, encoding: .utf8)
 
     let ready = await waitForLoopbackPort(port: port, process: proc, timeoutSeconds: 4.0)
     guard ready else {
@@ -926,6 +983,51 @@ final class ProxySidecar: Sendable {
       )
     }
 
+    let telemetryTask: Task<Void, Never>?
+    if let pipe = logPipe {
+      let capturedRoute = routeLabel
+      let capturedSession = sessionId
+      let capturedWorkspace = workspacePath
+      telemetryTask = Task.detached(priority: .utility) {
+        let reader = pipe.fileHandleForReading
+        var buffer = Data()
+        var lastErrorMsg = ""
+        var lastErrorAt = Date.distantPast
+        while !Task.isCancelled {
+          let chunk = reader.availableData
+          if chunk.isEmpty { break }
+          buffer.append(chunk)
+          while let nl = buffer.firstIndex(of: 0x0A) {
+            let lineData = buffer.subdata(in: buffer.startIndex..<nl)
+            buffer.removeSubrange(buffer.startIndex...nl)
+            guard let line = String(data: lineData, encoding: .utf8) else { continue }
+            let lower = line.lowercased()
+            guard lower.contains("level=warning") || lower.contains("level=error") else { continue }
+            let hint = Self.extractMihomoErrorHint(from: line) ?? line.trimmingCharacters(in: .whitespacesAndNewlines)
+            let now = Date()
+            if hint == lastErrorMsg && now.timeIntervalSince(lastErrorAt) < 5.0 {
+              continue
+            }
+            lastErrorMsg = hint
+            lastErrorAt = now
+            TelemetryStore.shared.recordEvent(
+              TelemetryEvent(
+                sessionId: capturedSession,
+                workspacePath: capturedWorkspace,
+                kind: .error,
+                title: "Proxy · \(capturedRoute)",
+                detail: String(line.prefix(500)),
+                ok: false,
+                errorMessage: String(hint.prefix(260))
+              )
+            )
+          }
+        }
+      }
+    } else {
+      telemetryTask = nil
+    }
+
     let socks = try SOCKS5Proxy(
       url: "socks5://127.0.0.1:\(port)",
       dns: dns,
@@ -937,7 +1039,8 @@ final class ProxySidecar: Sendable {
       routeLabel: routeLabel,
       process: proc,
       workDir: workDir,
-      logFile: logFileURL
+      logFile: logFileURL,
+      logTask: telemetryTask
     )
   }
 
@@ -1220,31 +1323,16 @@ extension ProxySidecar {
     return "\(prefix)-\(suffix)"
   }
 
+  /// Maps exit country code to a container-safe UTF-8 locale.
+  /// Base Debian/Ubuntu agent images pre-generate `en_US.UTF-8`; using it avoids
+  /// `setlocale: cannot change locale` warnings and POSIX fallback on non-US routes
+  /// while the regional IANA `TZ` matches the exact exit city/country.
   static func localeForCountryCode(_ code: String?) -> String {
     switch (code ?? "").uppercased() {
-    case "US": return "en_US.UTF-8"
-    case "GB": return "en_GB.UTF-8"
-    case "CA": return "en_CA.UTF-8"
-    case "AU": return "en_AU.UTF-8"
-    case "NZ": return "en_NZ.UTF-8"
-    case "SG": return "en_SG.UTF-8"
-    case "HK": return "zh_HK.UTF-8"
-    case "TW": return "zh_TW.UTF-8"
-    case "CN": return "zh_CN.UTF-8"
-    case "JP": return "ja_JP.UTF-8"
-    case "KR": return "ko_KR.UTF-8"
-    case "DE", "AT", "CH": return "de_DE.UTF-8"
-    case "FR": return "fr_FR.UTF-8"
-    case "NL": return "nl_NL.UTF-8"
-    case "ES": return "es_ES.UTF-8"
-    case "IT": return "it_IT.UTF-8"
-    case "BR": return "pt_BR.UTF-8"
-    case "SE": return "sv_SE.UTF-8"
-    case "NO": return "nb_NO.UTF-8"
-    case "FI": return "fi_FI.UTF-8"
-    case "PL": return "pl_PL.UTF-8"
-    case "IN": return "en_IN.UTF-8"
-    default: return "en_US.UTF-8"
+    case "US", "GB", "CA", "AU", "NZ", "SG", "IE":
+      return "en_US.UTF-8"
+    default:
+      return "en_US.UTF-8"
     }
   }
 

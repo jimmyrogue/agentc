@@ -93,7 +93,7 @@
 
             NativeSettingRow(
               model.L("链式落地（可选）", "Chained Landing (Optional)"),
-              subtitle: model.L("第二跳住宅 / ISP 节点，自动经前置节点中转，对外隐藏机房 IP。", "Second-hop residential/ISP node tunneled through the primary node.")
+              subtitle: model.L("第二跳住宅 / ISP 节点，自动经前置节点中转，对外隐藏机房 IP。建议与前置节点选同地区以保持 GeoDNS 一致。", "Second-hop residential/ISP node tunneled through primary. Match primary region for GeoDNS consistency.")
             ) {
               NativeDropdown(
                 selection: landingBinding,

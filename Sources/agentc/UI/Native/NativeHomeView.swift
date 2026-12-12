@@ -401,13 +401,10 @@
 
               NativeDropdown(
                 selection: profileBinding,
-                options: [.init(value: "", title: "default")]
-                  + (model.profiles?.profiles.map(\.name) ?? [])
-                  .filter { $0 != "default" }
-                  .map { .init(value: $0, title: $0) },
+                options: profileDropdownOptions,
                 leadingIcon: "person.crop.circle"
               )
-              .frame(width: 128)
+              .frame(width: 148)
             }
           }
 
@@ -508,6 +505,29 @@
       )
     }
 
+    private var isolatedProfileSlug: String {
+      let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+      let cleaned = workspace.name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
+      let slug = String(cleaned).trimmingCharacters(in: CharacterSet(charactersIn: "-")).lowercased()
+      return slug.isEmpty ? "workspace" : String(slug.prefix(32))
+    }
+
+    private var profileDropdownOptions: [NativeDropdown<String>.Option] {
+      let existing = (model.profiles?.profiles.map(\.name) ?? []).filter { $0 != "default" }
+      var opts: [NativeDropdown<String>.Option] = [.init(value: "", title: "default")]
+      opts += existing.map { .init(value: $0, title: $0) }
+      let slug = isolatedProfileSlug
+      if !existing.contains(slug) {
+        opts.append(
+          .init(
+            value: "__create_isolated__",
+            title: model.L("＋ 创建专属环境 (\(slug))", "+ Isolated (\(slug))")
+          )
+        )
+      }
+      return opts
+    }
+
     private var profileBinding: Binding<String> {
       Binding(
         get: {
@@ -517,9 +537,19 @@
         set: { newValue in
           var s = currentSettings
           var a = s.agent ?? ProjectSettings.AgentSettings()
-          a.profile = newValue.isEmpty ? nil : newValue
+          if newValue == "__create_isolated__" {
+            a.profile = isolatedProfileSlug
+          } else {
+            a.profile = newValue.isEmpty ? nil : newValue
+          }
           s.agent = a
-          model.saveProjectSettings(s, workspacePath: workspace.path)
+          model.saveProjectSettings(
+            s,
+            workspacePath: workspace.path,
+            toastMessage: newValue == "__create_isolated__"
+              ? model.L("已绑定专属隔离环境 \(isolatedProfileSlug)", "Bound isolated profile \(isolatedProfileSlug)")
+              : nil
+          )
         }
       )
     }

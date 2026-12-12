@@ -355,12 +355,13 @@ enum UITelemetry {
           )
         } else {
           let target = event.port.map { "\(host):\($0)" } ?? host
+          let proto = event.method ?? "TCP"
           rawFeed.append(
             RawFeed(
               date: event.timestamp,
               kind: "network",
               title: target,
-              detail: event.detail.map { "TCP → \($0)" } ?? "TCP",
+              detail: event.detail.map { "\(proto) → \($0)" } ?? proto,
               workspace: wsName,
               ok: true
             )
@@ -443,6 +444,49 @@ enum UITelemetry {
           skillCalls: &skillCalls,
           mcpCalls: &mcpCalls,
           skillMap: &skillMap,
+          mcpMap: &mcpMap,
+          toolMap: &toolMap,
+          rawErrors: &rawErrors,
+          rawFeed: &rawFeed
+        )
+      }
+
+      let agyBrainDir = home.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
+      for file in recentJSONLFiles(in: agyBrainDir, since: sinceDate, limit: maxLogFilesPerAgent)
+      where file.lastPathComponent == "transcript.jsonl" {
+        parseAntigravityJSONL(
+          file: file,
+          sinceDate: sinceDate,
+          matchesWorkspace: matchesWorkspace,
+          parseDate: parseDate,
+          inputTokens: &inputTokens,
+          outputTokens: &outputTokens,
+          cacheReadTokens: &cacheReadTokens,
+          estimatedCostUSD: &estimatedCostUSD,
+          toolCalls: &toolCalls,
+          skillCalls: &skillCalls,
+          mcpCalls: &mcpCalls,
+          skillMap: &skillMap,
+          mcpMap: &mcpMap,
+          toolMap: &toolMap,
+          rawErrors: &rawErrors,
+          rawFeed: &rawFeed
+        )
+      }
+
+      let copilotDir = home.appendingPathComponent(".copilot/session-state", isDirectory: true)
+      for file in recentJSONLFiles(in: copilotDir, since: sinceDate, limit: maxLogFilesPerAgent) {
+        parseCopilotJSONL(
+          file: file,
+          sinceDate: sinceDate,
+          matchesWorkspace: matchesWorkspace,
+          parseDate: parseDate,
+          inputTokens: &inputTokens,
+          outputTokens: &outputTokens,
+          cacheReadTokens: &cacheReadTokens,
+          estimatedCostUSD: &estimatedCostUSD,
+          toolCalls: &toolCalls,
+          mcpCalls: &mcpCalls,
           mcpMap: &mcpMap,
           toolMap: &toolMap,
           rawErrors: &rawErrors,
@@ -845,14 +889,242 @@ enum UITelemetry {
     }
   }
 
-  private static func formatMCPToolName(_ raw: String) -> (server: String, display: String) {
-    let trimmed = raw.hasPrefix("mcp__") ? String(raw.dropFirst(5)) : raw
-    if let sep = trimmed.range(of: "__") {
-      let server = String(trimmed[..<sep.lowerBound])
-      let tool = String(trimmed[sep.upperBound...])
-      return (server, "\(server) · \(tool)")
+  private static func parseAntigravityJSONL(
+    file: URL,
+    sinceDate: Date?,
+    matchesWorkspace: (String?) -> Bool,
+    parseDate: (String?) -> Date?,
+    inputTokens: inout Int,
+    outputTokens: inout Int,
+    cacheReadTokens: inout Int,
+    estimatedCostUSD: inout Double,
+    toolCalls: inout Int,
+    skillCalls: inout Int,
+    mcpCalls: inout Int,
+    skillMap: inout [String: CounterAcc],
+    mcpMap: inout [String: CounterAcc],
+    toolMap: inout [String: CounterAcc],
+    rawErrors: inout [RawError],
+    rawFeed: inout [RawFeed]
+  ) {
+    let lines = readTailLines(from: file)
+    var sessionCwd: String? = nil
+
+    for line in lines {
+      guard let data = line.data(using: .utf8),
+        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      else { continue }
+
+      // Try to extract workspace path from USER_INPUT metadata or tool args if present
+      if sessionCwd == nil, let content = obj["content"] as? String {
+        if let range = content.range(of: "/workspace/") {
+          let tail = content[range.lowerBound...]
+          let end = tail.firstIndex(where: { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "<" }) ?? tail.endIndex
+          sessionCwd = String(tail[..<end])
+        }
+      }
+      if !matchesWorkspace(sessionCwd) { continue }
+
+      let ts = parseDate(obj["created_at"] as? String) ?? Date()
+      if let sinceDate, ts < sinceDate { continue }
+      let wsLabel = sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+      let stepType = (obj["type"] as? String) ?? ""
+      let status = (obj["status"] as? String) ?? ""
+
+      if stepType == "PLANNER_RESPONSE" {
+        let model = (obj["model"] as? String) ?? "gemini"
+        let inTok = intValue(obj["input_tokens"])
+        let outTok = intValue(obj["output_tokens"])
+        let cacheRead = intValue(obj["cache_read_tokens"])
+        if inTok > 0 || outTok > 0 || cacheRead > 0 {
+          inputTokens += inTok
+          outputTokens += outTok
+          cacheReadTokens += cacheRead
+          estimatedCostUSD += estimateCost(
+            model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
+          )
+        }
+
+        if let calls = obj["tool_calls"] as? [[String: Any]] {
+          for call in calls {
+            guard let name = call["name"] as? String, !name.isEmpty else { continue }
+            toolCalls += 1
+            let args = call["args"] as? [String: Any]
+
+            if name == "read_file", let rawPath = args?["Path"] as? String,
+              rawPath.contains("/skills/") && rawPath.contains("SKILL.md")
+            {
+              let cleaned = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+              let parts = cleaned.split(separator: "/")
+              let skillName: String
+              if let idx = parts.firstIndex(of: "skills"), parts.indices.contains(idx + 1) {
+                skillName = String(parts[idx + 1])
+              } else {
+                skillName = "skill"
+              }
+              skillCalls += 1
+              var acc = skillMap[skillName] ?? CounterAcc(subtitle: "Antigravity")
+              acc.count += 1
+              if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
+              skillMap[skillName] = acc
+              rawFeed.append(
+                RawFeed(date: ts, kind: "skill", title: skillName, detail: "Antigravity", workspace: wsLabel, ok: true)
+              )
+            } else if name.hasPrefix("mcp_") || name == "call_mcp_tool" {
+              mcpCalls += 1
+              let formatted: (server: String, display: String)
+              if name == "call_mcp_tool",
+                let server = (args?["ServerName"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")),
+                let tool = (args?["ToolName"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+              {
+                formatted = (server, "\(server) · \(tool)")
+              } else {
+                formatted = formatMCPToolName(name)
+              }
+              var acc = mcpMap[formatted.display] ?? CounterAcc(subtitle: formatted.server)
+              acc.count += 1
+              if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
+              mcpMap[formatted.display] = acc
+              rawFeed.append(
+                RawFeed(date: ts, kind: "mcp", title: formatted.display, detail: formatted.server, workspace: wsLabel, ok: true)
+              )
+            } else {
+              var acc = toolMap[name] ?? CounterAcc()
+              acc.count += 1
+              if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
+              toolMap[name] = acc
+            }
+          }
+        }
+      }
+
+      if status == "ERROR" || status == "FAILED" || stepType == "ERROR" {
+        let snippet = extractErrorText(obj["error"] ?? obj["content"]) ?? "Antigravity step failed"
+        rawErrors.append(
+          RawError(date: ts, source: "Antigravity", workspace: wsLabel, title: stepType, detail: snippet)
+        )
+        rawFeed.append(
+          RawFeed(date: ts, kind: "error", title: "Antigravity · \(stepType)", detail: snippet, workspace: wsLabel, ok: false)
+        )
+      } else if stepType == "GENERIC", let content = obj["content"] as? String,
+        content.contains("Command failed") || content.contains("Exit code:")
+      {
+        if let snippet = truncateSnippet(content) {
+          rawErrors.append(
+            RawError(date: ts, source: "Antigravity", workspace: wsLabel, title: "Tool Error", detail: snippet)
+          )
+          rawFeed.append(
+            RawFeed(date: ts, kind: "error", title: "Antigravity · Tool", detail: snippet, workspace: wsLabel, ok: false)
+          )
+        }
+      }
     }
-    return ("mcp", trimmed)
+  }
+
+  private static func parseCopilotJSONL(
+    file: URL,
+    sinceDate: Date?,
+    matchesWorkspace: (String?) -> Bool,
+    parseDate: (String?) -> Date?,
+    inputTokens: inout Int,
+    outputTokens: inout Int,
+    cacheReadTokens: inout Int,
+    estimatedCostUSD: inout Double,
+    toolCalls: inout Int,
+    mcpCalls: inout Int,
+    mcpMap: inout [String: CounterAcc],
+    toolMap: inout [String: CounterAcc],
+    rawErrors: inout [RawError],
+    rawFeed: inout [RawFeed]
+  ) {
+    let lines = readTailLines(from: file)
+    var sessionCwd: String? = nil
+
+    for line in lines {
+      guard let data = line.data(using: .utf8),
+        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      else { continue }
+
+      let payload = (obj["data"] as? [String: Any]) ?? obj
+      if sessionCwd == nil, let cwd = (payload["cwd"] as? String) ?? (obj["cwd"] as? String) {
+        sessionCwd = cwd
+      }
+      if !matchesWorkspace(sessionCwd) { continue }
+
+      let ts = parseDate((obj["timestamp"] as? String) ?? (obj["created_at"] as? String)) ?? Date()
+      if let sinceDate, ts < sinceDate { continue }
+      let wsLabel = sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+      let eventType = ((obj["type"] as? String) ?? "").lowercased()
+
+      if let usage = payload["usage"] as? [String: Any] {
+        let inTok = intValue(usage["input_tokens"] ?? usage["prompt_tokens"])
+        let outTok = intValue(usage["output_tokens"] ?? usage["completion_tokens"])
+        let cacheRead = intValue(usage["cache_read_input_tokens"] ?? usage["cached_tokens"])
+        if inTok > 0 || outTok > 0 {
+          inputTokens += inTok
+          outputTokens += outTok
+          cacheReadTokens += cacheRead
+          let model = (payload["model"] as? String) ?? "copilot"
+          estimatedCostUSD += estimateCost(
+            model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
+          )
+        }
+      }
+
+      if eventType.contains("tool") && (eventType.contains("call") || eventType.contains("start") || eventType.contains("execution")),
+        let name = (payload["toolName"] as? String) ?? (payload["name"] as? String), !name.isEmpty
+      {
+        toolCalls += 1
+        if name.hasPrefix("mcp__") || name.hasPrefix("mcp_") {
+          mcpCalls += 1
+          let formatted = formatMCPToolName(name)
+          var acc = mcpMap[formatted.display] ?? CounterAcc(subtitle: formatted.server)
+          acc.count += 1
+          if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
+          mcpMap[formatted.display] = acc
+          rawFeed.append(
+            RawFeed(date: ts, kind: "mcp", title: formatted.display, detail: formatted.server, workspace: wsLabel, ok: true)
+          )
+        } else {
+          var acc = toolMap[name] ?? CounterAcc()
+          acc.count += 1
+          if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
+          toolMap[name] = acc
+        }
+      }
+
+      if eventType.contains("error") || (payload["error"] != nil) {
+        let snippet = extractErrorText(payload["error"] ?? payload["message"]) ?? "Copilot error"
+        rawErrors.append(
+          RawError(date: ts, source: "Copilot", workspace: wsLabel, title: eventType.isEmpty ? "Error" : eventType, detail: snippet)
+        )
+        rawFeed.append(
+          RawFeed(date: ts, kind: "error", title: "Copilot", detail: snippet, workspace: wsLabel, ok: false)
+        )
+      }
+    }
+  }
+
+  private static func formatMCPToolName(_ raw: String) -> (server: String, display: String) {
+    if raw.hasPrefix("mcp__") {
+      let trimmed = String(raw.dropFirst(5))
+      if let sep = trimmed.range(of: "__") {
+        let server = String(trimmed[..<sep.lowerBound])
+        let tool = String(trimmed[sep.upperBound...])
+        return (server, "\(server) · \(tool)")
+      }
+      return ("mcp", trimmed)
+    }
+    if raw.hasPrefix("mcp_") {
+      let trimmed = String(raw.dropFirst(4))
+      if let sep = trimmed.range(of: "_") {
+        let server = String(trimmed[..<sep.lowerBound])
+        let tool = String(trimmed[sep.upperBound...])
+        return (server, "\(server) · \(tool)")
+      }
+      return ("mcp", trimmed)
+    }
+    return ("mcp", raw)
   }
 
   private static func intValue(_ raw: Any?) -> Int {
@@ -902,6 +1174,8 @@ enum UITelemetry {
       (inRate, outRate, cacheReadRate, cacheWriteRate) = (3.0, 15.0, 0.3, 3.75)
     } else if lower.contains("gpt-5") || lower.contains("o3") || lower.contains("codex") {
       (inRate, outRate, cacheReadRate, cacheWriteRate) = (2.0, 8.0, 0.5, 2.0)
+    } else if lower.contains("gemini") {
+      (inRate, outRate, cacheReadRate, cacheWriteRate) = (1.25, 10.0, 0.31, 1.25)
     } else {
       (inRate, outRate, cacheReadRate, cacheWriteRate) = (2.5, 10.0, 0.25, 2.5)
     }

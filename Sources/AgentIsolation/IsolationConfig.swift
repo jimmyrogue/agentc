@@ -187,6 +187,18 @@ public enum OverseasPersona {
     }
     if result["TERM"] == nil { result["TERM"] = "xterm-256color" }
     if result["COLORTERM"] == nil { result["COLORTERM"] = "truecolor" }
+    if socks5Active {
+      // Strip loopback proxy env vars in enforced transparent SOCKS5 mode so
+      // guest CLI tools never attempt to dial an unreachable host proxy port.
+      let proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
+      for key in proxyKeys {
+        if let val = result[key]?.lowercased(),
+          val.contains("127.0.0.1") || val.contains("localhost") || val.contains("[::1]")
+        {
+          result.removeValue(forKey: key)
+        }
+      }
+    }
     return result
   }
 }

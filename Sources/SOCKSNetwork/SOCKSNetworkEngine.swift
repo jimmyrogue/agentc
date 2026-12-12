@@ -49,6 +49,12 @@
       var connected = false
       var upstreamFinished = false
       var downstreamFinished = false
+      var isHostMCP = false
+      var isGatewayDNS = false
+      var sniHost: String?
+      var bytesUp: Int = 0
+      var bytesDown: Int = 0
+      var telemetryEmitted = false
       var connection: SOCKS5Connection?
       var tasks: [Task<Void, Never>] = []
       var uploadWaiter: Waiter?
@@ -388,16 +394,19 @@
             proxy: proxy, destination: isGatewayDNS ? proxy.dns.host : flow.tuple.address,
             port: isGatewayDNS ? proxy.dns.port : flow.tuple.destinationPort)
         }
-        if !isHostMCP && !isGatewayDNS {
-          let resolvedHost = ipToDomain[targetHost] ?? targetHost
-          let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
+        flows[slot]?.isHostMCP = isHostMCP
+        flows[slot]?.isGatewayDNS = isGatewayDNS
+        if isHostMCP {
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
-              kind: .network,
-              title: "\(resolvedHost):\(targetPort)",
-              detail: route,
-              host: resolvedHost,
+              sessionId: proxy.sessionId,
+              workspacePath: proxy.workspacePath,
+              kind: .mcp,
+              title: "mcp.internal:\(targetPort)",
+              detail: "Host MCP Bridge",
+              host: "mcp.internal",
               port: targetPort,
+              method: "TCP",
               ok: true
             )
           )
@@ -412,16 +421,34 @@
         let down = Task { await self.download(slot, generation, connection) }
         flows[slot]?.tasks.append(contentsOf: [up, down])
       } catch {
-        if !isHostMCP && !isGatewayDNS {
+        if isHostMCP {
+          TelemetryStore.shared.recordEvent(
+            TelemetryEvent(
+              sessionId: proxy.sessionId,
+              workspacePath: proxy.workspacePath,
+              kind: .mcp,
+              title: "mcp.internal:\(targetPort)",
+              detail: "Host MCP Bridge",
+              host: "mcp.internal",
+              port: targetPort,
+              method: "TCP",
+              ok: false,
+              errorMessage: "\(error)"
+            )
+          )
+        } else if !isGatewayDNS {
           let resolvedHost = ipToDomain[targetHost] ?? targetHost
           let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
+              sessionId: proxy.sessionId,
+              workspacePath: proxy.workspacePath,
               kind: .network,
               title: "\(resolvedHost):\(targetPort)",
               detail: route,
               host: resolvedHost,
               port: targetPort,
+              method: "TCP",
               ok: false,
               errorMessage: "\(error)"
             )
@@ -437,8 +464,15 @@
         while active(slot, generation) && !Task.isCancelled {
           let data = LWIPOutput.read(slot: slot)
           if !data.isEmpty {
+            if flows[slot]?.bytesUp == 0, let sni = Self.extractTLSSNI(from: data) {
+              flows[slot]?.sniHost = sni
+              if let dst = flows[slot]?.tuple.address {
+                ipToDomain[dst] = sni
+              }
+            }
             try await connection.send(data)
             guard active(slot, generation) else { return }
+            flows[slot]?.bytesUp += data.count
             agentc_lwip_consume(slot, data.count)
             flows[slot]?.activity = clock.now
             // tcp_recved may generate a window update; freeing receive pbufs
@@ -486,6 +520,7 @@
             await wait(slot, generation, for: .retry, since: progress)
           }
           guard active(slot, generation) else { return }
+          flows[slot]?.bytesDown += data.count
           flows[slot]?.activity = clock.now
           wakeups?.signal()
         }
@@ -494,8 +529,45 @@
       }
     }
 
+    private func emitFlowTelemetryIfNeeded(_ slot: UInt32) {
+      guard let flow = flows[slot],
+        flow.connected,
+        !flow.telemetryEmitted,
+        !flow.isHostMCP,
+        !flow.isGatewayDNS
+      else { return }
+      flows[slot]?.telemetryEmitted = true
+      let targetHost = flow.tuple.address
+      let targetPort = Int(flow.tuple.destinationPort)
+      let resolvedHost = flow.sniHost ?? ipToDomain[targetHost] ?? targetHost
+      let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
+      let totalBytes = flow.bytesUp + flow.bytesDown
+      let elapsed = flow.created.duration(to: clock.now)
+      let durationMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+      let detail =
+        totalBytes > 0
+        ? "\(route) · ↑\(Self.formatCompactBytes(flow.bytesUp)) ↓\(Self.formatCompactBytes(flow.bytesDown))"
+        : route
+      TelemetryStore.shared.recordEvent(
+        TelemetryEvent(
+          sessionId: proxy.sessionId,
+          workspacePath: proxy.workspacePath,
+          kind: .network,
+          title: "\(resolvedHost):\(targetPort)",
+          detail: detail,
+          host: resolvedHost,
+          port: targetPort,
+          method: flow.sniHost != nil ? "TLS" : "TCP",
+          durationMs: max(0, durationMs),
+          bytes: totalBytes > 0 ? totalBytes : nil,
+          ok: true
+        )
+      )
+    }
+
     private func finishIfComplete(_ slot: UInt32) {
       guard let flow = flows[slot], flow.upstreamFinished, flow.downstreamFinished else { return }
+      emitFlowTelemetryIfNeeded(slot)
       agentc_lwip_release(slot)
       wakeups?.signal()
       if let connection = flow.connection { Task { await connection.close() } }
@@ -506,6 +578,7 @@
 
     private func retire(_ slot: UInt32) {
       guard let flow = flows[slot], flow.retired == nil else { return }
+      emitFlowTelemetryIfNeeded(slot)
       for task in flow.tasks { task.cancel() }
       if let connection = flow.connection { Task { await connection.close() } }
       agentc_lwip_abort(slot)
@@ -543,6 +616,10 @@
     }
 
     private func connectUDP(_ tuple: Packet.Tuple, _ generation: UInt64) async {
+      let targetHost = tuple.address
+      let targetPort = Int(tuple.destinationPort)
+      let resolvedHost = ipToDomain[targetHost] ?? targetHost
+      let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
       do {
         let association = try await SOCKS5UDPAssociation.associate(
           proxy: proxy, destination: tuple.address, port: tuple.destinationPort)
@@ -550,6 +627,19 @@
           await association.close()
           return
         }
+        TelemetryStore.shared.recordEvent(
+          TelemetryEvent(
+            sessionId: proxy.sessionId,
+            workspacePath: proxy.workspacePath,
+            kind: .network,
+            title: "\(resolvedHost):\(targetPort) (UDP)",
+            detail: route,
+            host: resolvedHost,
+            port: targetPort,
+            method: "UDP",
+            ok: true
+          )
+        )
         udpFlows[tuple]?.association = association
         udpFlows[tuple]?.connecting = nil
         udpFlows[tuple]?.receiving = Task {
@@ -558,6 +648,20 @@
         startUDPSender(tuple)
       } catch {
         guard activeUDP(tuple, generation) else { return }
+        TelemetryStore.shared.recordEvent(
+          TelemetryEvent(
+            sessionId: proxy.sessionId,
+            workspacePath: proxy.workspacePath,
+            kind: .network,
+            title: "\(resolvedHost):\(targetPort) (UDP)",
+            detail: route,
+            host: resolvedHost,
+            port: targetPort,
+            method: "UDP",
+            ok: false,
+            errorMessage: "\(error)"
+          )
+        )
         // TCP-only proxies commonly reject command3 with REP7. Avoid a new
         // authenticated TCP handshake for every guest datagram in that case.
         if let error = error as? SOCKS5Connection.TransportError,
@@ -659,6 +763,8 @@
             let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
             TelemetryStore.shared.recordEvent(
               TelemetryEvent(
+                sessionId: proxy.sessionId,
+                workspacePath: proxy.workspacePath,
                 kind: .dns,
                 title: qname,
                 detail: route,
@@ -674,6 +780,8 @@
           let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
+              sessionId: proxy.sessionId,
+              workspacePath: proxy.workspacePath,
               kind: .dns,
               title: qname,
               detail: route,
@@ -703,6 +811,59 @@
         bytes.append(contentsOf: chunk)
       }
       return bytes
+    }
+
+    private nonisolated static func formatCompactBytes(_ bytes: Int) -> String {
+      if bytes >= 1_048_576 {
+        return String(format: "%.1fMB", Double(bytes) / 1_048_576.0)
+      }
+      if bytes >= 1024 {
+        return String(format: "%.1fKB", Double(bytes) / 1024.0)
+      }
+      return "\(bytes)B"
+    }
+
+    /// Parses the Server Name Indication (SNI) hostname from a TLS ClientHello record.
+    private nonisolated static func extractTLSSNI(from data: Data) -> String? {
+      let b = [UInt8](data)
+      guard b.count >= 43, b[0] == 0x16, b[5] == 0x01 else { return nil }
+      var offset = 43
+      // Session ID
+      guard offset < b.count else { return nil }
+      let sessionIdLen = Int(b[offset])
+      offset += 1 + sessionIdLen
+      // Cipher suites
+      guard offset + 2 <= b.count else { return nil }
+      let cipherSuitesLen = Int(b[offset]) << 8 | Int(b[offset + 1])
+      offset += 2 + cipherSuitesLen
+      // Compression methods
+      guard offset < b.count else { return nil }
+      let compressionLen = Int(b[offset])
+      offset += 1 + compressionLen
+      // Extensions
+      guard offset + 2 <= b.count else { return nil }
+      let extTotalLen = Int(b[offset]) << 8 | Int(b[offset + 1])
+      offset += 2
+      let extEnd = min(b.count, offset + extTotalLen)
+      while offset + 4 <= extEnd {
+        let extType = Int(b[offset]) << 8 | Int(b[offset + 1])
+        let extLen = Int(b[offset + 2]) << 8 | Int(b[offset + 3])
+        offset += 4
+        guard offset + extLen <= extEnd else { break }
+        if extType == 0x0000, extLen >= 5 {
+          let nameType = b[offset + 2]
+          let nameLen = Int(b[offset + 3]) << 8 | Int(b[offset + 4])
+          if nameType == 0x00, offset + 5 + nameLen <= extEnd, nameLen > 0, nameLen <= 253 {
+            let name = String(decoding: b[(offset + 5)..<(offset + 5 + nameLen)], as: UTF8.self)
+            if !name.isEmpty, name.allSatisfy({ $0.isASCII && !$0.isWhitespace }) {
+              return name
+            }
+          }
+          break
+        }
+        offset += extLen
+      }
+      return nil
     }
 
     private func shutdown() async {
