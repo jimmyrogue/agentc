@@ -1046,7 +1046,6 @@ final class UIService: Sendable {
         var rexRunArgs = [
           "run",
           "--cwd", workspacePath,
-          "--keep-open",
           "--interactive",
           "--label", blockLabel,
           "--",
@@ -1062,7 +1061,6 @@ final class UIService: Sendable {
           var rexNewArgs = [
             "new",
             "--cwd", workspacePath,
-            "--keep-open",
             "--interactive",
             "--window", blockLabel,
             "--",
