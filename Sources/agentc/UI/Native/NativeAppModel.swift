@@ -1,0 +1,563 @@
+#if os(macOS) && canImport(SwiftUI) && canImport(AppKit)
+  import AgentIsolation
+  import AppKit
+  import Foundation
+  import Observation
+  import SwiftUI
+
+  enum NativeTopSection: String, CaseIterable, Identifiable {
+    case workspaces
+    case monitor
+    case settings
+    var id: String { rawValue }
+  }
+
+  enum NativeSettingsSection: String, CaseIterable, Identifiable, Hashable {
+    case proxy
+    case resources
+    case files
+    case persona
+    case advanced
+    case json
+    var id: String { rawValue }
+
+    var isGlobal: Bool {
+      self == .proxy || self == .resources
+    }
+  }
+
+  enum NativeMonitorSection: String, CaseIterable, Identifiable, Hashable {
+    case overview
+    case network
+    case errors
+    case events
+    var id: String { rawValue }
+  }
+
+  struct KnownAgentDescriptor: Identifiable, Sendable, Hashable {
+    let id: String
+    let name: String
+    let symbol: String
+    let tint: Color
+
+    static let all: [KnownAgentDescriptor] = [
+      .init(id: "claude", name: "Claude Code", symbol: "sparkle", tint: Color(red: 0.85, green: 0.45, blue: 0.32)),
+      .init(id: "codex", name: "Codex", symbol: "terminal", tint: Color(red: 0.14, green: 0.56, blue: 0.44)),
+      .init(id: "copilot", name: "GitHub Copilot", symbol: "chevron.left.forwardslash.chevron.right", tint: Color(red: 0.38, green: 0.40, blue: 0.92)),
+      .init(id: "agy", name: "Antigravity", symbol: "paperplane.fill", tint: Color(red: 0.24, green: 0.52, blue: 0.96)),
+    ]
+
+    static func descriptor(for id: String) -> KnownAgentDescriptor {
+      all.first { $0.id == id }
+        ?? KnownAgentDescriptor(id: id, name: id, symbol: "cpu", tint: .accentColor)
+    }
+  }
+
+  struct NativeToast: Equatable {
+    let message: String
+    let isError: Bool
+  }
+
+  @MainActor
+  @Observable
+  final class NativeAppModel {
+    private static let langKey = "agentc.ui.lang"
+
+    let service: UIService
+
+    var isChinese: Bool {
+      didSet {
+        UserDefaults.standard.set(isChinese ? "zh" : "en", forKey: Self.langKey)
+      }
+    }
+
+    var activeSection: NativeTopSection = .workspaces {
+      didSet {
+        if activeSection == .monitor {
+          startMonitorPolling()
+        } else {
+          stopMonitorPolling()
+        }
+        if activeSection == .settings && settingsSection == .resources {
+          Task { await refreshResources() }
+        }
+      }
+    }
+
+    var settingsSection: NativeSettingsSection = .proxy {
+      didSet {
+        if settingsSection == .resources {
+          Task { await refreshResources() }
+        }
+      }
+    }
+
+    var monitorSection: NativeMonitorSection = .overview
+
+    // Domain snapshots
+    var overview: OverviewResponse?
+    var workspaces: WorkspacesResponse?
+    var project: ProjectSettingsResponse?
+    var projectCache: [String: ProjectSettingsResponse] = [:]
+    var terminals: TerminalsResponse?
+    var configs: ConfigRepoResponse?
+    var profiles: ProfilesResponse?
+    var images: ImagesResponse?
+    var setupStatus: SetupStatusResponse?
+    var proxyStatus: VMProxyStatusResponse?
+    var proxyTestResult: ProxyConnectivityResult?
+    var monitorData: MonitorResponse?
+
+    // UI transient state
+    var expandedWorkspacePath: String?
+    var isRefreshing = false
+    var isPreparingSetup = false
+    var isImportingProxy = false
+    var isTestingProxy = false
+    var isUpdatingConfigs = false
+    var monitorWindow: String = "24h"
+    var monitorWorkspaceFilter: String = ""
+    var monitorEventKindFilter: String = "all"
+    var toast: NativeToast?
+
+    private var monitorTask: Task<Void, Never>?
+    private var setupPollTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+
+    init(service: UIService) {
+      self.service = service
+      if let saved = UserDefaults.standard.string(forKey: Self.langKey) {
+        self.isChinese = saved == "zh"
+      } else {
+        self.isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+      }
+    }
+
+    func L(_ zh: String, _ en: String) -> String {
+      isChinese ? zh : en
+    }
+
+    func showToast(_ message: String, isError: Bool = false) {
+      toastTask?.cancel()
+      withAnimation(.snappy(duration: 0.22)) {
+        toast = NativeToast(message: message, isError: isError)
+      }
+      toastTask = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(isError ? 4.2 : 2.4))
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+          withAnimation(.easeOut(duration: 0.2)) {
+            self?.toast = nil
+          }
+        }
+      }
+    }
+
+    func initialLoad() async {
+      await refreshAll(showFeedback: false)
+    }
+
+    func refreshAll(showFeedback: Bool = false) async {
+      isRefreshing = true
+      defer { isRefreshing = false }
+
+      async let ov = service.overview()
+      async let cfg = service.getConfigs()
+      async let setup = service.getSetupStatus()
+      async let imgs = service.listImages()
+
+      self.workspaces = service.listWorkspaces()
+      self.terminals = service.listTerminals()
+      self.proxyStatus = service.getProxyStatus()
+      self.profiles = try? service.listProfiles()
+
+      self.overview = await ov
+      self.configs = await cfg
+      self.setupStatus = await setup
+      self.images = await imgs
+
+      reloadActiveProject()
+      if activeSection == .monitor {
+        refreshMonitor()
+      }
+      if setupStatus?.running == true {
+        startSetupPolling()
+      }
+      if showFeedback {
+        showToast(L("已刷新状态", "Refreshed"))
+      }
+    }
+
+    func refreshResources() async {
+      self.profiles = try? service.listProfiles()
+      async let cfg = service.getConfigs()
+      async let imgs = service.listImages()
+      self.configs = await cfg
+      self.images = await imgs
+    }
+
+    func reloadActiveProject() {
+      if let proj = try? service.getProject(workspacePath: nil) {
+        self.project = proj
+        self.projectCache[proj.workspacePath] = proj
+      }
+    }
+
+    func loadProject(for workspacePath: String) -> ProjectSettingsResponse? {
+      if let cached = projectCache[workspacePath] {
+        return cached
+      }
+      if let fetched = try? service.getProject(workspacePath: workspacePath) {
+        projectCache[workspacePath] = fetched
+        return fetched
+      }
+      return nil
+    }
+
+    var activeWorkspacePath: String {
+      workspaces?.currentWorkspace ?? overview?.workspacePath ?? ""
+    }
+
+    var activeWorkspaceName: String {
+      let path = activeWorkspacePath
+      return path.isEmpty ? "workspace" : URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    var orderedAgents: [KnownAgentDescriptor] {
+      var result = KnownAgentDescriptor.all
+      var seen = Set(result.map(\.id))
+      for item in configs?.configurations ?? [] where item.isInteractiveAgent {
+        if seen.insert(item.name).inserted {
+          result.append(.descriptor(for: item.name))
+        }
+      }
+      return result
+    }
+
+    var interactiveAgentIDs: Set<String> {
+      Set(orderedAgents.map(\.id))
+    }
+
+    var nonInteractiveEnvPresets: [String] {
+      let agents = interactiveAgentIDs
+      let raw = configs?.availableConfigurations ?? ["base", "node24"]
+      return raw.filter { !agents.contains($0) && $0 != "base" }
+    }
+
+    var runningWorkspaceSet: Set<String> {
+      Set(workspaces?.runningWorkspaces ?? [])
+    }
+
+    // MARK: - Workspace Actions
+
+    func selectWorkspace(path: String) {
+      do {
+        self.workspaces = try service.selectWorkspace(path: path)
+        reloadActiveProject()
+        Task { self.overview = await service.overview() }
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func pickAndAddWorkspace() async {
+      do {
+        let updated = try await service.pickWorkspace()
+        self.workspaces = updated
+        reloadActiveProject()
+        self.overview = await service.overview()
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func removeWorkspace(path: String) {
+      do {
+        self.workspaces = try service.removeWorkspace(path: path)
+        projectCache.removeValue(forKey: path)
+        if expandedWorkspacePath == path { expandedWorkspacePath = nil }
+        reloadActiveProject()
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func saveProjectSettings(
+      _ settings: ProjectSettings,
+      workspacePath: String? = nil,
+      toastMessage: String? = nil
+    ) {
+      do {
+        let saved = try service.saveProject(
+          request: SaveProjectSettingsRequest(workspacePath: workspacePath, settings: settings)
+        )
+        projectCache[saved.workspacePath] = saved
+        if saved.workspacePath == activeWorkspacePath || workspacePath == nil {
+          self.project = saved
+        }
+        self.workspaces = service.listWorkspaces()
+        if let toastMessage {
+          showToast(toastMessage)
+        }
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func selectTerminal(id: String) {
+      do {
+        self.terminals = try service.selectTerminal(id: id)
+        Task { self.overview = await service.overview() }
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func launch(workspacePath: String, mode: String, agentId: String? = nil) async {
+      var launchConfigs: String? = nil
+      if mode == "run", let agentId {
+        let proj = loadProject(for: workspacePath)
+        let envLayers = (proj?.settings.agent?.configurations ?? []).filter {
+          !interactiveAgentIDs.contains($0)
+        }
+        launchConfigs = (envLayers + [agentId]).joined(separator: ",")
+      }
+      do {
+        let res = try await service.launch(
+          mode: mode,
+          configurations: launchConfigs,
+          terminal: terminals?.selectedTerminal,
+          workspacePath: workspacePath
+        )
+        if res.copyOnly {
+          copyText(res.command, toastMessage: L("已复制启动命令", "Copied launch command"))
+        } else {
+          showToast(
+            mode == "sh"
+              ? L("已打开容器 Shell", "Opened container shell")
+              : L("已启动 \(KnownAgentDescriptor.descriptor(for: agentId ?? "claude").name)", "Launched \(KnownAgentDescriptor.descriptor(for: agentId ?? "claude").name)")
+          )
+        }
+        try? await Task.sleep(for: .milliseconds(500))
+        self.workspaces = service.listWorkspaces()
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    // MARK: - Setup Actions
+
+    func prepareSetup() async {
+      isPreparingSetup = true
+      self.setupStatus = await service.startSetupPrepare()
+      startSetupPolling()
+    }
+
+    private func startSetupPolling() {
+      setupPollTask?.cancel()
+      setupPollTask = Task { [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(1200))
+          guard let self, !Task.isCancelled else { return }
+          let st = await self.service.getSetupStatus()
+          self.setupStatus = st
+          if !st.running {
+            self.isPreparingSetup = false
+            await self.refreshAll(showFeedback: false)
+            if st.ready {
+              self.showToast(self.L("运行环境准备完成", "Environment ready"))
+            } else if let err = st.error {
+              self.showToast(err, isError: true)
+            }
+            return
+          }
+        }
+      }
+    }
+
+    // MARK: - Proxy Actions
+
+    func updateProxy(enabled: Bool? = nil, selectedNode: String? = nil, landingProxy: String? = nil) {
+      do {
+        self.proxyStatus = try service.updateProxy(
+          request: UpdateProxyRequest(
+            enabled: enabled,
+            selectedNode: selectedNode,
+            landingProxy: landingProxy
+          )
+        )
+        self.proxyTestResult = nil
+        showToast(L("代理配置已保存", "Proxy settings saved"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func importProxy(source: String) async {
+      let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      isImportingProxy = true
+      defer { isImportingProxy = false }
+      do {
+        let updated = try await service.importProxy(
+          request: ImportProxyRequest(
+            sourceInput: trimmed,
+            landingProxy: proxyStatus?.landingProxy
+          )
+        )
+        self.proxyStatus = updated
+        self.proxyTestResult = nil
+        showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func pickProxyYAML() async {
+      isImportingProxy = true
+      defer { isImportingProxy = false }
+      do {
+        let prev = proxyStatus?.updatedAt
+        let updated = try await service.pickProxyYAMLFile()
+        self.proxyStatus = updated
+        if updated.updatedAt != prev {
+          self.proxyTestResult = nil
+          showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
+        }
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func testProxy() async {
+      isTestingProxy = true
+      defer { isTestingProxy = false }
+      let res = await service.testProxyConnectivity()
+      self.proxyTestResult = res
+      if res.ok {
+        showToast(L("代理连通正常 · 出口 \(res.exitIP ?? "-")", "Proxy OK · Exit \(res.exitIP ?? "-")"))
+      } else {
+        showToast(res.error ?? L("代理测试失败", "Proxy test failed"), isError: true)
+      }
+    }
+
+    // MARK: - Resources Actions
+
+    func updateConfigsRepo() async {
+      isUpdatingConfigs = true
+      defer { isUpdatingConfigs = false }
+      do {
+        self.configs = try await service.updateConfigs()
+        showToast(L("预设仓库已更新", "Presets updated"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func createProfile(name: String) {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      do {
+        self.profiles = try service.createProfile(name: trimmed)
+        showToast(L("已创建方案 \(trimmed)", "Created profile \(trimmed)"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func deleteProfile(name: String) {
+      do {
+        self.profiles = try service.deleteProfile(name: name)
+        showToast(L("已删除方案 \(name)", "Deleted profile \(name)"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func deleteImage(reference: String) async {
+      do {
+        self.images = try await service.deleteImage(reference: reference)
+        showToast(L("已删除镜像", "Deleted image"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    // MARK: - Monitor Actions
+
+    func refreshMonitor() {
+      let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
+      self.monitorData = service.monitor(window: monitorWindow, workspace: ws)
+    }
+
+    func clearMonitorLogs() {
+      self.monitorData = service.clearMonitorLogs()
+      refreshMonitor()
+      showToast(L("已清空统计日志", "Monitor logs cleared"))
+    }
+
+    private func startMonitorPolling() {
+      refreshMonitor()
+      monitorTask?.cancel()
+      monitorTask = Task { [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(5))
+          guard let self, !Task.isCancelled else { return }
+          self.refreshMonitor()
+        }
+      }
+    }
+
+    private func stopMonitorPolling() {
+      monitorTask?.cancel()
+      monitorTask = nil
+    }
+
+    // MARK: - System Helpers
+
+    func revealPath(_ path: String) {
+      Task {
+        do {
+          _ = try await service.reveal(path: path)
+        } catch let err as UIServiceError {
+          showToast(err.message, isError: true)
+        } catch {
+          showToast(error.localizedDescription, isError: true)
+        }
+      }
+    }
+
+    func copyText(_ text: String, toastMessage: String? = nil) {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+      showToast(toastMessage ?? L("已复制", "Copied"))
+    }
+
+    func shortenPath(_ path: String) -> String {
+      let home = FileManager.default.homeDirectoryForCurrentUser.path
+      if path == home { return "~" }
+      if path.hasPrefix(home + "/") {
+        return "~" + path.dropFirst(home.count)
+      }
+      return path
+    }
+  }
+#endif

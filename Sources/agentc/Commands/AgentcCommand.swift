@@ -24,10 +24,8 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
       return
     }
 
-    #if os(macOS) && canImport(AppKit) && canImport(WebKit)
-      // Run native AppKit/WKWebView windows on the raw main thread before dispatchMain(),
-      // because calling NSApplication.run() inside a DispatchQueue.main block deadlocks
-      // subsequent main-queue callbacks used by WebKit XPC.
+    #if os(macOS) && canImport(AppKit) && canImport(SwiftUI)
+      // Run the native AppKit/SwiftUI app on the raw main thread before dispatchMain().
       let rawArgs = Array(CommandLine.arguments.dropFirst())
       let isAppBundleLaunch =
         Bundle.main.bundleURL.pathExtension == "app"

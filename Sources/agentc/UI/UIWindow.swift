@@ -1,7 +1,7 @@
-#if os(macOS) && canImport(AppKit) && canImport(WebKit)
+#if os(macOS) && canImport(AppKit) && canImport(SwiftUI)
   import AppKit
+  import SwiftUI
   import UniformTypeIdentifiers
-  import WebKit
 
   enum UIWindow {
     fileprivate static let showDockIconKey = "agentc.ui.showDockIcon"
@@ -20,11 +20,10 @@
     }
 
     @MainActor
-    static func run(
-      url: URL,
+    static func runNative(
       title: String = "agentc",
-      service: UIService? = nil,
-      onClose: @escaping @Sendable () -> Void
+      service: UIService,
+      onClose: @escaping @Sendable () -> Void = {}
     ) {
       let app = NSApplication.shared
       app.setActivationPolicy(showsDockIcon ? .regular : .accessory)
@@ -34,7 +33,6 @@
       app.mainMenu = buildMainMenu(appName: title)
 
       let delegate = UIWindowDelegate(
-        url: url,
         title: title,
         service: service,
         onClose: onClose
@@ -224,14 +222,13 @@
 
   @MainActor
   private final class UIWindowDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
-    WKNavigationDelegate, WKScriptMessageHandler, NSMenuDelegate
+    NSMenuDelegate
   {
-    private let url: URL
     private let title: String
-    private let service: UIService?
+    private let service: UIService
+    private let model: NativeAppModel
     private let onClose: @Sendable () -> Void
     private var window: NSWindow?
-    private var webView: WKWebView?
     private var statusItem: NSStatusItem?
     private var didClose = false
 
@@ -243,20 +240,19 @@
     ]
 
     init(
-      url: URL,
       title: String,
-      service: UIService?,
+      service: UIService,
       onClose: @escaping @Sendable () -> Void
     ) {
-      self.url = url
       self.title = title
       self.service = service
+      self.model = NativeAppModel(service: service)
       self.onClose = onClose
       super.init()
     }
 
     private var prefersChinese: Bool {
-      Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+      model.isChinese
     }
 
     private func label(zh: String, en: String) -> String {
@@ -264,28 +260,10 @@
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-      logger.debug("UIWindow: applicationDidFinishLaunching for \(url.absoluteString)")
+      logger.debug("UIWindow: launching native SwiftUI window")
       setupStatusBarItem()
-      let contentRect = NSRect(x: 0, y: 0, width: 680, height: 500)
-      let config = WKWebViewConfiguration()
-      config.websiteDataStore = .nonPersistent()
-      config.userContentController.add(self, name: "windowDrag")
-
-      let container = NSView(frame: contentRect)
-      container.autoresizingMask = [.width, .height]
-
-      let webView = InteractiveWebView(frame: contentRect, configuration: config)
-      webView.navigationDelegate = self
-      webView.autoresizingMask = [.width, .height]
-      container.addSubview(webView)
-
-      // Native drag strip over the 78x40 top-left traffic-light gutter (no HTML controls live there).
-      // The rest of the top bar delegates non-interactive mousedown events via the `windowDrag` bridge,
-      // matching Wails/Tauri behavior so header buttons keep 100% clickable hit areas.
-      let trafficGutterDrag = WindowDragView(
-        frame: NSRect(x: 0, y: contentRect.height - 40, width: 78, height: 40))
-      trafficGutterDrag.autoresizingMask = [.minYMargin]
-      container.addSubview(trafficGutterDrag)
+      let contentRect = NSRect(x: 0, y: 0, width: 820, height: 560)
+      let hostingController = NSHostingController(rootView: NativeRootView(model: model))
 
       let window = NSWindow(
         contentRect: contentRect,
@@ -294,64 +272,17 @@
         defer: false
       )
       window.title = title
-      window.titlebarAppearsTransparent = true
       window.titleVisibility = .hidden
-      window.titlebarSeparatorStyle = .none
-      window.isMovableByWindowBackground = false
-      window.minSize = NSSize(width: 560, height: 420)
-      window.contentView = container
+      window.toolbarStyle = .unified
+      window.minSize = NSSize(width: 640, height: 440)
+      window.contentViewController = hostingController
+      window.setContentSize(contentRect.size)
       window.delegate = self
       window.center()
       window.makeKeyAndOrderFront(nil)
 
       self.window = window
-      self.webView = webView
       NSApp.activate(ignoringOtherApps: true)
-
-      webView.load(URLRequest(url: url))
-    }
-
-    func webView(
-      _ webView: WKWebView,
-      didFailProvisionalNavigation navigation: WKNavigation!,
-      withError error: any Error
-    ) {
-      logger.error("UI navigation failed (provisional): \(error.localizedDescription)")
-    }
-
-    func webView(
-      _ webView: WKWebView,
-      didFail navigation: WKNavigation!,
-      withError error: any Error
-    ) {
-      logger.error("UI navigation failed: \(error.localizedDescription)")
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-      logger.debug("UI loaded: \(webView.url?.absoluteString ?? url.absoluteString)")
-    }
-
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-      logger.error("UI WebContent process terminated unexpectedly")
-    }
-
-    func userContentController(
-      _ userContentController: WKUserContentController,
-      didReceive message: WKScriptMessage
-    ) {
-      guard message.name == "windowDrag" else { return }
-      if let clicks = message.body as? Int, clicks == 2 {
-        window?.performZoom(nil)
-        return
-      }
-      if let dict = message.body as? [String: Any], let clicks = dict["clicks"] as? Int, clicks == 2
-      {
-        window?.performZoom(nil)
-        return
-      }
-      if let event = NSApp.currentEvent {
-        window?.performDrag(with: event)
-      }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -420,65 +351,63 @@
     private func rebuildStatusMenu(_ menu: NSMenu) {
       menu.removeAllItems()
 
-      if let service {
-        let wsState = service.listWorkspaces()
-        let currentPath = wsState.currentWorkspace
-        let configItems = service.configurationItems()
-        let interactiveIds = Set(
-          Self.knownAgentLabels.map(\.id)
-            + configItems.filter(\.isInteractiveAgent).map(\.name)
-        )
+      let wsState = service.listWorkspaces()
+      let currentPath = wsState.currentWorkspace
+      let configItems = service.configurationItems()
+      let interactiveIds = Set(
+        Self.knownAgentLabels.map(\.id)
+          + configItems.filter(\.isInteractiveAgent).map(\.name)
+      )
 
-        var seenAgents = Set<String>()
-        var orderedAgents: [(id: String, name: String)] = []
-        for item in Self.knownAgentLabels where seenAgents.insert(item.id).inserted {
-          orderedAgents.append(item)
-        }
-        for item in configItems where item.isInteractiveAgent {
-          if seenAgents.insert(item.name).inserted {
-            orderedAgents.append((id: item.name, name: item.name))
-          }
-        }
-
-        let sectionHeader = NSMenuItem(
-          title: label(zh: "工作区", en: "Workspaces"),
-          action: nil,
-          keyEquivalent: ""
-        )
-        sectionHeader.isEnabled = false
-        menu.addItem(sectionHeader)
-
-        var workspaces: [String] = []
-        if !currentPath.isEmpty {
-          workspaces.append(currentPath)
-        }
-        for recent in wsState.recentWorkspaces where !workspaces.contains(recent) {
-          workspaces.append(recent)
-        }
-
-        for wsPath in workspaces.prefix(6) {
-          let wsName = URL(fileURLWithPath: wsPath).lastPathComponent
-          let wsItem = NSMenuItem(title: wsName, action: nil, keyEquivalent: "")
-          wsItem.toolTip = wsPath
-          wsItem.submenu = buildWorkspaceSubmenu(
-            workspacePath: wsPath,
-            orderedAgents: orderedAgents,
-            interactiveIds: interactiveIds,
-            service: service
-          )
-          menu.addItem(wsItem)
-        }
-
-        let pickWs = NSMenuItem(
-          title: label(zh: "选择其他目录…", en: "Choose Folder…"),
-          action: #selector(menuPickWorkspace(_:)),
-          keyEquivalent: ""
-        )
-        pickWs.target = self
-        menu.addItem(pickWs)
-
-        menu.addItem(.separator())
+      var seenAgents = Set<String>()
+      var orderedAgents: [(id: String, name: String)] = []
+      for item in Self.knownAgentLabels where seenAgents.insert(item.id).inserted {
+        orderedAgents.append(item)
       }
+      for item in configItems where item.isInteractiveAgent {
+        if seenAgents.insert(item.name).inserted {
+          orderedAgents.append((id: item.name, name: item.name))
+        }
+      }
+
+      let sectionHeader = NSMenuItem(
+        title: label(zh: "工作区", en: "Workspaces"),
+        action: nil,
+        keyEquivalent: ""
+      )
+      sectionHeader.isEnabled = false
+      menu.addItem(sectionHeader)
+
+      var workspaces: [String] = []
+      if !currentPath.isEmpty {
+        workspaces.append(currentPath)
+      }
+      for recent in wsState.recentWorkspaces where !workspaces.contains(recent) {
+        workspaces.append(recent)
+      }
+
+      for wsPath in workspaces.prefix(6) {
+        let wsName = URL(fileURLWithPath: wsPath).lastPathComponent
+        let wsItem = NSMenuItem(title: wsName, action: nil, keyEquivalent: "")
+        wsItem.toolTip = wsPath
+        wsItem.submenu = buildWorkspaceSubmenu(
+          workspacePath: wsPath,
+          orderedAgents: orderedAgents,
+          interactiveIds: interactiveIds,
+          service: service
+        )
+        menu.addItem(wsItem)
+      }
+
+      let pickWs = NSMenuItem(
+        title: label(zh: "选择其他目录…", en: "Choose Folder…"),
+        action: #selector(menuPickWorkspace(_:)),
+        keyEquivalent: ""
+      )
+      pickWs.target = self
+      menu.addItem(pickWs)
+
+      menu.addItem(.separator())
 
       addWindowAndQuitItems(to: menu)
     }
@@ -570,15 +499,15 @@
       NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func syncWebViewState() {
-      webView?.evaluateJavaScript(
-        "window.dispatchEvent(new CustomEvent('agentc-refresh'))",
-        completionHandler: nil
-      )
+    private func syncNativeState() {
+      Task { @MainActor in
+        await model.refreshAll(showFeedback: false)
+      }
     }
 
     @objc private func menuShowWindow(_ sender: Any?) {
       showMainWindow()
+      syncNativeState()
     }
 
     @objc private func menuToggleDockIcon(_ sender: Any?) {
@@ -597,12 +526,11 @@
     }
 
     @objc private func menuPickWorkspace(_ sender: Any?) {
-      guard let service else { return }
       NSApp.activate(ignoringOtherApps: true)
       Task { @MainActor in
         if let folder = await UIWindow.pickFolder() {
           if (try? service.selectWorkspace(path: folder.path)) != nil {
-            self.syncWebViewState()
+            self.syncNativeState()
             self.showMainWindow()
           }
         }
@@ -610,7 +538,7 @@
     }
 
     @objc private func menuLaunchTarget(_ sender: NSMenuItem) {
-      guard let service, let target = sender.representedObject as? MenuLaunchTarget else { return }
+      guard let target = sender.representedObject as? MenuLaunchTarget else { return }
 
       var launchConfigs: String?
       if target.mode == "run", let agentId = target.agentId {
@@ -629,9 +557,10 @@
       let mode = target.mode
       let configs = launchConfigs
       let wsPath = target.workspacePath
+      let svc = service
       Task {
         do {
-          let result = try await service.launch(
+          let result = try await svc.launch(
             mode: mode,
             configurations: configs,
             workspacePath: wsPath
@@ -651,27 +580,7 @@
     private func notifyClosed() {
       guard !didClose else { return }
       didClose = true
-      webView?.configuration.userContentController.removeScriptMessageHandler(forName: "windowDrag")
       onClose()
-    }
-  }
-
-  @MainActor
-  private final class InteractiveWebView: WKWebView {
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  }
-
-  @MainActor
-  private final class WindowDragView: NSView {
-    override var mouseDownCanMoveWindow: Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-      if event.clickCount == 2 {
-        window?.performZoom(nil)
-      } else {
-        window?.performDrag(with: event)
-      }
     }
   }
 #endif

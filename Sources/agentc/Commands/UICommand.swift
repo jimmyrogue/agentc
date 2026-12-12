@@ -68,32 +68,28 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
   )
   var storagePath: String?
 
-  #if os(macOS) && canImport(AppKit) && canImport(WebKit)
+  #if os(macOS) && canImport(AppKit) && canImport(SwiftUI)
     var usesNativeWindow: Bool {
       !noOpen && !browser
     }
 
     func runNativeWindowOnMainThread() throws {
-      let (server, service) = try startServer(
+      let service = makeService(
         isNativeWindow: true,
         pickWorkspaceFolder: { await UIWindow.pickFolder() },
         pickProxyFile: { await UIWindow.pickYAMLFile() }
       )
-      defer { server.stop() }
-      guard let url = URL(string: server.url) else {
-        throw UIServer.ServerError("Invalid UI server URL: \(server.url)")
-      }
       MainActor.assumeIsolated {
-        UIWindow.run(url: url, service: service, onClose: { server.stop() })
+        UIWindow.runNative(service: service)
       }
     }
   #endif
 
-  private func startServer(
+  private func makeService(
     isNativeWindow: Bool = false,
     pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil,
     pickProxyFile: (@Sendable () async -> URL?)? = nil
-  ) throws -> (server: UIServer, service: UIService) {
+  ) -> UIService {
     let workspaceURL: URL
     if let workspace, !workspace.isEmpty {
       workspaceURL = URL(fileURLWithPath: workspace).standardizedFileURL
@@ -117,8 +113,19 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
       pickWorkspaceFolder: pickWorkspaceFolder,
       pickProxyFile: pickProxyFile
     )
+    return UIService(config: config)
+  }
 
-    let service = UIService(config: config)
+  private func startServer(
+    isNativeWindow: Bool = false,
+    pickWorkspaceFolder: (@Sendable () async -> URL?)? = nil,
+    pickProxyFile: (@Sendable () async -> URL?)? = nil
+  ) throws -> (server: UIServer, service: UIService) {
+    let service = makeService(
+      isNativeWindow: isNativeWindow,
+      pickWorkspaceFolder: pickWorkspaceFolder,
+      pickProxyFile: pickProxyFile
+    )
     let server = try UIServer.start(port: port, service: service)
     return (server, service)
   }
