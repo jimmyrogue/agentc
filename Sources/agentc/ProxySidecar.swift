@@ -1194,3 +1194,210 @@ final class ProxySidecar: Sendable {
     return res == 0
   }
 }
+
+struct PersonaDetectionResult: Codable, Sendable {
+  let ok: Bool
+  let route: String
+  let exitIP: String?
+  let country: String?
+  let countryCode: String?
+  let city: String?
+  let timezone: String?
+  let locale: String?
+  let hostname: String
+  let error: String?
+}
+
+extension ProxySidecar {
+  private static let hostnamePrefixes = [
+    "mbp", "studio", "devbox", "workstation", "laptop", "air", "mini", "macbook", "thinkpad",
+    "desktop",
+  ]
+
+  static func randomHostname() -> String {
+    let prefix = hostnamePrefixes.randomElement() ?? "workstation"
+    let suffix = String(format: "%04x", UInt16.random(in: 0x1000...0xffff))
+    return "\(prefix)-\(suffix)"
+  }
+
+  static func localeForCountryCode(_ code: String?) -> String {
+    switch (code ?? "").uppercased() {
+    case "US": return "en_US.UTF-8"
+    case "GB": return "en_GB.UTF-8"
+    case "CA": return "en_CA.UTF-8"
+    case "AU": return "en_AU.UTF-8"
+    case "NZ": return "en_NZ.UTF-8"
+    case "SG": return "en_SG.UTF-8"
+    case "HK": return "zh_HK.UTF-8"
+    case "TW": return "zh_TW.UTF-8"
+    case "CN": return "zh_CN.UTF-8"
+    case "JP": return "ja_JP.UTF-8"
+    case "KR": return "ko_KR.UTF-8"
+    case "DE", "AT", "CH": return "de_DE.UTF-8"
+    case "FR": return "fr_FR.UTF-8"
+    case "NL": return "nl_NL.UTF-8"
+    case "ES": return "es_ES.UTF-8"
+    case "IT": return "it_IT.UTF-8"
+    case "BR": return "pt_BR.UTF-8"
+    case "SE": return "sv_SE.UTF-8"
+    case "NO": return "nb_NO.UTF-8"
+    case "FI": return "fi_FI.UTF-8"
+    case "PL": return "pl_PL.UTF-8"
+    case "IN": return "en_IN.UTF-8"
+    default: return "en_US.UTF-8"
+    }
+  }
+
+  static func detectPersona(
+    config: VMProxyConfig,
+    customSocks5: String? = nil
+  ) async -> PersonaDetectionResult {
+    let generatedHost = randomHostname()
+    var sidecar: ProxySidecar?
+    var socksArg: String?
+    var routeLabel = "Direct"
+
+    if config.enabled {
+      do {
+        let started = try await start(config: config, logLevel: "warning")
+        sidecar = started
+        socksArg = "127.0.0.1:\(started.socks5Proxy.port)"
+        routeLabel = started.routeLabel
+      } catch {
+        return PersonaDetectionResult(
+          ok: false,
+          route: config.selectedNode ?? "Global Proxy",
+          exitIP: nil,
+          country: nil,
+          countryCode: nil,
+          city: nil,
+          timezone: nil,
+          locale: nil,
+          hostname: generatedHost,
+          error: error.localizedDescription
+        )
+      }
+    } else if let raw = customSocks5?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+      routeLabel = raw
+      var stripped = raw
+      for scheme in ["socks5h://", "socks5://"] where stripped.lowercased().hasPrefix(scheme) {
+        stripped = String(stripped.dropFirst(scheme.count))
+      }
+      socksArg = stripped
+    }
+
+    defer { sidecar?.stop() }
+
+    let capturedSocks = socksArg
+    let geo = await Task.detached {
+      probeGeoOverProxy(socks5HostPort: capturedSocks)
+    }.value
+
+    if let geo = geo.info {
+      return PersonaDetectionResult(
+        ok: true,
+        route: routeLabel,
+        exitIP: geo.ip,
+        country: geo.country,
+        countryCode: geo.countryCode,
+        city: geo.city,
+        timezone: geo.timezone,
+        locale: localeForCountryCode(geo.countryCode),
+        hostname: generatedHost,
+        error: nil
+      )
+    }
+
+    let mihomoHint = sidecar.flatMap { extractMihomoErrorHint(from: $0.readCapturedLogs()) }
+    return PersonaDetectionResult(
+      ok: false,
+      route: routeLabel,
+      exitIP: nil,
+      country: nil,
+      countryCode: nil,
+      city: nil,
+      timezone: nil,
+      locale: nil,
+      hostname: generatedHost,
+      error: mihomoHint ?? geo.error ?? "Geo lookup failed"
+    )
+  }
+
+  private struct GeoInfo: Sendable {
+    let ip: String?
+    let country: String?
+    let countryCode: String?
+    let city: String?
+    let timezone: String?
+  }
+
+  private static func probeGeoOverProxy(socks5HostPort: String?) -> (info: GeoInfo?, error: String?) {
+    if let res = fetchGeoJSON(url: "https://ipwho.is/", socks5HostPort: socks5HostPort) {
+      if (res["success"] as? Bool) != false,
+        let tzObj = res["timezone"] as? [String: Any],
+        let tz = tzObj["id"] as? String, !tz.isEmpty
+      {
+        return (
+          GeoInfo(
+            ip: res["ip"] as? String,
+            country: res["country"] as? String,
+            countryCode: res["country_code"] as? String,
+            city: res["city"] as? String,
+            timezone: tz
+          ),
+          nil
+        )
+      }
+    }
+
+    if let res = fetchGeoJSON(
+      url: "http://ip-api.com/json/?fields=status,message,country,countryCode,city,timezone,query",
+      socks5HostPort: socks5HostPort
+    ) {
+      if (res["status"] as? String) == "success",
+        let tz = res["timezone"] as? String, !tz.isEmpty
+      {
+        return (
+          GeoInfo(
+            ip: res["query"] as? String,
+            country: res["country"] as? String,
+            countryCode: res["countryCode"] as? String,
+            city: res["city"] as? String,
+            timezone: tz
+          ),
+          nil
+        )
+      }
+      if let msg = res["message"] as? String, !msg.isEmpty {
+        return (nil, msg)
+      }
+    }
+
+    return (nil, "Could not resolve exit IP geolocation over current route")
+  }
+
+  private static func fetchGeoJSON(url: String, socks5HostPort: String?) -> [String: Any]? {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+    var args = ["-sS", "--max-time", "10"]
+    if let socks5HostPort, !socks5HostPort.isEmpty {
+      args += ["--socks5-hostname", socks5HostPort]
+    }
+    args.append(url)
+    proc.arguments = args
+
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    proc.standardOutput = outPipe
+    proc.standardError = errPipe
+    do {
+      try proc.run()
+      proc.waitUntilExit()
+    } catch {
+      return nil
+    }
+    guard proc.terminationStatus == 0 else { return nil }
+    let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+  }
+}

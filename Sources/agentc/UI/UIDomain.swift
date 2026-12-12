@@ -760,6 +760,11 @@ final class UIService: Sendable {
     return await ProxySidecar.testConnectivity(config: cfg)
   }
 
+  func detectPersona(customSocks5: String? = nil) async -> PersonaDetectionResult {
+    let cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    return await ProxySidecar.detectPersona(config: cfg, customSocks5: customSocks5)
+  }
+
   private func makeProxyStatusResponse(_ cfg: VMProxyConfig) -> VMProxyStatusResponse {
     VMProxyStatusResponse(
       enabled: cfg.enabled,

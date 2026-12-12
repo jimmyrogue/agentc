@@ -89,6 +89,7 @@
     var setupStatus: SetupStatusResponse?
     var proxyStatus: VMProxyStatusResponse?
     var proxyTestResult: ProxyConnectivityResult?
+    var personaDetection: PersonaDetectionResult?
     var monitorData: MonitorResponse?
 
     // UI transient state
@@ -97,6 +98,7 @@
     var isPreparingSetup = false
     var isImportingProxy = false
     var isTestingProxy = false
+    var isDetectingPersona = false
     var isUpdatingConfigs = false
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
@@ -432,6 +434,17 @@
       } else {
         showToast(res.error ?? L("代理测试失败", "Proxy test failed"), isError: true)
       }
+    }
+
+    func detectPersona(customSocks5: String? = nil) async -> PersonaDetectionResult {
+      isDetectingPersona = true
+      defer { isDetectingPersona = false }
+      let res = await service.detectPersona(customSocks5: customSocks5)
+      self.personaDetection = res
+      if !res.ok {
+        showToast(res.error ?? L("线路环境检测失败", "Route detection failed"), isError: true)
+      }
+      return res
     }
 
     // MARK: - Resources Actions

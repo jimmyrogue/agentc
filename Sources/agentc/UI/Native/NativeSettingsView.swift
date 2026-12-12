@@ -533,18 +533,85 @@
         scopeIsGlobal: false,
         subtitle: model.L("设置当前工作区容器内的主机名、时区、语言与单独 SOCKS5 覆盖。", "Guest hostname, timezone, locale, and optional per-workspace SOCKS5 override.")
       ) {
-        Button(model.L("保存更改", "Save Changes")) { save() }
-          .buttonStyle(NativePrimaryButtonStyle())
+        HStack(spacing: 8) {
+          Button {
+            Task { await autoMatchFromRoute() }
+          } label: {
+            if model.isDetectingPersona {
+              HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(model.L("检测中…", "Detecting…"))
+              }
+            } else {
+              Label(model.L("按线路自动匹配", "Match Route"), systemImage: "globe")
+            }
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+          .disabled(model.isDetectingPersona)
+
+          Button(model.L("保存更改", "Save Changes")) { save() }
+            .buttonStyle(NativePrimaryButtonStyle())
+        }
       } content: {
         NativeSection(model.L("系统环境伪装", "Guest Persona")) {
+          if let det = model.personaDetection {
+            HStack(spacing: 8) {
+              Image(systemName: det.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(det.ok ? NativePalette.success : NativePalette.danger)
+                .font(.system(size: 13))
+              if det.ok {
+                let location = [det.city, det.country].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                Text(
+                  model.L(
+                    "已按线路 \(det.route) 匹配 · 出口 \(det.exitIP ?? "-")\(location.isEmpty ? "" : " (\(location))")",
+                    "Matched \(det.route) · Exit \(det.exitIP ?? "-")\(location.isEmpty ? "" : " (\(location))")"
+                  )
+                )
+                .font(.caption)
+                .foregroundStyle(NativePalette.textSecondary)
+                .lineLimit(2)
+              } else {
+                Text(det.error ?? model.L("线路环境检测失败", "Route detection failed"))
+                  .font(.caption)
+                  .foregroundStyle(NativePalette.danger)
+                  .lineLimit(2)
+              }
+              Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                .fill(det.ok ? NativePalette.success.opacity(0.08) : NativePalette.danger.opacity(0.08))
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                .strokeBorder(
+                  det.ok ? NativePalette.success.opacity(0.22) : NativePalette.danger.opacity(0.22),
+                  lineWidth: 0.75
+                )
+            )
+            Divider()
+          }
+
           NativeSettingRow(
             model.L("主机名", "Hostname"),
             subtitle: model.L("容器内显示的电脑名，留空默认 dev。", "Guest hostname (default dev).")
           ) {
-            TextField("dev", text: $hostname)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
+            HStack(spacing: 6) {
+              TextField("dev", text: $hostname)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth - 34)
+              Button {
+                hostname = ProxySidecar.randomHostname()
+              } label: {
+                Image(systemName: "shuffle")
+              }
+              .buttonStyle(NativeIconButtonStyle())
+              .focusEffectDisabled()
+              .help(model.L("随机生成主机名", "Randomize hostname"))
+            }
           }
 
           Divider()
@@ -617,6 +684,19 @@
     private func trimmed(_ s: String) -> String? {
       let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
       return t.isEmpty ? nil : t
+    }
+
+    private func autoMatchFromRoute() async {
+      let res = await model.detectPersona(customSocks5: trimmed(socks5Proxy))
+      guard res.ok else { return }
+      hostname = res.hostname
+      if let tz = res.timezone, !tz.isEmpty {
+        timezone = tz
+      }
+      if let loc = res.locale, !loc.isEmpty {
+        locale = loc
+      }
+      save()
     }
 
     private func save() {
