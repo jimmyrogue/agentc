@@ -383,6 +383,9 @@ struct VMProxyStatusResponse: Codable, Sendable, Equatable {
   let landingProxy: String?
   let nodes: [VMProxyNodeSummary]
   let updatedAt: String?
+  let autoSyncTimezone: Bool
+  let cachedRouteTimezone: String?
+  let cachedRouteLocation: String?
 }
 
 struct ImportProxyRequest: Codable, Sendable, Equatable {
@@ -394,6 +397,19 @@ struct UpdateProxyRequest: Codable, Sendable, Equatable {
   let enabled: Bool?
   let selectedNode: String?
   let landingProxy: String?
+  let autoSyncTimezone: Bool?
+
+  init(
+    enabled: Bool? = nil,
+    selectedNode: String? = nil,
+    landingProxy: String? = nil,
+    autoSyncTimezone: Bool? = nil
+  ) {
+    self.enabled = enabled
+    self.selectedNode = selectedNode
+    self.landingProxy = landingProxy
+    self.autoSyncTimezone = autoSyncTimezone
+  }
 }
 
 struct ConfigurationItem: Codable, Sendable, Equatable {
@@ -750,6 +766,9 @@ final class UIService: Sendable {
         cfg.landingProxy = trimmed
       }
     }
+    if let autoSync = request.autoSyncTimezone {
+      cfg.autoSyncTimezone = autoSync
+    }
     cfg.updatedAt = ISO8601DateFormatter().string(from: Date())
     try VMProxyStore.save(cfg, to: config.proxyConfigFile)
     return makeProxyStatusResponse(cfg)
@@ -765,8 +784,41 @@ final class UIService: Sendable {
     return await ProxySidecar.detectPersona(config: cfg, customSocks5: customSocks5)
   }
 
+  /// Sends SIGTERM to live agentc VM session processes matching either a
+  /// specific sessionId or workspacePath so SessionRunner tears down the
+  /// container and proxy sidecar cleanly.
+  func stopSessions(sessionId: String? = nil, workspacePath: String? = nil) -> Int {
+    let myPid = getpid()
+    let normWorkspace = workspacePath.map {
+      URL(fileURLWithPath: $0).standardizedFileURL.path
+    }
+    let sessions = TelemetryStore.shared.loadSessions()
+    var stopped = 0
+    for session in sessions {
+      guard session.endedAt == nil,
+        session.pid > 1,
+        session.pid != myPid,
+        TelemetryStore.isProcessAlive(pid: session.pid)
+      else { continue }
+      if let sid = sessionId, session.sessionId != sid { continue }
+      if let ws = normWorkspace,
+        URL(fileURLWithPath: session.workspacePath).standardizedFileURL.path != ws
+      {
+        continue
+      }
+      if kill(session.pid, SIGTERM) == 0 {
+        stopped += 1
+      }
+    }
+    return stopped
+  }
+
   private func makeProxyStatusResponse(_ cfg: VMProxyConfig) -> VMProxyStatusResponse {
-    VMProxyStatusResponse(
+    let cached = cfg.routeGeoCache[cfg.activeRouteKey]
+    let loc = cached.map {
+      [$0.city, $0.country].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+    return VMProxyStatusResponse(
       enabled: cfg.enabled,
       mihomoAvailable: VMProxyStore.resolveMihomoBinary() != nil,
       sourceInput: cfg.sourceInput,
@@ -775,7 +827,10 @@ final class UIService: Sendable {
       nodes: cfg.nodes.map {
         VMProxyNodeSummary(name: $0.name, type: $0.type, server: $0.server, port: $0.port)
       },
-      updatedAt: cfg.updatedAt
+      updatedAt: cfg.updatedAt,
+      autoSyncTimezone: cfg.autoSyncTimezone,
+      cachedRouteTimezone: cached?.timezone,
+      cachedRouteLocation: (loc?.isEmpty == false) ? loc : nil
     )
   }
 

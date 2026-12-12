@@ -366,13 +366,19 @@
 
     // MARK: - Proxy Actions
 
-    func updateProxy(enabled: Bool? = nil, selectedNode: String? = nil, landingProxy: String? = nil) {
+    func updateProxy(
+      enabled: Bool? = nil,
+      selectedNode: String? = nil,
+      landingProxy: String? = nil,
+      autoSyncTimezone: Bool? = nil
+    ) {
       do {
         self.proxyStatus = try service.updateProxy(
           request: UpdateProxyRequest(
             enabled: enabled,
             selectedNode: selectedNode,
-            landingProxy: landingProxy
+            landingProxy: landingProxy,
+            autoSyncTimezone: autoSyncTimezone
           )
         )
         self.proxyTestResult = nil
@@ -508,6 +514,61 @@
       self.monitorData = service.clearMonitorLogs()
       refreshMonitor()
       showToast(L("已清空统计日志", "Monitor logs cleared"))
+    }
+
+    func stopSession(sessionId: String) {
+      let count = service.stopSessions(sessionId: sessionId)
+      if count > 0 {
+        showToast(L("已发送停止信号", "Sent stop signal"))
+        Task {
+          try? await Task.sleep(for: .milliseconds(700))
+          await refreshAll(showFeedback: false)
+        }
+      } else {
+        showToast(L("该会话已退出", "Session already exited"))
+        refreshMonitor()
+      }
+    }
+
+    func stopWorkspaceSessions(workspacePath: String) {
+      let count = service.stopSessions(workspacePath: workspacePath)
+      if count > 0 {
+        showToast(L("已停止 \(count) 个虚拟机会话", "Stopped \(count) VM session(s)"))
+        Task {
+          try? await Task.sleep(for: .milliseconds(700))
+          await refreshAll(showFeedback: false)
+        }
+      } else {
+        showToast(L("没有正在运行的会话", "No running sessions"))
+        Task { await refreshAll(showFeedback: false) }
+      }
+    }
+
+    func exportMonitorAudit() async {
+      guard let snapshot = monitorData else {
+        showToast(L("暂无可导出的监控数据", "No monitor data to export"), isError: true)
+        return
+      }
+      let panel = NSSavePanel()
+      panel.nameFieldStringValue = "agentc-audit-\(monitorWindow).json"
+      panel.canCreateDirectories = true
+      let response: NSApplication.ModalResponse
+      if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+        response = await panel.beginSheetModal(for: window)
+      } else {
+        response = panel.runModal()
+      }
+      guard response == .OK, let destURL = panel.url else { return }
+      do {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        var data = try encoder.encode(snapshot)
+        data.append(0x0A)
+        try data.write(to: destURL, options: .atomic)
+        showToast(L("已导出审计日志至 \(destURL.lastPathComponent)", "Exported \(destURL.lastPathComponent)"))
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
     }
 
     private func startMonitorPolling() {

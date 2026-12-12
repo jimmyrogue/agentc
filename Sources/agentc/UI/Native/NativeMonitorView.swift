@@ -13,6 +13,13 @@
       ) {
         HStack(spacing: 8) {
           Button {
+            Task { await model.exportMonitorAudit() }
+          } label: {
+            Label(model.L("导出审计", "Export"), systemImage: "square.and.arrow.up")
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+
+          Button {
             if let dir = model.monitorData?.telemetryDir {
               model.revealPath(dir)
             }
@@ -182,6 +189,13 @@
                       .lineLimit(1)
                   }
                   Spacer()
+                  if s.status == "running" {
+                    Button(model.L("停止", "Stop")) {
+                      model.stopSession(sessionId: s.sessionId)
+                    }
+                    .buttonStyle(NativeDestructiveButtonStyle())
+                    .focusEffectDisabled()
+                  }
                   Text(formatDuration(s.durationSeconds))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -252,6 +266,14 @@
                     HStack(spacing: 6) {
                       Text(target).font(.callout.monospaced())
                       NativeBadge(text: dom.kind.uppercased(), color: .secondary)
+                      if dom.totalBytes >= 1_048_576 {
+                        NativeBadge(
+                          text: model.L("高流量 \(formatByteCount(dom.totalBytes))", "High \(formatByteCount(dom.totalBytes))"),
+                          color: NativePalette.warning
+                        )
+                      } else if dom.totalBytes > 0 {
+                        NativeBadge(text: formatByteCount(dom.totalBytes), color: .secondary)
+                      }
                       if dom.errorCount > 0 {
                         NativeBadge(text: "\(dom.errorCount) err", color: .red)
                       }
@@ -538,6 +560,12 @@
     if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
     if n >= 1_000 { return String(format: "%.1fk", Double(n) / 1_000) }
     return "\(n)"
+  }
+
+  private func formatByteCount(_ bytes: Int) -> String {
+    if bytes >= 1_048_576 { return String(format: "%.1f MB", Double(bytes) / 1_048_576.0) }
+    if bytes >= 1024 { return String(format: "%.1f KB", Double(bytes) / 1024.0) }
+    return "\(bytes) B"
   }
 
   private func formatDuration(_ secs: Int) -> String {

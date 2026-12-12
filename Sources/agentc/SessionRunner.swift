@@ -152,6 +152,16 @@ enum SessionRunner {
       return dir
     }
 
+    var autoSyncedTimezone: String?
+    if options.timezone == nil, let sidecar = proxySidecar, vmProxyConfig.autoSyncTimezone {
+      if let tz = await ProxySidecar.resolveCachedOrLiveTimezone(
+        sidecar: sidecar, config: vmProxyConfig)
+      {
+        autoSyncedTimezone = tz
+        logger.info("Auto-synced VM timezone to '\(tz)' for route '\(sidecar.routeLabel)'")
+      }
+    }
+
     var isolationConfig = IsolationConfig(
       image: resolvedImage,
       hostname: try options.resolveHostname(projectSettings: projectSettings),
@@ -167,7 +177,7 @@ enum SessionRunner {
       arguments: arguments,
       environment: OverseasPersona.applyDefaults(
         to: options.resolveEnvironment(projectSettings: projectSettings),
-        timezone: try options.resolveTimezone(projectSettings: projectSettings),
+        timezone: try options.resolveTimezone(projectSettings: projectSettings) ?? autoSyncedTimezone,
         locale: try options.resolveLocale(projectSettings: projectSettings),
         socks5Active: socks5Proxy != nil
       ),

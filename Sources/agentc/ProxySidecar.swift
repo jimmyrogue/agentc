@@ -19,6 +19,15 @@ struct VMProxyNode: Codable, Sendable, Equatable {
   let rawConfigJSON: String
 }
 
+struct RouteGeoSnapshot: Codable, Sendable, Equatable {
+  let exitIP: String?
+  let country: String?
+  let countryCode: String?
+  let city: String?
+  let timezone: String
+  let updatedAt: String
+}
+
 struct VMProxyConfig: Codable, Sendable, Equatable {
   var enabled: Bool
   var sourceInput: String
@@ -26,6 +35,12 @@ struct VMProxyConfig: Codable, Sendable, Equatable {
   var landingProxy: String?
   var nodes: [VMProxyNode]
   var updatedAt: String?
+  var autoSyncTimezone: Bool
+  var routeGeoCache: [String: RouteGeoSnapshot]
+
+  var activeRouteKey: String {
+    "\(selectedNode ?? "")->\(landingProxy ?? "")"
+  }
 
   init(
     enabled: Bool = false,
@@ -33,7 +48,9 @@ struct VMProxyConfig: Codable, Sendable, Equatable {
     selectedNode: String? = nil,
     landingProxy: String? = nil,
     nodes: [VMProxyNode] = [],
-    updatedAt: String? = nil
+    updatedAt: String? = nil,
+    autoSyncTimezone: Bool = true,
+    routeGeoCache: [String: RouteGeoSnapshot] = [:]
   ) {
     self.enabled = enabled
     self.sourceInput = sourceInput
@@ -41,6 +58,25 @@ struct VMProxyConfig: Codable, Sendable, Equatable {
     self.landingProxy = landingProxy
     self.nodes = nodes
     self.updatedAt = updatedAt
+    self.autoSyncTimezone = autoSyncTimezone
+    self.routeGeoCache = routeGeoCache
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case enabled, sourceInput, selectedNode, landingProxy, nodes, updatedAt
+    case autoSyncTimezone, routeGeoCache
+  }
+
+  init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+    sourceInput = try c.decodeIfPresent(String.self, forKey: .sourceInput) ?? ""
+    selectedNode = try c.decodeIfPresent(String.self, forKey: .selectedNode)
+    landingProxy = try c.decodeIfPresent(String.self, forKey: .landingProxy)
+    nodes = try c.decodeIfPresent([VMProxyNode].self, forKey: .nodes) ?? []
+    updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+    autoSyncTimezone = try c.decodeIfPresent(Bool.self, forKey: .autoSyncTimezone) ?? true
+    routeGeoCache = try c.decodeIfPresent([String: RouteGeoSnapshot].self, forKey: .routeGeoCache) ?? [:]
   }
 }
 
@@ -1382,6 +1418,18 @@ extension ProxySidecar {
     }.value
 
     if let geo = geo.info {
+      if config.enabled, let tz = geo.timezone, !tz.isEmpty {
+        var mutable = config
+        mutable.routeGeoCache[config.activeRouteKey] = RouteGeoSnapshot(
+          exitIP: geo.ip,
+          country: geo.country,
+          countryCode: geo.countryCode,
+          city: geo.city,
+          timezone: tz,
+          updatedAt: ISO8601DateFormatter().string(from: Date())
+        )
+        try? VMProxyStore.save(mutable)
+      }
       return PersonaDetectionResult(
         ok: true,
         route: routeLabel,
@@ -1409,6 +1457,41 @@ extension ProxySidecar {
       hostname: generatedHost,
       error: mihomoHint ?? geo.error ?? "Geo lookup failed"
     )
+  }
+
+  /// Resolves the IANA timezone for an already-running proxy sidecar, using
+  /// the cached route geo snapshot when fresh (<= 7 days) or probing once over
+  /// the live sidecar SOCKS5 port and persisting the result.
+  static func resolveCachedOrLiveTimezone(
+    sidecar: ProxySidecar,
+    config: VMProxyConfig,
+    configURL: URL = VMProxyStore.defaultConfigURL
+  ) async -> String? {
+    let key = config.activeRouteKey
+    if let cached = config.routeGeoCache[key],
+      let date = ISO8601DateFormatter().date(from: cached.updatedAt),
+      Date().timeIntervalSince(date) < 7 * 86400
+    {
+      return cached.timezone
+    }
+    let port = sidecar.socks5Proxy.port
+    let geo = await Task.detached {
+      probeGeoOverProxy(socks5HostPort: "127.0.0.1:\(port)")
+    }.value
+    guard let info = geo.info, let tz = info.timezone, !tz.isEmpty else {
+      return config.routeGeoCache[key]?.timezone
+    }
+    var updated = config
+    updated.routeGeoCache[key] = RouteGeoSnapshot(
+      exitIP: info.ip,
+      country: info.country,
+      countryCode: info.countryCode,
+      city: info.city,
+      timezone: tz,
+      updatedAt: ISO8601DateFormatter().string(from: Date())
+    )
+    try? VMProxyStore.save(updated, to: configURL)
+    return tz
   }
 
   private struct GeoInfo: Sendable {

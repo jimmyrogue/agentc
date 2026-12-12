@@ -13,7 +13,8 @@
     private var proxy: VMProxyStatusResponse {
       model.proxyStatus ?? VMProxyStatusResponse(
         enabled: false, mihomoAvailable: false, sourceInput: "",
-        selectedNode: nil, landingProxy: nil, nodes: [], updatedAt: nil
+        selectedNode: nil, landingProxy: nil, nodes: [], updatedAt: nil,
+        autoSyncTimezone: true, cachedRouteTimezone: nil, cachedRouteLocation: nil
       )
     }
 
@@ -122,6 +123,35 @@
               .padding(.horizontal, NativeMetrics.rowPadH)
               .padding(.vertical, 9)
               .background(.quaternary.opacity(0.25))
+            }
+
+            Divider()
+
+            NativeSettingRow(
+              model.L("启动时自动跟随线路时区", "Auto-sync VM Timezone to Route"),
+              subtitle: {
+                if let tz = proxy.cachedRouteTimezone {
+                  let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
+                  return model.L(
+                    "已缓存当前线路时区：\(tz)\(loc)。未手动指定工作区时区时自动生效。",
+                    "Cached route timezone: \(tz)\(loc). Applied when workspace timezone is unset."
+                  )
+                }
+                return model.L(
+                  "启动虚拟机时自动按当前节点出口地区同步容器时区，避免 IP 与时区错位。",
+                  "Automatically align guest TZ to exit IP location on launch."
+                )
+              }()
+            ) {
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { proxy.autoSyncTimezone },
+                  set: { model.updateProxy(autoSyncTimezone: $0) }
+                )
+              )
+              .toggleStyle(.switch)
+              .labelsHidden()
             }
 
             Divider()

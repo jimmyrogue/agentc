@@ -211,6 +211,18 @@
           Spacer(minLength: 8)
 
           HStack(spacing: 6) {
+            if isRunning {
+              Button {
+                model.stopWorkspaceSessions(workspacePath: workspace.path)
+              } label: {
+                Image(systemName: "stop.fill")
+                  .font(.system(size: 10.5, weight: .semibold))
+              }
+              .buttonStyle(NativeDestructiveButtonStyle())
+              .focusEffectDisabled()
+              .help(model.L("停止运行中的虚拟机", "Stop running VM"))
+            }
+
             HStack(spacing: 0) {
               Button {
                 Task { await model.launch(workspacePath: workspace.path, mode: "run", agentId: effectiveAgent.id) }
