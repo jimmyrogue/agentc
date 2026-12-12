@@ -286,7 +286,48 @@
     }
   }
 
+  @MainActor
+  private final class NativeDropdownAnchorView: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  private struct NativeDropdownAnchor: NSViewRepresentable {
+    @Binding var anchorView: NSView?
+
+    func makeNSView(context: Context) -> NSView {
+      let view = NativeDropdownAnchorView()
+      DispatchQueue.main.async {
+        anchorView = view
+      }
+      return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+      if anchorView !== nsView {
+        DispatchQueue.main.async {
+          anchorView = nsView
+        }
+      }
+    }
+  }
+
+  @MainActor
+  private final class NativeMenuActionTrampoline: NSObject {
+    let handler: @MainActor (Int) -> Void
+
+    init(handler: @escaping @MainActor (Int) -> Void) {
+      self.handler = handler
+    }
+
+    @objc func didSelectItem(_ sender: NSMenuItem) {
+      handler(sender.tag)
+    }
+  }
+
   /// Geist/Radix-styled dropdown menu matching NativeSecondaryButtonStyle (28pt height).
+  /// Uses a custom SwiftUI trigger paired with native AppKit NSMenu so macOS never strips
+  /// custom borders, fills, or chevrons from the button label.
   struct NativeDropdown<Selection: Hashable>: View {
     struct Option: Identifiable {
       let value: Selection
@@ -299,25 +340,18 @@
     var leadingIcon: String? = nil
     var placeholder: String = ""
     var isDisabled: Bool = false
+
     @State private var hovered = false
+    @State private var isOpen = false
+    @State private var anchorView: NSView?
 
     private var selectedTitle: String {
       options.first(where: { $0.value == selection })?.title ?? placeholder
     }
 
     var body: some View {
-      Menu {
-        ForEach(options) { opt in
-          Button {
-            selection = opt.value
-          } label: {
-            if opt.value == selection {
-              Label(opt.title, systemImage: "checkmark")
-            } else {
-              Text(opt.title)
-            }
-          }
-        }
+      Button {
+        presentMenu()
       } label: {
         HStack(spacing: 6) {
           if let leadingIcon {
@@ -330,27 +364,72 @@
             .foregroundStyle(isDisabled ? NativePalette.textTertiary : NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.tail)
-          Spacer(minLength: 4)
+          Spacer(minLength: 6)
           Image(systemName: "chevron.up.chevron.down")
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(NativePalette.textTertiary)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(isDisabled ? NativePalette.textTertiary : NativePalette.textSecondary)
         }
         .padding(.horizontal, 10)
         .frame(height: NativeMetrics.controlHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .fill(hovered && !isDisabled ? NativePalette.surfaceSubtle : NativePalette.surface)
+            .fill(
+              isOpen
+                ? NativePalette.surfaceHover
+                : (hovered && !isDisabled ? NativePalette.surfaceSubtle : NativePalette.surface)
+            )
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .strokeBorder(hovered && !isDisabled ? NativePalette.borderStrong : NativePalette.border, lineWidth: 1)
+            .strokeBorder(
+              (isOpen || (hovered && !isDisabled)) ? NativePalette.borderStrong : NativePalette.border,
+              lineWidth: 1
+            )
         )
+        .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
+        .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
       }
-      .menuStyle(.borderlessButton)
-      .menuIndicator(.hidden)
+      .buttonStyle(.plain)
+      .background(NativeDropdownAnchor(anchorView: $anchorView))
       .disabled(isDisabled)
       .opacity(isDisabled ? 0.5 : 1.0)
       .onHover { hovered = $0 }
+    }
+
+    @MainActor
+    private func presentMenu() {
+      guard !isDisabled, let anchorView, !options.isEmpty else { return }
+      let menu = NSMenu()
+      menu.autoenablesItems = false
+      menu.minimumWidth = max(anchorView.bounds.width, 120)
+
+      let trampoline = NativeMenuActionTrampoline { idx in
+        guard options.indices.contains(idx) else { return }
+        selection = options[idx].value
+      }
+
+      for (idx, opt) in options.enumerated() {
+        let item = NSMenuItem(
+          title: opt.title,
+          action: #selector(NativeMenuActionTrampoline.didSelectItem(_:)),
+          keyEquivalent: ""
+        )
+        item.target = trampoline
+        item.tag = idx
+        item.state = (opt.value == selection) ? .on : .off
+        menu.addItem(item)
+      }
+
+      isOpen = true
+      withExtendedLifetime(trampoline) {
+        _ = menu.popUp(
+          positioning: nil,
+          at: NSPoint(x: 0, y: anchorView.bounds.height + 4),
+          in: anchorView
+        )
+      }
+      isOpen = false
     }
   }
 
