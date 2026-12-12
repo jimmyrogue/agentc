@@ -17,14 +17,13 @@
             Button {
               model.route = .proxy
             } label: {
-              HStack(spacing: 5) {
+              HStack(spacing: 6) {
                 Circle().fill(.green).frame(width: 6, height: 6)
                 Text(proxy.selectedNode ?? model.L("全局代理", "Global Proxy"))
                   .lineLimit(1)
               }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(NativeSecondaryButtonStyle())
           }
 
           Button {
@@ -32,8 +31,7 @@
           } label: {
             Label(model.L("添加工作区", "Add Workspace"), systemImage: "plus")
           }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.small)
+          .buttonStyle(NativePrimaryButtonStyle())
         }
       } content: {
         if let setup = model.setupStatus, (!setup.ready || setup.running || setup.error != nil) {
@@ -54,8 +52,7 @@
               Button(model.L("添加工作区", "Add Workspace")) {
                 Task { await model.pickAndAddWorkspace() }
               }
-              .buttonStyle(.borderedProminent)
-              .controlSize(.small)
+              .buttonStyle(NativePrimaryButtonStyle())
               .padding(.top, 2)
             }
             .frame(maxWidth: .infinity)
@@ -120,8 +117,7 @@
                 Text(model.L("一键准备", "Prepare Now"))
               }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(NativePrimaryButtonStyle())
             .disabled(setup.running || model.isPreparingSetup)
           }
 
@@ -219,19 +215,17 @@
               Button {
                 Task { await model.launch(workspacePath: workspace.path, mode: "run", agentId: effectiveAgent.id) }
               } label: {
-                HStack(spacing: 5) {
-                  Image(systemName: effectiveAgent.symbol)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(effectiveAgent.tint)
+                HStack(spacing: 6) {
+                  AgentBrandBadge(agentId: effectiveAgent.id, size: 17)
                   Text(model.L("启动", "Launch"))
                     .font(.callout.weight(.medium))
                 }
                 .padding(.horizontal, 10)
-                .frame(height: 26)
+                .frame(height: NativeMetrics.controlHeight)
               }
               .buttonStyle(.plain)
 
-              Divider().frame(height: 15)
+              Divider().frame(height: 16)
 
               Menu {
                 ForEach(model.orderedAgents) { agent in
@@ -253,29 +247,23 @@
                 Image(systemName: "chevron.down")
                   .font(.system(size: 9.5, weight: .semibold))
                   .foregroundStyle(.secondary)
-                  .frame(width: 24, height: 26)
+                  .frame(width: 24, height: NativeMetrics.controlHeight)
               }
               .menuStyle(.borderlessButton)
               .menuIndicator(.hidden)
               .fixedSize()
             }
-            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
             .overlay(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.75)
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.75)
             )
+            .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
 
             Button(action: onToggleExpand) {
               Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(isExpanded ? Color.accentColor : Color.secondary)
-                .frame(width: 26, height: 26)
-                .background(
-                  RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isExpanded ? Color.accentColor.opacity(0.13) : Color.clear)
-                )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeIconButtonStyle(isActive: isExpanded))
             .help(model.L("运行参数", "Launch parameters"))
           }
         }
@@ -428,21 +416,13 @@
                 .foregroundStyle(.secondary)
               HStack(spacing: 6) {
                 ForEach(model.nonInteractiveEnvPresets.prefix(6), id: \.self) { preset in
-                  let active = currentEnvLayers.contains(preset)
-                  Button {
+                  NativeFilterChip(
+                    title: preset,
+                    isSelected: currentEnvLayers.contains(preset),
+                    monospaced: true
+                  ) {
                     toggleEnvLayer(preset)
-                  } label: {
-                    Text(preset)
-                      .font(.caption.monospaced())
-                      .padding(.horizontal, 8)
-                      .padding(.vertical, 3)
-                      .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                          .fill(active ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.1))
-                      )
-                      .foregroundStyle(active ? Color.accentColor : Color.secondary)
                   }
-                  .buttonStyle(.plain)
                 }
               }
             }

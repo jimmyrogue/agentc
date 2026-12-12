@@ -1,19 +1,217 @@
 #if os(macOS) && canImport(SwiftUI) && canImport(AppKit)
   import SwiftUI
 
+  // MARK: - Design Tokens (Apple HIG macOS Unified Spec)
+
   enum NativeMetrics {
     static let pagePadding: CGFloat = 22
     static let pageMaxWidth: CGFloat = 760
     static let sectionSpacing: CGFloat = 18
     static let cardRadius: CGFloat = 10
+    static let controlRadius: CGFloat = 7
+    static let controlHeight: CGFloat = 28
     static let rowPadH: CGFloat = 14
     static let rowPadV: CGFloat = 11
-    static let controlWidth: CGFloat = 240
-    static let controlWidthSmall: CGFloat = 140
+    static let controlWidth: CGFloat = 244
+    static let controlWidthSmall: CGFloat = 144
   }
 
-  /// Consistent scrollable page container used by every route so switching
-  /// between sidebar destinations never shifts header coordinates or margins.
+  // MARK: - Unified Icon System (Apple Settings Squircle + Brand Marks)
+
+  struct NativeSidebarIcon: View {
+    let systemName: String
+    let color: Color
+
+    var body: some View {
+      ZStack {
+        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+          .fill(
+            LinearGradient(
+              colors: [color.opacity(0.92), color],
+              startPoint: .top,
+              endPoint: .bottom
+            )
+          )
+          .frame(width: 20, height: 20)
+        Image(systemName: systemName)
+          .font(.system(size: 10.5, weight: .semibold))
+          .symbolRenderingMode(.hierarchical)
+          .foregroundStyle(.white)
+      }
+      .shadow(color: color.opacity(0.22), radius: 2, y: 1)
+    }
+  }
+
+  struct AgentBrandBadge: View {
+    let agentId: String
+    var size: CGFloat = 18
+
+    private var descriptor: KnownAgentDescriptor {
+      KnownAgentDescriptor.descriptor(for: agentId)
+    }
+
+    var body: some View {
+      ZStack {
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+          .fill(descriptor.tint.opacity(0.14))
+          .frame(width: size, height: size)
+        Image(systemName: brandSymbol)
+          .font(.system(size: size * 0.56, weight: .semibold))
+          .symbolRenderingMode(.hierarchical)
+          .foregroundStyle(descriptor.tint)
+      }
+    }
+
+    private var brandSymbol: String {
+      switch agentId {
+      case "claude": return "sun.max.fill"
+      case "codex": return "apple.terminal.fill"
+      case "copilot": return "sparkles"
+      case "agy": return "paperplane.fill"
+      default: return "cpu.fill"
+      }
+    }
+  }
+
+  // MARK: - Unified Button Styles (4 Strict Variants)
+
+  struct NativePrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .font(.callout.weight(.medium))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .frame(height: NativeMetrics.controlHeight)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .fill(Color.accentColor.opacity(configuration.isPressed ? 0.84 : 1.0))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .strokeBorder(.white.opacity(0.16), lineWidth: 0.5)
+        )
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+  }
+
+  struct NativeSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .font(.callout.weight(.medium))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 11)
+        .frame(height: NativeMetrics.controlHeight)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .fill(
+              configuration.isPressed
+                ? Color(nsColor: .selectedControlColor).opacity(0.28)
+                : (hovered ? Color(nsColor: .controlBackgroundColor).opacity(0.95) : Color(nsColor: .controlBackgroundColor))
+            )
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .strokeBorder(Color(nsColor: .separatorColor).opacity(hovered ? 0.95 : 0.72), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+        .onHover { hovered = $0 }
+    }
+  }
+
+  struct NativeDestructiveButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .font(.callout.weight(.medium))
+        .foregroundStyle(.red)
+        .padding(.horizontal, 11)
+        .frame(height: NativeMetrics.controlHeight)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .fill(Color.red.opacity(configuration.isPressed ? 0.18 : (hovered ? 0.13 : 0.08)))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .strokeBorder(Color.red.opacity(0.24), lineWidth: 0.75)
+        )
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+        .onHover { hovered = $0 }
+    }
+  }
+
+  struct NativeIconButtonStyle: ButtonStyle {
+    var isActive: Bool = false
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+      configuration.label
+        .font(.system(size: 12.5, weight: .medium))
+        .symbolRenderingMode(.hierarchical)
+        .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+        .frame(width: NativeMetrics.controlHeight, height: NativeMetrics.controlHeight)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            .fill(
+              isActive
+                ? Color.accentColor.opacity(0.14)
+                : (configuration.isPressed
+                  ? Color.primary.opacity(0.10)
+                  : (hovered ? Color.primary.opacity(0.06) : Color.clear))
+            )
+        )
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+        .onHover { hovered = $0 }
+    }
+  }
+
+  struct NativeFilterChip: View {
+    let title: String
+    let isSelected: Bool
+    var monospaced: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+      Button(action: action) {
+        Text(title)
+          .font(monospaced ? .caption.monospaced().weight(.medium) : .caption.weight(.medium))
+          .padding(.horizontal, 10)
+          .frame(height: 25)
+          .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+              .fill(isSelected ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+              .strokeBorder(
+                isSelected ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.7),
+                lineWidth: 0.75
+              )
+          )
+          .foregroundStyle(isSelected ? Color.white : Color.primary)
+      }
+      .buttonStyle(.plain)
+    }
+  }
+
+  // MARK: - Unified Layout Primitives
+
   struct NativePageScaffold<Trailing: View, Content: View>: View {
     let title: String
     let scopeBadge: String?
@@ -71,7 +269,6 @@
     }
   }
 
-  /// Consistent titled card section used across Workspaces, Monitor, and Settings.
   struct NativeSection<HeaderTrailing: View, Content: View>: View {
     let title: String?
     let footer: String?
@@ -125,7 +322,6 @@
     }
   }
 
-  /// Standard aligned two-column setting row (left title + subtitle, right control).
   struct NativeSettingRow<Control: View>: View {
     let title: String
     let subtitle: String?

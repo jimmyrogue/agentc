@@ -19,16 +19,14 @@
           } label: {
             Label(model.L("日志目录", "Logs"), systemImage: "folder")
           }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
+          .buttonStyle(NativeSecondaryButtonStyle())
 
           Button(role: .destructive) {
             model.clearMonitorLogs()
           } label: {
             Label(model.L("清空", "Clear"), systemImage: "trash")
           }
-          .buttonStyle(.bordered)
-          .controlSize(.small)
+          .buttonStyle(NativeDestructiveButtonStyle())
         }
       } content: {
         // Unified Filter & Sub-tab Control Bar (stable across all monitor sub-views)
@@ -388,21 +386,12 @@
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 6) {
           ForEach(filterKinds, id: \.id) { item in
-            let active = model.monitorEventKindFilter == item.id
-            Button {
+            NativeFilterChip(
+              title: model.L(item.zh, item.en),
+              isSelected: model.monitorEventKindFilter == item.id
+            ) {
               model.monitorEventKindFilter = item.id
-            } label: {
-              Text(model.L(item.zh, item.en))
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                  RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(active ? Color.accentColor : Color.secondary.opacity(0.12))
-                )
-                .foregroundStyle(active ? Color.white : Color.primary)
             }
-            .buttonStyle(.plain)
           }
         }
 
@@ -520,8 +509,7 @@
                 .foregroundStyle(.secondary)
               Spacer()
               Button(copyLabel, action: copyAction)
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(NativeSecondaryButtonStyle())
             }
             Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
               ForEach(Array(fields.filter { !$0.1.isEmpty }.enumerated()), id: \.offset) { _, pair in

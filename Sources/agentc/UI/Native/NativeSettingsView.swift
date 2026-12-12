@@ -58,15 +58,13 @@
                     sourceInput = model.proxyStatus?.sourceInput ?? sourceInput
                   }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(NativeSecondaryButtonStyle())
                 .disabled(model.isImportingProxy)
 
                 Button(model.isImportingProxy ? model.L("导入中…", "Importing…") : model.L("导入", "Import")) {
                   Task { await model.importProxy(source: sourceInput) }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(NativePrimaryButtonStyle())
                 .disabled(model.isImportingProxy || sourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
               }
             }
@@ -131,13 +129,11 @@
                   model.updateProxy(landingProxy: val)
                   showCustomLanding = false
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .buttonStyle(NativePrimaryButtonStyle())
                 Button(model.L("取消", "Cancel")) {
                   showCustomLanding = false
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(NativeSecondaryButtonStyle())
               }
               .padding(.horizontal, NativeMetrics.rowPadH)
               .padding(.vertical, 9)
@@ -186,8 +182,7 @@
                   Text(model.L("测试连通性", "Test"))
                 }
               }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
+              .buttonStyle(NativeSecondaryButtonStyle())
               .disabled(model.isTestingProxy || proxy.nodes.isEmpty)
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
@@ -252,16 +247,14 @@
                 Button(model.L("访达", "Finder")) {
                   model.revealPath(item.path)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(NativeSecondaryButtonStyle())
                 if item.name != "default" {
                   Button(role: .destructive) {
                     model.deleteProfile(name: item.name)
                   } label: {
                     Image(systemName: "trash")
                   }
-                  .buttonStyle(.bordered)
-                  .controlSize(.small)
+                  .buttonStyle(NativeDestructiveButtonStyle())
                 }
               }
               .padding(.horizontal, NativeMetrics.rowPadH)
@@ -280,8 +273,7 @@
               model.createProfile(name: newProfileName)
               newProfileName = ""
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(NativeSecondaryButtonStyle())
             .disabled(newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
@@ -311,14 +303,12 @@
               Button(model.L("访达", "Finder")) {
                 model.revealPath(dir)
               }
-              .buttonStyle(.bordered)
-              .controlSize(.small)
+              .buttonStyle(NativeSecondaryButtonStyle())
             }
             Button(model.isUpdatingConfigs ? model.L("更新中…", "Updating…") : model.L("更新", "Update")) {
               Task { await model.updateConfigsRepo() }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(NativeSecondaryButtonStyle())
             .disabled(model.isUpdatingConfigs)
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
@@ -348,8 +338,7 @@
                 } label: {
                   Image(systemName: "trash")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(NativeDestructiveButtonStyle())
               }
               .padding(.horizontal, NativeMetrics.rowPadH)
               .padding(.vertical, NativeMetrics.rowPadV)
@@ -388,8 +377,7 @@
         subtitle: model.L("控制当前工作区哪些目录对容器可见，以及注入的环境变量。", "Control container directory visibility and custom environment variables.")
       ) {
         Button(model.L("保存更改", "Save Changes")) { saveAll() }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.small)
+          .buttonStyle(NativePrimaryButtonStyle())
       } content: {
         NativeSection(model.L("目录隔离与挂载", "Directory Isolation & Mounts")) {
           NativeSettingRow(
@@ -454,8 +442,7 @@
                 } label: {
                   Image(systemName: "minus.circle")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .buttonStyle(NativeIconButtonStyle())
               }
               .padding(.horizontal, NativeMetrics.rowPadH)
               .padding(.vertical, 8)
@@ -470,8 +457,7 @@
             } label: {
               Label(model.L("添加变量", "Add Variable"), systemImage: "plus")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(NativeSecondaryButtonStyle())
             Spacer()
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
@@ -547,8 +533,7 @@
         subtitle: model.L("设置当前工作区容器内的主机名、时区、语言与单独 SOCKS5 覆盖。", "Guest hostname, timezone, locale, and optional per-workspace SOCKS5 override.")
       ) {
         Button(model.L("保存更改", "Save Changes")) { save() }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.small)
+          .buttonStyle(NativePrimaryButtonStyle())
       } content: {
         NativeSection(model.L("系统环境伪装", "Guest Persona")) {
           NativeSettingRow(
@@ -673,8 +658,7 @@
         subtitle: model.L("配置宿主机 MCP 桥接、Agent 启动参数与底层专家选项。", "Host MCP bridge, launch arguments, and expert container options.")
       ) {
         Button(model.L("保存更改", "Save Changes")) { save() }
-          .buttonStyle(.borderedProminent)
-          .controlSize(.small)
+          .buttonStyle(NativePrimaryButtonStyle())
       } content: {
         NativeSection(model.L("宿主机 MCP 桥接", "Host MCP Bridge")) {
           NativeSettingRow(
@@ -878,8 +862,7 @@
         } label: {
           Label(model.L("复制 JSON", "Copy JSON"), systemImage: "doc.on.doc")
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
+        .buttonStyle(NativeSecondaryButtonStyle())
       } content: {
         NativeSection {
           Text(model.project?.rawJSON ?? "{}")
