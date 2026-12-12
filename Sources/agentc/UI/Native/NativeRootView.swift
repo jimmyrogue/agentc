@@ -8,9 +8,9 @@
     var body: some View {
       ZStack(alignment: .bottom) {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-          ScrollView {
+          VStack(spacing: 0) {
             VStack(spacing: 2) {
-              NativeSidebarSectionHeader(title: model.L("控制台", "Overview"), topPadding: 4)
+              NativeSidebarSectionHeader(title: model.L("控制台", "Overview"), topPadding: 6)
 
               NativeSidebarRow(
                 title: model.L("工作区", "Workspaces"),
@@ -105,30 +105,29 @@
               )
             }
             .padding(.horizontal, 10)
-            .padding(.bottom, 10)
-          }
-          .scrollIndicators(.hidden)
-          .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-              Divider()
-              HStack(spacing: 6) {
-                Circle()
-                  .fill((model.overview?.runtime.isEmpty == false) ? NativePalette.success : NativePalette.warning)
-                  .frame(width: 7, height: 7)
-                Text(runtimeShortLabel)
-                  .font(.caption.weight(.medium))
-                  .foregroundStyle(NativePalette.textSecondary)
-                Spacer()
-                if let ver = model.overview?.version, !ver.isEmpty {
-                  Text(ver)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(NativePalette.textTertiary)
-                }
+
+            Spacer(minLength: 8)
+
+            Divider()
+
+            HStack(spacing: 6) {
+              Circle()
+                .fill((model.overview?.runtime.isEmpty == false) ? NativePalette.success : NativePalette.warning)
+                .frame(width: 7, height: 7)
+              Text(runtimeShortLabel)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(NativePalette.textSecondary)
+              Spacer()
+              if let ver = model.overview?.version, !ver.isEmpty {
+                Text(ver)
+                  .font(.caption2.monospaced())
+                  .foregroundStyle(NativePalette.textTertiary)
               }
-              .padding(.horizontal, 14)
-              .padding(.vertical, 9)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
           }
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
           .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 240)
           .toolbar(removing: .sidebarToggle)
         } detail: {
