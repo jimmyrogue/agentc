@@ -756,6 +756,12 @@
     @State private var acpBridge = false
     @State private var dockerRuntime = ""
     @State private var showExpert = false
+    @State private var hostBinaries: [HostBinaryMapping] = []
+    @State private var hostPresets: [HostBinaryPreset] = []
+    @State private var showCustomHostBinary = false
+    @State private var newContainerCmd = ""
+    @State private var newHostCmd = ""
+    @State private var newHostArgs = ""
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
@@ -771,6 +777,145 @@
         Button(model.L("保存更改", "Save Changes")) { save() }
           .buttonStyle(NativePrimaryButtonStyle())
       } content: {
+        NativeSection(
+          model.L("宿主机命令桥接（Host Binaries）", "Host Command Bridge (Host Binaries)"),
+          footer: model.L(
+            "按需一键开启本机开发工具链，容器内 Agent 可直接调用对应命令（如 hdc、hvigorw、xcodebuild），启动时自动授权 --allow-host-binaries，同时仍隔离宿主机其他文件。",
+            "Enable allowlisted macOS host toolchains for the guest agent (e.g. hdc, hvigorw, xcodebuild). Automatically passes --allow-host-binaries on launch."
+          )
+        ) {
+          ForEach(Array(hostPresets.enumerated()), id: \.element.id) { idx, preset in
+            if idx > 0 { Divider() }
+            let enabled = isPresetEnabled(preset)
+            HStack(spacing: 12) {
+              Image(systemName: preset.icon)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(preset.installed ? NativePalette.textPrimary : NativePalette.textTertiary)
+                .frame(width: 24, height: 24)
+                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+              VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                  Text(model.L(preset.nameZh, preset.nameEn))
+                    .font(.body.weight(.medium))
+                  if preset.installed {
+                    NativeBadge(text: preset.toolNames.joined(separator: " · "), color: .secondary)
+                  } else {
+                    NativeBadge(text: model.L("本机未安装", "Not Installed"), color: .secondary)
+                  }
+                }
+                Text(model.L(preset.subtitleZh, preset.subtitleEn))
+                  .font(.caption)
+                  .foregroundStyle(NativePalette.textSecondary)
+              }
+
+              Spacer(minLength: 8)
+
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { enabled },
+                  set: { togglePreset(preset, enable: $0) }
+                )
+              )
+              .toggleStyle(.switch)
+              .labelsHidden()
+              .disabled(!preset.installed && !enabled)
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 10)
+          }
+
+          if !hostBinaries.isEmpty {
+            Divider()
+            VStack(alignment: .leading, spacing: 0) {
+              HStack {
+                Text(model.L("已桥接的命令（\(hostBinaries.count)）", "Active Bridged Commands (\(hostBinaries.count))"))
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(NativePalette.textSecondary)
+                Spacer()
+              }
+              .padding(.horizontal, NativeMetrics.rowPadH)
+              .padding(.top, 9)
+              .padding(.bottom, 6)
+
+              ForEach(Array(hostBinaries.enumerated()), id: \.element.containerPath) { idx, item in
+                if idx > 0 { Divider().padding(.leading, NativeMetrics.rowPadH) }
+                HStack(spacing: 8) {
+                  Text(URL(fileURLWithPath: item.containerPath).lastPathComponent)
+                    .font(.callout.monospaced().weight(.medium))
+                    .foregroundStyle(NativePalette.textPrimary)
+                  Text("→")
+                    .font(.caption)
+                    .foregroundStyle(NativePalette.textTertiary)
+                  Text(displayHostTarget(item))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                  Spacer()
+                  Button {
+                    removeHostBinary(containerPath: item.containerPath)
+                  } label: {
+                    Image(systemName: "xmark")
+                      .font(.system(size: 10, weight: .semibold))
+                  }
+                  .buttonStyle(NativeIconButtonStyle())
+                  .focusEffectDisabled()
+                  .help(model.L("移除该命令", "Remove command"))
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 6)
+              }
+            }
+          }
+
+          Divider()
+
+          if showCustomHostBinary {
+            VStack(alignment: .leading, spacing: 8) {
+              HStack(spacing: 8) {
+                TextField(model.L("容器命令名（如 hdc）", "Guest cmd (e.g. hdc)"), text: $newContainerCmd)
+                  .textFieldStyle(.roundedBorder)
+                  .font(.callout.monospaced())
+                  .frame(width: 170)
+                TextField(model.L("宿主机可执行绝对路径", "Host executable path"), text: $newHostCmd)
+                  .textFieldStyle(.roundedBorder)
+                  .font(.callout.monospaced())
+              }
+              HStack(spacing: 8) {
+                TextField(model.L("可选固定前置参数（空格分隔）", "Optional fixed args (space-separated)"), text: $newHostArgs)
+                  .textFieldStyle(.roundedBorder)
+                  .font(.callout.monospaced())
+                Button(model.L("添加", "Add")) {
+                  addCustomHostBinary()
+                }
+                .buttonStyle(NativePrimaryButtonStyle())
+                .disabled(trimmed(newContainerCmd) == nil || trimmed(newHostCmd) == nil)
+                Button(model.L("取消", "Cancel")) {
+                  showCustomHostBinary = false
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              }
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 10)
+            .background(NativePalette.surfaceSubtle.opacity(0.6))
+          } else {
+            HStack {
+              Button {
+                showCustomHostBinary = true
+              } label: {
+                Label(model.L("添加自定义宿主机命令", "Add Custom Host Command"), systemImage: "plus")
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+              Spacer()
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 9)
+          }
+        }
+
         NativeSection(model.L("宿主机 MCP 桥接", "Host MCP Bridge")) {
           NativeSettingRow(
             model.L("MCP 代理上游", "MCP Proxy Upstream"),
@@ -908,6 +1053,8 @@
 
     private func loadFromModel() {
       let a = currentSettings.agent
+      hostPresets = HostBinaryPresetCatalog.discover()
+      hostBinaries = a?.hostBinaries ?? []
       mcpUpstream = a?.mcpProxy?.upstream ?? ""
       mcpPort = a?.mcpProxy?.port.map(String.init) ?? ""
       mcpAlias = a?.mcpProxy?.aliasHostname ?? ""
@@ -929,9 +1076,70 @@
       return items.isEmpty ? nil : items
     }
 
+    private func isPresetEnabled(_ preset: HostBinaryPreset) -> Bool {
+      guard !preset.mappings.isEmpty else { return false }
+      let activePaths = Set(hostBinaries.map(\.containerPath))
+      return preset.mappings.allSatisfy { activePaths.contains($0.containerPath) }
+    }
+
+    private func togglePreset(_ preset: HostBinaryPreset, enable: Bool) {
+      let presetPaths = Set(preset.mappings.map(\.containerPath))
+      var next = hostBinaries.filter { !presetPaths.contains($0.containerPath) }
+      if enable {
+        next.append(contentsOf: preset.mappings)
+      }
+      hostBinaries = next
+      persistHostBinaries(
+        toast: enable
+          ? model.L("已启用 \(preset.nameZh) 命令桥接", "Enabled \(preset.nameEn) bridge")
+          : model.L("已关闭 \(preset.nameZh) 命令桥接", "Disabled \(preset.nameEn) bridge")
+      )
+    }
+
+    private func removeHostBinary(containerPath: String) {
+      hostBinaries.removeAll { $0.containerPath == containerPath }
+      persistHostBinaries(toast: model.L("已移除桥接命令", "Removed bridged command"))
+    }
+
+    private func addCustomHostBinary() {
+      guard let rawGuest = trimmed(newContainerCmd), let rawHost = trimmed(newHostCmd) else { return }
+      let containerPath = rawGuest.hasPrefix("/") ? rawGuest : "/usr/local/bin/\(rawGuest)"
+      let args = trimmed(newHostArgs)?.split(separator: " ").map(String.init)
+      let mapping = HostBinaryMapping(
+        containerPath: containerPath,
+        hostCommand: rawHost,
+        arguments: (args?.isEmpty == false) ? args : nil,
+        forwardArguments: true
+      )
+      var next = hostBinaries.filter { $0.containerPath != containerPath }
+      next.append(mapping)
+      hostBinaries = next
+      newContainerCmd = ""
+      newHostCmd = ""
+      newHostArgs = ""
+      showCustomHostBinary = false
+      persistHostBinaries(toast: model.L("已添加桥接命令 \(URL(fileURLWithPath: containerPath).lastPathComponent)", "Added \(containerPath)"))
+    }
+
+    private func persistHostBinaries(toast: String) {
+      var s = currentSettings
+      var a = s.agent ?? ProjectSettings.AgentSettings()
+      a.hostBinaries = hostBinaries.isEmpty ? nil : hostBinaries
+      s.agent = a
+      model.saveProjectSettings(s, toastMessage: toast)
+    }
+
+    private func displayHostTarget(_ item: HostBinaryMapping) -> String {
+      if item.hostCommand == "/usr/bin/env", let last = item.arguments?.last {
+        return model.shortenPath(last)
+      }
+      return model.shortenPath(item.hostCommand)
+    }
+
     private func save() {
       var s = currentSettings
       var a = s.agent ?? ProjectSettings.AgentSettings()
+      a.hostBinaries = hostBinaries.isEmpty ? nil : hostBinaries
       if let up = trimmed(mcpUpstream) {
         a.mcpProxy = .init(
           upstream: up,

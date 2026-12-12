@@ -1067,6 +1067,11 @@ final class UIService: Sendable {
       execArgs += ["-c", configs]
       execCmd += " -c \(Self.shellQuoteIfNeeded(configs))"
     }
+    let projectSettings = try? getProject(workspacePath: workspacePath).settings
+    if !(projectSettings?.agent?.hostBinaries ?? []).isEmpty {
+      execArgs.append("--allow-host-binaries")
+      execCmd += " --allow-host-binaries"
+    }
     let fullShellCommand = "cd \(Self.shellQuoteIfNeeded(workspacePath)) && \(execCmd)"
 
     let available = Self.detectTerminals()
@@ -2069,6 +2074,18 @@ final class UIService: Sendable {
         agent.environment = filtered.isEmpty ? nil : filtered
       }
 
+      if let hostBins = agent.hostBinaries {
+        if hostBins.isEmpty {
+          agent.hostBinaries = nil
+        } else {
+          do {
+            try HostBridgeBroker.validate(hostBins)
+          } catch {
+            throw UIServiceError(.badRequest, error.localizedDescription)
+          }
+        }
+      }
+
       settings.agent = agent
     }
 
@@ -2136,6 +2153,9 @@ final class UIService: Sendable {
         parts.append("--socks5-proxy")
         parts.append(shellQuoteIfNeeded(proxy))
       }
+      if !(agent.hostBinaries ?? []).isEmpty {
+        parts.append("--allow-host-binaries")
+      }
     }
     if let dockerRuntime = settings.docker?.runtime, !dockerRuntime.isEmpty {
       parts.append("--docker-runtime")
@@ -2169,5 +2189,209 @@ final class UIService: Sendable {
       return "\(bytes) B"
     }
     return String(format: "%.1f %@", value, units[unit])
+  }
+}
+
+struct HostBinaryPreset: Identifiable, Sendable {
+  let id: String
+  let nameZh: String
+  let nameEn: String
+  let subtitleZh: String
+  let subtitleEn: String
+  let icon: String
+  let mappings: [HostBinaryMapping]
+  let installed: Bool
+
+  var toolNames: [String] {
+    mappings.map { URL(fileURLWithPath: $0.containerPath).lastPathComponent }
+  }
+}
+
+enum HostBinaryPresetCatalog {
+  /// Auto-detects installed host developer toolchains (HarmonyOS, Xcode/iOS,
+  /// Android, Flutter) and returns ready-to-use `HostBinaryMapping` presets.
+  static func discover() -> [HostBinaryPreset] {
+    [
+      buildHarmonyOSPreset(),
+      buildIOSXcodePreset(),
+      buildAndroidPreset(),
+      buildFlutterPreset(),
+    ]
+  }
+
+  private static func isExecutable(_ path: String) -> Bool {
+    access(path, X_OK) == 0
+  }
+
+  private static func firstExecutable(_ candidates: [String]) -> String? {
+    candidates.first { isExecutable($0) }
+  }
+
+  private static func buildHarmonyOSPreset() -> HostBinaryPreset {
+    let deveco = "/Applications/DevEco-Studio.app/Contents"
+    let sdk = "\(deveco)/sdk"
+    let hdcPath = "\(sdk)/default/openharmony/toolchains/hdc"
+    let hvigorPath = "\(deveco)/tools/hvigor/bin/hvigorw"
+    let ohpmPath = "\(deveco)/tools/ohpm/bin/ohpm"
+    let envPath =
+      "\(deveco)/tools/node/bin:\(deveco)/tools/ohpm/bin:\(deveco)/tools/hvigor/bin:/usr/bin:/bin"
+
+    var mappings: [HostBinaryMapping] = []
+    if isExecutable(hdcPath) {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/hdc",
+          hostCommand: hdcPath,
+          forwardArguments: true
+        )
+      )
+    }
+    if isExecutable(hvigorPath) {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/hvigorw",
+          hostCommand: "/usr/bin/env",
+          arguments: ["DEVECO_SDK_HOME=\(sdk)", "PATH=\(envPath)", hvigorPath],
+          forwardArguments: true
+        )
+      )
+    }
+    if isExecutable(ohpmPath) {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/ohpm",
+          hostCommand: "/usr/bin/env",
+          arguments: ["DEVECO_SDK_HOME=\(sdk)", "PATH=\(envPath)", ohpmPath],
+          forwardArguments: true
+        )
+      )
+    }
+
+    return HostBinaryPreset(
+      id: "harmonyos",
+      nameZh: "鸿蒙 · DevEco",
+      nameEn: "HarmonyOS · DevEco",
+      subtitleZh: "真机调试 (hdc) 与编译构建 (hvigorw / ohpm)",
+      subtitleEn: "Device debug (hdc) and build (hvigorw / ohpm)",
+      icon: "iphone.gen3.radiowaves.left.and.right",
+      mappings: mappings,
+      installed: !mappings.isEmpty
+    )
+  }
+
+  private static func buildIOSXcodePreset() -> HostBinaryPreset {
+    var mappings: [HostBinaryMapping] = []
+    if isExecutable("/usr/bin/xcodebuild") {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/xcodebuild",
+          hostCommand: "/usr/bin/xcodebuild",
+          forwardArguments: true
+        )
+      )
+    }
+    if isExecutable("/usr/bin/xcrun") {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/xcrun",
+          hostCommand: "/usr/bin/xcrun",
+          forwardArguments: true
+        )
+      )
+    }
+    if let asc = firstExecutable(["/opt/homebrew/bin/asc", "/usr/local/bin/asc"]) {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/asc",
+          hostCommand: asc,
+          forwardArguments: true
+        )
+      )
+    }
+    var podCandidates = ["/opt/homebrew/bin/pod", "/usr/local/bin/pod"]
+    if let rubyGems = try? FileManager.default.contentsOfDirectory(
+      atPath: "/opt/homebrew/lib/ruby/gems")
+    {
+      for ver in rubyGems.sorted().reversed() {
+        podCandidates.append("/opt/homebrew/lib/ruby/gems/\(ver)/bin/pod")
+      }
+    }
+    if let pod = firstExecutable(podCandidates) {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/pod",
+          hostCommand: pod,
+          forwardArguments: true
+        )
+      )
+    }
+
+    return HostBinaryPreset(
+      id: "ios",
+      nameZh: "iOS / macOS · Xcode",
+      nameEn: "iOS / macOS · Xcode",
+      subtitleZh: "Xcode 编译、模拟器/真机 (xcrun)、CocoaPods 与 ASC",
+      subtitleEn: "xcodebuild, xcrun (simctl/devicectl), CocoaPods & asc",
+      icon: "hammer",
+      mappings: mappings,
+      installed: !mappings.isEmpty
+    )
+  }
+
+  private static func buildAndroidPreset() -> HostBinaryPreset {
+    let home = MigrationCheck.homeDir.path
+    var mappings: [HostBinaryMapping] = []
+    if let adb = firstExecutable([
+      "\(home)/Library/Android/sdk/platform-tools/adb",
+      "/opt/homebrew/bin/adb",
+      "/usr/local/bin/adb",
+    ]) {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/adb",
+          hostCommand: adb,
+          forwardArguments: true
+        )
+      )
+    }
+    return HostBinaryPreset(
+      id: "android",
+      nameZh: "Android · ADB",
+      nameEn: "Android · ADB",
+      subtitleZh: "真机与模拟器调试 (adb)",
+      subtitleEn: "Device and emulator debugging (adb)",
+      icon: "candybarphone",
+      mappings: mappings,
+      installed: !mappings.isEmpty
+    )
+  }
+
+  private static func buildFlutterPreset() -> HostBinaryPreset {
+    let home = MigrationCheck.homeDir.path
+    var mappings: [HostBinaryMapping] = []
+    if let flutter = firstExecutable([
+      "/opt/homebrew/bin/flutter",
+      "\(home)/flutter/bin/flutter",
+      "\(home)/fvm/default/bin/flutter",
+      "/usr/local/bin/flutter",
+    ]) {
+      mappings.append(
+        HostBinaryMapping(
+          containerPath: "/usr/local/bin/flutter",
+          hostCommand: flutter,
+          forwardArguments: true
+        )
+      )
+    }
+    return HostBinaryPreset(
+      id: "flutter",
+      nameZh: "Flutter",
+      nameEn: "Flutter",
+      subtitleZh: "跨端编译与设备运行 (flutter)",
+      subtitleEn: "Cross-platform build and run (flutter)",
+      icon: "square.grid.2x2",
+      mappings: mappings,
+      installed: !mappings.isEmpty
+    )
   }
 }
