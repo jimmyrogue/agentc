@@ -224,6 +224,7 @@
                 .frame(height: NativeMetrics.controlHeight)
               }
               .buttonStyle(.plain)
+              .focusEffectDisabled()
 
               Divider().frame(height: 16)
 
@@ -234,7 +235,12 @@
                     saveDefaultAgent(agent.id)
                     Task { await model.launch(workspacePath: workspace.path, mode: "run", agentId: agent.id) }
                   } label: {
-                    Label(agent.name, systemImage: agent.symbol)
+                    Label {
+                      Text(agent.name)
+                    } icon: {
+                      Image(nsImage: AgentBrandIcon.nsImage(for: agent.id, size: 15))
+                        .renderingMode(.original)
+                    }
                   }
                 }
                 Divider()
@@ -246,17 +252,18 @@
               } label: {
                 Image(systemName: "chevron.down")
                   .font(.system(size: 9.5, weight: .semibold))
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(NativePalette.textSecondary)
                   .frame(width: 24, height: NativeMetrics.controlHeight)
               }
               .menuStyle(.borderlessButton)
               .menuIndicator(.hidden)
+              .focusEffectDisabled()
               .fixedSize()
             }
-            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+            .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
             .overlay(
               RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.75), lineWidth: 0.75)
+                .strokeBorder(NativePalette.border, lineWidth: 1)
             )
             .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
 
@@ -264,6 +271,7 @@
               Image(systemName: "slider.horizontal.3")
             }
             .buttonStyle(NativeIconButtonStyle(isActive: isExpanded))
+            .focusEffectDisabled()
             .help(model.L("运行参数", "Launch parameters"))
           }
         }

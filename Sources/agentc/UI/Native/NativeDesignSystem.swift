@@ -75,6 +75,7 @@
 
   struct NativeSidebarSectionHeader: View {
     let title: String
+    var topPadding: CGFloat = 14
 
     var body: some View {
       Text(title)
@@ -82,7 +83,7 @@
         .foregroundStyle(NativePalette.textTertiary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
-        .padding(.top, 14)
+        .padding(.top, topPadding)
         .padding(.bottom, 4)
     }
   }
@@ -144,6 +145,140 @@
     }
   }
 
+  enum AgentBrandIcon {
+    @MainActor
+    static func brandNSColor(for agentId: String) -> NSColor {
+      switch agentId {
+      case "claude":
+        return NSColor(calibratedRed: 0.85, green: 0.45, blue: 0.32, alpha: 1.0)
+      case "codex":
+        return NSColor(calibratedRed: 0.08, green: 0.58, blue: 0.44, alpha: 1.0)
+      case "copilot":
+        return NSColor(calibratedRed: 0.42, green: 0.34, blue: 0.88, alpha: 1.0)
+      case "agy":
+        return NSColor(calibratedRed: 0.24, green: 0.52, blue: 0.96, alpha: 1.0)
+      default:
+        return NSColor(calibratedRed: 0.42, green: 0.45, blue: 0.50, alpha: 1.0)
+      }
+    }
+
+    /// Renders a crisp, retina-sharp vector brand mark for each known coding agent.
+    @MainActor
+    static func nsImage(for agentId: String, size: CGFloat = 15, color: NSColor? = nil) -> NSImage {
+      let tint = color ?? brandNSColor(for: agentId)
+      let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+        let s = min(rect.width, rect.height)
+        ctx.saveGState()
+        ctx.translateBy(x: (rect.width - s) / 2, y: (rect.height - s) / 2)
+        ctx.scaleBy(x: s / 16.0, y: s / 16.0)
+        ctx.setStrokeColor(tint.cgColor)
+        ctx.setFillColor(tint.cgColor)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        switch agentId {
+        case "claude":
+          // Anthropic / Claude 8-ray starburst
+          ctx.setLineWidth(1.65)
+          let rays: [(CGPoint, CGPoint)] = [
+            (CGPoint(x: 8, y: 1.6), CGPoint(x: 8, y: 14.4)),
+            (CGPoint(x: 1.6, y: 8), CGPoint(x: 14.4, y: 8)),
+            (CGPoint(x: 3.45, y: 3.45), CGPoint(x: 12.55, y: 12.55)),
+            (CGPoint(x: 12.55, y: 3.45), CGPoint(x: 3.45, y: 12.55)),
+          ]
+          for (p0, p1) in rays {
+            ctx.move(to: p0)
+            ctx.addLine(to: p1)
+          }
+          ctx.strokePath()
+
+        case "codex":
+          // OpenAI / Codex 6-lobe geometric knot
+          ctx.setLineWidth(1.25)
+          ctx.translateBy(x: 8, y: 8)
+          for i in 0..<6 {
+            ctx.saveGState()
+            ctx.rotate(by: CGFloat(i) * (.pi / 3.0))
+            let petal = CGPath(
+              roundedRect: CGRect(x: -2.05, y: -6.2, width: 4.1, height: 6.4),
+              cornerWidth: 2.05,
+              cornerHeight: 2.05,
+              transform: nil
+            )
+            ctx.addPath(petal)
+            ctx.strokePath()
+            ctx.restoreGState()
+          }
+
+        case "copilot":
+          // GitHub Copilot visor/goggles mark
+          ctx.setLineWidth(1.45)
+          let brow = CGMutablePath()
+          brow.move(to: CGPoint(x: 3.2, y: 7.1))
+          brow.addCurve(
+            to: CGPoint(x: 12.8, y: 7.1),
+            control1: CGPoint(x: 3.2, y: 3.3),
+            control2: CGPoint(x: 12.8, y: 3.3)
+          )
+          ctx.addPath(brow)
+          ctx.strokePath()
+
+          let visor = CGPath(
+            roundedRect: CGRect(x: 1.7, y: 6.7, width: 12.6, height: 6.1),
+            cornerWidth: 3.05,
+            cornerHeight: 3.05,
+            transform: nil
+          )
+          ctx.addPath(visor)
+          ctx.strokePath()
+
+          ctx.setLineWidth(1.55)
+          ctx.move(to: CGPoint(x: 5.8, y: 9.0))
+          ctx.addLine(to: CGPoint(x: 5.8, y: 10.6))
+          ctx.move(to: CGPoint(x: 10.2, y: 9.0))
+          ctx.addLine(to: CGPoint(x: 10.2, y: 10.6))
+          ctx.strokePath()
+
+        case "agy":
+          // Antigravity delta-wing mark
+          ctx.setLineWidth(1.45)
+          let wing = CGMutablePath()
+          wing.move(to: CGPoint(x: 8.0, y: 2.0))
+          wing.addLine(to: CGPoint(x: 13.1, y: 13.4))
+          wing.addLine(to: CGPoint(x: 8.0, y: 10.5))
+          wing.addLine(to: CGPoint(x: 2.9, y: 13.4))
+          wing.closeSubpath()
+          ctx.addPath(wing)
+          ctx.strokePath()
+
+        default:
+          // Generic coding agent terminal box
+          ctx.setLineWidth(1.4)
+          let box = CGPath(
+            roundedRect: CGRect(x: 2.1, y: 2.4, width: 11.8, height: 11.2),
+            cornerWidth: 2.6,
+            cornerHeight: 2.6,
+            transform: nil
+          )
+          ctx.addPath(box)
+          ctx.strokePath()
+          ctx.move(to: CGPoint(x: 5.0, y: 6.3))
+          ctx.addLine(to: CGPoint(x: 7.2, y: 8.0))
+          ctx.addLine(to: CGPoint(x: 5.0, y: 9.7))
+          ctx.move(to: CGPoint(x: 8.6, y: 9.7))
+          ctx.addLine(to: CGPoint(x: 11.0, y: 9.7))
+          ctx.strokePath()
+        }
+
+        ctx.restoreGState()
+        return true
+      }
+      image.isTemplate = false
+      return image
+    }
+  }
+
   struct AgentBrandBadge: View {
     let agentId: String
     var size: CGFloat = 18
@@ -157,20 +292,9 @@
         RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
           .fill(descriptor.tint.opacity(0.12))
           .frame(width: size, height: size)
-        Image(systemName: brandSymbol)
-          .font(.system(size: size * 0.56, weight: .semibold))
-          .symbolRenderingMode(.hierarchical)
-          .foregroundStyle(descriptor.tint)
-      }
-    }
-
-    private var brandSymbol: String {
-      switch agentId {
-      case "claude": return "sun.max.fill"
-      case "codex": return "apple.terminal.fill"
-      case "copilot": return "sparkles"
-      case "agy": return "paperplane.fill"
-      default: return "cpu.fill"
+        Image(nsImage: AgentBrandIcon.nsImage(for: agentId, size: size * 0.72))
+          .renderingMode(.original)
+          .frame(width: size * 0.72, height: size * 0.72)
       }
     }
   }

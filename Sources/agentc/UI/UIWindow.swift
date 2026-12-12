@@ -444,6 +444,7 @@
           keyEquivalent: ""
         )
         item.target = self
+        item.image = AgentBrandIcon.nsImage(for: agent.id, size: 15)
         item.representedObject = MenuLaunchTarget(
           workspacePath: workspacePath,
           mode: "run",
