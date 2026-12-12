@@ -657,36 +657,41 @@
     }
 
     var body: some View {
-      ScrollView {
-        VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-          HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-              HStack(spacing: 8) {
-                Text(title)
-                  .font(.title2.weight(.semibold))
-                  .foregroundStyle(NativePalette.textPrimary)
-                if let scopeBadge, !scopeBadge.isEmpty {
-                  NativeBadge(
-                    text: scopeBadge,
-                    color: scopeIsGlobal ? NativePalette.accent : NativePalette.textSecondary
-                  )
-                }
-              }
-              Text(subtitle)
-                .font(.callout)
-                .foregroundStyle(NativePalette.textSecondary)
-            }
-            Spacer(minLength: 8)
-            trailing()
-          }
+      ZStack(alignment: .top) {
+        NativePalette.canvas
+          .ignoresSafeArea()
 
-          content()
+        ScrollView {
+          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+            HStack(alignment: .top, spacing: 12) {
+              VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                  Text(title)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(NativePalette.textPrimary)
+                  if let scopeBadge, !scopeBadge.isEmpty {
+                    NativeBadge(
+                      text: scopeBadge,
+                      color: scopeIsGlobal ? NativePalette.accent : NativePalette.textSecondary
+                    )
+                  }
+                }
+                Text(subtitle)
+                  .font(.callout)
+                  .foregroundStyle(NativePalette.textSecondary)
+              }
+              Spacer(minLength: 8)
+              trailing()
+            }
+
+            content()
+          }
+          .padding(NativeMetrics.pagePadding)
+          .frame(maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
+          .frame(maxWidth: .infinity, alignment: .top)
         }
-        .padding(NativeMetrics.pagePadding)
-        .frame(maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .top)
+        .clipped()
       }
-      .background(NativePalette.canvas)
     }
   }
 
