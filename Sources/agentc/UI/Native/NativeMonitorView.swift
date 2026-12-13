@@ -43,6 +43,7 @@
             options: [
               .init(value: .overview, title: model.L("总览", "Overview")),
               .init(value: .network, title: model.L("网络与 MCP", "Network & MCP")),
+              .init(value: .otel, title: model.L("遥测 OTel", "Telemetry")),
               .init(value: .errors, title: model.L("报错", "Errors")),
               .init(value: .events, title: model.L("事件流", "Events")),
             ]
@@ -132,6 +133,8 @@
               MonitorOverviewPane(model: model, data: data)
             case .network:
               MonitorNetworkPane(model: model, data: data)
+            case .otel:
+              MonitorOTelPane(model: model, data: data)
             case .errors:
               MonitorErrorsPane(model: model, data: data)
             case .events:
@@ -488,6 +491,339 @@
             }
           }
         }
+      }
+    }
+  }
+
+  // MARK: - Telemetry OTel Pane
+
+  private struct MonitorOTelPane: View {
+    @Bindable var model: NativeAppModel
+    let data: MonitorResponse
+
+    private var markedRecords: [MonitorOTelItem] {
+      data.otelRecords.filter { $0.markTag != nil }
+    }
+
+    private var filtered: [MonitorOTelItem] {
+      let query = model.monitorOTelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      return data.otelRecords.filter { item in
+        switch model.monitorOTelFilter {
+        case "marked":
+          guard item.markTag != nil else { return false }
+        case "suspicious":
+          guard item.markTag == "suspicious" else { return false }
+        case "investigate":
+          guard item.markTag == "investigate" else { return false }
+        case "normal":
+          guard item.markTag == "normal" else { return false }
+        case "error":
+          guard item.isError else { return false }
+        default:
+          break
+        }
+        if !query.isEmpty {
+          let haystack = [item.eventName, item.summary, item.path, item.workspace ?? "", item.markNote ?? "", item.rawJSON]
+            .joined(separator: "\n")
+            .lowercased()
+          if !haystack.contains(query) { return false }
+        }
+        return true
+      }
+    }
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        NativeSection(
+          model.L(
+            "本地 OTel 遥测捕获 · \(filtered.count) 条（已标记 \(markedRecords.count)）",
+            "Local OTel Capture · \(filtered.count) (\(markedRecords.count) marked)"
+          ),
+          footer: model.L(
+            "自动监听容器内 otel.internal:4318 上报的明文 OTLP JSON（仅存本机 ~/.agentc/telemetry/otel-raw.jsonl），可一键标记可疑项并附备注。",
+            "Captures plaintext OTLP JSON from otel.internal:4318 locally (~/.agentc/telemetry/otel-raw.jsonl). Flag suspicious items and add notes."
+          )
+        ) {
+          VStack(spacing: 0) {
+            HStack(spacing: 8) {
+              NativeSegmentedControl(
+                selection: $model.monitorOTelFilter,
+                options: [
+                  .init(value: "all", title: model.L("全部", "All")),
+                  .init(value: "marked", title: model.L("已标记", "Marked")),
+                  .init(value: "suspicious", title: model.L("可疑", "Suspicious")),
+                  .init(value: "investigate", title: model.L("待查", "Review")),
+                  .init(value: "normal", title: model.L("正常", "Normal")),
+                  .init(value: "error", title: model.L("错误", "Error")),
+                ]
+              )
+
+              Spacer(minLength: 8)
+
+              HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                TextField(
+                  model.L("搜索事件名、属性或备注...", "Search event, attribute, note..."),
+                  text: $model.monitorOTelSearch
+                )
+                .textFieldStyle(.plain)
+                .font(.caption)
+                .frame(width: 170)
+              }
+              .padding(.horizontal, 8)
+              .frame(height: NativeMetrics.controlHeight)
+              .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                  .strokeBorder(NativePalette.border, lineWidth: 1)
+              )
+
+              Button {
+                copyMarkedRecords()
+              } label: {
+                Label(model.L("复制已标记", "Copy Marked"), systemImage: "doc.on.doc")
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+              .disabled(markedRecords.isEmpty)
+
+              Button {
+                let rawPath = URL(fileURLWithPath: data.telemetryDir).appendingPathComponent("otel-raw.jsonl").path
+                model.revealPath(FileManager.default.fileExists(atPath: rawPath) ? rawPath : data.telemetryDir)
+              } label: {
+                Label(model.L("原始文件", "Raw File"), systemImage: "doc.text")
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 10)
+
+            Divider()
+
+            if filtered.isEmpty {
+              NativeEmptyCardRow(
+                text: data.otelRecords.isEmpty
+                  ? model.L(
+                    "暂无 OTel 遥测记录 · 在虚拟机中启动 Claude Code 后会自动通过 otel.internal:4318 采集并显示在此处。",
+                    "No OTel records yet · Launch Claude Code in a VM to capture live telemetry via otel.internal:4318."
+                  )
+                  : model.L("当前筛选条件下无匹配记录", "No records match the current filter")
+              )
+            } else {
+              ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, item in
+                if idx > 0 { Divider().padding(.leading, NativeMetrics.rowPadH) }
+                OTelExpandableRow(model: model, item: item)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    private func copyMarkedRecords() {
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+      guard let encoded = try? encoder.encode(markedRecords),
+        let text = String(data: encoded, encoding: .utf8)
+      else { return }
+      model.copyText(
+        text,
+        toastMessage: model.L("已复制 \(markedRecords.count) 条已标记遥测记录", "Copied \(markedRecords.count) marked records")
+      )
+    }
+  }
+
+  private struct OTelExpandableRow: View {
+    @Bindable var model: NativeAppModel
+    let item: MonitorOTelItem
+    @State private var expanded = false
+    @State private var noteDraft: String = ""
+
+    var body: some View {
+      VStack(spacing: 0) {
+        HStack(spacing: 10) {
+          Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+              expanded.toggle()
+            }
+          } label: {
+            HStack(spacing: 8) {
+              Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 10)
+
+              VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                  NativeBadge(
+                    text: item.signalKind.uppercased(),
+                    color: item.signalKind == "metrics" ? NativePalette.accent : (item.signalKind == "traces" ? .purple : .secondary)
+                  )
+                  Text(item.eventName)
+                    .font(.callout.monospaced().weight(.medium))
+                    .foregroundStyle(NativePalette.textPrimary)
+                    .lineLimit(1)
+                  if item.isError {
+                    NativeBadge(text: model.L("错误", "ERR"), color: NativePalette.danger)
+                  }
+                  if let tag = item.markTag {
+                    NativeBadge(text: markLabel(tag), color: markColor(tag))
+                  }
+                  if let ws = item.workspace {
+                    NativeBadge(text: ws, color: .secondary)
+                  }
+                }
+
+                HStack(spacing: 6) {
+                  Text(item.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                  if let note = item.markNote, !note.isEmpty {
+                    Text("· \(note)")
+                      .font(.caption.weight(.medium))
+                      .foregroundStyle(NativePalette.warning)
+                      .lineLimit(1)
+                  }
+                }
+              }
+              Spacer(minLength: 8)
+            }
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+
+          HStack(spacing: 4) {
+            markQuickButton(tag: "suspicious", label: model.L("可疑", "Sus"), tint: NativePalette.danger)
+            markQuickButton(tag: "investigate", label: model.L("待查", "Rev"), tint: NativePalette.warning)
+            markQuickButton(tag: "normal", label: model.L("正常", "OK"), tint: NativePalette.success)
+          }
+
+          Text(formatRelISO(item.timestamp))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(width: 34, alignment: .trailing)
+        }
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .padding(.vertical, 10)
+
+        if expanded {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+              Text(model.L("备注标记", "Note"))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+              TextField(
+                model.L("输入分析备注（例如：上报设备信息 / 正常心跳）...", "Add analysis note..."),
+                text: $noteDraft
+              )
+              .textFieldStyle(.roundedBorder)
+              .font(.caption)
+
+              Button(model.L("保存备注", "Save Note")) {
+                model.setOTelMark(
+                  id: item.id,
+                  tag: item.markTag ?? "investigate",
+                  note: noteDraft
+                )
+                model.showToast(model.L("已保存遥测标记与备注", "Saved mark & note"))
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+
+              if item.markTag != nil || (item.markNote?.isEmpty == false) {
+                Button(model.L("清除标记", "Clear")) {
+                  noteDraft = ""
+                  model.setOTelMark(id: item.id, tag: "", note: "")
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              }
+
+              Button(model.L("复制 JSON", "Copy JSON")) {
+                model.copyText(item.rawJSON, toastMessage: model.L("已复制原始 OTLP JSON", "Copied OTLP JSON"))
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+            }
+
+            HStack(spacing: 12) {
+              Text("ID \(item.id)")
+              Text("Path \(item.path)")
+              Text(formatAbsISO(item.timestamp))
+              if let sid = item.sessionId, !sid.isEmpty {
+                Text("Session \(sid.prefix(8))")
+              }
+            }
+            .font(.caption2.monospaced())
+            .foregroundStyle(.secondary)
+
+            ScrollView([.vertical, .horizontal]) {
+              Text(item.rawJSON)
+                .font(.system(size: 11, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+            }
+            .frame(maxHeight: 260)
+            .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                .strokeBorder(NativePalette.border, lineWidth: 1)
+            )
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 10)
+          .background(.quaternary.opacity(0.35))
+        }
+      }
+      .onAppear {
+        noteDraft = item.markNote ?? ""
+      }
+      .onChange(of: item.markNote) { _, newValue in
+        noteDraft = newValue ?? ""
+      }
+    }
+
+    private func markQuickButton(tag: String, label: String, tint: Color) -> some View {
+      let active = item.markTag == tag
+      return Button {
+        if active {
+          model.setOTelMark(id: item.id, tag: "", note: "")
+        } else {
+          model.setOTelMark(id: item.id, tag: tag, note: item.markNote)
+        }
+      } label: {
+        Text(label)
+          .font(.caption2.weight(active ? .semibold : .medium))
+          .foregroundStyle(active ? tint : .secondary)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 3)
+          .background(
+            active ? tint.opacity(0.14) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+              .strokeBorder(active ? tint.opacity(0.45) : NativePalette.border, lineWidth: 1)
+          )
+      }
+      .buttonStyle(.plain)
+    }
+
+    private func markLabel(_ tag: String) -> String {
+      switch tag {
+      case "suspicious": return model.L("可疑", "Suspicious")
+      case "investigate": return model.L("待查", "Review")
+      case "normal": return model.L("正常", "Normal")
+      default: return tag
+      }
+    }
+
+    private func markColor(_ tag: String) -> Color {
+      switch tag {
+      case "suspicious": return NativePalette.danger
+      case "investigate": return NativePalette.warning
+      case "normal": return NativePalette.success
+      default: return .secondary
       }
     }
   }

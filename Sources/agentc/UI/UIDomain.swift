@@ -686,7 +686,17 @@ final class UIService: Sendable {
 
   func clearMonitorLogs() -> MonitorResponse {
     config.telemetryStore.clearLogs()
+    UITelemetry.clearOTelRawLogs(in: config.telemetryStore.baseDirectory)
     return monitor(window: "24h", workspace: nil)
+  }
+
+  func setOTelMark(id: String, tag: String?, note: String?) {
+    UITelemetry.saveOTelMark(
+      in: config.telemetryStore.baseDirectory,
+      id: id,
+      tag: tag,
+      note: note
+    )
   }
 
   func getProxyStatus() -> VMProxyStatusResponse {

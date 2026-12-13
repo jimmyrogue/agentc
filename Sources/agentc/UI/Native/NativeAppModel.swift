@@ -20,6 +20,7 @@
   enum NativeMonitorSection: String, CaseIterable, Identifiable, Hashable {
     case overview
     case network
+    case otel
     case errors
     case events
     var id: String { rawValue }
@@ -104,6 +105,8 @@
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
     var monitorEventKindFilter: String = "all"
+    var monitorOTelFilter: String = "all"
+    var monitorOTelSearch: String = ""
     var toast: NativeToast?
 
     private var monitorTask: Task<Void, Never>?
@@ -569,6 +572,11 @@
       self.monitorData = service.clearMonitorLogs()
       refreshMonitor()
       showToast(L("已清空统计日志", "Monitor logs cleared"))
+    }
+
+    func setOTelMark(id: String, tag: String?, note: String? = nil) {
+      service.setOTelMark(id: id, tag: tag, note: note)
+      refreshMonitor()
     }
 
     func stopSession(sessionId: String) {

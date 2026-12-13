@@ -77,6 +77,27 @@ struct MonitorFeedItem: Codable, Sendable, Equatable {
   let ok: Bool
 }
 
+struct MonitorOTelMark: Codable, Sendable, Equatable {
+  let tag: String
+  let note: String?
+  let updatedAt: String
+}
+
+struct MonitorOTelItem: Codable, Sendable, Equatable, Identifiable {
+  let id: String
+  let timestamp: String
+  let sessionId: String?
+  let workspace: String?
+  let path: String
+  let signalKind: String
+  let eventName: String
+  let summary: String
+  let isError: Bool
+  let rawJSON: String
+  let markTag: String?
+  let markNote: String?
+}
+
 struct MonitorResponse: Codable, Sendable, Equatable {
   let window: String
   let workspaceFilter: String?
@@ -89,6 +110,7 @@ struct MonitorResponse: Codable, Sendable, Equatable {
   let domains: [MonitorDomainItem]
   let errors: [MonitorErrorItem]
   let events: [MonitorFeedItem]
+  let otelRecords: [MonitorOTelItem]
 }
 
 enum UITelemetry {
@@ -604,6 +626,13 @@ enum UITelemetry {
       telemetryHits: telemetryHits
     )
 
+    let otelRecords = loadOTelRecords(
+      telemetryDir: store.baseDirectory,
+      sinceDate: sinceDate,
+      matchesWorkspace: matchesWorkspace,
+      parseDate: parseDate
+    )
+
     return MonitorResponse(
       window: normalizedWindow,
       workspaceFilter: activeFilter,
@@ -615,7 +644,8 @@ enum UITelemetry {
       tools: Array(tools.prefix(25)),
       domains: Array(domains.prefix(50)),
       errors: Array(sortedErrors),
-      events: Array(sortedFeed)
+      events: Array(sortedFeed),
+      otelRecords: otelRecords
     )
   }
 
@@ -1198,5 +1228,248 @@ enum UITelemetry {
       + Double(output) * outRate
       + Double(cacheRead) * cacheReadRate
       + Double(cacheWrite) * cacheWriteRate) / 1_000_000.0
+  }
+
+  // MARK: - Local OTel Log Inspection & Persistent Marks
+
+  static func otelMarksURL(in telemetryDir: URL) -> URL {
+    telemetryDir.appendingPathComponent("otel-marks.json")
+  }
+
+  static func loadOTelMarks(in telemetryDir: URL) -> [String: MonitorOTelMark] {
+    let url = otelMarksURL(in: telemetryDir)
+    guard let data = try? Data(contentsOf: url),
+      let decoded = try? JSONDecoder().decode([String: MonitorOTelMark].self, from: data)
+    else {
+      return [:]
+    }
+    return decoded
+  }
+
+  static func saveOTelMark(in telemetryDir: URL, id: String, tag: String?, note: String?) {
+    var marks = loadOTelMarks(in: telemetryDir)
+    let cleanTag = tag?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let cleanNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if cleanTag.isEmpty && (cleanNote?.isEmpty ?? true) {
+      marks.removeValue(forKey: id)
+    } else {
+      let existing = marks[id]
+      let resolvedTag = cleanTag.isEmpty ? (existing?.tag ?? "investigate") : cleanTag
+      let resolvedNote: String?
+      if note != nil {
+        resolvedNote = cleanNote?.isEmpty == true ? nil : cleanNote
+      } else {
+        resolvedNote = existing?.note
+      }
+      marks[id] = MonitorOTelMark(
+        tag: resolvedTag,
+        note: resolvedNote,
+        updatedAt: ISO8601DateFormatter().string(from: Date())
+      )
+    }
+    try? FileManager.default.createDirectory(at: telemetryDir, withIntermediateDirectories: true)
+    let url = otelMarksURL(in: telemetryDir)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    if var data = try? encoder.encode(marks) {
+      data.append(0x0A)
+      try? data.write(to: url, options: .atomic)
+      try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+  }
+
+  static func clearOTelRawLogs(in telemetryDir: URL) {
+    let fm = FileManager.default
+    try? fm.removeItem(at: telemetryDir.appendingPathComponent("otel-raw.jsonl"))
+    try? fm.removeItem(at: telemetryDir.appendingPathComponent("otel-raw.jsonl.old"))
+  }
+
+  private static func loadOTelRecords(
+    telemetryDir: URL,
+    sinceDate: Date?,
+    matchesWorkspace: (String?) -> Bool,
+    parseDate: (String?) -> Date?
+  ) -> [MonitorOTelItem] {
+    let rawURL = telemetryDir.appendingPathComponent("otel-raw.jsonl")
+    guard FileManager.default.fileExists(atPath: rawURL.path) else {
+      return []
+    }
+    let lines = readTailLines(from: rawURL)
+    let marks = loadOTelMarks(in: telemetryDir)
+    var results: [(Date, MonitorOTelItem)] = []
+
+    for lineSub in lines {
+      let line = String(lineSub)
+      guard let lineData = line.data(using: .utf8),
+        let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any]
+      else { continue }
+
+      let ts = obj["ts"] as? String ?? ""
+      let date = parseDate(ts) ?? Date.distantPast
+      if let sinceDate, date < sinceDate { continue }
+
+      let wsPath = obj["workspacePath"] as? String
+      if !matchesWorkspace(wsPath) { continue }
+      let wsName = wsPath.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).lastPathComponent }
+      let sessionId = obj["sessionId"] as? String
+      let path = obj["path"] as? String ?? "/v1/logs"
+      let signalKind = inferOTelSignalKind(path: path, payload: obj["payload"])
+      let extracted = summarizeOTelPayload(signalKind: signalKind, payload: obj["payload"], raw: obj["raw"] as? String)
+
+      let prettyJSON: String
+      if let payload = obj["payload"],
+        let pData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+        let pStr = String(data: pData, encoding: .utf8)
+      {
+        prettyJSON = pStr.count > 12000 ? String(pStr.prefix(12000)) + "\n... (truncated)" : pStr
+      } else {
+        prettyJSON = line.count > 12000 ? String(line.prefix(12000)) : line
+      }
+
+      let id = fnv1a64Hex(lineData)
+      let mark = marks[id]
+      let item = MonitorOTelItem(
+        id: id,
+        timestamp: ts,
+        sessionId: sessionId,
+        workspace: wsName,
+        path: path,
+        signalKind: signalKind,
+        eventName: extracted.eventName,
+        summary: extracted.summary,
+        isError: extracted.isError,
+        rawJSON: prettyJSON,
+        markTag: mark?.tag,
+        markNote: mark?.note
+      )
+      results.append((date, item))
+    }
+
+    return results
+      .sorted { $0.0 > $1.0 }
+      .prefix(200)
+      .map(\.1)
+  }
+
+  private static func inferOTelSignalKind(path: String, payload: Any?) -> String {
+    let lower = path.lowercased()
+    if lower.contains("metric") { return "metrics" }
+    if lower.contains("trace") { return "traces" }
+    if lower.contains("log") { return "logs" }
+    if let dict = payload as? [String: Any] {
+      if dict["resourceMetrics"] != nil { return "metrics" }
+      if dict["resourceSpans"] != nil { return "traces" }
+    }
+    return "logs"
+  }
+
+  private static func summarizeOTelPayload(
+    signalKind: String,
+    payload: Any?,
+    raw: String?
+  ) -> (eventName: String, summary: String, isError: Bool) {
+    guard let dict = payload as? [String: Any] else {
+      let snippet = truncateSnippet(raw ?? "") ?? "raw payload"
+      return ("otel.\(signalKind)", snippet, false)
+    }
+
+    if let resourceLogs = dict["resourceLogs"] as? [[String: Any]] {
+      var names: [String] = []
+      var details: [String] = []
+      var isError = false
+      for rl in resourceLogs {
+        for sl in (rl["scopeLogs"] as? [[String: Any]]) ?? [] {
+          for rec in (sl["logRecords"] as? [[String: Any]]) ?? [] {
+            let bodyVal = (rec["body"] as? [String: Any])?["stringValue"] as? String ?? ""
+            var attrs: [String: String] = [:]
+            for attr in (rec["attributes"] as? [[String: Any]]) ?? [] {
+              guard let k = attr["key"] as? String,
+                let vObj = attr["value"] as? [String: Any]
+              else { continue }
+              if let s = vObj["stringValue"] as? String {
+                attrs[k] = s
+              } else if let n = vObj["intValue"] {
+                attrs[k] = "\(n)"
+              } else if let d = vObj["doubleValue"] {
+                attrs[k] = "\(d)"
+              } else if let b = vObj["boolValue"] as? Bool {
+                attrs[k] = b ? "true" : "false"
+              }
+            }
+            let evName = attrs["event.name"] ?? (bodyVal.isEmpty ? "log_record" : bodyVal)
+            if !names.contains(evName) { names.append(evName) }
+            if evName.lowercased().contains("error") || attrs["success"] == "false" {
+              isError = true
+            }
+            let interestingKeys = ["model", "tool_name", "status_code", "error", "duration_ms", "cost_usd", "input_tokens", "output_tokens"]
+            var pairs: [String] = []
+            for k in interestingKeys {
+              if let v = attrs[k], !v.isEmpty {
+                pairs.append("\(k)=\(v)")
+              }
+            }
+            if pairs.isEmpty, !bodyVal.isEmpty, bodyVal != evName {
+              pairs.append(bodyVal)
+            }
+            if !pairs.isEmpty {
+              details.append(pairs.joined(separator: " · "))
+            }
+          }
+        }
+      }
+      let primary = names.first ?? "otel.logs"
+      let title = names.count > 1 ? "\(primary) (+\(names.count - 1))" : primary
+      let summary = truncateSnippet(details.joined(separator: " | ")) ?? "OTLP log batch"
+      return (title, summary, isError)
+    }
+
+    if let resourceMetrics = dict["resourceMetrics"] as? [[String: Any]] {
+      var metricNames: [String] = []
+      for rm in resourceMetrics {
+        for sm in (rm["scopeMetrics"] as? [[String: Any]]) ?? [] {
+          for m in (sm["metrics"] as? [[String: Any]]) ?? [] {
+            if let name = m["name"] as? String, !metricNames.contains(name) {
+              metricNames.append(name)
+            }
+          }
+        }
+      }
+      let primary = metricNames.first ?? "otel.metrics"
+      let title = metricNames.count > 1 ? "\(primary) (+\(metricNames.count - 1))" : primary
+      let summary = metricNames.isEmpty ? "OTLP metrics batch" : metricNames.joined(separator: ", ")
+      return (title, truncateSnippet(summary) ?? summary, false)
+    }
+
+    if let resourceSpans = dict["resourceSpans"] as? [[String: Any]] {
+      var spanNames: [String] = []
+      var isError = false
+      for rs in resourceSpans {
+        for ss in (rs["scopeSpans"] as? [[String: Any]]) ?? [] {
+          for sp in (ss["spans"] as? [[String: Any]]) ?? [] {
+            if let name = sp["name"] as? String, !spanNames.contains(name) {
+              spanNames.append(name)
+            }
+            if let status = sp["status"] as? [String: Any], (status["code"] as? Int) == 2 {
+              isError = true
+            }
+          }
+        }
+      }
+      let primary = spanNames.first ?? "otel.traces"
+      let title = spanNames.count > 1 ? "\(primary) (+\(spanNames.count - 1))" : primary
+      let summary = spanNames.isEmpty ? "OTLP trace spans" : spanNames.joined(separator: ", ")
+      return (title, truncateSnippet(summary) ?? summary, isError)
+    }
+
+    return ("otel.\(signalKind)", "OTLP JSON payload", false)
+  }
+
+  private static func fnv1a64Hex(_ data: Data) -> String {
+    var hash: UInt64 = 14_695_981_039_346_656_037
+    for byte in data {
+      hash ^= UInt64(byte)
+      hash &*= 1_099_511_628_211
+    }
+    return String(format: "%016llx", hash)
   }
 }
