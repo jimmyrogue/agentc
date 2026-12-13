@@ -386,6 +386,7 @@ struct VMProxyStatusResponse: Codable, Sendable, Equatable {
   let autoSyncTimezone: Bool
   let cachedRouteTimezone: String?
   let cachedRouteLocation: String?
+  let cachedRouteCountryCode: String?
 }
 
 struct ImportProxyRequest: Codable, Sendable, Equatable {
@@ -830,8 +831,21 @@ final class UIService: Sendable {
       updatedAt: cfg.updatedAt,
       autoSyncTimezone: cfg.autoSyncTimezone,
       cachedRouteTimezone: cached?.timezone,
-      cachedRouteLocation: (loc?.isEmpty == false) ? loc : nil
+      cachedRouteLocation: (loc?.isEmpty == false) ? loc : nil,
+      cachedRouteCountryCode: cached?.countryCode
     )
+  }
+
+  func getProfileIdentity(profileName: String?) -> ProfileIdentity {
+    let name = (profileName?.isEmpty == false) ? profileName! : "default"
+    let dir = config.profilesDir.appendingPathComponent(name, isDirectory: true)
+    return ProfileIdentityStore.loadOrCreate(in: dir)
+  }
+
+  func resetProfileIdentity(profileName: String?) -> ProfileIdentity {
+    let name = (profileName?.isEmpty == false) ? profileName! : "default"
+    let dir = config.profilesDir.appendingPathComponent(name, isDirectory: true)
+    return ProfileIdentityStore.reset(in: dir)
   }
 
   private func effectiveRuntimeStoragePath() -> String {

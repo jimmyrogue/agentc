@@ -336,9 +336,20 @@
       do {
         let socksInterface: SOCKSNetworkInterface?
         if let socks5Proxy {
+          let netIdentity: SOCKSNetworkIdentity
+          if let pid = configuration.profileIdentity, pid.isValidNetwork {
+            netIdentity = SOCKSNetworkIdentity(
+              guestIP: pid.guestIP,
+              gatewayIP: pid.gatewayIP,
+              guestMAC: pid.guestMAC,
+              gatewayMAC: pid.gatewayMAC
+            )
+          } else {
+            netIdentity = .random()
+          }
           let helper = try await SOCKSNetworkHelper.launch(
             proxy: socks5Proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
-            identity: .random())
+            identity: netIdentity)
           networkHelper = helper
           socksInterface = try SOCKSNetworkInterface(helper: helper)
         } else {

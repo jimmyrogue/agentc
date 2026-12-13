@@ -69,15 +69,24 @@
     }
 
     private static func configureMachineID() {
-      // Assign a fresh 32-hex machine-id per container boot so isolated sessions
-      // do not share a static base-image identifier.
-      let hex = (0..<16).map { _ in
-        let b = UInt8.random(in: 0...255)
-        let hi = b >> 4
-        let lo = b & 0x0F
+      // Prefer the persistent per-Profile 32-hex machine-id supplied by the host
+      // (scrubbed from env before agent exec) so the same Profile presents a
+      // stable workstation identity across sessions; fall back to random.
+      let hex: String
+      if let envId = Helpers.envVar("AGENTC_MACHINE_ID"),
+        envId.count == 32,
+        envId.unicodeScalars.allSatisfy({
+          ($0.value >= 0x30 && $0.value <= 0x39) || ($0.value >= 0x61 && $0.value <= 0x66)
+        })
+      {
+        hex = envId
+      } else {
         let chars: [UInt8] = Array("0123456789abcdef".utf8)
-        return String(decoding: [chars[Int(hi)], chars[Int(lo)]], as: UTF8.self)
-      }.joined()
+        hex = (0..<16).map { _ in
+          let b = UInt8.random(in: 0...255)
+          return String(decoding: [chars[Int(b >> 4)], chars[Int(b & 0x0F)]], as: UTF8.self)
+        }.joined()
+      }
       let payload = Data("\(hex)\n".utf8)
       try? payload.write(to: URL(fileURLWithPath: "/etc/machine-id"))
       chmod("/etc/machine-id", 0o444)

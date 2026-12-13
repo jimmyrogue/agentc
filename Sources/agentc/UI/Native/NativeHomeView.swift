@@ -38,6 +38,31 @@
           SetupBannerCard(model: model, setup: setup)
         }
 
+        let preflight = model.preflightWarnings
+        if !preflight.isEmpty {
+          HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+              .foregroundStyle(NativePalette.warning)
+              .font(.system(size: 13.5))
+            Text(preflight.first ?? "")
+              .font(.caption)
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(2)
+            Spacer(minLength: 8)
+            Button(model.L("查看", "Inspect")) {
+              model.route = .persona
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 9)
+          .background(NativePalette.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+              .strokeBorder(NativePalette.warning.opacity(0.28), lineWidth: 1)
+          )
+        }
+
         NativeSection(model.L("已添加的工作区", "Configured Workspaces")) {
           if workspaceItems.isEmpty {
             VStack(spacing: 10) {

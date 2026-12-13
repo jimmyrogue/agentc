@@ -167,9 +167,10 @@ public enum OverseasPersona {
     to environment: [String: String],
     timezone: String?,
     locale: String?,
-    socks5Active: Bool
+    socks5Active: Bool,
+    disableTelemetry: Bool = false
   ) -> [String: String] {
-    guard socks5Active || timezone != nil || locale != nil else {
+    guard socks5Active || timezone != nil || locale != nil || disableTelemetry else {
       return environment
     }
     var result = environment
@@ -187,6 +188,14 @@ public enum OverseasPersona {
     }
     if result["TERM"] == nil { result["TERM"] = "xterm-256color" }
     if result["COLORTERM"] == nil { result["COLORTERM"] = "truecolor" }
+    if disableTelemetry {
+      if result["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == nil {
+        result["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+      }
+      if result["DISABLE_TELEMETRY"] == nil { result["DISABLE_TELEMETRY"] = "1" }
+      if result["DISABLE_ERROR_REPORTING"] == nil { result["DISABLE_ERROR_REPORTING"] = "1" }
+      if result["DO_NOT_TRACK"] == nil { result["DO_NOT_TRACK"] = "1" }
+    }
     if socks5Active {
       // Strip loopback proxy env vars in enforced transparent SOCKS5 mode so
       // guest CLI tools never attempt to dial an unreachable host proxy port.
@@ -312,6 +321,9 @@ public struct IsolationConfig: Sendable {
   /// a custom `--bootstrap` script and an image's own entrypoint both declare
   /// nothing, and keep their existing behavior.
   public var bootstrapCapabilities: BootstrapCapabilities
+
+  /// Persistent hardware & network identity scoped to the active Profile.
+  public var profileIdentity: ProfileIdentity? = nil
 
   /// Force an exclusive profile-ownership repair for this session.
   ///

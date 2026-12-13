@@ -176,6 +176,7 @@ public struct ContainerConfiguration: Sendable {
   public var memoryLimitMiB: Int
 
   public var socketRelays: [SocketRelay] = []
+  public var profileIdentity: ProfileIdentity? = nil
 
   public struct SocketRelay: Sendable {
     public var hostPath: String

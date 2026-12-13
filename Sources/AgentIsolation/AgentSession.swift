@@ -526,6 +526,9 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
     if config.verbose {
       environment["AGENTC_VERBOSE"] = "1"
     }
+    if let machineId = config.profileIdentity?.machineId, machineId.count == 32 {
+      environment["AGENTC_MACHINE_ID"] = machineId
+    }
     if let ownership {
       for (key, value) in ownership.coordinator.guestEnvironment(mode: ownership.mode) {
         environment[key] = value
@@ -638,6 +641,7 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
       cpuCount: config.cpuCount,
       memoryLimitMiB: config.memoryLimitMiB
     )
+    containerConfig.profileIdentity = config.profileIdentity
     if let bridge = config.hostBridge {
       containerConfig.socketRelays = [
         .init(hostPath: bridge.socket, containerPath: "/agent-isolation/host-bridge/socket")

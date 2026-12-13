@@ -152,19 +152,49 @@ enum SessionRunner {
       return dir
     }
 
+    var profileIdentity = ProfileIdentityStore.loadOrCreate(in: profileDir)
     var autoSyncedTimezone: String?
-    if options.timezone == nil, let sidecar = proxySidecar, vmProxyConfig.autoSyncTimezone {
-      if let tz = await ProxySidecar.resolveCachedOrLiveTimezone(
+    if let sidecar = proxySidecar {
+      if let geo = await ProxySidecar.resolveCachedOrLiveGeo(
         sidecar: sidecar, config: vmProxyConfig)
       {
-        autoSyncedTimezone = tz
-        logger.info("Auto-synced VM timezone to '\(tz)' for route '\(sidecar.routeLabel)'")
+        if options.timezone == nil, vmProxyConfig.autoSyncTimezone {
+          autoSyncedTimezone = geo.timezone
+          logger.info("Auto-synced VM timezone to '\(geo.timezone)' for route '\(sidecar.routeLabel)'")
+        }
+        let (prevCountry, updatedIdentity) = ProfileIdentityStore.recordRoute(
+          in: profileDir,
+          countryCode: geo.countryCode,
+          timezone: geo.timezone,
+          exitIP: geo.exitIP
+        )
+        profileIdentity = updatedIdentity
+        if let prevCountry, let curCountry = geo.countryCode?.uppercased(),
+          !prevCountry.isEmpty, prevCountry != curCountry
+        {
+          logger.warning(
+            "Profile '\(profileName)' exit region changed from \(prevCountry) to \(curCountry) (\(geo.exitIP ?? "-"))"
+          )
+        }
       }
     }
 
+    let explicitHostname =
+      options.hostname ?? projectSettings?.agent?.hostname
+    let resolvedHostname: String
+    if let explicitHostname, !explicitHostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      resolvedHostname = try GuestHostname.validate(explicitHostname)
+    } else if socks5Proxy != nil {
+      resolvedHostname = profileIdentity.defaultHostname
+    } else {
+      resolvedHostname = try options.resolveHostname(projectSettings: projectSettings)
+    }
+
+    let disableTelemetry = projectSettings?.agent?.disableTelemetry ?? (socks5Proxy != nil)
+
     var isolationConfig = IsolationConfig(
       image: resolvedImage,
-      hostname: try options.resolveHostname(projectSettings: projectSettings),
+      hostname: resolvedHostname,
       profileHomeDir: profileHomeDir,
       workspace: workspace,
       workingSubdirectory: workingSubdirectory,
@@ -179,7 +209,8 @@ enum SessionRunner {
         to: options.resolveEnvironment(projectSettings: projectSettings),
         timezone: try options.resolveTimezone(projectSettings: projectSettings) ?? autoSyncedTimezone,
         locale: try options.resolveLocale(projectSettings: projectSettings),
-        socks5Active: socks5Proxy != nil
+        socks5Active: socks5Proxy != nil,
+        disableTelemetry: disableTelemetry
       ),
       allocateTTY: allocateTTY,
       cpuCount: options.resolveCpuCount(projectSettings: projectSettings),
@@ -194,6 +225,7 @@ enum SessionRunner {
       repairProfileOwnership: options.repairProfileOwnership,
       profileOwnershipFastPathOptIn: options.profileOwnershipFastPath
     )
+    isolationConfig.profileIdentity = profileIdentity
     isolationConfig.ioOverride = context?.io
     isolationConfig.mcpRelayBootstrap = context?.mcpRelayBootstrap
 

@@ -90,6 +90,7 @@
     var proxyStatus: VMProxyStatusResponse?
     var proxyTestResult: ProxyConnectivityResult?
     var personaDetection: PersonaDetectionResult?
+    var activeProfileIdentity: ProfileIdentity?
     var monitorData: MonitorResponse?
 
     // UI transient state
@@ -186,6 +187,7 @@
         self.project = proj
         self.projectCache[proj.workspacePath] = proj
       }
+      refreshActiveProfileIdentity()
     }
 
     func loadProject(for workspacePath: String) -> ProjectSettingsResponse? {
@@ -206,6 +208,59 @@
     var activeWorkspaceName: String {
       let path = activeWorkspacePath
       return path.isEmpty ? "workspace" : URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    var activeProfileName: String {
+      let p = project?.settings.agent?.profile?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      return p.isEmpty ? "default" : p
+    }
+
+    func refreshActiveProfileIdentity() {
+      self.activeProfileIdentity = service.getProfileIdentity(profileName: activeProfileName)
+    }
+
+    func resetActiveProfileIdentity() {
+      self.activeProfileIdentity = service.resetProfileIdentity(profileName: activeProfileName)
+      showToast(L("已为 Profile「\(activeProfileName)」生成新设备指纹", "Generated new device identity for \(activeProfileName)"))
+    }
+
+    /// Lightweight preflight consistency checks across Proxy, Profile bound region, and guest TZ.
+    var preflightWarnings: [String] {
+      var warnings: [String] = []
+      let proxyEnabled = proxyStatus?.enabled == true
+      let hasCustomSocks = !(project?.settings.agent?.socks5Proxy ?? "").isEmpty
+
+      if !proxyEnabled && !hasCustomSocks {
+        warnings.append(L("未开启全局代理或 SOCKS5，当前将以本机直连运行。", "Global Proxy and SOCKS5 are off; VM will use direct host network."))
+        return warnings
+      }
+
+      if proxyEnabled,
+        let boundCC = activeProfileIdentity?.boundCountryCode?.uppercased(), !boundCC.isEmpty,
+        let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty,
+        boundCC != routeCC
+      {
+        warnings.append(
+          L(
+            "跨区提醒：Profile「\(activeProfileName)」历史绑定地区为 \(boundCC)，当前节点出口为 \(routeCC)，建议切回同区节点或使用独立 Profile。",
+            "Region mismatch: Profile '\(activeProfileName)' was bound to \(boundCC), current route exits in \(routeCC)."
+          )
+        )
+      }
+
+      if proxyEnabled,
+        let explicitTZ = project?.settings.agent?.timezone, !explicitTZ.isEmpty,
+        let routeTZ = proxyStatus?.cachedRouteTimezone, !routeTZ.isEmpty,
+        explicitTZ != routeTZ
+      {
+        warnings.append(
+          L(
+            "时区错位：工作区手动时区为 \(explicitTZ)，与当前线路时区 \(routeTZ) 不一致。",
+            "Timezone mismatch: workspace TZ (\(explicitTZ)) differs from route TZ (\(routeTZ))."
+          )
+        )
+      }
+      return warnings
     }
 
     var orderedAgents: [KnownAgentDescriptor] {

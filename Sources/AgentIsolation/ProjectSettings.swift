@@ -63,6 +63,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     public var bootstrap: String?
     public var respectImageEntrypoint: Bool?
     public var hostBinaries: [HostBinaryMapping]?
+    public var disableTelemetry: Bool?
     public var mcpProxy: MCPProxySettings?
     public var acp: ACPSettings?
 
@@ -110,6 +111,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       bootstrap: String? = nil,
       respectImageEntrypoint: Bool? = nil,
       hostBinaries: [HostBinaryMapping]? = nil,
+      disableTelemetry: Bool? = nil,
       mcpProxy: MCPProxySettings? = nil,
       acp: ACPSettings? = nil
     ) {
@@ -132,6 +134,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.bootstrap = bootstrap
       self.respectImageEntrypoint = respectImageEntrypoint
       self.hostBinaries = hostBinaries
+      self.disableTelemetry = disableTelemetry
       self.mcpProxy = mcpProxy
       self.acp = acp
     }

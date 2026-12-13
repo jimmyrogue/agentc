@@ -1459,30 +1459,29 @@ extension ProxySidecar {
     )
   }
 
-  /// Resolves the IANA timezone for an already-running proxy sidecar, using
+  /// Resolves the geo snapshot for an already-running proxy sidecar, using
   /// the cached route geo snapshot when fresh (<= 7 days) or probing once over
   /// the live sidecar SOCKS5 port and persisting the result.
-  static func resolveCachedOrLiveTimezone(
+  static func resolveCachedOrLiveGeo(
     sidecar: ProxySidecar,
     config: VMProxyConfig,
     configURL: URL = VMProxyStore.defaultConfigURL
-  ) async -> String? {
+  ) async -> RouteGeoSnapshot? {
     let key = config.activeRouteKey
     if let cached = config.routeGeoCache[key],
       let date = ISO8601DateFormatter().date(from: cached.updatedAt),
       Date().timeIntervalSince(date) < 7 * 86400
     {
-      return cached.timezone
+      return cached
     }
     let port = sidecar.socks5Proxy.port
     let geo = await Task.detached {
       probeGeoOverProxy(socks5HostPort: "127.0.0.1:\(port)")
     }.value
     guard let info = geo.info, let tz = info.timezone, !tz.isEmpty else {
-      return config.routeGeoCache[key]?.timezone
+      return config.routeGeoCache[key]
     }
-    var updated = config
-    updated.routeGeoCache[key] = RouteGeoSnapshot(
+    let snapshot = RouteGeoSnapshot(
       exitIP: info.ip,
       country: info.country,
       countryCode: info.countryCode,
@@ -1490,8 +1489,10 @@ extension ProxySidecar {
       timezone: tz,
       updatedAt: ISO8601DateFormatter().string(from: Date())
     )
+    var updated = config
+    updated.routeGeoCache[key] = snapshot
     try? VMProxyStore.save(updated, to: configURL)
-    return tz
+    return snapshot
   }
 
   private struct GeoInfo: Sendable {

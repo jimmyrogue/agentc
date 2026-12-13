@@ -14,7 +14,7 @@
       model.proxyStatus ?? VMProxyStatusResponse(
         enabled: false, mihomoAvailable: false, sourceInput: "",
         selectedNode: nil, landingProxy: nil, nodes: [], updatedAt: nil,
-        autoSyncTimezone: true, cachedRouteTimezone: nil, cachedRouteLocation: nil
+        autoSyncTimezone: true, cachedRouteTimezone: nil, cachedRouteLocation: nil, cachedRouteCountryCode: nil
       )
     }
 
@@ -551,6 +551,7 @@
     @State private var locale = ""
     @State private var socks5Proxy = ""
     @State private var socks5Dns = ""
+    @State private var disableTelemetry = true
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
@@ -583,6 +584,48 @@
             .buttonStyle(NativePrimaryButtonStyle())
         }
       } content: {
+        let preflight = model.preflightWarnings
+        if preflight.isEmpty {
+          HStack(spacing: 8) {
+            Image(systemName: "checkmark.shield.fill")
+              .foregroundStyle(NativePalette.success)
+              .font(.system(size: 13.5))
+            Text(model.L("启动前体检通过 · 代理、时区与 Profile 地区一致", "Preflight OK · Proxy, timezone, and profile region aligned"))
+              .font(.callout.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+            Spacer()
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 9)
+          .background(NativePalette.success.opacity(0.08), in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+              .strokeBorder(NativePalette.success.opacity(0.22), lineWidth: 1)
+          )
+        } else {
+          VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(preflight.enumerated()), id: \.offset) { _, msg in
+              HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                  .foregroundStyle(NativePalette.warning)
+                  .font(.system(size: 13))
+                  .padding(.top, 1)
+                Text(msg)
+                  .font(.caption)
+                  .foregroundStyle(NativePalette.textPrimary)
+                Spacer()
+              }
+            }
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 9)
+          .background(NativePalette.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+              .strokeBorder(NativePalette.warning.opacity(0.28), lineWidth: 1)
+          )
+        }
+
         NativeSection(model.L("系统环境伪装", "Guest Persona")) {
           if let det = model.personaDetection {
             HStack(spacing: 8) {
@@ -667,6 +710,48 @@
               .font(.callout.monospaced())
               .frame(width: NativeMetrics.controlWidth)
           }
+
+          Divider()
+
+          NativeSettingRow(
+            model.L("关闭非必要遥测上报", "Disable Non-Essential Telemetry"),
+            subtitle: model.L("自动注入 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC / DISABLE_TELEMETRY 等变量，屏蔽 Datadog 等后台上报。", "Injects CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, DISABLE_TELEMETRY, and DO_NOT_TRACK.")
+          ) {
+            Toggle("", isOn: $disableTelemetry)
+              .toggleStyle(.switch)
+              .labelsHidden()
+          }
+        }
+
+        if let pid = model.activeProfileIdentity {
+          NativeSection(
+            model.L("当前 Profile 持久化设备指纹（\(model.activeProfileName)）", "Persistent Profile Identity (\(model.activeProfileName))"),
+            footer: model.L("同一 Profile 每次启动保持固定 machine-id、MAC 与默认主机名，模拟真实长期使用的开发机。", "Stable machine-id, MAC, and default hostname persisted per Profile across sessions.")
+          ) {
+            NativeSettingRow(
+              "Machine ID / MAC",
+              subtitle: "\(String(pid.machineId.prefix(16)))… · \(pid.guestMACString)"
+            ) {
+              Button(model.L("重置指纹", "Reset")) {
+                model.resetActiveProfileIdentity()
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+            }
+
+            Divider()
+
+            NativeSettingRow(
+              model.L("绑定出口地区", "Bound Exit Region"),
+              subtitle: pid.boundCountryCode.map { cc in
+                "\(cc) · \(pid.boundTimezone ?? "-") · \(pid.lastExitIP ?? "-")"
+              } ?? model.L("首次通过代理启动后自动绑定", "Automatically bound on first proxy launch")
+            ) {
+              NativeBadge(
+                text: pid.boundCountryCode ?? model.L("未绑定", "Unbound"),
+                color: pid.boundCountryCode != nil ? NativePalette.success : .secondary
+              )
+            }
+          }
         }
 
         NativeSection(
@@ -709,6 +794,8 @@
       locale = a?.locale ?? ""
       socks5Proxy = a?.socks5Proxy ?? ""
       socks5Dns = a?.socks5Dns ?? ""
+      disableTelemetry = a?.disableTelemetry ?? true
+      model.refreshActiveProfileIdentity()
     }
 
     private func trimmed(_ s: String) -> String? {
@@ -737,6 +824,7 @@
       a.locale = trimmed(locale)
       a.socks5Proxy = trimmed(socks5Proxy)
       a.socks5Dns = trimmed(socks5Dns)
+      a.disableTelemetry = disableTelemetry
       s.agent = a
       model.saveProjectSettings(s, toastMessage: model.L("已保存伪装与网络设置", "Saved persona settings"))
     }
