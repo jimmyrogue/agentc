@@ -551,7 +551,7 @@
     @State private var locale = ""
     @State private var socks5Proxy = ""
     @State private var socks5Dns = ""
-    @State private var disableTelemetry = true
+    @State private var telemetryMode = "minimal"
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
@@ -714,12 +714,18 @@
           Divider()
 
           NativeSettingRow(
-            model.L("关闭非必要遥测上报", "Disable Non-Essential Telemetry"),
-            subtitle: model.L("自动注入 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC / DISABLE_TELEMETRY 等变量，屏蔽 Datadog 等后台上报。", "Injects CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, DISABLE_TELEMETRY, and DO_NOT_TRACK.")
+            model.L("遥测与非必要流量控制", "Telemetry Privacy Mode"),
+            subtitle: model.L("「仅关遥测」屏蔽 Datadog/报错上报但保留自动更新与新模型特性；「全静默」额外开启 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC。", "Minimal disables telemetry/error reporting while keeping auto-updates; Silent also sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.")
           ) {
-            Toggle("", isOn: $disableTelemetry)
-              .toggleStyle(.switch)
-              .labelsHidden()
+            NativeDropdown(
+              selection: $telemetryMode,
+              options: [
+                .init(value: "minimal", title: model.L("仅关遥测（推荐）", "Minimal (Recommended)")),
+                .init(value: "silent", title: model.L("全静默模式", "Silent (All Off)")),
+                .init(value: "default", title: model.L("保持默认", "Default")),
+              ]
+            )
+            .frame(width: NativeMetrics.controlWidth)
           }
         }
 
@@ -794,7 +800,11 @@
       locale = a?.locale ?? ""
       socks5Proxy = a?.socks5Proxy ?? ""
       socks5Dns = a?.socks5Dns ?? ""
-      disableTelemetry = a?.disableTelemetry ?? true
+      if let mode = a?.telemetryMode, !mode.isEmpty {
+        telemetryMode = mode
+      } else {
+        telemetryMode = (a?.disableTelemetry ?? true) ? "minimal" : "default"
+      }
       model.refreshActiveProfileIdentity()
     }
 
@@ -824,7 +834,8 @@
       a.locale = trimmed(locale)
       a.socks5Proxy = trimmed(socks5Proxy)
       a.socks5Dns = trimmed(socks5Dns)
-      a.disableTelemetry = disableTelemetry
+      a.telemetryMode = telemetryMode
+      a.disableTelemetry = telemetryMode != "default"
       s.agent = a
       model.saveProjectSettings(s, toastMessage: model.L("已保存伪装与网络设置", "Saved persona settings"))
     }

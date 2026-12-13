@@ -9,11 +9,13 @@
     /// never closed. Any control byte or control EOF terminates the engine.
     public static func run(
       proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
-      guestMCPPort: UInt16? = nil, identity: SOCKSNetworkIdentity = .legacyDefault
+      guestMCPPort: UInt16? = nil, hostOTelPort: UInt16? = nil,
+      identity: SOCKSNetworkIdentity = .legacyDefault
     ) async throws {
       let engine = PacketEngine(
         proxy: proxy, packetFD: packetFD,
         controlFD: controlFD, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
+        hostOTelPort: hostOTelPort,
         identity: identity)
       try await engine.run()
     }
@@ -84,6 +86,7 @@
     private let controlFD: Int32
     private let hostMCPPort: UInt16?
     private let guestMCPPort: UInt16?
+    private let hostOTelPort: UInt16?
     private let identity: SOCKSNetworkIdentity
     private let output = LWIPOutput()
     private let clock = ContinuousClock()
@@ -100,13 +103,15 @@
 
     init(
       proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
-      guestMCPPort: UInt16? = nil, identity: SOCKSNetworkIdentity = .legacyDefault
+      guestMCPPort: UInt16? = nil, hostOTelPort: UInt16? = nil,
+      identity: SOCKSNetworkIdentity = .legacyDefault
     ) {
       self.proxy = proxy
       self.packetFD = packetFD
       self.controlFD = controlFD
       self.hostMCPPort = hostMCPPort
       self.guestMCPPort = guestMCPPort
+      self.hostOTelPort = hostOTelPort
       self.identity = identity
     }
 
@@ -202,9 +207,13 @@
 
     private func process(_ bytes: [UInt8]) {
       let allowedMCPPort = hostMCPPort != nil ? (guestMCPPort ?? hostMCPPort) : nil
+      let allowedOTelPort: UInt16? = hostOTelPort != nil ? 4318 : nil
       guard
         let packet = Packet.inbound(
-          bytes, allowedGatewayTCPPort: allowedMCPPort, identity: identity)
+          bytes,
+          allowedGatewayTCPPort: allowedMCPPort,
+          extraGatewayTCPPort: allowedOTelPort,
+          identity: identity)
       else {
         return
       }
@@ -379,6 +388,10 @@
         flow.tuple.destination == identity.gatewayIP
         && hostMCPPort != nil
         && flow.tuple.destinationPort == (guestMCPPort ?? hostMCPPort)
+      let isHostOTel =
+        flow.tuple.destination == identity.gatewayIP
+        && hostOTelPort != nil
+        && flow.tuple.destinationPort == 4318
       let isGatewayDNS =
         flow.tuple.destination == identity.gatewayIP && flow.tuple.destinationPort == 53
       let targetHost = flow.tuple.address
@@ -387,6 +400,8 @@
         let connection: SOCKS5Connection
         if isHostMCP, let hostMCPPort {
           connection = try await SOCKS5Connection.connectHostMCP(port: hostMCPPort)
+        } else if isHostOTel, let hostOTelPort {
+          connection = try await SOCKS5Connection.connectHostMCP(port: hostOTelPort)
         } else {
           // The gateway is a DNS service, not a literal upstream host. TCP
           // fallback after a truncated UDP answer uses the same fixed resolver.
@@ -394,7 +409,7 @@
             proxy: proxy, destination: isGatewayDNS ? proxy.dns.host : flow.tuple.address,
             port: isGatewayDNS ? proxy.dns.port : flow.tuple.destinationPort)
         }
-        flows[slot]?.isHostMCP = isHostMCP
+        flows[slot]?.isHostMCP = isHostMCP || isHostOTel
         flows[slot]?.isGatewayDNS = isGatewayDNS
         if isHostMCP {
           TelemetryStore.shared.recordEvent(
@@ -544,10 +559,12 @@
       let totalBytes = flow.bytesUp + flow.bytesDown
       let elapsed = flow.created.duration(to: clock.now)
       let durationMs = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-      let detail =
+      let baseDetail =
         totalBytes > 0
         ? "\(route) · ↑\(Self.formatCompactBytes(flow.bytesUp)) ↓\(Self.formatCompactBytes(flow.bytesDown))"
         : route
+      let isTelemetry = Self.isTelemetryHost(resolvedHost)
+      let detail = isTelemetry ? "[TELEMETRY] · \(baseDetail)" : baseDetail
       TelemetryStore.shared.recordEvent(
         TelemetryEvent(
           sessionId: proxy.sessionId,
@@ -557,7 +574,7 @@
           detail: detail,
           host: resolvedHost,
           port: targetPort,
-          method: flow.sniHost != nil ? "TLS" : "TCP",
+          method: isTelemetry ? "TELEMETRY" : (flow.sniHost != nil ? "TLS" : "TCP"),
           durationMs: max(0, durationMs),
           bytes: totalBytes > 0 ? totalBytes : nil,
           ok: true
@@ -811,6 +828,16 @@
         bytes.append(contentsOf: chunk)
       }
       return bytes
+    }
+
+    private nonisolated static func isTelemetryHost(_ host: String) -> Bool {
+      let h = host.lowercased()
+      let markers = [
+        "datadoghq.com", "statsig.com", "statsigapi.net", "sentry.io",
+        "growthbook.io", "segment.io", "segment.com", "amplitude.com",
+        "mixpanel.com", "posthog.com", "telemetry.", "analytics.", "metrics.",
+      ]
+      return markers.contains { h.contains($0) }
     }
 
     private nonisolated static func formatCompactBytes(_ bytes: Int) -> String {

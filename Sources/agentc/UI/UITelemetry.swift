@@ -20,6 +20,8 @@ struct MonitorTotals: Codable, Sendable, Equatable {
   let mcpCalls: Int
   let networkRequests: Int
   let errorCount: Int
+  let recentHourRequests: Int
+  let telemetryHits: Int
 }
 
 struct MonitorSessionItem: Codable, Sendable, Equatable {
@@ -213,6 +215,9 @@ enum UITelemetry {
     var skillCalls = 0
     var mcpCalls = 0
     var networkRequests = 0
+    var recentHourRequests = 0
+    var telemetryHits = 0
+    let oneHourAgo = now.addingTimeInterval(-3600)
 
     var skillMap: [String: CounterAcc] = [:]
     var mcpMap: [String: CounterAcc] = [:]
@@ -316,6 +321,10 @@ enum UITelemetry {
 
       case .dns, .network:
         networkRequests += 1
+        if event.timestamp >= oneHourAgo { recentHourRequests += 1 }
+        if event.method == "TELEMETRY" || (event.detail?.contains("[TELEMETRY]") == true) {
+          telemetryHits += 1
+        }
         let host = event.host ?? event.title
         let mapKey = event.kind == .dns ? "dns:\(host)" : "tcp:\(host):\(event.port ?? 0)"
         var acc = domainMap[mapKey] ?? DomainAcc(port: event.port, kind: event.kind.rawValue, route: event.detail)
@@ -590,7 +599,9 @@ enum UITelemetry {
       skillCalls: skillCalls,
       mcpCalls: mcpCalls,
       networkRequests: networkRequests,
-      errorCount: rawErrors.count
+      errorCount: rawErrors.count,
+      recentHourRequests: recentHourRequests,
+      telemetryHits: telemetryHits
     )
 
     return MonitorResponse(

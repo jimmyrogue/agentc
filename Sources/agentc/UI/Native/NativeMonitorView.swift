@@ -102,6 +102,30 @@
             )
           }
 
+          if data.totals.recentHourRequests >= 300 || data.totals.totalTokens >= 5_000_000 {
+            HStack(spacing: 8) {
+              Image(systemName: "flame.fill")
+                .foregroundStyle(NativePalette.warning)
+                .font(.system(size: 13))
+              Text(
+                model.L(
+                  "高频用量提醒 · 近 1 小时外联 \(data.totals.recentHourRequests) 次，窗口累计 Token \(compactNumber(data.totals.totalTokens))，请留意是否存在死循环调用。",
+                  "High activity alert · \(data.totals.recentHourRequests) reqs in last 1h, \(compactNumber(data.totals.totalTokens)) tokens in window."
+                )
+              )
+              .font(.caption)
+              .foregroundStyle(NativePalette.textPrimary)
+              Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(NativePalette.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+                .strokeBorder(NativePalette.warning.opacity(0.28), lineWidth: 1)
+            )
+          }
+
           Group {
             switch model.monitorSection {
             case .overview:
@@ -266,6 +290,9 @@
                     HStack(spacing: 6) {
                       Text(target).font(.callout.monospaced())
                       NativeBadge(text: dom.kind.uppercased(), color: .secondary)
+                      if dom.route?.contains("[TELEMETRY]") == true {
+                        NativeBadge(text: model.L("遥测", "Telemetry"), color: NativePalette.accent)
+                      }
                       if dom.totalBytes >= 1_048_576 {
                         NativeBadge(
                           text: model.L("高流量 \(formatByteCount(dom.totalBytes))", "High \(formatByteCount(dom.totalBytes))"),

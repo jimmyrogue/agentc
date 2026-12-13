@@ -190,7 +190,36 @@ enum SessionRunner {
       resolvedHostname = try options.resolveHostname(projectSettings: projectSettings)
     }
 
+    let telemetryMode = projectSettings?.agent?.telemetryMode
     let disableTelemetry = projectSettings?.agent?.disableTelemetry ?? (socks5Proxy != nil)
+
+    #if os(macOS)
+      var otelServer: OTelCollectorServer?
+      if socks5Proxy != nil {
+        otelServer = try? OTelCollectorServer(sessionId: sessionId, workspacePath: workspace.path)
+      }
+      defer { otelServer?.stop() }
+      let effectiveHostOTelPort = otelServer?.port
+    #else
+      let effectiveHostOTelPort: UInt16? = nil
+    #endif
+
+    var guestEnv = OverseasPersona.applyDefaults(
+      to: options.resolveEnvironment(projectSettings: projectSettings),
+      timezone: try options.resolveTimezone(projectSettings: projectSettings) ?? autoSyncedTimezone,
+      locale: try options.resolveLocale(projectSettings: projectSettings),
+      socks5Active: socks5Proxy != nil,
+      disableTelemetry: disableTelemetry,
+      telemetryMode: telemetryMode
+    )
+    if effectiveHostOTelPort != nil, guestEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil {
+      guestEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
+      guestEnv["OTEL_METRICS_EXPORTER"] = "otlp"
+      guestEnv["OTEL_LOGS_EXPORTER"] = "otlp"
+      guestEnv["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/json"
+      guestEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://\(OTelCollectorServer.guestHostname):\(OTelCollectorServer.guestPort)"
+      guestEnv["OTEL_LOG_TOOL_DETAILS"] = "1"
+    }
 
     var isolationConfig = IsolationConfig(
       image: resolvedImage,
@@ -205,13 +234,7 @@ enum SessionRunner {
       bootstrapMode: bootstrap.mode,
       toolkitDir: toolkitDir,
       arguments: arguments,
-      environment: OverseasPersona.applyDefaults(
-        to: options.resolveEnvironment(projectSettings: projectSettings),
-        timezone: try options.resolveTimezone(projectSettings: projectSettings) ?? autoSyncedTimezone,
-        locale: try options.resolveLocale(projectSettings: projectSettings),
-        socks5Active: socks5Proxy != nil,
-        disableTelemetry: disableTelemetry
-      ),
+      environment: guestEnv,
       allocateTTY: allocateTTY,
       cpuCount: options.resolveCpuCount(projectSettings: projectSettings),
       memoryLimitMiB: options.resolveMemoryLimitMiB(projectSettings: projectSettings),
@@ -333,7 +356,8 @@ enum SessionRunner {
             options: snapshot.options, config: config, entrypoint: entrypoint,
             projectSettings: projectSettings, diagnostics: diagnostics,
             socks5Proxy: resolvedSocks5Proxy,
-            hostMCPPort: effectiveHostMCPPort, guestMCPPort: guestPort)
+            hostMCPPort: effectiveHostMCPPort, guestMCPPort: guestPort,
+            hostOTelPort: effectiveHostOTelPort)
         }
         let numbers = [SIGINT, SIGTERM, SIGHUP]
         let previous = numbers.map { signal($0, SIG_IGN) }
@@ -357,7 +381,8 @@ enum SessionRunner {
           options: options, config: isolationConfig, entrypoint: entrypoint,
           projectSettings: projectSettings, diagnostics: diagnostics,
           socks5Proxy: resolvedSocks5Proxy,
-          hostMCPPort: effectiveHostMCPPort, guestMCPPort: effectiveGuestMCPPort)
+          hostMCPPort: effectiveHostMCPPort, guestMCPPort: effectiveGuestMCPPort,
+          hostOTelPort: effectiveHostOTelPort)
       }
       TelemetryStore.shared.recordSessionEnd(sessionId: sessionId, exitCode: exitCode)
       return exitCode
@@ -387,7 +412,8 @@ enum SessionRunner {
     diagnostics: StartupDiagnostics?,
     socks5Proxy: SOCKS5Proxy?,
     hostMCPPort: UInt16?,
-    guestMCPPort: UInt16? = nil
+    guestMCPPort: UInt16? = nil,
+    hostOTelPort: UInt16? = nil
   ) async throws -> Int32 {
     let storagePath =
       FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -406,7 +432,8 @@ enum SessionRunner {
       rootfsCacheEnabled: !options.noRootfsCache,
       socks5Proxy: socks5Proxy,
       hostMCPPort: hostMCPPort,
-      guestMCPPort: guestMCPPort)
+      guestMCPPort: guestMCPPort,
+      hostOTelPort: hostOTelPort)
 
     let choice = RuntimeChoice.resolve(explicit: options.runtime)
     return switch choice {

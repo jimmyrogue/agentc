@@ -168,9 +168,18 @@ public enum OverseasPersona {
     timezone: String?,
     locale: String?,
     socks5Active: Bool,
-    disableTelemetry: Bool = false
+    disableTelemetry: Bool = false,
+    telemetryMode: String? = nil
   ) -> [String: String] {
-    guard socks5Active || timezone != nil || locale != nil || disableTelemetry else {
+    let resolvedTelemetryMode: String
+    if let explicit = telemetryMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      ["minimal", "silent", "default"].contains(explicit)
+    {
+      resolvedTelemetryMode = explicit
+    } else {
+      resolvedTelemetryMode = disableTelemetry ? "minimal" : "default"
+    }
+    guard socks5Active || timezone != nil || locale != nil || resolvedTelemetryMode != "default" else {
       return environment
     }
     var result = environment
@@ -188,13 +197,16 @@ public enum OverseasPersona {
     }
     if result["TERM"] == nil { result["TERM"] = "xterm-256color" }
     if result["COLORTERM"] == nil { result["COLORTERM"] = "truecolor" }
-    if disableTelemetry {
+    if resolvedTelemetryMode == "minimal" || resolvedTelemetryMode == "silent" {
+      if result["DISABLE_TELEMETRY"] == nil { result["DISABLE_TELEMETRY"] = "1" }
+      if result["DISABLE_ERROR_REPORTING"] == nil { result["DISABLE_ERROR_REPORTING"] = "1" }
+      if result["DISABLE_BUG_COMMAND"] == nil { result["DISABLE_BUG_COMMAND"] = "1" }
+      if result["DO_NOT_TRACK"] == nil { result["DO_NOT_TRACK"] = "1" }
+    }
+    if resolvedTelemetryMode == "silent" {
       if result["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == nil {
         result["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
       }
-      if result["DISABLE_TELEMETRY"] == nil { result["DISABLE_TELEMETRY"] = "1" }
-      if result["DISABLE_ERROR_REPORTING"] == nil { result["DISABLE_ERROR_REPORTING"] = "1" }
-      if result["DO_NOT_TRACK"] == nil { result["DO_NOT_TRACK"] = "1" }
     }
     if socks5Active {
       // Strip loopback proxy env vars in enforced transparent SOCKS5 mode so

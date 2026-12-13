@@ -64,6 +64,10 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     public var respectImageEntrypoint: Bool?
     public var hostBinaries: [HostBinaryMapping]?
     public var disableTelemetry: Bool?
+    /// Granular telemetry privacy mode: "minimal" (blocks telemetry/error reporting,
+    /// keeps auto-updater & feature flags), "silent" (sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1),
+    /// or "default" (no telemetry env overrides).
+    public var telemetryMode: String?
     public var mcpProxy: MCPProxySettings?
     public var acp: ACPSettings?
 
@@ -112,6 +116,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       respectImageEntrypoint: Bool? = nil,
       hostBinaries: [HostBinaryMapping]? = nil,
       disableTelemetry: Bool? = nil,
+      telemetryMode: String? = nil,
       mcpProxy: MCPProxySettings? = nil,
       acp: ACPSettings? = nil
     ) {
@@ -135,6 +140,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.respectImageEntrypoint = respectImageEntrypoint
       self.hostBinaries = hostBinaries
       self.disableTelemetry = disableTelemetry
+      self.telemetryMode = telemetryMode
       self.mcpProxy = mcpProxy
       self.acp = acp
     }

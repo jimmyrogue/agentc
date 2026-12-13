@@ -167,6 +167,7 @@ enum Packet {
   static func inbound(
     _ bytes: [UInt8],
     allowedGatewayTCPPort: UInt16? = nil,
+    extraGatewayTCPPort: UInt16? = nil,
     identity: SOCKSNetworkIdentity = .legacyDefault
   ) -> Inbound? {
     guard bytes.count >= 14, bytes.count <= 1514,
@@ -206,7 +207,9 @@ enum Packet {
       else { return nil }
       let allowedGatewayTCP =
         destination == identity.gatewayIP
-        && (destPort == 53 || (allowedGatewayTCPPort != nil && destPort == allowedGatewayTCPPort))
+        && (destPort == 53
+          || (allowedGatewayTCPPort != nil && destPort == allowedGatewayTCPPort)
+          || (extraGatewayTCPPort != nil && destPort == extraGatewayTCPPort))
       guard globallyRoutable || allowedGatewayTCP else { return nil }
       let tuple = Tuple(
         guestPort: u16(b, 34), destination: destination,

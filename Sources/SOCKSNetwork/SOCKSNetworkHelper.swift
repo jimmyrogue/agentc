@@ -34,6 +34,7 @@
       proxy: SOCKS5Proxy,
       hostMCPPort: UInt16? = nil,
       guestMCPPort: UInt16? = nil,
+      hostOTelPort: UInt16? = nil,
       identity: SOCKSNetworkIdentity = .legacyDefault,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
@@ -46,6 +47,7 @@
             with: Result {
               try start(
                 proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
+                hostOTelPort: hostOTelPort,
                 identity: identity, executableURL: executableURL, startupTimeout: startupTimeout)
             })
         }
@@ -66,6 +68,7 @@
       proxy: SOCKS5Proxy,
       hostMCPPort: UInt16? = nil,
       guestMCPPort: UInt16? = nil,
+      hostOTelPort: UInt16? = nil,
       identity: SOCKSNetworkIdentity = .legacyDefault,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
@@ -74,7 +77,8 @@
         throw HelperError.invalidConfiguration
       }
       let configuration = Configuration(
-        proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort, identity: identity)
+        proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
+        hostOTelPort: hostOTelPort, identity: identity)
       try configuration.validate()
       let frame = try configuration.frame()
       guard let executable = executableURL ?? Bundle.main.executableURL,
@@ -209,6 +213,7 @@
           proxy: configuration.proxy, packetFD: STDIN_FILENO,
           controlFD: STDOUT_FILENO, hostMCPPort: configuration.hostMCPPort,
           guestMCPPort: configuration.guestMCPPort,
+          hostOTelPort: configuration.hostOTelPort,
           identity: configuration.identity ?? .legacyDefault)
         return 0
       } catch {
@@ -224,16 +229,19 @@
       let proxy: SOCKS5Proxy
       let hostMCPPort: UInt16?
       let guestMCPPort: UInt16?
+      let hostOTelPort: UInt16?
       let identity: SOCKSNetworkIdentity?
 
       init(
         proxy: SOCKS5Proxy, hostMCPPort: UInt16?, guestMCPPort: UInt16? = nil,
+        hostOTelPort: UInt16? = nil,
         identity: SOCKSNetworkIdentity? = nil
       ) {
         version = 1
         self.proxy = proxy
         self.hostMCPPort = hostMCPPort
         self.guestMCPPort = guestMCPPort
+        self.hostOTelPort = hostOTelPort
         self.identity = identity
       }
 
