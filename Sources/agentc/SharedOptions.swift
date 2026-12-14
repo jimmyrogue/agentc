@@ -180,12 +180,12 @@ struct SharedOptions: ParsableArguments {
 
   @Option(
     name: .customLong("cpus"),
-    help: "Number of CPUs to allocate to the container (default: 1).")
+    help: "Number of CPUs to allocate to the container (default: 4).")
   var cpuCount: Int?
 
   @Option(
     name: .customLong("memory-mib"),
-    help: "Container memory limit in MiB (default: 1536).")
+    help: "Container memory limit in MiB (default: 4096).")
   var memoryLimitMiB: Int?
 
   @Flag(
@@ -500,14 +500,14 @@ extension SharedOptions {
     return trimmed
   }
 
-  /// Resolve CPU count. CLI flag → project settings → 1.
+  /// Resolve CPU count. CLI flag → project settings → 4.
   func resolveCpuCount(projectSettings: ProjectSettings? = nil) -> Int {
-    cpuCount ?? projectSettings?.agent?.cpus ?? 1
+    cpuCount ?? projectSettings?.agent?.cpus ?? 4
   }
 
-  /// Resolve memory limit. CLI flag → project settings → 1536.
+  /// Resolve memory limit. CLI flag → project settings → 4096.
   func resolveMemoryLimitMiB(projectSettings: ProjectSettings? = nil) -> Int {
-    memoryLimitMiB ?? projectSettings?.agent?.memoryMiB ?? 1536
+    memoryLimitMiB ?? projectSettings?.agent?.memoryMiB ?? 4096
   }
 
   /// Resolve additional host mounts.

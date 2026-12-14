@@ -2290,11 +2290,11 @@ final class UIService: Sendable {
         parts.append("-i")
         parts.append(shellQuoteIfNeeded(image))
       }
-      if let cpus = agent.cpus, cpus != 1 {
+      if let cpus = agent.cpus, cpus != 4 {
         parts.append("--cpus")
         parts.append("\(cpus)")
       }
-      if let mem = agent.memoryMiB, mem != 1536 {
+      if let mem = agent.memoryMiB, mem != 4096 {
         parts.append("--memory-mib")
         parts.append("\(mem)")
       }

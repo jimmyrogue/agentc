@@ -140,8 +140,8 @@ struct InitCommand: AsyncParsableCommand, LoggedCommand {
             uniquingKeysWith: { _, latest in latest }),
         socks5Proxy: options.socks5Proxy,
         socks5Dns: options.socks5Dns,
-        cpus: options.cpuCount ?? 1,
-        memoryMiB: options.memoryLimitMiB ?? 1536,
+        cpus: options.cpuCount ?? 4,
+        memoryMiB: options.memoryLimitMiB ?? 4096,
         bootstrap: options.bootstrapScript,
         respectImageEntrypoint: options.respectImageEntrypoint ? true : nil
       )

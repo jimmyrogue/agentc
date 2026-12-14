@@ -200,8 +200,8 @@ public struct ContainerConfiguration: Sendable {
     io: IO = .currentTerminal,
     stdioObserver: StdioObserver? = nil,
     stdinTransform: (any StdinTransform)? = nil,
-    cpuCount: Int = 1,
-    memoryLimitMiB: Int = 1536
+    cpuCount: Int = 4,
+    memoryLimitMiB: Int = 4096
   ) {
     self.entrypoint = entrypoint
     self.hostname = hostname

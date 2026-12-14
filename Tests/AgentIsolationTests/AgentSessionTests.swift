@@ -762,7 +762,7 @@ struct AgentSessionTests {
     #expect(runtime.lastContainerConfiguration?.memoryLimitMiB == 2048)
   }
 
-  @Test("IsolationConfig defaults: cpuCount is 1, memoryLimitMiB is 1536")
+  @Test("IsolationConfig defaults: cpuCount is 4, memoryLimitMiB is 4096")
   func isolationConfigDefaults() {
     let config = IsolationConfig(
       image: "test:latest",
@@ -770,8 +770,8 @@ struct AgentSessionTests {
       workspace: URL(fileURLWithPath: "/tmp"),
       configurationsDir: URL(fileURLWithPath: "/tmp")
     )
-    #expect(config.cpuCount == 1)
-    #expect(config.memoryLimitMiB == 1536)
+    #expect(config.cpuCount == 4)
+    #expect(config.memoryLimitMiB == 4096)
   }
 }
 

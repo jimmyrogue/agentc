@@ -33,8 +33,8 @@ struct InitCommandIntegrationTests {
     #expect(agent["image"] as? String == "ghcr.io/laosb/claudec:latest")
     #expect(agent["configurations"] as? [String] == ["claude"])
     #expect(agent["mountPathScheme"] as? String == "workspace")
-    #expect(agent["cpus"] as? Int == 1)
-    #expect(agent["memoryMiB"] as? Int == 1536)
+    #expect(agent["cpus"] as? Int == 4)
+    #expect(agent["memoryMiB"] as? Int == 4096)
   }
 
   @Test("agentc init with custom options writes them to settings")

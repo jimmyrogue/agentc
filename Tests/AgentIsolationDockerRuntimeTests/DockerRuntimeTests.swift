@@ -104,8 +104,8 @@
     @Test("ContainerConfiguration cpuCount and memoryLimitMiB defaults")
     func containerConfigurationDefaults() {
       let config = ContainerConfiguration(entrypoint: ["echo"])
-      #expect(config.cpuCount == 1)
-      #expect(config.memoryLimitMiB == 1536)
+      #expect(config.cpuCount == 4)
+      #expect(config.memoryLimitMiB == 4096)
     }
 
     @Test("ContainerConfiguration accepts custom cpuCount and memoryLimitMiB")

@@ -188,8 +188,8 @@ struct UIServerTests {
         environment: ["FOO": "bar"],
         socks5Proxy: "socks5://127.0.0.1:1080",
         socks5Dns: "1.1.1.1:53",
-        cpus: 4,
-        memoryMiB: 4096
+        cpus: 8,
+        memoryMiB: 8192
       ),
       docker: .init(runtime: "runsc")
     )
@@ -203,12 +203,13 @@ struct UIServerTests {
     #expect(saved.exists)
     #expect(saved.rawJSON.contains("\"hostname\" : \"dev-box\""))
     #expect(saved.settings.agent?.hostname == "dev-box")
-    #expect(saved.settings.agent?.cpus == 4)
-    #expect(saved.settings.agent?.memoryMiB == 4096)
+    #expect(saved.settings.agent?.cpus == 8)
+    #expect(saved.settings.agent?.memoryMiB == 8192)
     #expect(saved.settings.docker?.runtime == "runsc")
     #expect(saved.commandPreview.contains("-c claude,codex"))
     #expect(saved.commandPreview.contains("-p work"))
-    #expect(saved.commandPreview.contains("--cpus 4"))
+    #expect(saved.commandPreview.contains("--cpus 8"))
+    #expect(saved.commandPreview.contains("--memory-mib 8192"))
 
     let (reloadedData, reloadedResp) = try await env.request(path: "/api/project")
     #expect(reloadedResp.statusCode == 200)
