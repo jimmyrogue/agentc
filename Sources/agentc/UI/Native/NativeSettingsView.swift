@@ -434,6 +434,26 @@
               .onSubmit { saveAll() }
           }
 
+          if !sensitiveMountWarnings.isEmpty {
+            HStack(spacing: 8) {
+              Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(NativePalette.warning)
+                .font(.caption)
+              Text(
+                model.L(
+                  "高风险挂载提醒：\(sensitiveMountWarnings.joined(separator: ", ")) 可能包含宿主机密钥或凭据，不建议直接挂入容器。",
+                  "Sensitive mount warning: \(sensitiveMountWarnings.joined(separator: ", ")) may expose host credentials to the container."
+                )
+              )
+              .font(.caption)
+              .foregroundStyle(NativePalette.textPrimary)
+              Spacer()
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 8)
+            .background(NativePalette.warning.opacity(0.08))
+          }
+
           Divider()
 
           NativeSettingRow(
@@ -498,6 +518,30 @@
       }
       .onAppear { loadFromModel() }
       .onChange(of: model.project?.workspacePath) { _, _ in loadFromModel() }
+    }
+
+    private var sensitiveMountWarnings: [String] {
+      let entries = parseCSV(mountsText) ?? []
+      let home = FileManager.default.homeDirectoryForCurrentUser.path
+      let riskySuffixes = [
+        "/.ssh", "/.aws", "/.gnupg", "/.kube", "/.docker",
+        "/Library/Keychains", "/Library/Cookies", "/.config/gh", "/.netrc", "/.npmrc",
+      ]
+      return entries.filter { raw in
+        let expanded: String
+        if raw == "~" {
+          expanded = home
+        } else if raw.hasPrefix("~/") {
+          expanded = home + String(raw.dropFirst(1))
+        } else {
+          expanded = raw
+        }
+        let clean = URL(fileURLWithPath: expanded).standardizedFileURL.path
+        if clean == "/" || clean == home || clean == "/Users" { return true }
+        return riskySuffixes.contains { suffix in
+          clean == home + suffix || clean.hasPrefix(home + suffix + "/")
+        }
+      }
     }
 
     private func loadFromModel() {

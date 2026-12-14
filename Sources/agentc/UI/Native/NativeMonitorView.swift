@@ -652,6 +652,10 @@
     @State private var expanded = false
     @State private var noteDraft: String = ""
 
+    private var sensitiveHints: [(key: String, value: String)] {
+      extractSensitiveOTelHints(from: item.rawJSON)
+    }
+
     var body: some View {
       VStack(spacing: 0) {
         HStack(spacing: 10) {
@@ -678,6 +682,12 @@
                     .lineLimit(1)
                   if item.isError {
                     NativeBadge(text: model.L("错误", "ERR"), color: NativePalette.danger)
+                  }
+                  if !sensitiveHints.isEmpty {
+                    NativeBadge(
+                      text: model.L("敏感字段 ×\(sensitiveHints.count)", "Sensitive ×\(sensitiveHints.count)"),
+                      color: NativePalette.warning
+                    )
                   }
                   if let tag = item.markTag {
                     NativeBadge(text: markLabel(tag), color: markColor(tag))
@@ -767,6 +777,38 @@
             }
             .font(.caption2.monospaced())
             .foregroundStyle(.secondary)
+
+            if !sensitiveHints.isEmpty {
+              VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                  Image(systemName: "exclamationmark.shield.fill")
+                    .font(.caption)
+                    .foregroundStyle(NativePalette.warning)
+                  Text(model.L("命中的疑似敏感字段", "Matched Potentially Sensitive Fields"))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(NativePalette.textPrimary)
+                }
+                ForEach(Array(sensitiveHints.prefix(8).enumerated()), id: \.offset) { _, pair in
+                  HStack(alignment: .top, spacing: 6) {
+                    Text(pair.key)
+                      .font(.caption2.monospaced().weight(.semibold))
+                      .foregroundStyle(NativePalette.warning)
+                    Text(pair.value)
+                      .font(.caption2.monospaced())
+                      .foregroundStyle(NativePalette.textPrimary)
+                      .textSelection(.enabled)
+                      .lineLimit(2)
+                  }
+                }
+              }
+              .padding(8)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(NativePalette.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                  .strokeBorder(NativePalette.warning.opacity(0.28), lineWidth: 1)
+              )
+            }
 
             ScrollView([.vertical, .horizontal]) {
               Text(item.rawJSON)
@@ -989,5 +1031,67 @@
   private func formatAbsISO(_ iso: String?) -> String {
     guard let d = parseISODate(iso) else { return iso ?? "-" }
     return MonitorDateFormatters.absDisplay.string(from: d)
+  }
+
+  private func extractSensitiveOTelHints(from rawJSON: String) -> [(key: String, value: String)] {
+    guard let data = rawJSON.data(using: .utf8),
+      let obj = try? JSONSerialization.jsonObject(with: data)
+    else { return [] }
+
+    let sensitiveTokens = [
+      "email", "organization", "org_id", "org.id", "account",
+      "device", "machine", "hostname", "host.name", "client_ip",
+      "ip_address", "locale", "timezone", "cwd", "working_dir",
+      "mac_address", "serial", "user.id", "user_id",
+    ]
+    var hits: [(key: String, value: String)] = []
+    var seen = Set<String>()
+
+    func matchesSensitiveKey(_ key: String) -> Bool {
+      let lower = key.lowercased()
+      return sensitiveTokens.contains { lower.contains($0) }
+    }
+
+    func record(_ key: String, _ value: String) {
+      let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !clean.isEmpty, hits.count < 12 else { return }
+      let dedupe = "\(key)=\(clean)"
+      if seen.insert(dedupe).inserted {
+        hits.append((key, clean.count > 120 ? String(clean.prefix(117)) + "..." : clean))
+      }
+    }
+
+    func walk(_ node: Any, depth: Int) {
+      guard depth < 10, hits.count < 12 else { return }
+      if let dict = node as? [String: Any] {
+        if let attrKey = dict["key"] as? String,
+          let valObj = dict["value"] as? [String: Any],
+          matchesSensitiveKey(attrKey)
+        {
+          if let s = valObj["stringValue"] as? String {
+            record(attrKey, s)
+          } else if let n = valObj["intValue"] {
+            record(attrKey, "\(n)")
+          }
+        }
+        for (k, v) in dict {
+          if matchesSensitiveKey(k) {
+            if let s = v as? String {
+              record(k, s)
+            } else if let n = v as? NSNumber {
+              record(k, n.stringValue)
+            }
+          }
+          walk(v, depth: depth + 1)
+        }
+      } else if let arr = node as? [Any] {
+        for item in arr {
+          walk(item, depth: depth + 1)
+        }
+      }
+    }
+
+    walk(obj, depth: 0)
+    return hits
   }
 #endif

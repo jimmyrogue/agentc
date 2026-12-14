@@ -117,8 +117,38 @@
               Text(runtimeShortLabel)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(NativePalette.textSecondary)
-              Spacer()
-              if let ver = model.overview?.version, !ver.isEmpty {
+                .lineLimit(1)
+
+              if let cc = sidebarCountryCode {
+                Text(cc)
+                  .font(.caption2.monospaced().weight(.semibold))
+                  .foregroundStyle(NativePalette.accent)
+                  .padding(.horizontal, 5)
+                  .padding(.vertical, 1)
+                  .background(NativePalette.accent.opacity(0.12), in: Capsule())
+              }
+
+              Spacer(minLength: 4)
+
+              if runningVMCount > 0 {
+                Button {
+                  model.route = .monitor
+                } label: {
+                  HStack(spacing: 3) {
+                    Circle()
+                      .fill(NativePalette.success)
+                      .frame(width: 5, height: 5)
+                    Text("\(runningVMCount) VM")
+                      .font(.caption2.monospacedDigit().weight(.medium))
+                      .foregroundStyle(NativePalette.success)
+                  }
+                  .padding(.horizontal, 6)
+                  .padding(.vertical, 2)
+                  .background(NativePalette.success.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(model.L("查看运行中的虚拟机", "Inspect running VMs"))
+              } else if let ver = model.overview?.version, !ver.isEmpty {
                 Text(ver)
                   .font(.caption2.monospaced())
                   .foregroundStyle(NativePalette.textTertiary)
@@ -250,6 +280,23 @@
       if rt.contains("apple") { return "Apple VM" }
       if rt.contains("docker") { return "Docker" }
       return rt.isEmpty ? "Apple VM" : rt
+    }
+
+    private var sidebarCountryCode: String? {
+      if let cc = model.personaDetection?.countryCode, !cc.isEmpty {
+        return cc.uppercased()
+      }
+      if let cc = model.activeProfileIdentity?.boundCountryCode, !cc.isEmpty {
+        return cc.uppercased()
+      }
+      return nil
+    }
+
+    private var runningVMCount: Int {
+      max(
+        model.workspaces?.runningWorkspaces.count ?? 0,
+        model.monitorData?.totals.runningSessions ?? 0
+      )
     }
   }
 #endif
