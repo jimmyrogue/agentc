@@ -157,16 +157,31 @@ enum SessionRunner {
     let strictRegionGuard = projectSettings?.agent?.strictRegionGuard == true
     var autoSyncedTimezone: String?
     var resolvedExitCountry: String?
-    if let sidecar = proxySidecar {
-      if let geo = await ProxySidecar.resolveCachedOrLiveGeo(
-        sidecar: sidecar, config: vmProxyConfig)
-      {
+    if socks5Proxy != nil {
+      let geo: RouteGeoSnapshot?
+      let routeDesc: String
+      if let sidecar = proxySidecar {
+        routeDesc = sidecar.routeLabel
+        geo = await ProxySidecar.resolveCachedOrLiveGeo(
+          sidecar: sidecar,
+          config: vmProxyConfig,
+          maxCacheAgeSeconds: strictRegionGuard ? 900 : 7 * 86400
+        )
+      } else if let extProxy = socks5Proxy {
+        routeDesc = "\(extProxy.host):\(extProxy.port)"
+        geo = await ProxySidecar.probeGeoOverExternalSOCKS5(socks5Proxy: extProxy)
+      } else {
+        routeDesc = ""
+        geo = nil
+      }
+
+      if let geo {
         resolvedExitCountry = geo.countryCode?.uppercased()
         if options.timezone == nil, vmProxyConfig.autoSyncTimezone,
           let validTZ = try? OverseasPersona.validateTimezone(geo.timezone)
         {
           autoSyncedTimezone = validTZ
-          logger.info("Auto-synced VM timezone to '\(validTZ)' for route '\(sidecar.routeLabel)'")
+          logger.info("Auto-synced VM timezone to '\(validTZ)' for route '\(routeDesc)'")
         }
         if strictRegionGuard {
           if let cc = resolvedExitCountry, ProxySidecar.unsupportedRegionCodes.contains(cc) {
@@ -201,7 +216,7 @@ enum SessionRunner {
           "Strict region guard blocked launch: unable to verify proxy exit region."
         )
       }
-    } else if strictRegionGuard && socks5Proxy == nil {
+    } else if strictRegionGuard {
       throw ValidationError(
         "Strict region guard blocked launch: no proxy is active."
       )
@@ -220,10 +235,14 @@ enum SessionRunner {
 
     let telemetryMode = projectSettings?.agent?.telemetryMode
     let disableTelemetry = projectSettings?.agent?.disableTelemetry ?? (socks5Proxy != nil)
+    let captureLocalOTel =
+      projectSettings?.agent?.captureLocalOTel == true
+      && telemetryMode != "silent"
+      && socks5Proxy != nil
 
     #if os(macOS)
       var otelServer: OTelCollectorServer?
-      if socks5Proxy != nil {
+      if captureLocalOTel {
         otelServer = try? OTelCollectorServer(sessionId: sessionId, workspacePath: workspace.path)
       }
       defer { otelServer?.stop() }
@@ -241,6 +260,7 @@ enum SessionRunner {
       telemetryMode: telemetryMode
     )
     if effectiveHostOTelPort != nil, guestEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil {
+      guestEnv.removeValue(forKey: "DISABLE_TELEMETRY")
       guestEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
       guestEnv["OTEL_METRICS_EXPORTER"] = "otlp"
       guestEnv["OTEL_LOGS_EXPORTER"] = "otlp"

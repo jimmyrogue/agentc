@@ -71,6 +71,9 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     /// When true, blocks launching a VM session if proxy is unavailable, exits in an unsupported
     /// region (e.g. CN/HK/MO), or mismatches the Profile's bound region.
     public var strictRegionGuard: Bool?
+    /// Explicit opt-in to run the local OTel collector (otel.internal:4318) and
+    /// inject CLAUDE_CODE_ENABLE_TELEMETRY=1 for Monitor inspection. Off by default.
+    public var captureLocalOTel: Bool?
     public var mcpProxy: MCPProxySettings?
     public var acp: ACPSettings?
 
@@ -121,6 +124,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       disableTelemetry: Bool? = nil,
       telemetryMode: String? = nil,
       strictRegionGuard: Bool? = nil,
+      captureLocalOTel: Bool? = nil,
       mcpProxy: MCPProxySettings? = nil,
       acp: ACPSettings? = nil
     ) {
@@ -146,6 +150,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.disableTelemetry = disableTelemetry
       self.telemetryMode = telemetryMode
       self.strictRegionGuard = strictRegionGuard
+      self.captureLocalOTel = captureLocalOTel
       self.mcpProxy = mcpProxy
       self.acp = acp
     }

@@ -974,6 +974,7 @@
     @State private var socks5Dns = ""
     @State private var telemetryMode = "minimal"
     @State private var strictRegionGuard = false
+    @State private var captureLocalOTel = false
     @State private var showDeviceDetails = false
     @State private var isLoading = false
     @State private var autoSaveTask: Task<Void, Never>?
@@ -1215,6 +1216,23 @@
                   .onChange(of: socks5Dns) { _, _ in scheduleAutoSave() }
               }
             }
+
+            Divider()
+
+            NativeSettingRow(model.L("本地 OTel 遥测捕获", "Capture Local OTel")) {
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { captureLocalOTel },
+                  set: { newValue in
+                    captureLocalOTel = newValue
+                    saveNow(showToast: false)
+                  }
+                )
+              )
+              .toggleStyle(.switch)
+              .labelsHidden()
+            }
           }
         }
       }
@@ -1255,6 +1273,7 @@
         telemetryMode = (a?.disableTelemetry ?? true) ? "minimal" : "default"
       }
       strictRegionGuard = a?.strictRegionGuard ?? false
+      captureLocalOTel = a?.captureLocalOTel ?? false
       model.refreshActiveProfileIdentity()
       DispatchQueue.main.async { isLoading = false }
     }
@@ -1295,6 +1314,7 @@
       a.telemetryMode = telemetryMode
       a.disableTelemetry = telemetryMode != "default"
       a.strictRegionGuard = strictRegionGuard
+      a.captureLocalOTel = captureLocalOTel ? true : nil
       s.agent = a
       model.saveProjectSettings(s, toastMessage: showToast ? model.L("已保存", "Saved") : nil)
     }

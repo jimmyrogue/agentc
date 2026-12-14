@@ -26,6 +26,25 @@ struct RouteGeoSnapshot: Codable, Sendable, Equatable {
   let city: String?
   let timezone: String
   let updatedAt: String
+  var landingBlocksDNS53: Bool?
+
+  init(
+    exitIP: String?,
+    country: String?,
+    countryCode: String?,
+    city: String?,
+    timezone: String,
+    updatedAt: String,
+    landingBlocksDNS53: Bool? = nil
+  ) {
+    self.exitIP = exitIP
+    self.country = country
+    self.countryCode = countryCode
+    self.city = city
+    self.timezone = timezone
+    self.updatedAt = updatedAt
+    self.landingBlocksDNS53 = landingBlocksDNS53
+  }
 }
 
 struct VMProxyConfig: Codable, Sendable, Equatable {
@@ -922,7 +941,8 @@ final class ProxySidecar: Sendable {
     logLevel: String = "silent",
     sessionId: String? = nil,
     workspacePath: String? = nil,
-    streamErrorsToTelemetry: Bool = false
+    streamErrorsToTelemetry: Bool = false,
+    forcePrimaryDNS: Bool = false
   ) async throws -> ProxySidecar {
     cleanupOrphanedSidecars()
     guard let mihomoBin = VMProxyStore.resolveMihomoBinary() else {
@@ -986,10 +1006,12 @@ final class ProxySidecar: Sendable {
 
     // YAML 1.2 is a strict superset of JSON; writing JSON avoids YAML escaping issues
     // and enforces 100% proxy routing with zero DIRECT rules.
-    // When chaining through a residential/ISP landing proxy, route port 53 (DNS-over-TCP)
-    // via the primary overseas node so residential proxies that block port 53 never break VM DNS.
+    // Prefer routing DNS through finalExitName so GeoDNS answers match the exit IP;
+    // only fall back to primaryName for port 53 when the landing proxy is known to block port 53.
+    let cachedBlocksDNS53 = config.routeGeoCache[config.activeRouteKey]?.landingBlocksDNS53 == true
+    let usePrimaryDNSFallback = finalExitName != primaryName && (forcePrimaryDNS || cachedBlocksDNS53)
     let rules: [String] =
-      finalExitName != primaryName
+      usePrimaryDNSFallback
       ? ["DST-PORT,53,\(primaryName)", "MATCH,\(finalExitName)"]
       : ["MATCH,\(finalExitName)"]
     let mihomoConfig: [String: Any] = [
@@ -1103,7 +1125,7 @@ final class ProxySidecar: Sendable {
       dns: dns,
       routeLabel: routeLabel
     )
-    return ProxySidecar(
+    let sidecar = ProxySidecar(
       socks5Proxy: socks,
       selectedNodeName: node.name,
       routeLabel: routeLabel,
@@ -1112,6 +1134,37 @@ final class ProxySidecar: Sendable {
       logFile: logFileURL,
       logTask: telemetryTask
     )
+
+    // For chained proxies whose port-53 support hasn't been probed yet, verify DNS
+    // over the landing node once; if the residential proxy blocks port 53, transparently
+    // restart with port-53 routed via primaryName and remember that in routeGeoCache.
+    if finalExitName != primaryName && !forcePrimaryDNS
+      && config.routeGeoCache[config.activeRouteKey]?.landingBlocksDNS53 == nil
+    {
+      let dnsOK = await Task.detached {
+        probeDNSOverSOCKS5(port: port).0
+      }.value
+      var latest = VMProxyStore.load()
+      if var snap = latest.routeGeoCache[config.activeRouteKey] {
+        snap.landingBlocksDNS53 = !dnsOK
+        latest.routeGeoCache[config.activeRouteKey] = snap
+        try? VMProxyStore.save(latest)
+      }
+      if !dnsOK {
+        sidecar.stop()
+        return try await start(
+          config: config,
+          dns: dns,
+          logLevel: logLevel,
+          sessionId: sessionId,
+          workspacePath: workspacePath,
+          streamErrorsToTelemetry: streamErrorsToTelemetry,
+          forcePrimaryDNS: true
+        )
+      }
+    }
+
+    return sidecar
   }
 
   static let unsupportedRegionCodes: Set<String> = [
@@ -1478,8 +1531,17 @@ final class ProxySidecar: Sendable {
     let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
     let codeStr = String(decoding: res.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     let errText = String(decoding: res.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-    if res.status == 0, let code = Int(codeStr), (100...599).contains(code) {
-      return (true, elapsedMs, nil)
+    if res.status == 0, let code = Int(codeStr) {
+      if code == 403 || code == 451 {
+        return (false, elapsedMs, "HTTP \(code) (WAF/region blocked)")
+      }
+      if code == 429 || code == 529 {
+        return (false, elapsedMs, "HTTP \(code) (rate-limited/overloaded)")
+      }
+      if (200...399).contains(code) || code == 401 || code == 404 || code == 405 {
+        return (true, elapsedMs, nil)
+      }
+      return (false, elapsedMs, "HTTP \(code)")
     }
     return (false, elapsedMs, errText.isEmpty ? "Target HTTPS probe failed" : errText)
   }
@@ -1689,12 +1751,13 @@ extension ProxySidecar {
   static func resolveCachedOrLiveGeo(
     sidecar: ProxySidecar,
     config: VMProxyConfig,
-    configURL: URL = VMProxyStore.defaultConfigURL
+    configURL: URL = VMProxyStore.defaultConfigURL,
+    maxCacheAgeSeconds: TimeInterval = 7 * 86400
   ) async -> RouteGeoSnapshot? {
     let key = config.activeRouteKey
     if let cached = config.routeGeoCache[key],
       let date = ISO8601DateFormatter().date(from: cached.updatedAt),
-      Date().timeIntervalSince(date) < 7 * 86400
+      Date().timeIntervalSince(date) < maxCacheAgeSeconds
     {
       return cached
     }
@@ -1703,9 +1766,35 @@ extension ProxySidecar {
       probeGeoOverProxy(socks5HostPort: "127.0.0.1:\(port)")
     }.value
     guard let info = geo.info, let tz = info.timezone, !tz.isEmpty else {
-      return config.routeGeoCache[key]
+      return maxCacheAgeSeconds >= 7 * 86400 ? config.routeGeoCache[key] : nil
     }
+    let existingBlocks53 = config.routeGeoCache[key]?.landingBlocksDNS53
     let snapshot = RouteGeoSnapshot(
+      exitIP: info.ip,
+      country: info.country,
+      countryCode: info.countryCode,
+      city: info.city,
+      timezone: tz,
+      updatedAt: ISO8601DateFormatter().string(from: Date()),
+      landingBlocksDNS53: existingBlocks53
+    )
+    var latest = VMProxyStore.load(from: configURL)
+    latest.routeGeoCache[key] = snapshot
+    try? VMProxyStore.save(latest, to: configURL)
+    return snapshot
+  }
+
+  /// Probes exit IP geolocation over an external SOCKS5 proxy (e.g. `--socks5-proxy`
+  /// or project-level `socks5Proxy`) so timezone sync and `strictRegionGuard` apply equally.
+  static func probeGeoOverExternalSOCKS5(socks5Proxy: SOCKS5Proxy) async -> RouteGeoSnapshot? {
+    let hostPort = "\(socks5Proxy.host):\(socks5Proxy.port)"
+    let geo = await Task.detached {
+      probeGeoOverProxy(socks5HostPort: hostPort)
+    }.value
+    guard let info = geo.info, let tz = info.timezone, !tz.isEmpty else {
+      return nil
+    }
+    return RouteGeoSnapshot(
       exitIP: info.ip,
       country: info.country,
       countryCode: info.countryCode,
@@ -1713,10 +1802,6 @@ extension ProxySidecar {
       timezone: tz,
       updatedAt: ISO8601DateFormatter().string(from: Date())
     )
-    var latest = VMProxyStore.load(from: configURL)
-    latest.routeGeoCache[key] = snapshot
-    try? VMProxyStore.save(latest, to: configURL)
-    return snapshot
   }
 
   private struct GeoInfo: Sendable {
