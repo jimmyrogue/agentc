@@ -1,6 +1,5 @@
 import ArgumentParser
 import Dispatch
-import Subprocess
 import Synchronization
 
 #if canImport(Darwin)
@@ -22,23 +21,17 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
 
   static let configuration = CommandConfiguration(
     commandName: "ui",
-    abstract: "Open the lightweight local web UI",
+    abstract: "Open the native macOS UI (or start the local JSON API server with --no-open)",
     discussion: """
-      Starts a localhost-only HTTP server with an embedded web interface for \
-      inspecting agentc state and editing project settings.
-
-      On macOS, opens a native window by default. Pass --browser to open in \
-      your default web browser, or --no-open to only print the local URL.
+      On macOS, opens the native SwiftUI window by default. Pass --no-open to \
+      start the localhost-only JSON API server without opening a window.
       """
   )
 
-  @Option(name: .long, help: "Local port to bind (default: 0 for an ephemeral port).")
+  @Option(name: .long, help: "Local port to bind when running the headless API server (default: 0).")
   var port: UInt16 = 0
 
-  @Flag(name: .long, help: "Open the UI in the default web browser instead of a native window.")
-  var browser: Bool = false
-
-  @Flag(name: .long, help: "Print the local URL without opening a window or browser.")
+  @Flag(name: .long, help: "Start the local JSON API server and print its URL without opening a window.")
   var noOpen: Bool = false
 
   @Option(name: .shortAndLong, help: "Workspace directory for project settings.")
@@ -70,7 +63,7 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
 
   #if os(macOS) && canImport(AppKit) && canImport(SwiftUI)
     var usesNativeWindow: Bool {
-      !noOpen && !browser
+      !noOpen
     }
 
     func runNativeWindowOnMainThread() throws {
@@ -150,35 +143,9 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     let (server, _) = try startServer()
     defer { server.stop() }
 
-    if noOpen {
-      print(server.url)
-      fflush(stdout)
-      await waitForShutdownSignal()
-      return
-    }
-
     print(server.url)
     fflush(stdout)
-    await openInBrowser(server.url)
     await waitForShutdownSignal()
-  }
-
-  private func openInBrowser(_ url: String) async {
-    #if os(macOS)
-      _ = try? await Subprocess.run(
-        .path("/usr/bin/open"),
-        arguments: [url],
-        output: .discarded,
-        error: .discarded
-      )
-    #else
-      _ = try? await Subprocess.run(
-        .path("/usr/bin/env"),
-        arguments: ["xdg-open", url],
-        output: .discarded,
-        error: .discarded
-      )
-    #endif
   }
 
   private func waitForShutdownSignal() async {

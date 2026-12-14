@@ -212,12 +212,12 @@ private final class UIHTTPHandler: ChannelInboundHandler, @unchecked Sendable {
       }
 
       if case .index = route {
-        let html = UIAssets.indexHTML(token: authToken)
+        let payload = #"{"name":"agentc","mode":"api-only","nativeUI":true}"#
         Self.writeResponse(
           to: channel,
           status: .ok,
-          contentType: "text/html; charset=utf-8",
-          body: Data(html.utf8),
+          contentType: "application/json; charset=utf-8",
+          body: Data(payload.utf8),
           keepAlive: keepAlive
         )
         return

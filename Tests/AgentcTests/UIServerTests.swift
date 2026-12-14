@@ -14,7 +14,6 @@ struct UIServerTests {
   func parseCLIOptions() throws {
     let defaultCmd = try #require(AgentcCommand.parseAsRoot(["ui"]) as? UICommand)
     #expect(defaultCmd.port == 0)
-    #expect(!defaultCmd.browser)
     #expect(!defaultCmd.noOpen)
     #expect(defaultCmd.workspace == nil)
     #expect(defaultCmd.profilesDir == nil)
@@ -24,7 +23,6 @@ struct UIServerTests {
       AgentcCommand.parseAsRoot([
         "ui",
         "--port", "8765",
-        "--browser",
         "--no-open",
         "--workspace", "/tmp/my-workspace",
         "--profiles-dir", "/tmp/my-profiles",
@@ -32,7 +30,6 @@ struct UIServerTests {
         "--runtime", "docker",
       ]) as? UICommand)
     #expect(configured.port == 8765)
-    #expect(configured.browser)
     #expect(configured.noOpen)
     #expect(configured.workspace == "/tmp/my-workspace")
     #expect(configured.profilesDir == "/tmp/my-profiles")
@@ -97,8 +94,8 @@ struct UIServerTests {
     #expect(UIRoute.parse(method: .GET, uri: "/does-not-exist") == .notFound)
   }
 
-  @Test("GET / serves HTML with injected token and no-store header")
-  func indexServesHTMLWithToken() async throws {
+  @Test("GET / serves API-only JSON status with no-store header")
+  func indexServesAPIStatus() async throws {
     let env = try TestEnvironment()
     defer { env.cleanup() }
 
@@ -106,11 +103,10 @@ struct UIServerTests {
     #expect(response.statusCode == 200)
     #expect(response.value(forHTTPHeaderField: "Cache-Control") == "no-store")
     let contentType = response.value(forHTTPHeaderField: "Content-Type") ?? ""
-    #expect(contentType.contains("text/html"))
+    #expect(contentType.contains("application/json"))
 
-    let html = String(decoding: data, as: UTF8.self)
-    #expect(html.contains("<!doctype html>"))
-    #expect(html.contains(env.server.authToken))
+    let body = String(decoding: data, as: UTF8.self)
+    #expect(body.contains(#""mode":"api-only""#))
   }
 
   @Test("/api/overview rejects missing or wrong token with 403 and succeeds with valid token")
