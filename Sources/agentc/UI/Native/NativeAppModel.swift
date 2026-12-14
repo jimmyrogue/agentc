@@ -259,8 +259,24 @@
     }
 
     func resetActiveProfileIdentity() {
-      self.activeProfileIdentity = service.resetProfileIdentity(profileName: activeProfileName)
-      showToast(L("已为 Profile「\(activeProfileName)」生成新设备指纹", "Generated new device identity for \(activeProfileName)"))
+      resetProfileIdentity(name: activeProfileName)
+    }
+
+    func resetProfileIdentity(name: String) {
+      let updated = service.resetProfileIdentity(profileName: name)
+      if name == activeProfileName {
+        self.activeProfileIdentity = updated
+      }
+      let svc = service
+      Task { [weak self] in
+        let fresh = await Task.detached(priority: .utility) {
+          try? svc.listProfiles()
+        }.value
+        guard let self, let fresh else { return }
+        self.profiles = fresh
+        self.lastResourcesRefreshAt = Date()
+      }
+      showToast(L("已为账号方案「\(name)」生成新设备指纹", "Reset device identity for \(name)"))
     }
 
     /// Lightweight preflight consistency checks across Proxy, Profile bound region, and guest TZ.

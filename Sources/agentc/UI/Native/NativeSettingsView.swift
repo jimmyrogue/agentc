@@ -302,6 +302,7 @@
   struct GlobalResourcesSettingsPane: View {
     @Bindable var model: NativeAppModel
     @State private var newProfileName = ""
+    @State private var pendingDeleteProfile: ProfileItem?
 
     var body: some View {
       NativePageScaffold(
@@ -312,32 +313,79 @@
       ) {
         NativeSection(
           model.L("账号方案", "Profiles"),
-          footer: model.L("每个方案独立保存登录状态和聊天记录。", "Each profile keeps isolated logins and chat history.")
+          footer: model.L("每个方案独立保存登录状态、聊天记录和设备指纹；换号时新建方案或重置指纹即可避免关联。", "Each profile isolates logins, chat history, and device identity. Create a new profile or reset identity when switching accounts.")
         ) {
           if let profiles = model.profiles?.profiles, !profiles.isEmpty {
             ForEach(Array(profiles.enumerated()), id: \.element.name) { idx, item in
               if idx > 0 { Divider() }
-              HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(item.name).font(.body.weight(.medium))
-                  Text("\(item.sizeFormatted) · \(model.shortenPath(item.homeDirectory))")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-                Spacer()
-                Button(model.L("访达", "Finder")) {
-                  model.revealPath(item.path)
-                }
-                .buttonStyle(NativeSecondaryButtonStyle())
-                if item.name != "default" {
-                  Button(role: .destructive) {
-                    model.deleteProfile(name: item.name)
-                  } label: {
-                    Image(systemName: "trash")
+              HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                  HStack(spacing: 6) {
+                    Text(item.name)
+                      .font(.body.weight(.medium))
+
+                    if let cc = item.boundCountryCode, !cc.isEmpty {
+                      let isRisky = ProxySidecar.unsupportedRegionCodes.contains(cc.uppercased())
+                      NativeBadge(
+                        text: cc.uppercased(),
+                        color: isRisky ? NativePalette.danger : NativePalette.success
+                      )
+                    } else {
+                      NativeBadge(text: model.L("未绑定地区", "Unbound"), color: .secondary)
+                    }
+
+                    ForEach(item.loggedInAgents, id: \.self) { agent in
+                      NativeBadge(text: agent, color: NativePalette.accent)
+                    }
+
+                    if !item.usedByWorkspaces.isEmpty {
+                      let wsLabel = item.usedByWorkspaces.count == 1
+                        ? item.usedByWorkspaces[0]
+                        : model.L("\(item.usedByWorkspaces.count) 个项目使用", "\(item.usedByWorkspaces.count) projects")
+                      NativeBadge(text: wsLabel, color: .secondary)
+                    }
                   }
-                  .buttonStyle(NativeDestructiveButtonStyle())
+
+                  HStack(spacing: 6) {
+                    Text(item.sizeFormatted)
+                    if let ip = item.lastExitIP, !ip.isEmpty {
+                      Text("· \(ip)")
+                    }
+                    if let tz = item.boundTimezone, !tz.isEmpty {
+                      Text("· \(tz)")
+                    }
+                    if let mid = item.machineIdPrefix, !mid.isEmpty {
+                      Text("· ID \(mid)…")
+                    }
+                  }
+                  .font(.caption.monospaced())
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+                  .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                  Button(model.L("重置指纹", "Reset ID")) {
+                    model.resetProfileIdentity(name: item.name)
+                  }
+                  .buttonStyle(NativeSecondaryButtonStyle())
+                  .help(model.L("重新生成设备 ID、MAC 并清除历史绑定地区", "Regenerate machine-id, MAC, and clear bound region"))
+
+                  Button(model.L("访达", "Finder")) {
+                    model.revealPath(item.path)
+                  }
+                  .buttonStyle(NativeSecondaryButtonStyle())
+
+                  if item.name != "default" {
+                    Button(role: .destructive) {
+                      pendingDeleteProfile = item
+                    } label: {
+                      Image(systemName: "trash")
+                    }
+                    .buttonStyle(NativeDestructiveButtonStyle())
+                  }
                 }
               }
               .padding(.horizontal, NativeMetrics.rowPadH)
@@ -350,7 +398,7 @@
           Divider()
 
           HStack(spacing: 8) {
-            TextField(model.L("新建方案名称（如 work）", "New profile name (e.g. work)"), text: $newProfileName)
+            TextField(model.L("新建方案名称（如 work-us）", "New profile name (e.g. work-us)"), text: $newProfileName)
               .textFieldStyle(.roundedBorder)
             Button(model.L("新建方案", "Create")) {
               model.createProfile(name: newProfileName)
@@ -362,6 +410,29 @@
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 9)
           .background(.quaternary.opacity(0.2))
+        }
+        .alert(
+          model.L("确认删除账号方案？", "Delete Profile?"),
+          isPresented: Binding(
+            get: { pendingDeleteProfile != nil },
+            set: { if !$0 { pendingDeleteProfile = nil } }
+          ),
+          presenting: pendingDeleteProfile
+        ) { target in
+          Button(model.L("删除", "Delete"), role: .destructive) {
+            model.deleteProfile(name: target.name)
+            pendingDeleteProfile = nil
+          }
+          Button(model.L("取消", "Cancel"), role: .cancel) {
+            pendingDeleteProfile = nil
+          }
+        } message: { target in
+          Text(
+            model.L(
+              "将永久删除「\(target.name)」（\(target.sizeFormatted)）内的所有登录状态、聊天记录和设备指纹，无法恢复。",
+              "Permanently deletes all logins, chat history, and device identity inside '\(target.name)' (\(target.sizeFormatted))."
+            )
+          )
         }
 
         NativeSection(model.L("内置工具脚本", "Built-in Scripts")) {

@@ -429,6 +429,14 @@ struct ProfileItem: Codable, Sendable, Equatable {
   let sizeBytes: Int64
   let sizeFormatted: String
   let lastModified: String?
+  let boundCountryCode: String?
+  let boundTimezone: String?
+  let lastExitIP: String?
+  let machineIdPrefix: String?
+  let guestMAC: String?
+  let defaultHostname: String?
+  let loggedInAgents: [String]
+  let usedByWorkspaces: [String]
 }
 
 struct ProfilesResponse: Codable, Sendable, Equatable {
@@ -1400,10 +1408,15 @@ final class UIService: Sendable {
       throw mapProfileError(error)
     }
 
+    let workspacesByProfile = mapWorkspacesByProfile()
+    let fm = FileManager.default
+
     var items: [ProfileItem] = []
     items.reserveCapacity(infos.count)
     for info in infos {
       if let details = try? manager.inspect(name: info.name) {
+        let identity = ProfileIdentityStore.loadOrCreate(in: details.path)
+        let agents = detectLoggedInAgents(homeDir: details.homeDirectory, fm: fm)
         items.append(
           ProfileItem(
             name: details.name,
@@ -1412,7 +1425,15 @@ final class UIService: Sendable {
             homeDirectoryExists: details.homeDirectoryExists,
             sizeBytes: details.sizeBytes,
             sizeFormatted: ProfilesCommand.formatSize(details.sizeBytes),
-            lastModified: details.lastModified.map(ProfilesCommand.formatDate)
+            lastModified: details.lastModified.map(ProfilesCommand.formatDate),
+            boundCountryCode: identity.boundCountryCode,
+            boundTimezone: identity.boundTimezone,
+            lastExitIP: identity.lastExitIP,
+            machineIdPrefix: String(identity.machineId.prefix(12)),
+            guestMAC: identity.guestMACString,
+            defaultHostname: identity.defaultHostname,
+            loggedInAgents: agents,
+            usedByWorkspaces: workspacesByProfile[details.name] ?? []
           ))
       }
     }
@@ -1421,6 +1442,35 @@ final class UIService: Sendable {
       storageDirectory: config.profilesDir.path,
       profiles: items
     )
+  }
+
+  private func detectLoggedInAgents(homeDir: URL, fm: FileManager) -> [String] {
+    let checks: [(label: String, paths: [String])] = [
+      ("Claude", [".claude/.credentials.json", ".claude.json", ".claude/projects"]),
+      ("Codex", [".codex/auth.json", ".codex/sessions"]),
+      ("Antigravity", [".gemini/antigravity-cli/brain", ".gemini/antigravity-cli"]),
+      ("Copilot", [".copilot/config.json", ".copilot/session-state"]),
+    ]
+    var result: [String] = []
+    for item in checks {
+      if item.paths.contains(where: { fm.fileExists(atPath: homeDir.appendingPathComponent($0).path) }) {
+        result.append(item.label)
+      }
+    }
+    return result
+  }
+
+  private func mapWorkspacesByProfile() -> [String: [String]] {
+    let persisted = loadPersistedState()
+    var map: [String: [String]] = [:]
+    for path in persisted.recentWorkspaces {
+      let wsURL = URL(fileURLWithPath: path)
+      let wsName = wsURL.lastPathComponent
+      let settings = try? ProjectSettings.findLocatedValidated(from: wsURL)?.settings
+      let prof = (settings?.agent?.profile?.isEmpty == false) ? settings!.agent!.profile! : "default"
+      map[prof, default: []].append(wsName)
+    }
+    return map
   }
 
   func deleteProfile(name: String) throws -> ProfilesResponse {
