@@ -124,7 +124,13 @@
           let localeGenURL = URL(fileURLWithPath: localeGenPath)
           let content = (try? Data(contentsOf: localeGenURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
           let entry = "\(lang) UTF-8"
-          if !content.split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == entry }) {
+          let hasEntry = content.split(separator: "\n").contains { line in
+            var s = line
+            while s.first?.isWhitespace == true { s = s.dropFirst() }
+            while s.last?.isWhitespace == true { s = s.dropLast() }
+            return s == entry
+          }
+          if !hasEntry {
             let updated = content.hasSuffix("\n") || content.isEmpty ? "\(content)\(entry)\n" : "\(content)\n\(entry)\n"
             try? Data(updated.utf8).write(to: localeGenURL)
           }
