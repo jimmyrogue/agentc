@@ -75,14 +75,14 @@
 
             Divider()
 
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
               Circle()
                 .fill((model.overview?.runtime.isEmpty == false) ? NativePalette.success : NativePalette.warning)
                 .frame(width: 7, height: 7)
               Text(runtimeShortLabel)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(NativePalette.textSecondary)
-                .lineLimit(1)
+                .fixedSize()
 
               if let cc = sidebarCountryCode {
                 Text(cc)

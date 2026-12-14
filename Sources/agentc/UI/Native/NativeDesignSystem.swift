@@ -691,36 +691,11 @@
           .padding(NativeMetrics.pagePadding)
           .frame(maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .top)
-          .background(NativeOverlayScrollerBridge())
         }
+        .scrollIndicators(.hidden)
         .scrollContentBackground(.hidden)
         .clipped()
       }
-    }
-  }
-
-  /// Forces the enclosing macOS NSScrollView to use sleek floating overlay scrollbars
-  /// instead of reserving a permanent legacy gray gutter when an external mouse is attached.
-  struct NativeOverlayScrollerBridge: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView {
-      let view = NSView(frame: .zero)
-      DispatchQueue.main.async { Self.configure(view) }
-      return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-      DispatchQueue.main.async { Self.configure(nsView) }
-    }
-
-    private static func configure(_ view: NSView) {
-      guard let scrollView = view.enclosingScrollView else { return }
-      if scrollView.scrollerStyle != .overlay {
-        scrollView.scrollerStyle = .overlay
-      }
-      if !scrollView.autohidesScrollers {
-        scrollView.autohidesScrollers = true
-      }
-      scrollView.scrollerInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 2)
     }
   }
 
