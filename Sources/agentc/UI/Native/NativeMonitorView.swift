@@ -9,7 +9,7 @@
         title: model.L("运行监控", "Monitor"),
         scopeBadge: "\(wsLabel) · \(windowLabel)",
         scopeIsGlobal: false,
-        subtitle: model.L("查看运行中的虚拟机、网络出口与遥测日志。", "Live VMs, outbound routes, and local telemetry.")
+        subtitle: model.L("看哪些在跑、花了多少 Token、连了什么网。", "Live sessions, token usage, and network activity.")
       ) {
         HStack(spacing: 8) {
           Button {
@@ -54,7 +54,7 @@
           NativeDropdown(
             selection: $model.monitorWorkspaceFilter,
             options: [
-              .init(value: "", title: model.L("全部工作区", "All Workspaces"))
+              .init(value: "", title: model.L("全部项目", "All Projects"))
             ] + (model.workspaces?.workspaces ?? []).map {
               .init(value: $0.path, title: $0.name)
             },
@@ -110,8 +110,8 @@
                 .font(.system(size: 13))
               Text(
                 model.L(
-                  "高频用量提醒 · 近 1 小时外联 \(data.totals.recentHourRequests) 次，窗口累计 Token \(compactNumber(data.totals.totalTokens))，请留意是否存在死循环调用。",
-                  "High activity alert · \(data.totals.recentHourRequests) reqs in last 1h, \(compactNumber(data.totals.totalTokens)) tokens in window."
+                  "用量偏高 · 近 1 小时发了 \(data.totals.recentHourRequests) 次请求，看看是不是卡死循环了。",
+                  "High activity · \(data.totals.recentHourRequests) requests in the last hour. Check for loops."
                 )
               )
               .font(.caption)
@@ -158,7 +158,7 @@
 
     private var wsLabel: String {
       model.monitorWorkspaceFilter.isEmpty
-        ? model.L("全部工作区", "All Workspaces")
+        ? model.L("全部项目", "All Projects")
         : URL(fileURLWithPath: model.monitorWorkspaceFilter).lastPathComponent
     }
 
@@ -238,7 +238,7 @@
 
         NativeSection(model.L("Skill 使用", "Skills Used")) {
           if data.skills.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无 Skill 调用记录", "No Skill invocations"))
+            NativeEmptyCardRow(text: model.L("还没有用过 Skill", "No skills used yet"))
           } else {
             ForEach(Array(data.skills.prefix(12).enumerated()), id: \.element.name) { idx, sk in
               if idx > 0 { Divider() }
@@ -273,7 +273,7 @@
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         NativeSection(model.L("访问的网站与连接", "Outbound Connections")) {
           if data.domains.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无访问记录（开启代理后自动统计）", "No outbound connections yet"))
+            NativeEmptyCardRow(text: model.L("还没有联网记录（开代理后自动记录）", "No connections yet (recorded when proxy is on)"))
           } else {
             let topDomains = Array(data.domains.prefix(40))
             ForEach(Array(topDomains.enumerated()), id: \.element.host) { idx, dom in

@@ -10,7 +10,7 @@
         title: model.L("工作区", "Workspaces"),
         scopeBadge: "\(workspaceItems.count)",
         scopeIsGlobal: false,
-        subtitle: model.L("添加代码目录，在独立隔离环境里一键启动 Agent。", "Add a project folder and launch an isolated agent in one click.")
+        subtitle: model.L("选个项目文件夹，点一下就能开始干活。", "Pick a project folder and launch in one click.")
       ) {
         HStack(spacing: 8) {
           if let proxy = model.proxyStatus, proxy.enabled {
@@ -29,7 +29,7 @@
           Button {
             Task { await model.pickAndAddWorkspace() }
           } label: {
-            Label(model.L("添加工作区", "Add Workspace"), systemImage: "plus")
+            Label(model.L("添加项目", "Add Project"), systemImage: "plus")
           }
           .buttonStyle(NativePrimaryButtonStyle())
         }
@@ -73,14 +73,14 @@
                 .font(.headline)
               Text(
                 model.L(
-                  "三步开始：1. 在「网络代理」选好节点 → 2. 添加代码目录 → 3. 点启动进入隔离终端。",
-                  "3 steps: 1. Pick a node in Network Proxy → 2. Add a project folder → 3. Click Launch."
+                  "先在左侧「网络代理」选好线路，再添加文件夹点启动。",
+                  "Pick a route in Network Proxy, add a folder, then click Launch."
                 )
               )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-              Button(model.L("添加工作区", "Add Workspace")) {
+              Button(model.L("添加项目", "Add Project")) {
                 Task { await model.pickAndAddWorkspace() }
               }
               .buttonStyle(NativePrimaryButtonStyle())
@@ -125,11 +125,11 @@
     let setup: SetupStatusResponse
 
     var body: some View {
-      NativeSection(model.L("首次使用准备", "First-Run Setup")) {
+      NativeSection(model.L("首次准备", "First-Run Setup")) {
         VStack(alignment: .leading, spacing: 10) {
           HStack {
             Label {
-              Text(model.L("需要下载运行组件和 Linux 内核", "Downloads runtime components and Linux kernel"))
+              Text(model.L("还差几个运行文件，点一下自动装好。", "A few runtime files are needed. Click to install."))
                 .font(.body.weight(.medium))
             } icon: {
               Image(systemName: setup.error != nil ? "exclamationmark.triangle.fill" : "sparkles")
@@ -541,7 +541,7 @@
           TextField(defaultFolderName, text: $nameDraft)
             .textFieldStyle(.roundedBorder)
             .onSubmit { saveAndDismiss() }
-          Text(model.L("留空则使用目录原名，不会修改本机文件夹名称。", "Leave blank to use folder name. Does not rename the folder on disk."))
+          Text(model.L("只改这里显示的名字，不会改你电脑里的文件夹。", "Changes the display name here only. Your folder on disk stays untouched."))
             .font(.caption2)
             .foregroundStyle(NativePalette.textTertiary)
         }
@@ -680,8 +680,8 @@
     private static let recommendedImages: [PresetImage] = [
       PresetImage(
         ref: "ghcr.io/jimmyrogue/agentc-dev:latest",
-        zhTitle: "全能云开发镜像 (agentc-dev · 推荐)",
-        enTitle: "Full Cloud Dev (agentc-dev · Recommended)"
+        zhTitle: "全能开发版 (agentc-dev · 推荐)",
+        enTitle: "Full Dev (agentc-dev · Recommended)"
       ),
       PresetImage(
         ref: "ubuntu:24.04",
@@ -729,7 +729,7 @@
 
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
           GridRow {
-            Text(model.L("容器镜像", "Image"))
+            Text(model.L("系统镜像", "Image"))
               .font(.caption.weight(.medium))
               .foregroundStyle(NativePalette.textSecondary)
               .frame(width: 72, alignment: .leading)
@@ -741,7 +741,7 @@
           }
 
           GridRow {
-            Text(model.L("性能配额", "Compute"))
+            Text(model.L("电脑配置", "Resources"))
               .font(.caption.weight(.medium))
               .foregroundStyle(NativePalette.textSecondary)
             HStack(spacing: 8) {
@@ -760,7 +760,7 @@
           }
 
           GridRow {
-            Text(model.L("终端与账号", "Terminal & Profile"))
+            Text(model.L("终端和账号", "Terminal & Profile"))
               .font(.caption.weight(.medium))
               .foregroundStyle(NativePalette.textSecondary)
             HStack(spacing: 8) {
@@ -777,25 +777,6 @@
                 leadingIcon: "person.crop.circle"
               )
               .frame(width: 148)
-            }
-          }
-
-          if !model.nonInteractiveEnvPresets.isEmpty {
-            GridRow {
-              Text(model.L("预装工具", "Toolchains"))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-              HStack(spacing: 6) {
-                ForEach(model.nonInteractiveEnvPresets.prefix(6), id: \.self) { preset in
-                  NativeFilterChip(
-                    title: preset,
-                    isSelected: currentEnvLayers.contains(preset),
-                    monospaced: true
-                  ) {
-                    toggleEnvLayer(preset)
-                  }
-                }
-              }
             }
           }
         }
@@ -821,8 +802,8 @@
             .font(.headline)
           Text(
             model.L(
-              "输入任意 Docker Hub / GHCR / OCI 镜像地址（需支持 arm64 Linux），首次启动时会自动拉取。",
-              "Enter any Docker Hub / GHCR / OCI image reference (arm64 Linux). It will be pulled automatically on first launch."
+              "输入任意镜像地址（支持 arm64 Linux），启动时自动下载。",
+              "Enter any arm64 Linux image reference. Pulled automatically on launch."
             )
           )
           .font(.caption)
@@ -883,7 +864,7 @@
       options.append(
         .init(
           value: "",
-          title: model.L("官方精简默认 (claudec:latest)", "Official Minimal (claudec:latest)")
+          title: model.L("精简默认版 (claudec)", "Minimal Default (claudec)")
             + (defaultHasLocal ? downloadedSuffix : "")
         )
       )
@@ -914,12 +895,6 @@
         )
       )
       return options
-    }
-
-    private var currentEnvLayers: [String] {
-      (currentAgent.configurations ?? workspace.envLayers).filter {
-        !model.interactiveAgentIDs.contains($0)
-      }
     }
 
     private var imageBinding: Binding<String> {
@@ -1062,22 +1037,6 @@
           )
         }
       )
-    }
-
-    private func toggleEnvLayer(_ preset: String) {
-      var s = currentSettings
-      var a = s.agent ?? ProjectSettings.AgentSettings()
-      let existing = a.configurations ?? []
-      let agentId = existing.last(where: { model.interactiveAgentIDs.contains($0) }) ?? workspace.defaultAgent
-      var layers = existing.filter { !model.interactiveAgentIDs.contains($0) }
-      if let idx = layers.firstIndex(of: preset) {
-        layers.remove(at: idx)
-      } else {
-        layers.append(preset)
-      }
-      a.configurations = layers + [agentId]
-      s.agent = a
-      model.saveProjectSettings(s, workspacePath: workspace.path)
     }
   }
 #endif
