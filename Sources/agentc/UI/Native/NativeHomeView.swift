@@ -198,27 +198,28 @@
     let onToggleExpand: () -> Void
 
     @State private var selectedAgentId: String = "claude"
+    @State private var showAppearanceSheet = false
 
     var body: some View {
       VStack(spacing: 0) {
         HStack(spacing: 12) {
-          ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-              .fill(.quaternary.opacity(0.75))
-              .frame(width: 34, height: 34)
-              .overlay(
-                Image(systemName: "folder.fill")
-                  .font(.system(size: 15))
-                  .foregroundStyle(.secondary)
-              )
-            if isRunning {
-              Circle()
-                .fill(.green)
-                .frame(width: 9, height: 9)
-                .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5))
-                .offset(x: 2, y: 2)
+          Button {
+            showAppearanceSheet = true
+          } label: {
+            ZStack(alignment: .bottomTrailing) {
+              WorkspaceIconBadge(icon: workspace.icon, colorToken: workspace.iconColor, size: 34)
+              if isRunning {
+                Circle()
+                  .fill(.green)
+                  .frame(width: 9, height: 9)
+                  .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5))
+                  .offset(x: 2, y: 2)
+              }
             }
           }
+          .buttonStyle(.plain)
+          .focusEffectDisabled()
+          .help(model.L("点击修改项目名称与图标", "Click to edit name & icon"))
 
           VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
@@ -323,6 +324,12 @@
         .contentShape(Rectangle())
         .contextMenu {
           Button {
+            showAppearanceSheet = true
+          } label: {
+            Label(model.L("重命名与更换图标…", "Rename & Change Icon…"), systemImage: "pencil")
+          }
+          Divider()
+          Button {
             Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
           } label: {
             Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
@@ -357,6 +364,9 @@
       .onChange(of: workspace.defaultAgent) { _, newValue in
         selectedAgentId = newValue
       }
+      .sheet(isPresented: $showAppearanceSheet) {
+        WorkspaceAppearanceSheet(model: model, workspace: workspace)
+      }
     }
 
     private var effectiveAgent: KnownAgentDescriptor {
@@ -370,6 +380,286 @@
       agent.configurations = envLayers + [agentId]
       settings.agent = agent
       model.saveProjectSettings(settings, workspacePath: workspace.path)
+    }
+  }
+
+  private struct WorkspaceIconBadge: View {
+    let icon: String?
+    let colorToken: String?
+    var size: CGFloat = 34
+
+    private static let colorMap: [String: Color] = [
+      "blue": .blue,
+      "indigo": .indigo,
+      "purple": .purple,
+      "pink": .pink,
+      "red": .red,
+      "orange": .orange,
+      "yellow": .yellow,
+      "green": .green,
+      "teal": .teal,
+    ]
+
+    private var tintColor: Color? {
+      guard let token = colorToken, !token.isEmpty, token != "gray" else { return nil }
+      return Self.colorMap[token]
+    }
+
+    private var trimmedIcon: String {
+      icon?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private var isEmojiIcon: Bool {
+      guard !trimmedIcon.isEmpty else { return false }
+      return trimmedIcon.unicodeScalars.contains { scalar in
+        scalar.properties.isEmojiPresentation || scalar.value > 0x2300
+      }
+    }
+
+    var body: some View {
+      let radius = max(7, size * 0.24)
+      RoundedRectangle(cornerRadius: radius, style: .continuous)
+        .fill(tintColor.map { $0.opacity(0.14) } ?? Color.secondary.opacity(0.12))
+        .frame(width: size, height: size)
+        .overlay {
+          if isEmojiIcon {
+            Text(String(trimmedIcon.prefix(2)))
+              .font(.system(size: size * 0.52))
+          } else {
+            Image(systemName: trimmedIcon.isEmpty ? "folder.fill" : trimmedIcon)
+              .font(.system(size: size * 0.44, weight: .medium))
+              .foregroundStyle(tintColor ?? .secondary)
+          }
+        }
+    }
+  }
+
+  private struct WorkspaceAppearanceSheet: View {
+    @Bindable var model: NativeAppModel
+    let workspace: WorkspaceSummary
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var nameDraft: String
+    @State private var selectedIcon: String
+    @State private var customEmoji: String
+    @State private var selectedColor: String
+
+    private static let presetIcons: [String] = [
+      "folder.fill",
+      "terminal.fill",
+      "chevron.left.forwardslash.chevron.right",
+      "iphone",
+      "laptopcomputer",
+      "globe",
+      "cpu",
+      "hammer.fill",
+      "cube.fill",
+      "bolt.fill",
+      "sparkles",
+      "flame.fill",
+      "leaf.fill",
+      "shield.fill",
+      "server.rack",
+      "cloud.fill",
+      "book.fill",
+      "doc.text.fill",
+      "paintbrush.fill",
+      "wrench.and.screwdriver.fill",
+      "gamecontroller.fill",
+      "cart.fill",
+      "music.note",
+      "antenna.radiowaves.left.and.right",
+    ]
+
+    private static let colorOptions: [(id: String, color: Color)] = [
+      ("gray", .secondary),
+      ("blue", .blue),
+      ("indigo", .indigo),
+      ("purple", .purple),
+      ("pink", .pink),
+      ("red", .red),
+      ("orange", .orange),
+      ("yellow", .yellow),
+      ("green", .green),
+      ("teal", .teal),
+    ]
+
+    init(model: NativeAppModel, workspace: WorkspaceSummary) {
+      self.model = model
+      self.workspace = workspace
+      _nameDraft = State(initialValue: workspace.customName ?? "")
+      let rawIcon = workspace.icon?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let isEmoji = rawIcon.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value > 0x2300 }
+      _selectedIcon = State(initialValue: isEmoji ? "" : (rawIcon.isEmpty ? "folder.fill" : rawIcon))
+      _customEmoji = State(initialValue: isEmoji ? rawIcon : "")
+      _selectedColor = State(initialValue: workspace.iconColor ?? "gray")
+    }
+
+    private var defaultFolderName: String {
+      URL(fileURLWithPath: workspace.path).lastPathComponent
+    }
+
+    private var effectiveIcon: String? {
+      let emoji = customEmoji.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !emoji.isEmpty { return String(emoji.prefix(2)) }
+      if selectedIcon.isEmpty || selectedIcon == "folder.fill" { return nil }
+      return selectedIcon
+    }
+
+    private var effectiveColor: String? {
+      selectedColor == "gray" ? nil : selectedColor
+    }
+
+    private var previewName: String {
+      let trimmed = nameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? defaultFolderName : trimmed
+    }
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 16) {
+        HStack(spacing: 12) {
+          WorkspaceIconBadge(icon: effectiveIcon, colorToken: effectiveColor, size: 44)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(previewName)
+              .font(.headline)
+              .lineLimit(1)
+            Text(model.shortenPath(workspace.path))
+              .font(.caption.monospaced())
+              .foregroundStyle(NativePalette.textSecondary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+          Spacer()
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+        VStack(alignment: .leading, spacing: 6) {
+          Text(model.L("显示名称", "Display Name"))
+            .font(.caption.weight(.medium))
+            .foregroundStyle(NativePalette.textSecondary)
+          TextField(defaultFolderName, text: $nameDraft)
+            .textFieldStyle(.roundedBorder)
+            .onSubmit { saveAndDismiss() }
+          Text(model.L("留空则使用目录原名，不会修改本机文件夹名称。", "Leave blank to use folder name. Does not rename the folder on disk."))
+            .font(.caption2)
+            .foregroundStyle(NativePalette.textTertiary)
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+          Text(model.L("图标颜色", "Icon Color"))
+            .font(.caption.weight(.medium))
+            .foregroundStyle(NativePalette.textSecondary)
+          HStack(spacing: 10) {
+            ForEach(Self.colorOptions, id: \.id) { opt in
+              let isSelected = selectedColor == opt.id
+              Button {
+                selectedColor = opt.id
+              } label: {
+                Circle()
+                  .fill(opt.color)
+                  .frame(width: 20, height: 20)
+                  .overlay(
+                    Circle()
+                      .strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: isSelected ? 2 : 0)
+                      .padding(2)
+                  )
+                  .overlay(
+                    Circle()
+                      .strokeBorder(opt.color, lineWidth: isSelected ? 1.5 : 0)
+                      .padding(-2.5)
+                  )
+              }
+              .buttonStyle(.plain)
+              .focusEffectDisabled()
+            }
+          }
+        }
+
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            Text(model.L("选择图标", "Choose Icon"))
+              .font(.caption.weight(.medium))
+              .foregroundStyle(NativePalette.textSecondary)
+            Spacer()
+            HStack(spacing: 6) {
+              Text(model.L("或 Emoji", "or Emoji"))
+                .font(.caption2)
+                .foregroundStyle(NativePalette.textTertiary)
+              TextField("🚀", text: $customEmoji)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 56)
+                .multilineTextAlignment(.center)
+                .onChange(of: customEmoji) { _, newValue in
+                  if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    selectedIcon = ""
+                  }
+                }
+            }
+          }
+
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+            ForEach(Self.presetIcons, id: \.self) { symbol in
+              let isSelected = customEmoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && (selectedIcon == symbol || (selectedIcon.isEmpty && symbol == "folder.fill"))
+              Button {
+                customEmoji = ""
+                selectedIcon = symbol
+              } label: {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
+                  .frame(height: 34)
+                  .overlay(
+                    Image(systemName: symbol)
+                      .font(.system(size: 14, weight: .medium))
+                      .foregroundStyle(isSelected ? Color.accentColor : NativePalette.textPrimary)
+                  )
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                      .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                  )
+              }
+              .buttonStyle(.plain)
+              .focusEffectDisabled()
+            }
+          }
+        }
+
+        Divider()
+
+        HStack {
+          Button(model.L("恢复默认", "Reset")) {
+            nameDraft = ""
+            selectedIcon = "folder.fill"
+            customEmoji = ""
+            selectedColor = "gray"
+          }
+          .buttonStyle(.plain)
+          .foregroundStyle(NativePalette.textSecondary)
+          Spacer()
+          Button(model.L("取消", "Cancel")) {
+            dismiss()
+          }
+          .keyboardShortcut(.cancelAction)
+          Button(model.L("保存", "Save")) {
+            saveAndDismiss()
+          }
+          .buttonStyle(.borderedProminent)
+          .keyboardShortcut(.defaultAction)
+        }
+      }
+      .padding(20)
+      .frame(width: 420)
+    }
+
+    private func saveAndDismiss() {
+      model.updateWorkspaceAppearance(
+        path: workspace.path,
+        displayName: nameDraft,
+        icon: effectiveIcon,
+        iconColor: effectiveColor
+      )
+      dismiss()
     }
   }
 

@@ -246,6 +246,9 @@
 
     var activeWorkspaceName: String {
       let path = activeWorkspacePath
+      if let match = workspaces?.workspaces.first(where: { $0.path == path }) {
+        return match.name
+      }
       return path.isEmpty ? "workspace" : URL(fileURLWithPath: path).lastPathComponent
     }
 
@@ -410,6 +413,25 @@
         projectCache.removeValue(forKey: path)
         if expandedWorkspacePath == path { expandedWorkspacePath = nil }
         reloadActiveProject()
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func updateWorkspaceAppearance(
+      path: String,
+      displayName: String?,
+      icon: String?,
+      iconColor: String?
+    ) {
+      do {
+        self.workspaces = try service.updateWorkspaceAppearance(
+          path: path,
+          displayName: displayName,
+          icon: icon,
+          iconColor: iconColor
+        )
+        showToast(L("项目外观已更新", "Workspace appearance updated"))
       } catch {
         showToast(error.localizedDescription, isError: true)
       }

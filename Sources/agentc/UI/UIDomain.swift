@@ -62,13 +62,25 @@ struct UIServiceConfig: Sendable {
   }
 }
 
+struct WorkspaceAppearance: Codable, Sendable, Equatable {
+  var displayName: String?
+  var icon: String?
+  var iconColor: String?
+}
+
 struct UIPersistedState: Codable, Sendable, Equatable {
   var recentWorkspaces: [String]
   var preferredTerminal: String?
+  var workspaceAppearances: [String: WorkspaceAppearance]
 
-  init(recentWorkspaces: [String] = [], preferredTerminal: String? = nil) {
+  init(
+    recentWorkspaces: [String] = [],
+    preferredTerminal: String? = nil,
+    workspaceAppearances: [String: WorkspaceAppearance] = [:]
+  ) {
     self.recentWorkspaces = recentWorkspaces
     self.preferredTerminal = preferredTerminal
+    self.workspaceAppearances = workspaceAppearances
   }
 
   init(from decoder: any Decoder) throws {
@@ -77,6 +89,8 @@ struct UIPersistedState: Codable, Sendable, Equatable {
       try container.decodeIfPresent([String].self, forKey: .recentWorkspaces) ?? []
     self.preferredTerminal = try container.decodeIfPresent(
       String.self, forKey: .preferredTerminal)
+    self.workspaceAppearances =
+      try container.decodeIfPresent([String: WorkspaceAppearance].self, forKey: .workspaceAppearances) ?? [:]
   }
 }
 
@@ -293,6 +307,9 @@ struct OverviewResponse: Codable, Sendable, Equatable {
 struct WorkspaceSummary: Codable, Sendable, Equatable {
   let path: String
   let name: String
+  let customName: String?
+  let icon: String?
+  let iconColor: String?
   let defaultAgent: String
   let envLayers: [String]
   let image: String?
@@ -685,6 +702,40 @@ final class UIService: Sendable {
     )
   }
 
+  func updateWorkspaceAppearance(
+    path: String,
+    displayName: String?,
+    icon: String?,
+    iconColor: String?
+  ) throws -> WorkspacesResponse {
+    let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedPath.isEmpty else {
+      throw UIServiceError(.badRequest, "Workspace path must not be empty.")
+    }
+    let targetPath = URL(fileURLWithPath: Self.expandTilde(trimmedPath)).standardizedFileURL.path
+    let cleanName = displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanIcon = icon?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanColor = iconColor?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    let appearance = WorkspaceAppearance(
+      displayName: (cleanName?.isEmpty == false) ? cleanName : nil,
+      icon: (cleanIcon?.isEmpty == false) ? cleanIcon : nil,
+      iconColor: (cleanColor?.isEmpty == false) ? cleanColor : nil
+    )
+
+    stateLock.withLock { _ in
+      var state = loadPersistedState()
+      if appearance.displayName == nil && appearance.icon == nil && appearance.iconColor == nil {
+        state.workspaceAppearances.removeValue(forKey: targetPath)
+      } else {
+        state.workspaceAppearances[targetPath] = appearance
+      }
+      savePersistedState(state)
+    }
+
+    return listWorkspaces()
+  }
+
   func monitor(window: String?, workspace: String?) -> MonitorResponse {
     UITelemetry.buildSnapshot(
       profilesDir: config.profilesDir,
@@ -997,6 +1048,7 @@ final class UIService: Sendable {
       ["claude", "codex", "copilot", "agy"]
         + configurationItems().filter(\.isInteractiveAgent).map(\.name)
     )
+    let appearances = stateLock.withLock { _ in loadPersistedState().workspaceAppearances }
     return paths.map { wsPath in
       let wsURL = URL(fileURLWithPath: wsPath).standardizedFileURL
       let loaded = ProjectSettings.load(fromFolder: wsURL)
@@ -1005,9 +1057,15 @@ final class UIService: Sendable {
       let defaultAgent = configs.last(where: { interactiveIds.contains($0) }) ?? "claude"
       let envLayers = configs.filter { !interactiveIds.contains($0) }
       let issues = Self.collectProjectIssues(settings: settings, workspaceURL: wsURL)
+      let appearance = appearances[wsURL.path]
+      let customName = appearance?.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let resolvedName = (customName?.isEmpty == false) ? customName! : wsURL.lastPathComponent
       return WorkspaceSummary(
         path: wsPath,
-        name: wsURL.lastPathComponent,
+        name: resolvedName,
+        customName: (customName?.isEmpty == false) ? customName : nil,
+        icon: appearance?.icon,
+        iconColor: appearance?.iconColor,
         defaultAgent: defaultAgent,
         envLayers: envLayers,
         image: settings.agent?.image,
