@@ -157,19 +157,72 @@
             Divider()
 
             HStack(alignment: .center, spacing: 16) {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(model.L("测速与出口检查", "Connection Check"))
-                  .font(.body.weight(.medium))
+              VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                  Text(model.L("Claude 环境检测", "Claude Environment Check"))
+                    .font(.body.weight(.medium))
+                  if let res = model.proxyTestResult {
+                    let (badgeText, badgeColor): (String, Color) = {
+                      switch res.verdict {
+                      case "clean":
+                        return (model.L("干净住宅 / 推荐", "Clean · Recommended"), NativePalette.success)
+                      case "datacenter":
+                        return (model.L("机房/代理 · 建议挂住宅落地", "Datacenter / Proxy"), NativePalette.warning)
+                      default:
+                        return (model.L("高风险 / 不可用", "Blocked / Risky"), NativePalette.danger)
+                      }
+                    }()
+                    NativeBadge(text: badgeText, color: badgeColor)
+                  }
+                }
+
                 if let res = model.proxyTestResult {
                   if res.ok {
-                    Text(
-                      model.L(
-                        "可用 · DNS \(res.dnsLatencyMs ?? 0)ms · HTTPS \(res.httpLatencyMs ?? 0)ms · 出口 \(res.exitIP ?? "-")",
-                        "OK · DNS \(res.dnsLatencyMs ?? 0)ms · HTTPS \(res.httpLatencyMs ?? 0)ms · Exit \(res.exitIP ?? "-")"
+                    let location = [res.city, res.countryCode].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+                    let ipType: String = {
+                      if res.isProxy == true { return model.L("已知代理 / VPN", "Proxy / VPN") }
+                      if res.isHosting == true { return model.L("机房 IP (Hosting)", "Datacenter (Hosting)") }
+                      if res.isMobile == true { return model.L("移动网络 (Mobile)", "Mobile ISP") }
+                      if res.isHosting == false { return model.L("住宅 / 家宽 ISP", "Residential ISP") }
+                      return model.L("未知类型", "Unknown")
+                    }()
+                    let dualText: String = {
+                      if let eq = res.dualExitConsistent {
+                        return eq
+                          ? model.L("双出口一致（默认 = Cloudflare）", "Dual-exit aligned (Default = Cloudflare)")
+                          : model.L("双出口不一致（默认 \(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-")）", "Split exit (Default \(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-"))")
+                      }
+                      return model.L("出口 \(res.exitIP ?? "-")", "Exit \(res.exitIP ?? "-")")
+                    }()
+                    VStack(alignment: .leading, spacing: 3) {
+                      Text(
+                        model.L(
+                          "出口 \(res.exitIP ?? "-")\(location.isEmpty ? "" : " · \(location)") · \(ipType)",
+                          "Exit \(res.exitIP ?? "-")\(location.isEmpty ? "" : " · \(location)") · \(ipType)"
+                        )
                       )
-                    )
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.green)
+                      .font(.caption.monospaced())
+                      .foregroundStyle(res.unsupportedRegion == true ? NativePalette.danger : NativePalette.textPrimary)
+                      .textSelection(.enabled)
+
+                      if let isp = res.isp, !isp.isEmpty {
+                        Text("\(isp)\(res.asn.map { " · \($0)" } ?? "")")
+                          .font(.caption2.monospaced())
+                          .foregroundStyle(.secondary)
+                      }
+
+                      Text(
+                        "\(dualText) · DNS \(res.dnsLatencyMs ?? 0)ms · API \(res.apiLatencyMs ?? 0)ms"
+                      )
+                      .font(.caption2.monospaced())
+                      .foregroundStyle(res.dualExitConsistent == false ? NativePalette.warning : .secondary)
+
+                      if res.unsupportedRegion == true {
+                        Text(model.L("警告：出口位于 Anthropic 不支持地区，请更换海外节点。", "Warning: exit region is not supported by Anthropic."))
+                          .font(.caption)
+                          .foregroundStyle(NativePalette.danger)
+                      }
+                    }
                   } else {
                     Text(res.error ?? model.L("连接失败", "Connection failed"))
                       .font(.caption.monospaced())
@@ -177,7 +230,7 @@
                       .textSelection(.enabled)
                   }
                 } else {
-                  Text(model.L("检查代理是否通畅，并查看最终出口 IP。", "Check connectivity and inspect final exit IP."))
+                  Text(model.L("一键检测出口 IP 类型（住宅/机房）、双出口一致性、地区合规与 api.anthropic.com 延迟。", "Check IP type (residential vs datacenter), Cloudflare exit parity, region compliance, and api.anthropic.com latency."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -688,6 +741,7 @@
     @State private var socks5Proxy = ""
     @State private var socks5Dns = ""
     @State private var telemetryMode = "minimal"
+    @State private var strictRegionGuard = false
     @State private var showCustomSocks5 = false
 
     private var currentSettings: ProjectSettings {
@@ -708,6 +762,7 @@
         || socks5Proxy != (a?.socks5Proxy ?? "")
         || socks5Dns != (a?.socks5Dns ?? "")
         || telemetryMode != savedMode
+        || strictRegionGuard != (a?.strictRegionGuard ?? false)
     }
 
     var body: some View {
@@ -888,6 +943,17 @@
             )
             .frame(width: NativeMetrics.controlWidth)
           }
+
+          Divider()
+
+          NativeSettingRow(
+            model.L("高危或跨区时阻止启动", "Strict Region Guard"),
+            subtitle: model.L("出口位于不支持地区（CN/HK/MO）或跨区时拦住启动。", "Block VM launch on unsupported (CN/HK/MO) or mismatched regions.")
+          ) {
+            Toggle("", isOn: $strictRegionGuard)
+              .toggleStyle(.switch)
+              .labelsHidden()
+          }
         }
 
         if let pid = model.activeProfileIdentity {
@@ -981,6 +1047,7 @@
       } else {
         telemetryMode = (a?.disableTelemetry ?? true) ? "minimal" : "default"
       }
+      strictRegionGuard = a?.strictRegionGuard ?? false
       model.refreshActiveProfileIdentity()
     }
 
@@ -1012,6 +1079,7 @@
       a.socks5Dns = trimmed(socks5Dns)
       a.telemetryMode = telemetryMode
       a.disableTelemetry = telemetryMode != "default"
+      a.strictRegionGuard = strictRegionGuard
       s.agent = a
       model.saveProjectSettings(s, toastMessage: model.L("已保存伪装与网络设置", "Saved persona settings"))
     }

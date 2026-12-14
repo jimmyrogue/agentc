@@ -68,6 +68,9 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     /// keeps auto-updater & feature flags), "silent" (sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1),
     /// or "default" (no telemetry env overrides).
     public var telemetryMode: String?
+    /// When true, blocks launching a VM session if proxy is unavailable, exits in an unsupported
+    /// region (e.g. CN/HK/MO), or mismatches the Profile's bound region.
+    public var strictRegionGuard: Bool?
     public var mcpProxy: MCPProxySettings?
     public var acp: ACPSettings?
 
@@ -117,6 +120,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       hostBinaries: [HostBinaryMapping]? = nil,
       disableTelemetry: Bool? = nil,
       telemetryMode: String? = nil,
+      strictRegionGuard: Bool? = nil,
       mcpProxy: MCPProxySettings? = nil,
       acp: ACPSettings? = nil
     ) {
@@ -141,6 +145,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.hostBinaries = hostBinaries
       self.disableTelemetry = disableTelemetry
       self.telemetryMode = telemetryMode
+      self.strictRegionGuard = strictRegionGuard
       self.mcpProxy = mcpProxy
       self.acp = acp
     }

@@ -270,8 +270,20 @@
       let hasCustomSocks = !(project?.settings.agent?.socks5Proxy ?? "").isEmpty
 
       if !proxyEnabled && !hasCustomSocks {
-        warnings.append(L("未开启全局代理或 SOCKS5，当前将以本机直连运行。", "Global Proxy and SOCKS5 are off; VM will use direct host network."))
+        warnings.append(L("未开启网络代理，当前将以本机直连运行。", "Network Proxy and SOCKS5 are off; VM will use direct host network."))
         return warnings
+      }
+
+      if proxyEnabled,
+        let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty,
+        ProxySidecar.unsupportedRegionCodes.contains(routeCC)
+      {
+        warnings.append(
+          L(
+            "高危地区警告：当前代理出口位于 \(routeCC)，不在 Anthropic 支持地区名单内，请切换海外节点。",
+            "Unsupported region: current proxy exits in \(routeCC), which is not supported by Anthropic."
+          )
+        )
       }
 
       if proxyEnabled,
@@ -281,7 +293,7 @@
       {
         warnings.append(
           L(
-            "跨区提醒：Profile「\(activeProfileName)」历史绑定地区为 \(boundCC)，当前节点出口为 \(routeCC)，建议切回同区节点或使用独立 Profile。",
+            "跨区提醒：账号方案「\(activeProfileName)」历史绑定地区为 \(boundCC)，当前出口为 \(routeCC)，建议切回同区节点或新建独立账号。",
             "Region mismatch: Profile '\(activeProfileName)' was bound to \(boundCC), current route exits in \(routeCC)."
           )
         )
@@ -294,12 +306,38 @@
       {
         warnings.append(
           L(
-            "时区错位：工作区手动时区为 \(explicitTZ)，与当前线路时区 \(routeTZ) 不一致。",
-            "Timezone mismatch: workspace TZ (\(explicitTZ)) differs from route TZ (\(routeTZ))."
+            "时区不一致：手动时区为 \(explicitTZ)，当前线路时区为 \(routeTZ)。",
+            "Timezone mismatch: manual TZ (\(explicitTZ)) differs from route TZ (\(routeTZ))."
           )
         )
       }
       return warnings
+    }
+
+    func launchBlockReason(for workspacePath: String) -> String? {
+      let proj = loadProject(for: workspacePath)
+      guard proj?.settings.agent?.strictRegionGuard == true else { return nil }
+      let proxyEnabled = proxyStatus?.enabled == true
+      let hasCustomSocks = !(proj?.settings.agent?.socks5Proxy ?? "").isEmpty
+      if !proxyEnabled && !hasCustomSocks {
+        return L("已开启启动保护：请先开启网络代理或配置 SOCKS5。", "Launch blocked: enable Network Proxy or configure SOCKS5 first.")
+      }
+      if proxyEnabled, (proxyStatus?.selectedNode ?? "").isEmpty {
+        return L("已开启启动保护：当前未选择可用代理节点。", "Launch blocked: no proxy node selected.")
+      }
+      if proxyEnabled,
+        let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty
+      {
+        if ProxySidecar.unsupportedRegionCodes.contains(routeCC) {
+          return L("已拦截启动：当前出口地区 \(routeCC) 不在支持名单内，请先切换节点。", "Launch blocked: exit region \(routeCC) is unsupported.")
+        }
+        let profName = (proj?.settings.agent?.profile?.isEmpty == false) ? proj!.settings.agent!.profile! : "default"
+        let identity = service.getProfileIdentity(profileName: profName)
+        if let boundCC = identity.boundCountryCode?.uppercased(), !boundCC.isEmpty, boundCC != routeCC {
+          return L("已拦截启动：账号方案「\(profName)」绑定地区为 \(boundCC)，与当前出口 \(routeCC) 不一致。", "Launch blocked: profile '\(profName)' is bound to \(boundCC), current exit is \(routeCC).")
+        }
+      }
+      return nil
     }
 
     var orderedAgents: [KnownAgentDescriptor] {
@@ -395,6 +433,10 @@
     }
 
     func launch(workspacePath: String, mode: String, agentId: String? = nil) async {
+      if let blockReason = launchBlockReason(for: workspacePath) {
+        showToast(blockReason, isError: true)
+        return
+      }
       var launchConfigs: String? = nil
       if mode == "run", let agentId {
         let proj = loadProject(for: workspacePath)

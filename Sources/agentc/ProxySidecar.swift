@@ -789,6 +789,20 @@ struct ProxyConnectivityResult: Codable, Sendable, Equatable {
   let httpOk: Bool
   let httpLatencyMs: Int?
   let exitIP: String?
+  let apiOk: Bool?
+  let apiLatencyMs: Int?
+  let countryCode: String?
+  let country: String?
+  let city: String?
+  let isp: String?
+  let asn: String?
+  let isHosting: Bool?
+  let isProxy: Bool?
+  let isMobile: Bool?
+  let cloudflareExitIP: String?
+  let dualExitConsistent: Bool?
+  let unsupportedRegion: Bool?
+  let verdict: String?
   let error: String?
 }
 
@@ -1080,6 +1094,10 @@ final class ProxySidecar: Sendable {
     )
   }
 
+  static let unsupportedRegionCodes: Set<String> = [
+    "CN", "HK", "MO", "RU", "BY", "KP", "IR", "CU", "SY",
+  ]
+
   static func testConnectivity(config: VMProxyConfig) async -> ProxyConnectivityResult {
     let sidecar: ProxySidecar
     do {
@@ -1093,6 +1111,20 @@ final class ProxySidecar: Sendable {
         httpOk: false,
         httpLatencyMs: nil,
         exitIP: nil,
+        apiOk: false,
+        apiLatencyMs: nil,
+        countryCode: nil,
+        country: nil,
+        city: nil,
+        isp: nil,
+        asn: nil,
+        isHosting: nil,
+        isProxy: nil,
+        isMobile: nil,
+        cloudflareExitIP: nil,
+        dualExitConsistent: nil,
+        unsupportedRegion: nil,
+        verdict: "blocked",
         error: error.localizedDescription
       )
     }
@@ -1105,33 +1137,81 @@ final class ProxySidecar: Sendable {
       probeDNSOverSOCKS5(port: port)
     }.value
 
-    async let httpTask: (Bool, Int?, String?, String?) = Task.detached {
-      probeHTTPExitOverSOCKS5(port: port)
+    async let intelTask: IPIntelProbeResult = Task.detached {
+      probeIPIntelligenceOverSOCKS5(port: port)
+    }.value
+
+    async let cfTask: (String?, String?) = Task.detached {
+      probeCloudflareTraceOverSOCKS5(port: port)
+    }.value
+
+    async let apiTask: (Bool, Int?, String?) = Task.detached {
+      probeTargetDomainOverSOCKS5(port: port, url: "https://api.anthropic.com")
     }.value
 
     let (dnsOk, dnsMs, dnsErr) = await dnsTask
-    let (httpOk, httpMs, exitIP, httpErr) = await httpTask
+    let intel = await intelTask
+    let (cfIP, cfLoc) = await cfTask
+    let (apiOk, apiMs, apiErr) = await apiTask
+
+    let httpOk = intel.ok
+    let httpMs = intel.latencyMs
+    let exitIP = intel.ip ?? cfIP
+    let routeCC = (intel.countryCode ?? cfLoc ?? config.routeGeoCache[config.activeRouteKey]?.countryCode)?.uppercased()
+    let isUnsupported = routeCC.map { Self.unsupportedRegionCodes.contains($0) }
+    let dualConsistent: Bool?
+    if let eIP = intel.ip, let cIP = cfIP, !eIP.isEmpty, !cIP.isEmpty {
+      dualConsistent = (eIP == cIP)
+    } else {
+      dualConsistent = nil
+    }
 
     var errorMessage: String? = nil
-    if !dnsOk || !httpOk {
+    if !dnsOk || !httpOk || !apiOk {
       let mihomoHint = extractMihomoErrorHint(from: sidecar.readCapturedLogs())
       if let mihomoHint {
         errorMessage = mihomoHint
       } else if !dnsOk, let dnsErr {
         errorMessage = "DNS: \(dnsErr)"
-      } else if !httpOk, let httpErr {
+      } else if !httpOk, let httpErr = intel.error {
         errorMessage = httpErr
+      } else if !apiOk, let apiErr {
+        errorMessage = "api.anthropic.com: \(apiErr)"
       }
     }
 
+    let overallOk = dnsOk && httpOk && apiOk
+    let verdict: String
+    if !overallOk || isUnsupported == true {
+      verdict = "blocked"
+    } else if intel.isHosting == true || intel.isProxy == true || dualConsistent == false {
+      verdict = "datacenter"
+    } else {
+      verdict = "clean"
+    }
+
     return ProxyConnectivityResult(
-      ok: dnsOk && httpOk,
+      ok: overallOk,
       route: route,
       dnsOk: dnsOk,
       dnsLatencyMs: dnsMs,
       httpOk: httpOk,
       httpLatencyMs: httpMs,
       exitIP: exitIP,
+      apiOk: apiOk,
+      apiLatencyMs: apiMs,
+      countryCode: routeCC,
+      country: intel.country,
+      city: intel.city,
+      isp: intel.isp,
+      asn: intel.asn,
+      isHosting: intel.isHosting,
+      isProxy: intel.isProxy,
+      isMobile: intel.isMobile,
+      cloudflareExitIP: cfIP,
+      dualExitConsistent: dualConsistent,
+      unsupportedRegion: isUnsupported,
+      verdict: verdict,
       error: errorMessage
     )
   }
@@ -1259,6 +1339,134 @@ final class ProxySidecar: Sendable {
       return (true, elapsedMs, outText, nil)
     }
     return (false, elapsedMs, nil, errText.isEmpty ? "HTTPS probe failed" : errText)
+  }
+
+  private struct IPIntelProbeResult: Sendable {
+    let ok: Bool
+    let latencyMs: Int?
+    let ip: String?
+    let countryCode: String?
+    let country: String?
+    let city: String?
+    let isp: String?
+    let asn: String?
+    let isHosting: Bool?
+    let isProxy: Bool?
+    let isMobile: Bool?
+    let error: String?
+  }
+
+  private static func probeIPIntelligenceOverSOCKS5(port: UInt16) -> IPIntelProbeResult {
+    let start = DispatchTime.now()
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+    proc.arguments = [
+      "-sS", "--max-time", "8",
+      "--socks5-hostname", "127.0.0.1:\(port)",
+      "http://ip-api.com/json/?fields=status,country,countryCode,city,isp,org,as,hosting,proxy,mobile,query",
+    ]
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    proc.standardOutput = outPipe
+    proc.standardError = errPipe
+    if (try? proc.run()) != nil {
+      proc.waitUntilExit()
+      let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+      let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+      if proc.terminationStatus == 0,
+        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        (obj["status"] as? String) == "success",
+        let ip = obj["query"] as? String, !ip.isEmpty
+      {
+        return IPIntelProbeResult(
+          ok: true,
+          latencyMs: elapsedMs,
+          ip: ip,
+          countryCode: obj["countryCode"] as? String,
+          country: obj["country"] as? String,
+          city: obj["city"] as? String,
+          isp: (obj["isp"] as? String) ?? (obj["org"] as? String),
+          asn: obj["as"] as? String,
+          isHosting: obj["hosting"] as? Bool,
+          isProxy: obj["proxy"] as? Bool,
+          isMobile: obj["mobile"] as? Bool,
+          error: nil
+        )
+      }
+    }
+    let fallback = probeHTTPExitOverSOCKS5(port: port)
+    return IPIntelProbeResult(
+      ok: fallback.0,
+      latencyMs: fallback.1,
+      ip: fallback.2,
+      countryCode: nil,
+      country: nil,
+      city: nil,
+      isp: nil,
+      asn: nil,
+      isHosting: nil,
+      isProxy: nil,
+      isMobile: nil,
+      error: fallback.3
+    )
+  }
+
+  private static func probeCloudflareTraceOverSOCKS5(port: UInt16) -> (String?, String?) {
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+    proc.arguments = [
+      "-sS", "--max-time", "6",
+      "--socks5-hostname", "127.0.0.1:\(port)",
+      "https://www.cloudflare.com/cdn-cgi/trace",
+    ]
+    let outPipe = Pipe()
+    proc.standardOutput = outPipe
+    proc.standardError = Pipe()
+    guard (try? proc.run()) != nil else { return (nil, nil) }
+    proc.waitUntilExit()
+    guard proc.terminationStatus == 0 else { return (nil, nil) }
+    let text = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    var ip: String?
+    var loc: String?
+    for line in text.split(whereSeparator: \.isNewline) {
+      if line.hasPrefix("ip=") { ip = String(line.dropFirst(3)) }
+      if line.hasPrefix("loc=") { loc = String(line.dropFirst(4)) }
+    }
+    return (ip, loc)
+  }
+
+  private static func probeTargetDomainOverSOCKS5(port: UInt16, url: String) -> (Bool, Int?, String?) {
+    let start = DispatchTime.now()
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+    proc.arguments = [
+      "-sS", "-I", "--max-time", "8",
+      "--socks5-hostname", "127.0.0.1:\(port)",
+      "-o", "/dev/null",
+      "-w", "%{http_code}",
+      url,
+    ]
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    proc.standardOutput = outPipe
+    proc.standardError = errPipe
+    do {
+      try proc.run()
+      proc.waitUntilExit()
+    } catch {
+      return (false, nil, error.localizedDescription)
+    }
+    let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+    let codeStr =
+      String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let errText =
+      String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if proc.terminationStatus == 0, let code = Int(codeStr), (100...599).contains(code) {
+      return (true, elapsedMs, nil)
+    }
+    return (false, elapsedMs, errText.isEmpty ? "Target HTTPS probe failed" : errText)
   }
 
   private static func allocateEphemeralLoopbackPort() throws -> UInt16 {
