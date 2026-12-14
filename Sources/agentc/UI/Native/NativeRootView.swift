@@ -4,6 +4,7 @@
   struct NativeRootView: View {
     @Bindable var model: NativeAppModel
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var showAboutSheet = false
 
     var body: some View {
       ZStack(alignment: .bottom) {
@@ -115,6 +116,17 @@
                 .buttonStyle(.plain)
                 .help(model.L("查看运行中的虚拟机", "Inspect running VMs"))
               }
+
+              Button {
+                showAboutSheet = true
+              } label: {
+                Image(systemName: "info.circle")
+                  .font(.system(size: 13))
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+              .buttonStyle(.plain)
+              .focusEffectDisabled()
+              .help(model.L("关于 agentc", "About agentc"))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -212,6 +224,9 @@
       .task {
         await model.initialLoad()
       }
+      .sheet(isPresented: $showAboutSheet) {
+        NativeAboutSheet(model: model)
+      }
     }
 
     @ViewBuilder
@@ -250,6 +265,129 @@
         model.workspaces?.runningWorkspaces.count ?? 0,
         model.monitorData?.totals.runningSessions ?? 0
       )
+    }
+  }
+
+  private struct NativeAboutSheet: View {
+    @Bindable var model: NativeAppModel
+    @Environment(\.dismiss) private var dismiss
+
+    private let repoURL = "https://github.com/jimmyrogue/agentc"
+    private let upstreamURL = "https://github.com/laosb/agentc"
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 16) {
+        HStack(spacing: 12) {
+          Text("ac")
+            .font(.system(size: 18, weight: .bold, design: .monospaced))
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .background(
+              RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
+            )
+
+          VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+              Text("agentc")
+                .font(.title3.weight(.semibold))
+              if let ver = model.overview?.version, !ver.isEmpty {
+                NativeBadge(text: ver, color: .secondary)
+              }
+            }
+            Text(
+              model.L(
+                "macOS 轻量 Linux 虚拟机与隔离工作区管理器",
+                "Lightweight macOS Linux VM & isolated workspace manager"
+              )
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          }
+
+          Spacer()
+        }
+
+        Divider()
+
+        VStack(alignment: .leading, spacing: 10) {
+          aboutRow(
+            label: model.L("作者", "Author"),
+            value: "jimmyrogue"
+          )
+
+          aboutLinkRow(
+            label: "GitHub",
+            display: "github.com/jimmyrogue/agentc",
+            urlString: repoURL
+          )
+
+          aboutLinkRow(
+            label: model.L("项目来源", "Based on"),
+            display: "laosb/agentc (MIT)",
+            urlString: upstreamURL
+          )
+
+          aboutRow(
+            label: model.L("运行引擎", "Runtime"),
+            value: model.overview?.runtime ?? "Apple Containerization"
+          )
+        }
+
+        Divider()
+
+        HStack {
+          Button {
+            model.copyText(repoURL, toastMessage: model.L("已复制 GitHub 仓库地址", "Copied GitHub URL"))
+          } label: {
+            Label(model.L("复制仓库地址", "Copy Repo URL"), systemImage: "doc.on.doc")
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+
+          Spacer()
+
+          Button(model.L("关闭", "Close")) {
+            dismiss()
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .keyboardShortcut(.defaultAction)
+        }
+      }
+      .padding(20)
+      .frame(width: 400)
+      .background(NativePalette.canvas)
+    }
+
+    private func aboutRow(label: String, value: String) -> some View {
+      HStack(alignment: .firstTextBaseline, spacing: 12) {
+        Text(label)
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .frame(width: 72, alignment: .leading)
+        Text(value)
+          .font(.callout.monospaced())
+          .foregroundStyle(NativePalette.textPrimary)
+          .textSelection(.enabled)
+        Spacer()
+      }
+    }
+
+    private func aboutLinkRow(label: String, display: String, urlString: String) -> some View {
+      HStack(alignment: .firstTextBaseline, spacing: 12) {
+        Text(label)
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .frame(width: 72, alignment: .leading)
+        if let url = URL(string: urlString) {
+          Link(display, destination: url)
+            .font(.callout.monospaced())
+            .foregroundStyle(NativePalette.accent)
+        } else {
+          Text(display)
+            .font(.callout.monospaced())
+        }
+        Spacer()
+      }
     }
   }
 #endif
