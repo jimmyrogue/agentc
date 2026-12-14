@@ -725,7 +725,7 @@
         title: model.L("项目设置", "Project Settings"),
         scopeBadge: model.activeWorkspaceName,
         scopeIsGlobal: false,
-        subtitle: model.L("仅影响当前项目，下次启动虚拟机时生效。", "Applies to this project on next VM launch.")
+        subtitle: model.L("更改自动保存，下次启动虚拟机时生效。", "Changes auto-save and apply on next launch.")
       ) {
         if !(model.workspaces?.workspaces ?? []).isEmpty {
           NativeDropdown(
@@ -778,67 +778,41 @@
     @State private var excludesText = ""
     @State private var mountsText = ""
     @State private var envPairs: [EnvPair] = []
+    @State private var showEnvSection = false
+    @State private var isLoading = false
+    @State private var autoSaveTask: Task<Void, Never>?
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
     }
 
-    private var hasUnsavedChanges: Bool {
-      let a = currentSettings.agent
-      let savedExcludes = (a?.excludes ?? []).joined(separator: ", ")
-      let savedMounts = (a?.additionalMounts ?? []).joined(separator: ", ")
-      if excludesText != savedExcludes || mountsText != savedMounts { return true }
-      var draftEnv: [String: String] = [:]
-      for p in envPairs {
-        let k = p.key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !k.isEmpty { draftEnv[k] = p.val }
-      }
-      return draftEnv != (a?.environment ?? [:])
-    }
-
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        HStack(spacing: 8) {
-          Spacer()
-          if hasUnsavedChanges {
-            HStack(spacing: 5) {
-              Circle().fill(NativePalette.warning).frame(width: 6, height: 6)
-              Text(model.L("有未保存更改", "Unsaved changes"))
-                .font(.caption)
-                .foregroundStyle(NativePalette.warning)
-            }
-            .transition(.opacity)
-          }
-          Button(model.L("保存更改", "Save")) { saveAll() }
-            .buttonStyle(NativePrimaryButtonStyle())
-            .disabled(!hasUnsavedChanges)
-            .opacity(hasUnsavedChanges ? 1 : 0.45)
-        }
-        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
-
-        NativeSection(model.L("目录与挂载", "Directories & Mounts")) {
+        NativeSection(model.L("目录与隔离", "Directories & Isolation")) {
           NativeSettingRow(
             model.L("隐藏目录", "Hidden Folders"),
-            subtitle: model.L("填在这里的文件夹对 Agent 完全不可见（逗号分隔）。", "Folders listed here are hidden from the agent (comma-separated).")
+            subtitle: model.L("对 Agent 完全不可见，逗号分隔", "Hidden from agent, comma-separated")
           ) {
             TextField(".env, secrets", text: $excludesText)
               .textFieldStyle(.roundedBorder)
               .font(.callout.monospaced())
               .frame(width: NativeMetrics.controlWidth)
-              .onSubmit { saveAll() }
+              .onSubmit { saveNow(showToast: true) }
+              .onChange(of: excludesText) { _, _ in scheduleAutoSave() }
           }
 
           Divider()
 
           NativeSettingRow(
             model.L("额外开放目录", "Extra Shared Folders"),
-            subtitle: model.L("把本机其他目录或文件共享给 Agent（逗号分隔）。", "Share extra host folders or files with the agent (comma-separated).")
+            subtitle: model.L("共享本机其他路径给容器，逗号分隔", "Share extra host paths, comma-separated")
           ) {
             TextField("~/.gitconfig, ~/docs", text: $mountsText)
               .textFieldStyle(.roundedBorder)
               .font(.callout.monospaced())
               .frame(width: NativeMetrics.controlWidth)
-              .onSubmit { saveAll() }
+              .onSubmit { saveNow(showToast: true) }
+              .onChange(of: mountsText) { _, _ in scheduleAutoSave() }
           }
 
           if !sensitiveMountWarnings.isEmpty {
@@ -848,8 +822,8 @@
                 .font(.caption)
               Text(
                 model.L(
-                  "高风险挂载提醒：\(sensitiveMountWarnings.joined(separator: ", ")) 可能包含宿主机密钥或凭据，不建议直接挂入容器。",
-                  "Sensitive mount warning: \(sensitiveMountWarnings.joined(separator: ", ")) may expose host credentials to the container."
+                  "高风险路径：\(sensitiveMountWarnings.joined(separator: ", ")) 可能包含宿主机密钥。",
+                  "Sensitive paths: \(sensitiveMountWarnings.joined(separator: ", ")) may expose credentials."
                 )
               )
               .font(.caption)
@@ -865,7 +839,7 @@
 
           NativeSettingRow(
             model.L("容器内路径", "Container Path"),
-            subtitle: model.L("默认显示为 /workspace，不暴露你的 Mac 用户名。", "Defaults to /workspace so your Mac username stays hidden.")
+            subtitle: model.L("默认 /workspace，隐藏本机用户名", "Default /workspace hides host username")
           ) {
             NativeDropdown(
               selection: mountSchemeBinding,
@@ -879,52 +853,79 @@
           }
         }
 
-        NativeSection(model.L("自定义环境变量", "Custom Environment Variables")) {
-          if envPairs.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无自定义环境变量", "No custom environment variables"))
-          } else {
-            ForEach($envPairs) { $pair in
-              if pair.id != envPairs.first?.id { Divider() }
-              HStack(spacing: 8) {
-                TextField("KEY", text: $pair.key)
-                  .textFieldStyle(.roundedBorder)
-                  .font(.callout.monospaced())
-                  .frame(width: 170)
-                Text("=").foregroundStyle(.secondary)
-                TextField("VALUE", text: $pair.val)
-                  .textFieldStyle(.roundedBorder)
-                  .font(.callout.monospaced())
-                Button(role: .destructive) {
-                  envPairs.removeAll { $0.id == pair.id }
-                  saveAll()
-                } label: {
-                  Image(systemName: "minus.circle")
-                }
-                .buttonStyle(NativeIconButtonStyle())
+        NativeSection {
+          Button {
+            withAnimation(.snappy(duration: 0.2)) { showEnvSection.toggle() }
+          } label: {
+            HStack(spacing: 8) {
+              Text(model.L("自定义环境变量", "Environment Variables"))
+                .font(.callout.weight(.medium))
+                .foregroundStyle(NativePalette.textPrimary)
+              if !envPairs.isEmpty {
+                NativeBadge(text: "\(envPairs.count)", color: NativePalette.accent)
               }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 8)
+              Spacer()
+              Image(systemName: "chevron.down")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NativePalette.textTertiary)
+                .rotationEffect(.degrees(showEnvSection ? 180 : 0))
             }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 11)
+            .contentShape(Rectangle())
           }
+          .buttonStyle(.plain)
 
-          Divider()
-
-          HStack {
-            Button {
-              envPairs.append(EnvPair(key: "", val: ""))
-            } label: {
-              Label(model.L("添加变量", "Add Variable"), systemImage: "plus")
+          if showEnvSection {
+            if !envPairs.isEmpty {
+              Divider()
+              ForEach($envPairs) { $pair in
+                if pair.id != envPairs.first?.id { Divider() }
+                HStack(spacing: 8) {
+                  TextField("KEY", text: $pair.key)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout.monospaced())
+                    .frame(width: 170)
+                    .onSubmit { saveNow(showToast: true) }
+                    .onChange(of: pair.key) { _, _ in scheduleAutoSave() }
+                  Text("=").foregroundStyle(.secondary)
+                  TextField("VALUE", text: $pair.val)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout.monospaced())
+                    .onSubmit { saveNow(showToast: true) }
+                    .onChange(of: pair.val) { _, _ in scheduleAutoSave() }
+                  Button(role: .destructive) {
+                    envPairs.removeAll { $0.id == pair.id }
+                    saveNow(showToast: false)
+                  } label: {
+                    Image(systemName: "minus.circle")
+                  }
+                  .buttonStyle(NativeIconButtonStyle())
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 8)
+              }
             }
-            .buttonStyle(NativeSecondaryButtonStyle())
-            Spacer()
+
+            Divider()
+
+            HStack {
+              Button {
+                envPairs.append(EnvPair(key: "", val: ""))
+              } label: {
+                Label(model.L("添加变量", "Add Variable"), systemImage: "plus")
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+              Spacer()
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 9)
           }
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.vertical, 9)
-          .background(.quaternary.opacity(0.2))
         }
       }
       .onAppear { loadFromModel() }
       .onChange(of: model.project?.workspacePath) { _, _ in loadFromModel() }
+      .onDisappear { autoSaveTask?.cancel() }
     }
 
     private var sensitiveMountWarnings: [String] {
@@ -952,11 +953,15 @@
     }
 
     private func loadFromModel() {
+      autoSaveTask?.cancel()
+      isLoading = true
       let a = currentSettings.agent
       excludesText = (a?.excludes ?? []).joined(separator: ", ")
       mountsText = (a?.additionalMounts ?? []).joined(separator: ", ")
       let env = a?.environment ?? [:]
       envPairs = env.keys.sorted().map { EnvPair(key: $0, val: env[$0] ?? "") }
+      if !envPairs.isEmpty { showEnvSection = true }
+      DispatchQueue.main.async { isLoading = false }
     }
 
     private func parseCSV(_ raw: String) -> [String]? {
@@ -964,7 +969,18 @@
       return items.isEmpty ? nil : items
     }
 
-    private func saveAll() {
+    private func scheduleAutoSave() {
+      guard !isLoading else { return }
+      autoSaveTask?.cancel()
+      autoSaveTask = Task {
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled else { return }
+        saveNow(showToast: false)
+      }
+    }
+
+    private func saveNow(showToast: Bool) {
+      autoSaveTask?.cancel()
       var s = currentSettings
       var a = s.agent ?? ProjectSettings.AgentSettings()
       a.excludes = parseCSV(excludesText)
@@ -976,7 +992,7 @@
       }
       a.environment = dict.isEmpty ? nil : dict
       s.agent = a
-      model.saveProjectSettings(s, toastMessage: model.L("已保存文件与环境设置", "Saved file & env settings"))
+      model.saveProjectSettings(s, toastMessage: showToast ? model.L("已保存", "Saved") : nil)
     }
 
     private var mountSchemeBinding: Binding<String> {
@@ -987,7 +1003,7 @@
           var a = s.agent ?? ProjectSettings.AgentSettings()
           a.mountPathScheme = MountPathScheme(rawValue: raw)
           s.agent = a
-          model.saveProjectSettings(s, toastMessage: model.L("已保存挂载模式", "Saved mount scheme"))
+          model.saveProjectSettings(s)
         }
       )
     }
@@ -1004,83 +1020,25 @@
     @State private var socks5Dns = ""
     @State private var telemetryMode = "minimal"
     @State private var strictRegionGuard = false
-    @State private var showCustomSocks5 = false
+    @State private var showDeviceDetails = false
+    @State private var isLoading = false
+    @State private var autoSaveTask: Task<Void, Never>?
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
     }
 
-    private var hasUnsavedChanges: Bool {
-      let a = currentSettings.agent
-      let savedMode: String
-      if let mode = a?.telemetryMode, !mode.isEmpty {
-        savedMode = mode
-      } else {
-        savedMode = (a?.disableTelemetry ?? true) ? "minimal" : "default"
-      }
-      return hostname != (a?.hostname ?? "")
-        || timezone != (a?.timezone ?? "")
-        || locale != (a?.locale ?? "")
-        || socks5Proxy != (a?.socks5Proxy ?? "")
-        || socks5Dns != (a?.socks5Dns ?? "")
-        || telemetryMode != savedMode
-        || strictRegionGuard != (a?.strictRegionGuard ?? false)
+    private var deviceSummary: String {
+      let host = hostname.isEmpty ? "dev" : hostname
+      let tz = timezone.isEmpty ? model.L("自动时区", "Auto TZ") : timezone
+      let loc = locale.isEmpty ? "en_US" : locale
+      return "\(host) · \(tz) · \(loc)"
     }
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        HStack(spacing: 8) {
-          Spacer()
-          if hasUnsavedChanges {
-            HStack(spacing: 5) {
-              Circle().fill(NativePalette.warning).frame(width: 6, height: 6)
-              Text(model.L("有未保存更改", "Unsaved changes"))
-                .font(.caption)
-                .foregroundStyle(NativePalette.warning)
-            }
-            .transition(.opacity)
-          }
-          Button {
-            Task { await autoMatchFromRoute() }
-          } label: {
-            if model.isDetectingPersona {
-              HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text(model.L("检测中…", "Detecting…"))
-              }
-            } else {
-              Label(model.L("按线路匹配", "Match Route"), systemImage: "globe")
-            }
-          }
-          .buttonStyle(NativeSecondaryButtonStyle())
-          .disabled(model.isDetectingPersona)
-
-          Button(model.L("保存更改", "Save")) { save() }
-            .buttonStyle(NativePrimaryButtonStyle())
-            .disabled(!hasUnsavedChanges)
-            .opacity(hasUnsavedChanges ? 1 : 0.45)
-        }
-        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
-
         let preflight = model.preflightWarnings
-        if preflight.isEmpty {
-          HStack(spacing: 8) {
-            Image(systemName: "checkmark.shield.fill")
-              .foregroundStyle(NativePalette.success)
-              .font(.system(size: 13.5))
-            Text(model.L("启动前体检通过 · 代理、时区与 Profile 地区一致", "Preflight OK · Proxy, timezone, and profile region aligned"))
-              .font(.callout.weight(.medium))
-              .foregroundStyle(NativePalette.textPrimary)
-            Spacer()
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 9)
-          .background(NativePalette.success.opacity(0.08), in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-              .strokeBorder(NativePalette.success.opacity(0.22), lineWidth: 1)
-          )
-        } else {
+        if !preflight.isEmpty {
           VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(preflight.enumerated()), id: \.offset) { _, msg in
               HStack(alignment: .top, spacing: 8) {
@@ -1104,99 +1062,61 @@
           )
         }
 
-        NativeSection(model.L("地区与设备信息", "Region & Device")) {
-          if let det = model.personaDetection {
+        NativeSection(
+          model.L("账号与隐私保护", "Account & Privacy"),
+          headerTrailing: {
+            Button(model.L("管理方案", "Manage")) {
+              withAnimation(.easeOut(duration: 0.14)) {
+                model.route = .resources
+              }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+          }
+        ) {
+          NativeSettingRow(
+            model.L("账号方案", "Profile"),
+            subtitle: model.activeProfileIdentity?.boundCountryCode.map { cc in
+              model.L("绑定地区 \(cc) · \(model.activeProfileIdentity?.lastExitIP ?? "-")", "Bound \(cc) · \(model.activeProfileIdentity?.lastExitIP ?? "-")")
+            } ?? model.L("独立保存登录态、记录与设备指纹", "Isolates logins, history & device ID")
+          ) {
             HStack(spacing: 8) {
-              Image(systemName: det.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(det.ok ? NativePalette.success : NativePalette.danger)
-                .font(.system(size: 13))
-              if det.ok {
-                let location = [det.city, det.country].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-                Text(
-                  model.L(
-                    "已按线路 \(det.route) 匹配 · 出口 \(det.exitIP ?? "-")\(location.isEmpty ? "" : " (\(location))")",
-                    "Matched \(det.route) · Exit \(det.exitIP ?? "-")\(location.isEmpty ? "" : " (\(location))")"
-                  )
-                )
-                .font(.caption)
-                .foregroundStyle(NativePalette.textSecondary)
-                .lineLimit(2)
-              } else {
-                Text(det.error ?? model.L("线路环境检测失败", "Route detection failed"))
-                  .font(.caption)
-                  .foregroundStyle(NativePalette.danger)
-                  .lineLimit(2)
+              if let cc = model.activeProfileIdentity?.boundCountryCode, !cc.isEmpty {
+                let bad = ProxySidecar.unsupportedRegionCodes.contains(cc.uppercased())
+                NativeBadge(text: cc.uppercased(), color: bad ? NativePalette.danger : NativePalette.success)
               }
-              Spacer()
+              NativeDropdown(
+                selection: Binding(
+                  get: { model.activeProfileName },
+                  set: { newProfile in
+                    var s = currentSettings
+                    var a = s.agent ?? ProjectSettings.AgentSettings()
+                    a.profile = newProfile == "default" ? nil : newProfile
+                    s.agent = a
+                    model.saveProjectSettings(s)
+                    model.refreshActiveProfileIdentity()
+                  }
+                ),
+                options: profilePickerOptions,
+                leadingIcon: "person.crop.circle"
+              )
+              .frame(width: 170)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                .fill(det.ok ? NativePalette.success.opacity(0.08) : NativePalette.danger.opacity(0.08))
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                .strokeBorder(
-                  det.ok ? NativePalette.success.opacity(0.22) : NativePalette.danger.opacity(0.22),
-                  lineWidth: 0.75
-                )
-            )
-            Divider()
-          }
-
-          NativeSettingRow(
-            model.L("电脑名称", "Hostname"),
-            subtitle: model.L("容器里显示的机器名，留空默认 dev。", "Machine name inside the VM (default dev).")
-          ) {
-            HStack(spacing: 6) {
-              TextField("dev", text: $hostname)
-                .textFieldStyle(.roundedBorder)
-                .font(.callout.monospaced())
-                .frame(width: NativeMetrics.controlWidth - 34)
-              Button {
-                hostname = ProxySidecar.randomHostname()
-              } label: {
-                Image(systemName: "shuffle")
-              }
-              .buttonStyle(NativeIconButtonStyle())
-              .focusEffectDisabled()
-              .help(model.L("随机生成主机名", "Randomize hostname"))
-            }
-          }
-
-          Divider()
-
-          NativeSettingRow(
-            model.L("时区", "Timezone"),
-            subtitle: model.L("留空时自动跟随代理地区（默认洛杉矶）。", "Follows proxy region when blank (default Los Angeles).")
-          ) {
-            TextField("America/Los_Angeles", text: $timezone)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
-          }
-
-          Divider()
-
-          NativeSettingRow(
-            model.L("系统语言", "Language"),
-            subtitle: model.L("留空默认英文（en_US.UTF-8）。", "Defaults to en_US.UTF-8 when blank.")
-          ) {
-            TextField("en_US.UTF-8", text: $locale)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
           }
 
           Divider()
 
           NativeSettingRow(
             model.L("屏蔽上报", "Telemetry"),
-            subtitle: model.L("推荐「仅关遥测」，拦截埋点同时保留更新。", "Minimal blocks telemetry while keeping updates.")
+            subtitle: model.L("拦截遥测埋点，默认保留更新", "Blocks telemetry, keeps updates")
           ) {
             NativeDropdown(
-              selection: $telemetryMode,
+              selection: Binding(
+                get: { telemetryMode },
+                set: { newValue in
+                  telemetryMode = newValue
+                  saveNow(showToast: false)
+                }
+              ),
               options: [
                 .init(value: "minimal", title: model.L("仅关遥测（推荐）", "Minimal (Recommended)")),
                 .init(value: "silent", title: model.L("全静默模式", "Silent (All Off)")),
@@ -1209,131 +1129,153 @@
           Divider()
 
           NativeSettingRow(
-            model.L("高危或跨区时阻止启动", "Strict Region Guard"),
-            subtitle: model.L("出口位于不支持地区（CN/HK/MO）或跨区时拦住启动。", "Block VM launch on unsupported (CN/HK/MO) or mismatched regions.")
+            model.L("异常地区阻止启动", "Strict Region Guard"),
+            subtitle: model.L("出口不支持（CN/HK/MO）或跨区时拦住启动", "Blocks launch on unsupported or mismatched exit")
           ) {
-            Toggle("", isOn: $strictRegionGuard)
-              .toggleStyle(.switch)
-              .labelsHidden()
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { strictRegionGuard },
+                set: { newValue in
+                  strictRegionGuard = newValue
+                  saveNow(showToast: false)
+                }
+              )
+            )
+            .toggleStyle(.switch)
+            .labelsHidden()
           }
         }
 
-        NativeSection(
-          model.L("账号方案与设备指纹", "Account Profile & Device Identity"),
-          footer: model.L("切换账号方案会立即生效，同一方案固定设备 ID 与 MAC，重启不漂移。", "Switching profiles applies immediately. Each profile keeps a stable machine-id and MAC."),
-          headerTrailing: {
-            Button(model.L("管理方案", "Manage")) {
-              withAnimation(.easeOut(duration: 0.14)) {
-                model.route = .resources
+        NativeSection {
+          HStack(spacing: 10) {
+            Button {
+              withAnimation(.snappy(duration: 0.2)) { showDeviceDetails.toggle() }
+            } label: {
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(model.L("设备指纹与地区覆盖", "Device Identity & Overrides"))
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(NativePalette.textPrimary)
+                  Text(deviceSummary)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.down")
+                  .font(.caption.weight(.semibold))
+                  .foregroundStyle(NativePalette.textTertiary)
+                  .rotationEffect(.degrees(showDeviceDetails ? 180 : 0))
+              }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+              Task { await autoMatchFromRoute() }
+            } label: {
+              if model.isDetectingPersona {
+                ProgressView().controlSize(.small)
+              } else {
+                Text(model.L("按线路匹配", "Match Route"))
               }
             }
             .buttonStyle(NativeSecondaryButtonStyle())
+            .disabled(model.isDetectingPersona)
           }
-        ) {
-          NativeSettingRow(
-            model.L("当前账号方案", "Active Profile"),
-            subtitle: model.L("决定该项目使用哪套登录态、聊天记录与设备指纹。", "Selects which logins, chat history, and device identity this project uses.")
-          ) {
-            NativeDropdown(
-              selection: Binding(
-                get: { model.activeProfileName },
-                set: { newProfile in
-                  var s = currentSettings
-                  var a = s.agent ?? ProjectSettings.AgentSettings()
-                  a.profile = newProfile == "default" ? nil : newProfile
-                  s.agent = a
-                  model.saveProjectSettings(
-                    s,
-                    toastMessage: model.L("已切换至账号方案「\(newProfile)」", "Switched to profile '\(newProfile)'")
-                  )
-                  model.refreshActiveProfileIdentity()
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 10)
+
+          if showDeviceDetails {
+            Divider()
+
+            NativeSettingRow(model.L("电脑名称", "Hostname")) {
+              HStack(spacing: 6) {
+                TextField("dev", text: $hostname)
+                  .textFieldStyle(.roundedBorder)
+                  .font(.callout.monospaced())
+                  .frame(width: NativeMetrics.controlWidth - 34)
+                  .onSubmit { saveNow(showToast: true) }
+                  .onChange(of: hostname) { _, _ in scheduleAutoSave() }
+                Button {
+                  hostname = ProxySidecar.randomHostname()
+                  saveNow(showToast: false)
+                } label: {
+                  Image(systemName: "shuffle")
                 }
-              ),
-              options: profilePickerOptions,
-              leadingIcon: "person.crop.circle"
-            )
-            .frame(width: NativeMetrics.controlWidth)
-          }
-
-          if let pid = model.activeProfileIdentity {
-            Divider()
-
-            NativeSettingRow(
-              "Machine ID / MAC",
-              subtitle: "\(String(pid.machineId.prefix(16)))… · \(pid.guestMACString)"
-            ) {
-              Button(model.L("重置指纹", "Reset")) {
-                model.resetActiveProfileIdentity()
+                .buttonStyle(NativeIconButtonStyle())
+                .focusEffectDisabled()
+                .help(model.L("随机生成主机名", "Randomize hostname"))
               }
-              .buttonStyle(NativeSecondaryButtonStyle())
+            }
+
+            Divider()
+
+            NativeSettingRow(model.L("时区", "Timezone")) {
+              TextField("America/Los_Angeles", text: $timezone)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: timezone) { _, _ in scheduleAutoSave() }
+            }
+
+            Divider()
+
+            NativeSettingRow(model.L("系统语言", "Language")) {
+              TextField("en_US.UTF-8", text: $locale)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: locale) { _, _ in scheduleAutoSave() }
+            }
+
+            if let pid = model.activeProfileIdentity {
+              Divider()
+              NativeSettingRow(
+                "Machine ID / MAC",
+                subtitle: "\(String(pid.machineId.prefix(16)))… · \(pid.guestMACString)"
+              ) {
+                Button(model.L("重置指纹", "Reset")) {
+                  model.resetActiveProfileIdentity()
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              }
             }
 
             Divider()
 
             NativeSettingRow(
-              model.L("绑定出口地区", "Bound Exit Region"),
-              subtitle: pid.boundCountryCode.map { cc in
-                "\(cc) · \(pid.boundTimezone ?? "-") · \(pid.lastExitIP ?? "-")"
-              } ?? model.L("首次通过代理启动后自动绑定", "Automatically bound on first proxy launch")
-            ) {
-              let boundColor: Color = {
-                guard let cc = pid.boundCountryCode?.uppercased(), !cc.isEmpty else { return .secondary }
-                return ProxySidecar.unsupportedRegionCodes.contains(cc) ? NativePalette.danger : NativePalette.success
-              }()
-              NativeBadge(
-                text: pid.boundCountryCode ?? model.L("未绑定", "Unbound"),
-                color: boundColor
-              )
-            }
-          }
-        }
-
-        NativeSection(
-          model.L("独立代理（高级）", "Custom Proxy (Advanced)"),
-          footer: model.proxyStatus?.enabled == true
-            ? model.L("已开启全局「网络代理」，会优先使用全局代理。", "Global Network Proxy is on and takes precedence.")
-            : nil
-        ) {
-          DisclosureGroup(
-            isExpanded: $showCustomSocks5
-          ) {
-            Divider()
-            NativeSettingRow(
-              model.L("自定义 SOCKS5 地址", "Custom SOCKS5"),
-              subtitle: model.L("仅关闭全局代理时对当前项目生效。", "Used only when Global Proxy is off.")
+              model.L("独立 SOCKS5", "Custom SOCKS5"),
+              subtitle: model.L("仅关闭全局代理时生效", "Used when Global Proxy is off")
             ) {
               TextField("socks5://127.0.0.1:1080", text: $socks5Proxy)
                 .textFieldStyle(.roundedBorder)
                 .font(.callout.monospaced())
                 .frame(width: NativeMetrics.controlWidth)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: socks5Proxy) { _, _ in scheduleAutoSave() }
             }
 
-            Divider()
-
-            NativeSettingRow(
-              "SOCKS5 DNS",
-              subtitle: model.L("配合自定义 SOCKS5 使用，默认 1.1.1.1:53。", "Upstream DNS for custom SOCKS5 (default 1.1.1.1:53).")
-            ) {
-              TextField("1.1.1.1:53", text: $socks5Dns)
-                .textFieldStyle(.roundedBorder)
-                .font(.callout.monospaced())
-                .frame(width: NativeMetrics.controlWidth)
-            }
-          } label: {
-            HStack(spacing: 8) {
-              Text(model.L("单独指定 SOCKS5 代理", "Use Custom SOCKS5 Proxy"))
-                .font(.body.weight(.medium))
-              if !socks5Proxy.isEmpty {
-                NativeBadge(text: model.L("已配置", "Set"), color: NativePalette.accent)
+            if !socks5Proxy.isEmpty {
+              Divider()
+              NativeSettingRow("SOCKS5 DNS") {
+                TextField("1.1.1.1:53", text: $socks5Dns)
+                  .textFieldStyle(.roundedBorder)
+                  .font(.callout.monospaced())
+                  .frame(width: NativeMetrics.controlWidth)
+                  .onSubmit { saveNow(showToast: true) }
+                  .onChange(of: socks5Dns) { _, _ in scheduleAutoSave() }
               }
             }
           }
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.vertical, 10)
         }
       }
       .onAppear { loadFromModel() }
       .onChange(of: model.project?.workspacePath) { _, _ in loadFromModel() }
+      .onDisappear { autoSaveTask?.cancel() }
     }
 
     private var profilePickerOptions: [NativeDropdown<String>.Option] {
@@ -1354,6 +1296,8 @@
     }
 
     private func loadFromModel() {
+      autoSaveTask?.cancel()
+      isLoading = true
       let a = currentSettings.agent
       hostname = a?.hostname ?? ""
       timezone = a?.timezone ?? ""
@@ -1367,6 +1311,7 @@
       }
       strictRegionGuard = a?.strictRegionGuard ?? false
       model.refreshActiveProfileIdentity()
+      DispatchQueue.main.async { isLoading = false }
     }
 
     private func trimmed(_ s: String) -> String? {
@@ -1374,20 +1319,27 @@
       return t.isEmpty ? nil : t
     }
 
+    private func scheduleAutoSave() {
+      guard !isLoading else { return }
+      autoSaveTask?.cancel()
+      autoSaveTask = Task {
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled else { return }
+        saveNow(showToast: false)
+      }
+    }
+
     private func autoMatchFromRoute() async {
       let res = await model.detectPersona(customSocks5: trimmed(socks5Proxy))
       guard res.ok else { return }
       hostname = res.hostname
-      if let tz = res.timezone, !tz.isEmpty {
-        timezone = tz
-      }
-      if let loc = res.locale, !loc.isEmpty {
-        locale = loc
-      }
-      save()
+      if let tz = res.timezone, !tz.isEmpty { timezone = tz }
+      if let loc = res.locale, !loc.isEmpty { locale = loc }
+      saveNow(showToast: true)
     }
 
-    private func save() {
+    private func saveNow(showToast: Bool) {
+      autoSaveTask?.cancel()
       var s = currentSettings
       var a = s.agent ?? ProjectSettings.AgentSettings()
       a.hostname = trimmed(hostname)
@@ -1399,7 +1351,7 @@
       a.disableTelemetry = telemetryMode != "default"
       a.strictRegionGuard = strictRegionGuard
       s.agent = a
-      model.saveProjectSettings(s, toastMessage: model.L("已保存伪装与网络设置", "Saved persona settings"))
+      model.saveProjectSettings(s, toastMessage: showToast ? model.L("已保存", "Saved") : nil)
     }
   }
 
@@ -1416,57 +1368,33 @@
     @State private var respectEntrypoint = false
     @State private var acpBridge = false
     @State private var dockerRuntime = ""
-    @State private var showExpert = false
+    @State private var showAdvanced = false
     @State private var hostBinaries: [HostBinaryMapping] = []
     @State private var hostPresets: [HostBinaryPreset] = []
     @State private var showCustomHostBinary = false
     @State private var newContainerCmd = ""
     @State private var newHostCmd = ""
     @State private var newHostArgs = ""
+    @State private var isLoading = false
+    @State private var autoSaveTask: Task<Void, Never>?
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
     }
 
-    private var hasUnsavedChanges: Bool {
-      let a = currentSettings.agent
-      return mcpUpstream != (a?.mcpProxy?.upstream ?? "")
-        || mcpPort != (a?.mcpProxy?.port.map(String.init) ?? "")
-        || mcpAlias != (a?.mcpProxy?.aliasHostname ?? "")
-        || defaultArgs != (a?.defaultArguments ?? []).joined(separator: ", ")
-        || additionalArgs != (a?.additionalArguments ?? []).joined(separator: ", ")
-        || bootstrap != (a?.bootstrap ?? "")
-        || respectEntrypoint != (a?.respectImageEntrypoint ?? false)
-        || acpBridge != (a?.acp?.bridgeHostStdioMcp ?? false)
-        || dockerRuntime != (currentSettings.docker?.runtime ?? "")
+    private var advancedActiveCount: Int {
+      var n = 0
+      if trimmed(mcpUpstream) != nil { n += 1 }
+      if parseCSV(defaultArgs) != nil || parseCSV(additionalArgs) != nil { n += 1 }
+      if trimmed(bootstrap) != nil || respectEntrypoint || acpBridge || trimmed(dockerRuntime) != nil { n += 1 }
+      return n
     }
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        HStack(spacing: 8) {
-          Spacer()
-          if hasUnsavedChanges {
-            HStack(spacing: 5) {
-              Circle().fill(NativePalette.warning).frame(width: 6, height: 6)
-              Text(model.L("有未保存更改", "Unsaved changes"))
-                .font(.caption)
-                .foregroundStyle(NativePalette.warning)
-            }
-            .transition(.opacity)
-          }
-          Button(model.L("保存更改", "Save")) { save() }
-            .buttonStyle(NativePrimaryButtonStyle())
-            .disabled(!hasUnsavedChanges)
-            .opacity(hasUnsavedChanges ? 1 : 0.45)
-        }
-        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
-
         NativeSection(
-          model.L("调用本机开发工具", "Host Developer Tools"),
-          footer: model.L(
-            "开启后 Agent 可直接调用 Mac 上的 hdc、xcodebuild 等命令，其他文件仍保持隔离。",
-            "Allow the agent to run selected Mac tools (hdc, xcodebuild) while keeping other files isolated."
-          )
+          model.L("本机开发工具桥接", "Host Developer Tools"),
+          footer: model.L("按需把 Mac 上的调试/构建命令开放给容器，其余文件保持隔离。", "Expose selected Mac CLI tools into the VM while keeping other files isolated.")
         ) {
           ForEach(Array(hostPresets.enumerated()), id: \.element.id) { idx, preset in
             if idx > 0 { Divider() }
@@ -1485,7 +1413,7 @@
                   if preset.installed {
                     NativeBadge(text: preset.toolNames.joined(separator: " · "), color: .secondary)
                   } else {
-                    NativeBadge(text: model.L("本机未安装", "Not Installed"), color: .secondary)
+                    NativeBadge(text: model.L("未安装", "Not Installed"), color: .secondary)
                   }
                 }
                 Text(model.L(preset.subtitleZh, preset.subtitleEn))
@@ -1512,46 +1440,28 @@
 
           if !hostBinaries.isEmpty {
             Divider()
-            VStack(alignment: .leading, spacing: 0) {
-              HStack {
-                Text(model.L("已桥接的命令（\(hostBinaries.count)）", "Active Bridged Commands (\(hostBinaries.count))"))
-                  .font(.caption.weight(.semibold))
-                  .foregroundStyle(NativePalette.textSecondary)
-                Spacer()
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.top, 9)
-              .padding(.bottom, 6)
-
-              ForEach(Array(hostBinaries.enumerated()), id: \.element.containerPath) { idx, item in
-                if idx > 0 { Divider().padding(.leading, NativeMetrics.rowPadH) }
-                HStack(spacing: 8) {
+            HStack(spacing: 6) {
+              ForEach(hostBinaries, id: \.containerPath) { item in
+                HStack(spacing: 4) {
                   Text(URL(fileURLWithPath: item.containerPath).lastPathComponent)
-                    .font(.callout.monospaced().weight(.medium))
-                    .foregroundStyle(NativePalette.textPrimary)
-                  Text("→")
-                    .font(.caption)
-                    .foregroundStyle(NativePalette.textTertiary)
-                  Text(displayHostTarget(item))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(NativePalette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                  Spacer()
+                    .font(.caption.monospaced().weight(.medium))
                   Button {
                     removeHostBinary(containerPath: item.containerPath)
                   } label: {
                     Image(systemName: "xmark")
-                      .font(.system(size: 10, weight: .semibold))
+                      .font(.system(size: 8.5, weight: .bold))
+                      .foregroundStyle(NativePalette.textTertiary)
                   }
-                  .buttonStyle(NativeIconButtonStyle())
-                  .focusEffectDisabled()
-                  .help(model.L("移除该命令", "Remove command"))
+                  .buttonStyle(.plain)
                 }
-                .padding(.horizontal, NativeMetrics.rowPadH)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(NativePalette.surfaceSubtle, in: Capsule())
               }
+              Spacer()
             }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 8)
           }
 
           Divider()
@@ -1559,16 +1469,16 @@
           if showCustomHostBinary {
             VStack(alignment: .leading, spacing: 8) {
               HStack(spacing: 8) {
-                TextField(model.L("容器命令名（如 hdc）", "Guest cmd (e.g. hdc)"), text: $newContainerCmd)
+                TextField(model.L("命令名（如 hdc）", "Cmd (e.g. hdc)"), text: $newContainerCmd)
                   .textFieldStyle(.roundedBorder)
                   .font(.callout.monospaced())
-                  .frame(width: 170)
-                TextField(model.L("宿主机可执行绝对路径", "Host executable path"), text: $newHostCmd)
+                  .frame(width: 150)
+                TextField(model.L("宿主机可执行路径", "Host executable path"), text: $newHostCmd)
                   .textFieldStyle(.roundedBorder)
                   .font(.callout.monospaced())
               }
               HStack(spacing: 8) {
-                TextField(model.L("可选固定前置参数（空格分隔）", "Optional fixed args (space-separated)"), text: $newHostArgs)
+                TextField(model.L("可选前置参数（空格分隔）", "Optional fixed args"), text: $newHostArgs)
                   .textFieldStyle(.roundedBorder)
                   .font(.callout.monospaced())
                 Button(model.L("添加", "Add")) {
@@ -1590,7 +1500,7 @@
               Button {
                 showCustomHostBinary = true
               } label: {
-                Label(model.L("添加自定义宿主机命令", "Add Custom Host Command"), systemImage: "plus")
+                Label(model.L("添加自定义命令", "Add Custom Command"), systemImage: "plus")
               }
               .buttonStyle(NativeSecondaryButtonStyle())
               Spacer()
@@ -1600,142 +1510,149 @@
           }
         }
 
-        NativeSection(model.L("连接本机 MCP 服务", "Local MCP Bridge")) {
-          NativeSettingRow(
-            model.L("本机 MCP 地址", "Local MCP URL"),
-            subtitle: model.L("把 Mac 上运行的 HTTP MCP 转发给容器。", "Forward a local HTTP MCP server into the VM.")
-          ) {
-            TextField("http://127.0.0.1:3425", text: $mcpUpstream)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
-          }
-
-          Divider()
-
-          NativeSettingRow(
-            model.L("容器端口", "VM Port"),
-            subtitle: model.L("容器内访问 mcp.internal 的端口，默认 3426。", "Port on mcp.internal (default 3426).")
-          ) {
-            TextField("3426", text: $mcpPort)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidthSmall)
-          }
-
-          Divider()
-
-          NativeSettingRow(
-            model.L("对外显示名", "Alias Hostname"),
-            subtitle: model.L("隐藏你的 Mac 真实电脑名。", "Hides your real Mac hostname in MCP responses.")
-          ) {
-            TextField("dev-host", text: $mcpAlias)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidthSmall)
-          }
-        }
-
-        NativeSection(model.L("启动参数", "Launch Arguments")) {
-          NativeSettingRow(
-            model.L("默认参数", "Default Args"),
-            subtitle: model.L("没手动传参时自动附带（逗号分隔）。", "Used when no args are passed (comma-separated).")
-          ) {
-            TextField("--model, opus", text: $defaultArgs)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
-          }
-
-          Divider()
-
-          NativeSettingRow(
-            model.L("附加参数", "Extra Args"),
-            subtitle: model.L("每次启动都会追加（逗号分隔）。", "Appended to every launch (comma-separated).")
-          ) {
-            TextField("--verbose", text: $additionalArgs)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
-          }
-        }
-
         NativeSection {
           Button {
-            withAnimation(.snappy(duration: 0.2)) {
-              showExpert.toggle()
-            }
+            withAnimation(.snappy(duration: 0.2)) { showAdvanced.toggle() }
           } label: {
-            HStack {
-              Text(model.L("专家选项（一般无需修改）", "Expert Options (Rarely Needed)"))
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+              Text(model.L("高级选项（MCP 桥接、启动参数、专家设置）", "Advanced (MCP Bridge, Args, Expert)"))
+                .font(.callout.weight(.medium))
+                .foregroundStyle(NativePalette.textPrimary)
+              if advancedActiveCount > 0 {
+                NativeBadge(text: "\(advancedActiveCount)", color: NativePalette.accent)
+              }
               Spacer()
               Image(systemName: "chevron.down")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .rotationEffect(.degrees(showExpert ? 180 : 0))
+                .foregroundStyle(NativePalette.textTertiary)
+                .rotationEffect(.degrees(showAdvanced ? 180 : 0))
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 10)
+            .padding(.vertical, 11)
             .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
 
-          if showExpert {
+          if showAdvanced {
             Divider()
 
-            NativeSettingRow(
-              model.L("启动初始化脚本", "Bootstrap Script"),
-              subtitle: model.L("容器就绪后主命令前执行的脚本路径。", "Custom script executed before the main command.")
-            ) {
+            NativeSettingRow(model.L("本机 MCP 地址", "Local MCP URL")) {
+              TextField("http://127.0.0.1:3425", text: $mcpUpstream)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: mcpUpstream) { _, _ in scheduleAutoSave() }
+            }
+
+            if !mcpUpstream.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              Divider()
+              NativeSettingRow(model.L("MCP 容器端口 / 别名", "MCP Port / Alias")) {
+                HStack(spacing: 8) {
+                  TextField("3426", text: $mcpPort)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout.monospaced())
+                    .frame(width: 84)
+                    .onSubmit { saveNow(showToast: true) }
+                    .onChange(of: mcpPort) { _, _ in scheduleAutoSave() }
+                  TextField("dev-host", text: $mcpAlias)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.callout.monospaced())
+                    .frame(width: NativeMetrics.controlWidth - 92)
+                    .onSubmit { saveNow(showToast: true) }
+                    .onChange(of: mcpAlias) { _, _ in scheduleAutoSave() }
+                }
+              }
+            }
+
+            Divider()
+
+            NativeSettingRow(model.L("默认启动参数", "Default Args")) {
+              TextField("--model, opus", text: $defaultArgs)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: defaultArgs) { _, _ in scheduleAutoSave() }
+            }
+
+            Divider()
+
+            NativeSettingRow(model.L("附加启动参数", "Extra Args")) {
+              TextField("--verbose", text: $additionalArgs)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: additionalArgs) { _, _ in scheduleAutoSave() }
+            }
+
+            Divider()
+
+            NativeSettingRow(model.L("初始化脚本", "Bootstrap Script")) {
               TextField(".agentc/bootstrap.sh", text: $bootstrap)
                 .textFieldStyle(.roundedBorder)
                 .font(.callout.monospaced())
                 .frame(width: NativeMetrics.controlWidth)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: bootstrap) { _, _ in scheduleAutoSave() }
             }
 
             Divider()
 
-            NativeSettingRow(
-              model.L("保留镜像入口点", "Respect Image Entrypoint"),
-              subtitle: model.L("跳过 agentc 引导，直接执行镜像自带 ENTRYPOINT。", "Skip agentc bootstrap and run the image ENTRYPOINT.")
-            ) {
-              Toggle("", isOn: $respectEntrypoint)
-                .labelsHidden()
-                .toggleStyle(.switch)
+            NativeSettingRow(model.L("保留镜像 ENTRYPOINT", "Respect Image Entrypoint")) {
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { respectEntrypoint },
+                  set: {
+                    respectEntrypoint = $0
+                    saveNow(showToast: false)
+                  }
+                )
+              )
+              .labelsHidden()
+              .toggleStyle(.switch)
             }
 
             Divider()
 
-            NativeSettingRow(
-              model.L("ACP 标准流桥接", "ACP Stdio Bridge"),
-              subtitle: model.L("允许在宿主机执行 ACP 客户端传入的 stdio MCP 命令。", "Allow executing client stdio MCP commands on the host.")
-            ) {
-              Toggle("", isOn: $acpBridge)
-                .labelsHidden()
-                .toggleStyle(.switch)
+            NativeSettingRow(model.L("ACP 标准流桥接", "ACP Stdio Bridge")) {
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { acpBridge },
+                  set: {
+                    acpBridge = $0
+                    saveNow(showToast: false)
+                  }
+                )
+              )
+              .labelsHidden()
+              .toggleStyle(.switch)
             }
 
             Divider()
 
-            NativeSettingRow(
-              model.L("Docker OCI 运行时", "Docker OCI Runtime"),
-              subtitle: model.L("仅 Docker 引擎生效，Apple 虚拟机下可忽略。", "Used only with Docker engine.")
-            ) {
+            NativeSettingRow(model.L("Docker OCI 运行时", "Docker OCI Runtime")) {
               TextField("runsc", text: $dockerRuntime)
                 .textFieldStyle(.roundedBorder)
                 .font(.callout.monospaced())
                 .frame(width: NativeMetrics.controlWidthSmall)
+                .onSubmit { saveNow(showToast: true) }
+                .onChange(of: dockerRuntime) { _, _ in scheduleAutoSave() }
             }
           }
         }
       }
       .onAppear { loadFromModel() }
       .onChange(of: model.project?.workspacePath) { _, _ in loadFromModel() }
+      .onDisappear { autoSaveTask?.cancel() }
     }
 
     private func loadFromModel() {
+      autoSaveTask?.cancel()
+      isLoading = true
       let a = currentSettings.agent
       hostPresets = HostBinaryPresetCatalog.discover()
       hostBinaries = a?.hostBinaries ?? []
@@ -1748,6 +1665,7 @@
       respectEntrypoint = a?.respectImageEntrypoint ?? false
       acpBridge = a?.acp?.bridgeHostStdioMcp ?? false
       dockerRuntime = currentSettings.docker?.runtime ?? ""
+      DispatchQueue.main.async { isLoading = false }
     }
 
     private func trimmed(_ s: String) -> String? {
@@ -1775,8 +1693,8 @@
       hostBinaries = next
       persistHostBinaries(
         toast: enable
-          ? model.L("已启用 \(preset.nameZh) 命令桥接", "Enabled \(preset.nameEn) bridge")
-          : model.L("已关闭 \(preset.nameZh) 命令桥接", "Disabled \(preset.nameEn) bridge")
+          ? model.L("已启用 \(preset.nameZh)", "Enabled \(preset.nameEn)")
+          : model.L("已关闭 \(preset.nameZh)", "Disabled \(preset.nameEn)")
       )
     }
 
@@ -1802,7 +1720,7 @@
       newHostCmd = ""
       newHostArgs = ""
       showCustomHostBinary = false
-      persistHostBinaries(toast: model.L("已添加桥接命令 \(URL(fileURLWithPath: containerPath).lastPathComponent)", "Added \(containerPath)"))
+      persistHostBinaries(toast: model.L("已添加 \(URL(fileURLWithPath: containerPath).lastPathComponent)", "Added \(containerPath)"))
     }
 
     private func persistHostBinaries(toast: String) {
@@ -1813,21 +1731,33 @@
       model.saveProjectSettings(s, toastMessage: toast)
     }
 
-    private func displayHostTarget(_ item: HostBinaryMapping) -> String {
-      if item.hostCommand == "/usr/bin/env", let last = item.arguments?.last {
-        return model.shortenPath(last)
+    private func scheduleAutoSave() {
+      guard !isLoading else { return }
+      autoSaveTask?.cancel()
+      autoSaveTask = Task {
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled else { return }
+        saveNow(showToast: false)
       }
-      return model.shortenPath(item.hostCommand)
     }
 
-    private func save() {
+    private func saveNow(showToast: Bool) {
+      autoSaveTask?.cancel()
       var s = currentSettings
       var a = s.agent ?? ProjectSettings.AgentSettings()
       a.hostBinaries = hostBinaries.isEmpty ? nil : hostBinaries
       if let up = trimmed(mcpUpstream) {
+        let portStr = trimmed(mcpPort)
+        let parsedPort = portStr.flatMap(UInt16.init)
+        if let portStr, parsedPort == nil || parsedPort == 0 || parsedPort == 53 {
+          if showToast {
+            model.showToast(model.L("MCP 端口无效（\(portStr)）", "Invalid MCP port (\(portStr))"), isError: true)
+          }
+          return
+        }
         a.mcpProxy = .init(
           upstream: up,
-          port: trimmed(mcpPort).flatMap(UInt16.init),
+          port: parsedPort,
           aliasHostname: trimmed(mcpAlias)
         )
       } else {
@@ -1844,7 +1774,7 @@
       } else {
         s.docker = nil
       }
-      model.saveProjectSettings(s, toastMessage: model.L("已保存高级设置", "Saved advanced settings"))
+      model.saveProjectSettings(s, toastMessage: showToast ? model.L("已保存", "Saved") : nil)
     }
   }
 
