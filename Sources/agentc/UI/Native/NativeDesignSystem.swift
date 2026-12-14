@@ -322,84 +322,107 @@
   }
 
   struct NativeSecondaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovered = false
-
     func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .font(.callout.weight(.medium))
-        .foregroundStyle(NativePalette.textPrimary)
-        .padding(.horizontal, 11)
-        .frame(height: NativeMetrics.controlHeight)
-        .background(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .fill(
-              configuration.isPressed
-                ? NativePalette.surfaceHover
-                : (hovered ? NativePalette.surfaceSubtle : NativePalette.surface)
-            )
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .strokeBorder(hovered ? NativePalette.borderStrong : NativePalette.border, lineWidth: 1)
-        )
-        .opacity(isEnabled ? 1.0 : 0.42)
-        .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-        .onHover { hovered = $0 }
+      BodyView(configuration: configuration)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      @Environment(\.isEnabled) private var isEnabled
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .font(.callout.weight(.medium))
+          .foregroundStyle(NativePalette.textPrimary)
+          .padding(.horizontal, 11)
+          .frame(height: NativeMetrics.controlHeight)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              .fill(
+                configuration.isPressed
+                  ? NativePalette.surfaceHover
+                  : (hovered ? NativePalette.surfaceSubtle : NativePalette.surface)
+              )
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              .strokeBorder(hovered ? NativePalette.borderStrong : NativePalette.border, lineWidth: 1)
+          )
+          .opacity(isEnabled ? 1.0 : 0.42)
+          .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+          .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+          .onHover { hovered = $0 }
+      }
     }
   }
 
   struct NativeDestructiveButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovered = false
-
     func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .font(.callout.weight(.medium))
-        .foregroundStyle(NativePalette.danger)
-        .padding(.horizontal, 11)
-        .frame(height: NativeMetrics.controlHeight)
-        .background(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .fill(NativePalette.danger.opacity(configuration.isPressed ? 0.16 : (hovered ? 0.11 : 0.06)))
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .strokeBorder(NativePalette.danger.opacity(0.22), lineWidth: 1)
-        )
-        .opacity(isEnabled ? 1.0 : 0.42)
-        .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-        .onHover { hovered = $0 }
+      BodyView(configuration: configuration)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      @Environment(\.isEnabled) private var isEnabled
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .font(.callout.weight(.medium))
+          .foregroundStyle(NativePalette.danger)
+          .padding(.horizontal, 11)
+          .frame(height: NativeMetrics.controlHeight)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              .fill(NativePalette.danger.opacity(configuration.isPressed ? 0.16 : (hovered ? 0.11 : 0.06)))
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              .strokeBorder(NativePalette.danger.opacity(0.22), lineWidth: 1)
+          )
+          .opacity(isEnabled ? 1.0 : 0.42)
+          .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+          .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+          .onHover { hovered = $0 }
+      }
     }
   }
 
   struct NativeIconButtonStyle: ButtonStyle {
     var isActive: Bool = false
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var hovered = false
 
     func makeBody(configuration: Configuration) -> some View {
-      configuration.label
-        .font(.system(size: 13, weight: .medium))
-        .symbolRenderingMode(.hierarchical)
-        .foregroundStyle(isActive ? NativePalette.textPrimary : NativePalette.textSecondary)
-        .frame(width: NativeMetrics.controlHeight, height: NativeMetrics.controlHeight)
-        .background(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            .fill(
-              isActive
-                ? NativePalette.surfaceHover
-                : (configuration.isPressed
+      BodyView(configuration: configuration, isActive: isActive)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      let isActive: Bool
+      @Environment(\.isEnabled) private var isEnabled
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .font(.system(size: 13, weight: .medium))
+          .symbolRenderingMode(.hierarchical)
+          .foregroundStyle(isActive ? NativePalette.textPrimary : NativePalette.textSecondary)
+          .frame(width: NativeMetrics.controlHeight, height: NativeMetrics.controlHeight)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              .fill(
+                isActive
                   ? NativePalette.surfaceHover
-                  : (hovered ? NativePalette.surfaceSubtle : Color.clear))
-            )
-        )
-        .opacity(isEnabled ? 1.0 : 0.42)
-        .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-        .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-        .onHover { hovered = $0 }
+                  : (configuration.isPressed
+                    ? NativePalette.surfaceHover
+                    : (hovered ? NativePalette.surfaceSubtle : Color.clear))
+              )
+          )
+          .opacity(isEnabled ? 1.0 : 0.42)
+          .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
+          .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+          .onHover { hovered = $0 }
+      }
     }
   }
 

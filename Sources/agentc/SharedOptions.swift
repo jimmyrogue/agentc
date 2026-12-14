@@ -314,12 +314,20 @@ extension SharedOptions {
 
 extension SharedOptions {
   /// Resolve profile directory and name from options.
-  func resolveProfile(projectSettings: ProjectSettings? = nil) -> (name: String, dir: URL) {
+  func resolveProfile(projectSettings: ProjectSettings? = nil) throws -> (name: String, dir: URL) {
     if let dir = profileDir, !dir.isEmpty {
       let url = URL(fileURLWithPath: dir)
       return (url.lastPathComponent, url)
     }
-    let name = profile ?? projectSettings?.agent?.profile ?? "default"
+    let name = (profile ?? projectSettings?.agent?.profile ?? "default")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty, name != ".", name != "..",
+      !name.contains("/"), !name.contains("\\"), !name.contains("\0")
+    else {
+      throw ValidationError(
+        "Invalid profile name '\(name)'. Profile names must not contain path separators or traversal segments."
+      )
+    }
     let home = MigrationCheck.homeDir
     return (
       name,

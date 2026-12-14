@@ -363,6 +363,14 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
     // Build mounts list
     var mounts: [ContainerConfiguration.Mount] = []
     var tempDirs: [URL] = []
+    var transferredTempDirs = false
+    defer {
+      if !transferredTempDirs {
+        for dir in tempDirs {
+          try? FileManager.default.removeItem(at: dir)
+        }
+      }
+    }
 
     // Profile home â /home/agent
     mounts.append(
@@ -380,8 +388,14 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
 
     // Excluded folders: each gets an empty temp dir mounted as a read-only overlay
     for rawFolder in config.excludeFolders {
-      let folder = rawFolder.trimmingCharacters(in: .init(charactersIn: "/"))
-      guard !folder.isEmpty else { continue }
+      guard !rawFolder.contains("\0") else { continue }
+      let components = rawFolder
+        .trimmingCharacters(in: .init(charactersIn: "/"))
+        .split(separator: "/", omittingEmptySubsequences: true)
+      guard !components.isEmpty, !components.contains("."), !components.contains("..") else {
+        continue
+      }
+      let folder = components.joined(separator: "/")
       let tempDir = try makeTempDir()
       tempDirs.append(tempDir)
       mounts.append(
@@ -600,9 +614,14 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
             PasteMountMapping(hostPrefix: canonical.path, containerPrefix: containerPath))
         }
         let excludedPrefixes = config.excludeFolders.compactMap { rawFolder -> String? in
-          let folder = rawFolder.trimmingCharacters(in: .init(charactersIn: "/"))
-          guard !folder.isEmpty else { return nil }
-          return "\(wsContainerPath)/\(folder)"
+          guard !rawFolder.contains("\0") else { return nil }
+          let components = rawFolder
+            .trimmingCharacters(in: .init(charactersIn: "/"))
+            .split(separator: "/", omittingEmptySubsequences: true)
+          guard !components.isEmpty, !components.contains("."), !components.contains("..") else {
+            return nil
+          }
+          return "\(wsContainerPath)/\(components.joined(separator: "/"))"
         }
         let stager = PasteAttachmentStager(
           hostStagingDirectory: stagingDir,
@@ -663,6 +682,7 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
           configuration: containerConfig
         )
       }
+      transferredTempDirs = true
       return Launched(
         container: container, tempDirs: tempDirs, controlDirectory: controlDirectory)
     } catch {

@@ -27,6 +27,8 @@ struct AgentConfigurationSettings: Decodable, Sendable {
 public enum AgentConfigurationError: Error, Sendable, Equatable {
   /// A `dependsOn` chain loops back on itself. The payload is the cycle path.
   case dependencyCycle([String])
+  /// A configuration name contains path traversal or invalid characters.
+  case invalidName(String)
 }
 
 /// Expands the `dependsOn` field of agent configurations into a flat, ordered list.
@@ -55,7 +57,16 @@ public enum AgentConfigurationResolver {
     var emitted: Set<String> = []
     var visiting: [String] = []
 
+    func validateName(_ name: String) throws {
+      guard !name.isEmpty, name != ".", name != "..",
+        !name.contains("/"), !name.contains("\\"), !name.contains("\0")
+      else {
+        throw AgentConfigurationError.invalidName(name)
+      }
+    }
+
     func visit(_ name: String) throws {
+      try validateName(name)
       guard !emitted.contains(name) else { return }
       if let start = visiting.firstIndex(of: name) {
         throw AgentConfigurationError.dependencyCycle(Array(visiting[start...]) + [name])

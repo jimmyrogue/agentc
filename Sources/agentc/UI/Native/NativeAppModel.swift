@@ -176,6 +176,7 @@
       self.workspaces = svc.listWorkspaces()
       self.terminals = svc.listTerminals()
       self.proxyStatus = svc.getProxyStatus()
+      self.projectCache.removeAll()
 
       self.overview = await ov
       self.configs = await cfg
@@ -222,9 +223,16 @@
     }
 
     func reloadActiveProject() {
-      if let proj = try? service.getProject(workspacePath: nil) {
+      do {
+        let proj = try service.getProject(workspacePath: nil)
         self.project = proj
         self.projectCache[proj.workspacePath] = proj
+      } catch let err as UIServiceError {
+        self.project = nil
+        showToast(err.message, isError: true)
+      } catch {
+        self.project = nil
+        showToast(error.localizedDescription, isError: true)
       }
       refreshActiveProfileIdentity()
     }
@@ -344,9 +352,10 @@
       if proxyEnabled, (proxyStatus?.selectedNode ?? "").isEmpty {
         return L("已开启启动保护：当前未选择可用代理节点。", "Launch blocked: no proxy node selected.")
       }
-      if proxyEnabled,
-        let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty
-      {
+      if proxyEnabled {
+        guard let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty else {
+          return L("已开启启动保护：当前线路尚未探测出口地区，请先在「网络代理」检测连通性。", "Launch blocked: exit region not yet verified. Run a connectivity check in Network Proxy first.")
+        }
         if ProxySidecar.unsupportedRegionCodes.contains(routeCC) {
           return L("已拦截启动：当前出口地区 \(routeCC) 不在支持名单内，请先切换节点。", "Launch blocked: exit region \(routeCC) is unsupported.")
         }
@@ -556,6 +565,7 @@
           )
         )
         self.proxyTestResult = nil
+        self.personaDetection = nil
         showToast(L("代理配置已保存", "Proxy settings saved"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
@@ -578,6 +588,7 @@
         )
         self.proxyStatus = updated
         self.proxyTestResult = nil
+        self.personaDetection = nil
         showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
@@ -595,6 +606,7 @@
         self.proxyStatus = updated
         if updated.updatedAt != prev {
           self.proxyTestResult = nil
+          self.personaDetection = nil
           showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
         }
       } catch let err as UIServiceError {
@@ -609,6 +621,7 @@
       defer { isTestingProxy = false }
       let res = await service.testProxyConnectivity()
       self.proxyTestResult = res
+      self.proxyStatus = service.getProxyStatus()
       if res.ok {
         showToast(L("代理连通正常 · 出口 \(res.exitIP ?? "-")", "Proxy OK · Exit \(res.exitIP ?? "-")"))
       } else {
@@ -621,6 +634,7 @@
       defer { isDetectingPersona = false }
       let res = await service.detectPersona(customSocks5: customSocks5)
       self.personaDetection = res
+      self.proxyStatus = service.getProxyStatus()
       if !res.ok {
         showToast(res.error ?? L("线路环境检测失败", "Route detection failed"), isError: true)
       }
@@ -645,24 +659,40 @@
     func createProfile(name: String) {
       let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else { return }
-      do {
-        self.profiles = try service.createProfile(name: trimmed)
-        showToast(L("已创建方案 \(trimmed)", "Created profile \(trimmed)"))
-      } catch let err as UIServiceError {
-        showToast(err.message, isError: true)
-      } catch {
-        showToast(error.localizedDescription, isError: true)
+      let svc = service
+      Task { [weak self] in
+        let result: Result<ProfilesResponse, Error> = await Task.detached(priority: .userInitiated) {
+          Result { try svc.createProfile(name: trimmed) }
+        }.value
+        guard let self else { return }
+        switch result {
+        case .success(let updated):
+          self.profiles = updated
+          self.showToast(self.L("已创建方案 \(trimmed)", "Created profile \(trimmed)"))
+        case .failure(let err as UIServiceError):
+          self.showToast(err.message, isError: true)
+        case .failure(let err):
+          self.showToast(err.localizedDescription, isError: true)
+        }
       }
     }
 
     func deleteProfile(name: String) {
-      do {
-        self.profiles = try service.deleteProfile(name: name)
-        showToast(L("已删除方案 \(name)", "Deleted profile \(name)"))
-      } catch let err as UIServiceError {
-        showToast(err.message, isError: true)
-      } catch {
-        showToast(error.localizedDescription, isError: true)
+      let svc = service
+      Task { [weak self] in
+        let result: Result<ProfilesResponse, Error> = await Task.detached(priority: .userInitiated) {
+          Result { try svc.deleteProfile(name: name) }
+        }.value
+        guard let self else { return }
+        switch result {
+        case .success(let updated):
+          self.profiles = updated
+          self.showToast(self.L("已删除方案 \(name)", "Deleted profile \(name)"))
+        case .failure(let err as UIServiceError):
+          self.showToast(err.message, isError: true)
+        case .failure(let err):
+          self.showToast(err.localizedDescription, isError: true)
+        }
       }
     }
 
@@ -712,9 +742,15 @@
     }
 
     func clearMonitorLogs() {
-      self.monitorData = service.clearMonitorLogs()
-      refreshMonitor()
-      showToast(L("已清空统计日志", "Monitor logs cleared"))
+      let svc = service
+      Task { [weak self] in
+        await Task.detached(priority: .userInitiated) {
+          _ = svc.clearMonitorLogs()
+        }.value
+        guard let self else { return }
+        self.refreshMonitor()
+        self.showToast(self.L("已清空统计日志", "Monitor logs cleared"))
+      }
     }
 
     func setOTelMark(id: String, tag: String?, note: String? = nil) {

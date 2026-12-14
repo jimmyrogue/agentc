@@ -101,12 +101,13 @@
           close(clientFD)
           continue
         }
+        let semaphore = concurrencyLimit
         DispatchQueue.global(qos: .utility).async { [weak self] in
+          defer { semaphore.signal() }
           guard let self else {
             close(clientFD)
             return
           }
-          defer { self.concurrencyLimit.signal() }
           self.handleConnection(clientFD)
         }
       }
@@ -114,6 +115,8 @@
 
     private func handleConnection(_ fd: Int32) {
       defer { close(fd) }
+      var noSigPipe: Int32 = 1
+      _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
       var tv = timeval(tv_sec: 3, tv_usec: 0)
       _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
       _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))

@@ -296,24 +296,43 @@ public final class TelemetryStore: Sendable {
     }
   }
 
+  private func withEventsFileLock<T>(_ body: () -> T) -> T {
+    ensureDirectories()
+    let lockPath = baseDirectory.appendingPathComponent(".events.lock").path
+    let fd = open(lockPath, O_CREAT | O_RDWR, 0o600)
+    if fd >= 0 {
+      _ = flock(fd, LOCK_EX)
+      defer {
+        _ = flock(fd, LOCK_UN)
+        close(fd)
+      }
+      return body()
+    }
+    return body()
+  }
+
   public func recordEvent(_ event: TelemetryEvent) {
     lock.withLock { _ in
-      ensureDirectories()
-      let encoder = makeEncoder()
-      guard var data = try? encoder.encode(event) else { return }
-      data.append(0x0A)
+      withEventsFileLock {
+        let encoder = makeEncoder()
+        guard var data = try? encoder.encode(event) else { return }
+        data.append(0x0A)
 
-      let fm = FileManager.default
-      if !fm.fileExists(atPath: eventsFileURL.path) {
-        fm.createFile(atPath: eventsFileURL.path, contents: data)
-        return
+        let fd = open(eventsFileURL.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        if fd >= 0 {
+          defer { close(fd) }
+          data.withUnsafeBytes { buf in
+            guard let base = buf.baseAddress else { return }
+            var written = 0
+            while written < buf.count {
+              let n = write(fd, base.advanced(by: written), buf.count - written)
+              if n <= 0 { break }
+              written += n
+            }
+          }
+        }
+        rotateEventsFileIfNeededLocked()
       }
-      if let handle = try? FileHandle(forWritingTo: eventsFileURL) {
-        defer { try? handle.close() }
-        _ = try? handle.seekToEnd()
-        try? handle.write(contentsOf: data)
-      }
-      rotateEventsFileIfNeededLocked()
     }
   }
 
@@ -342,9 +361,8 @@ public final class TelemetryStore: Sendable {
 
   public func loadEvents(since: Date? = nil, limit: Int = 500) -> [TelemetryEvent] {
     lock.withLock { _ in
-      guard let data = try? Data(contentsOf: eventsFileURL), !data.isEmpty,
-        let text = String(data: data, encoding: .utf8)
-      else { return [] }
+      guard let data = try? Data(contentsOf: eventsFileURL), !data.isEmpty else { return [] }
+      let text = String(decoding: data, as: UTF8.self)
 
       let decoder = makeDecoder()
       var events: [TelemetryEvent] = []
@@ -380,31 +398,32 @@ public final class TelemetryStore: Sendable {
 
   public func clearLogs() {
     lock.withLock { _ in
-      ensureDirectories()
-      let fm = FileManager.default
-      try? fm.removeItem(at: eventsFileURL)
+      withEventsFileLock {
+        let fm = FileManager.default
+        try? fm.removeItem(at: eventsFileURL)
 
-      if let files = try? fm.contentsOfDirectory(
-        at: sessionsDirectory,
-        includingPropertiesForKeys: nil,
-        options: [.skipsHiddenFiles]
-      ) {
-        let decoder = makeDecoder()
-        for url in files where url.pathExtension == "json" {
-          if let data = try? Data(contentsOf: url),
-            let rec = try? decoder.decode(TelemetrySessionRecord.self, from: data),
-            rec.endedAt == nil && Self.isProcessAlive(pid: rec.pid)
-          {
-            continue
+        if let files = try? fm.contentsOfDirectory(
+          at: sessionsDirectory,
+          includingPropertiesForKeys: nil,
+          options: [.skipsHiddenFiles]
+        ) {
+          let decoder = makeDecoder()
+          for url in files where url.pathExtension == "json" {
+            if let data = try? Data(contentsOf: url),
+              let rec = try? decoder.decode(TelemetrySessionRecord.self, from: data),
+              rec.endedAt == nil && Self.isProcessAlive(pid: rec.pid)
+            {
+              continue
+            }
+            try? fm.removeItem(at: url)
           }
-          try? fm.removeItem(at: url)
         }
-      }
 
-      let fmt = ISO8601DateFormatter()
-      fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-      let stamp = fmt.string(from: Date()) + "\n"
-      try? stamp.data(using: .utf8)?.write(to: clearedAtFileURL, options: .atomic)
+        let fmt = ISO8601DateFormatter()
+        fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let stamp = fmt.string(from: Date()) + "\n"
+        try? stamp.data(using: .utf8)?.write(to: clearedAtFileURL, options: .atomic)
+      }
     }
   }
 

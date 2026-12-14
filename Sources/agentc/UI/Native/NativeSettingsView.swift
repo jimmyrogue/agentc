@@ -1276,9 +1276,13 @@
                 "\(cc) · \(pid.boundTimezone ?? "-") · \(pid.lastExitIP ?? "-")"
               } ?? model.L("首次通过代理启动后自动绑定", "Automatically bound on first proxy launch")
             ) {
+              let boundColor: Color = {
+                guard let cc = pid.boundCountryCode?.uppercased(), !cc.isEmpty else { return .secondary }
+                return ProxySidecar.unsupportedRegionCodes.contains(cc) ? NativePalette.danger : NativePalette.success
+              }()
               NativeBadge(
                 text: pid.boundCountryCode ?? model.L("未绑定", "Unbound"),
-                color: pid.boundCountryCode != nil ? NativePalette.success : .secondary
+                color: boundColor
               )
             }
           }

@@ -747,18 +747,13 @@
             HStack(spacing: 8) {
               NativeDropdown(
                 selection: cpuBinding,
-                options: [2, 4, 6, 8].map { .init(value: $0, title: "\($0) CPU") }
+                options: cpuDropdownOptions
               )
               .frame(width: 100)
 
               NativeDropdown(
                 selection: memBinding,
-                options: [
-                  .init(value: 2048, title: "2 GB"),
-                  .init(value: 4096, title: "4 GB"),
-                  .init(value: 8192, title: "8 GB"),
-                  .init(value: 16384, title: "16 GB"),
-                ]
+                options: memDropdownOptions
               )
               .frame(width: 100)
             }
@@ -771,9 +766,7 @@
             HStack(spacing: 8) {
               NativeDropdown(
                 selection: terminalBinding,
-                options: (model.terminals?.terminals.filter(\.installed) ?? []).map {
-                  .init(value: $0.id, title: $0.name)
-                } + [.init(value: "copy", title: model.L("仅复制命令", "Copy Command"))],
+                options: terminalDropdownOptions,
                 leadingIcon: "apple.terminal"
               )
               .frame(width: 156)
@@ -983,6 +976,40 @@
       )
     }
 
+    private var cpuDropdownOptions: [NativeDropdown<Int>.Option] {
+      let cur = cpuBinding.wrappedValue
+      var vals = [2, 4, 6, 8]
+      if !vals.contains(cur) { vals.append(cur); vals.sort() }
+      return vals.map { .init(value: $0, title: "\($0) CPU") }
+    }
+
+    private var memDropdownOptions: [NativeDropdown<Int>.Option] {
+      let cur = memBinding.wrappedValue
+      var vals = [2048, 4096, 8192, 16384]
+      if !vals.contains(cur) { vals.append(cur); vals.sort() }
+      return vals.map { mib in
+        let title = mib % 1024 == 0 ? "\(mib / 1024) GB" : "\(mib) MB"
+        return .init(value: mib, title: title)
+      }
+    }
+
+    private var terminalDropdownOptions: [NativeDropdown<String>.Option] {
+      var opts: [NativeDropdown<String>.Option] = []
+      var hasCopy = false
+      for t in model.terminals?.terminals ?? [] where t.installed {
+        if t.id == "copy" {
+          hasCopy = true
+          opts.append(.init(value: "copy", title: model.L("仅复制命令", "Copy Command")))
+        } else {
+          opts.append(.init(value: t.id, title: t.name))
+        }
+      }
+      if !hasCopy {
+        opts.append(.init(value: "copy", title: model.L("仅复制命令", "Copy Command")))
+      }
+      return opts
+    }
+
     private var isolatedProfileSlug: String {
       let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
       let cleaned = workspace.name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
@@ -991,7 +1018,10 @@
     }
 
     private var profileDropdownOptions: [NativeDropdown<String>.Option] {
-      let existing = (model.profiles?.profiles.map(\.name) ?? []).filter { $0 != "default" }
+      var existing = (model.profiles?.profiles.map(\.name) ?? []).filter { $0 != "default" }
+      if let cur = currentAgent.profile, !cur.isEmpty, cur != "default", !existing.contains(cur) {
+        existing.append(cur)
+      }
       var opts: [NativeDropdown<String>.Option] = [.init(value: "", title: "default")]
       opts += existing.map { .init(value: $0, title: $0) }
       let slug = isolatedProfileSlug
@@ -1016,7 +1046,9 @@
           var s = currentSettings
           var a = s.agent ?? ProjectSettings.AgentSettings()
           if newValue == "__create_isolated__" {
-            a.profile = isolatedProfileSlug
+            let slug = isolatedProfileSlug
+            model.createProfile(name: slug)
+            a.profile = slug
           } else {
             a.profile = newValue.isEmpty ? nil : newValue
           }
@@ -1025,7 +1057,7 @@
             s,
             workspacePath: workspace.path,
             toastMessage: newValue == "__create_isolated__"
-              ? model.L("已绑定专属隔离环境 \(isolatedProfileSlug)", "Bound isolated profile \(isolatedProfileSlug)")
+              ? model.L("已创建并绑定独立账号 \(isolatedProfileSlug)", "Created and bound profile \(isolatedProfileSlug)")
               : nil
           )
         }

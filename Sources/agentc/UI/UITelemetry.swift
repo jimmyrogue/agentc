@@ -824,14 +824,16 @@ enum UITelemetry {
       ? fileSize - UInt64(maxTailBytesPerFile)
       : 0
     _ = try? handle.seek(toOffset: offset)
-    guard let data = try? handle.readToEnd(),
-      let text = String(data: data, encoding: .utf8)
-    else { return [] }
-    var lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-    if offset > 0 && !lines.isEmpty {
-      lines.removeFirst()
+    guard let data = try? handle.readToEnd(), !data.isEmpty else { return [] }
+    let slice: Data.SubSequence
+    if offset > 0 {
+      guard let firstNewline = data.firstIndex(of: 0x0A) else { return [] }
+      slice = data[data.index(after: firstNewline)...]
+    } else {
+      slice = data[...]
     }
-    return lines
+    let text = String(decoding: slice, as: UTF8.self)
+    return text.split(separator: "\n", omittingEmptySubsequences: true)
   }
 
   private static func parseClaudeJSONL(

@@ -821,6 +821,9 @@ final class UIService: Sendable {
           throw UIServiceError(.badRequest, "Unknown proxy node '\(trimmed)'.")
         }
         cfg.selectedNode = trimmed
+        if cfg.landingProxy == trimmed {
+          cfg.landingProxy = nil
+        }
       }
     }
     if let landing = request.landingProxy {
@@ -853,7 +856,11 @@ final class UIService: Sendable {
 
   func detectPersona(customSocks5: String? = nil) async -> PersonaDetectionResult {
     let cfg = VMProxyStore.load(from: config.proxyConfigFile)
-    return await ProxySidecar.detectPersona(config: cfg, customSocks5: customSocks5)
+    return await ProxySidecar.detectPersona(
+      config: cfg,
+      customSocks5: customSocks5,
+      configURL: config.proxyConfigFile
+    )
   }
 
   /// Sends SIGTERM to live agentc VM session processes matching either a
@@ -864,13 +871,14 @@ final class UIService: Sendable {
     let normWorkspace = workspacePath.map {
       URL(fileURLWithPath: $0).standardizedFileURL.path
     }
-    let sessions = TelemetryStore.shared.loadSessions()
+    let sessions = config.telemetryStore.loadSessions()
     var stopped = 0
     for session in sessions {
       guard session.endedAt == nil,
         session.pid > 1,
         session.pid != myPid,
-        TelemetryStore.isProcessAlive(pid: session.pid)
+        TelemetryStore.isProcessAlive(pid: session.pid),
+        ProxySidecar.isProcessNamed(session.pid, matching: "agentc")
       else { continue }
       if let sid = sessionId, session.sessionId != sid { continue }
       if let ws = normWorkspace,
@@ -1051,7 +1059,8 @@ final class UIService: Sendable {
     let appearances = stateLock.withLock { _ in loadPersistedState().workspaceAppearances }
     return paths.map { wsPath in
       let wsURL = URL(fileURLWithPath: wsPath).standardizedFileURL
-      let loaded = ProjectSettings.load(fromFolder: wsURL)
+      let settingsFolder = wsURL.appendingPathComponent(".agentc", isDirectory: true)
+      let loaded = ProjectSettings.load(fromFolder: settingsFolder)
       let settings = loaded ?? ProjectSettings()
       let configs = settings.agent?.configurations ?? []
       let defaultAgent = configs.last(where: { interactiveIds.contains($0) }) ?? "claude"
@@ -1419,12 +1428,14 @@ final class UIService: Sendable {
       .standardizedFileURL
       .path
 
-    let allowedRoots = [
+    let persistedWorkspaces = stateLock.withLock { _ in loadPersistedState().recentWorkspaces }
+      .map { URL(fileURLWithPath: $0) }
+    let allowedRoots = ([
       currentWorkspaceURL(),
       config.profilesDir,
       config.configurationsDir,
       config.telemetryStore.baseDirectory,
-    ].map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
+    ] + persistedWorkspaces).map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
 
     guard allowedRoots.contains(where: { Self.path(target, isInsideOrEqualTo: $0) }) else {
       throw UIServiceError(.forbidden, "Path is outside allowed workspace, profiles, and configurations directories.")

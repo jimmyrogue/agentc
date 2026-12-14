@@ -275,7 +275,8 @@
           if data.domains.isEmpty {
             NativeEmptyCardRow(text: model.L("暂无访问记录（开启代理后自动统计）", "No outbound connections yet"))
           } else {
-            ForEach(Array(data.domains.prefix(40).enumerated()), id: \.offset) { idx, dom in
+            let topDomains = Array(data.domains.prefix(40))
+            ForEach(Array(topDomains.enumerated()), id: \.element.host) { idx, dom in
               if idx > 0 { Divider() }
               let target = dom.host + ((dom.port != nil && dom.port != 53) ? ":\(dom.port!)" : "")
               DebugExpandableRow(
@@ -376,7 +377,7 @@
         if data.errors.isEmpty {
           NativeEmptyCardRow(text: model.L("当前时间段没有报错", "No errors in this window"))
         } else {
-          ForEach(Array(data.errors.enumerated()), id: \.offset) { idx, e in
+          ForEach(Array(data.errors.enumerated()), id: \.element.timestamp) { idx, e in
             if idx > 0 { Divider() }
             DebugExpandableRow(
               copyAction: {
@@ -462,7 +463,7 @@
           if filtered.isEmpty {
             NativeEmptyCardRow(text: model.L("暂无日志记录", "No logs yet"))
           } else {
-            ForEach(Array(filtered.enumerated()), id: \.offset) { idx, ev in
+            ForEach(Array(filtered.enumerated()), id: \.element.timestamp) { idx, ev in
               if idx > 0 { Divider() }
               DebugExpandableRow(
                 copyAction: {

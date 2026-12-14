@@ -94,7 +94,10 @@ public enum AgentIsolationPathUtils {
 
   /// Whether a host-preserving destination conflicts with agentc-owned container paths.
   public static func isReservedHostMountDestination(_ path: String) -> Bool {
-    path == "/" || reservedContainerMountPaths.contains(path)
+    if path == "/" { return true }
+    return reservedContainerMountPaths.contains { reserved in
+      path == reserved || path.hasPrefix(reserved + "/") || reserved.hasPrefix(path + "/")
+    }
   }
 
   /// Compute the container workspace mount path for a given host workspace URL.

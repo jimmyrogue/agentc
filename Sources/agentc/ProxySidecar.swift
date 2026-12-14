@@ -855,8 +855,27 @@ final class ProxySidecar: Sendable {
     logTask?.cancel()
     if process.isRunning {
       process.terminate()
+      let deadline = Date().addingTimeInterval(0.5)
+      while process.isRunning && Date() < deadline {
+        usleep(20_000)
+      }
+      if process.isRunning {
+        _ = kill(process.processIdentifier, SIGKILL)
+        process.waitUntilExit()
+      }
     }
     try? FileManager.default.removeItem(at: workDir)
+  }
+
+  /// Checks via `proc_pidpath` that `pid` still belongs to the expected binary before signaling.
+  static func isProcessNamed(_ pid: Int32, matching expectedSubstr: String) -> Bool {
+    guard pid > 1 else { return false }
+    var pathBuf = [UInt8](repeating: 0, count: 4096)
+    let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
+    guard len > 0 else { return false }
+    let fullPath = String(decoding: pathBuf.prefix(Int(len)), as: UTF8.self)
+    let base = URL(fileURLWithPath: fullPath).lastPathComponent.lowercased()
+    return base.contains(expectedSubstr.lowercased())
   }
 
   /// Reaps any orphaned mihomo sidecar processes and deletes temp config dirs
@@ -888,7 +907,8 @@ final class ProxySidecar: Sendable {
       guard ownerDead else { continue }
 
       if let rawMihomo = try? String(contentsOf: mihomoFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-        let mihomoPid = Int32(rawMihomo), mihomoPid > 1
+        let mihomoPid = Int32(rawMihomo),
+        isProcessNamed(mihomoPid, matching: "mihomo")
       {
         _ = kill(mihomoPid, SIGTERM)
       }
@@ -1234,6 +1254,8 @@ final class ProxySidecar: Sendable {
     guard fd >= 0 else { return (false, nil, "socket failed") }
     defer { close(fd) }
 
+    var noSigPipe: Int32 = 1
+    _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
     var tv = timeval(tv_sec: 6, tv_usec: 0)
     _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -1309,33 +1331,55 @@ final class ProxySidecar: Sendable {
     return (true, elapsedMs, nil)
   }
 
-  private static func probeHTTPExitOverSOCKS5(port: UInt16) -> (Bool, Int?, String?, String?) {
-    let start = DispatchTime.now()
+  /// Runs `/usr/bin/curl` while draining stdout and stderr concurrently so
+  /// responses larger than the 64 KiB pipe buffer can never deadlock `waitUntilExit()`.
+  private static func runCurlProcess(args: [String]) -> (status: Int32, stdout: Data, stderr: Data, launchError: String?) {
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    proc.arguments = [
-      "-sS", "--max-time", "8",
-      "--socks5-hostname", "127.0.0.1:\(port)",
-      "https://api.ipify.org",
-    ]
+    proc.arguments = args
     let outPipe = Pipe()
     let errPipe = Pipe()
     proc.standardOutput = outPipe
     proc.standardError = errPipe
     do {
       try proc.run()
-      proc.waitUntilExit()
     } catch {
-      return (false, nil, nil, error.localizedDescription)
+      return (-1, Data(), Data(), error.localizedDescription)
+    }
+    let outBox = Mutex<Data>(Data())
+    let errBox = Mutex<Data>(Data())
+    let group = DispatchGroup()
+    group.enter()
+    DispatchQueue.global(qos: .utility).async {
+      let d = outPipe.fileHandleForReading.readDataToEndOfFile()
+      outBox.withLock { $0 = d }
+      group.leave()
+    }
+    group.enter()
+    DispatchQueue.global(qos: .utility).async {
+      let d = errPipe.fileHandleForReading.readDataToEndOfFile()
+      errBox.withLock { $0 = d }
+      group.leave()
+    }
+    proc.waitUntilExit()
+    group.wait()
+    return (proc.terminationStatus, outBox.withLock { $0 }, errBox.withLock { $0 }, nil)
+  }
+
+  private static func probeHTTPExitOverSOCKS5(port: UInt16) -> (Bool, Int?, String?, String?) {
+    let start = DispatchTime.now()
+    let res = runCurlProcess(args: [
+      "-sS", "--max-time", "8", "--max-filesize", "65536",
+      "--socks5-hostname", "127.0.0.1:\(port)",
+      "https://api.ipify.org",
+    ])
+    if let err = res.launchError {
+      return (false, nil, nil, err)
     }
     let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
-    let outText =
-      String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let errText =
-      String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if proc.terminationStatus == 0 && !outText.isEmpty && outText.count <= 64 {
+    let outText = String(decoding: res.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    let errText = String(decoding: res.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    if res.status == 0 && !outText.isEmpty && outText.count <= 64 {
       return (true, elapsedMs, outText, nil)
     }
     return (false, elapsedMs, nil, errText.isEmpty ? "HTTPS probe failed" : errText)
@@ -1358,23 +1402,14 @@ final class ProxySidecar: Sendable {
 
   private static func probeIPIntelligenceOverSOCKS5(port: UInt16) -> IPIntelProbeResult {
     let start = DispatchTime.now()
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    proc.arguments = [
-      "-sS", "--max-time", "8",
+    let res = runCurlProcess(args: [
+      "-sS", "--max-time", "8", "--max-filesize", "65536",
       "--socks5-hostname", "127.0.0.1:\(port)",
       "http://ip-api.com/json/?fields=status,country,countryCode,city,isp,org,as,hosting,proxy,mobile,query",
-    ]
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    proc.standardOutput = outPipe
-    proc.standardError = errPipe
-    if (try? proc.run()) != nil {
-      proc.waitUntilExit()
+    ])
+    if res.launchError == nil, res.status == 0 {
       let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
-      let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-      if proc.terminationStatus == 0,
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      if let obj = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
         (obj["status"] as? String) == "success",
         let ip = obj["query"] as? String, !ip.isEmpty
       {
@@ -1412,20 +1447,13 @@ final class ProxySidecar: Sendable {
   }
 
   private static func probeCloudflareTraceOverSOCKS5(port: UInt16) -> (String?, String?) {
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    proc.arguments = [
-      "-sS", "--max-time", "6",
+    let res = runCurlProcess(args: [
+      "-sS", "--max-time", "6", "--max-filesize", "65536",
       "--socks5-hostname", "127.0.0.1:\(port)",
       "https://www.cloudflare.com/cdn-cgi/trace",
-    ]
-    let outPipe = Pipe()
-    proc.standardOutput = outPipe
-    proc.standardError = Pipe()
-    guard (try? proc.run()) != nil else { return (nil, nil) }
-    proc.waitUntilExit()
-    guard proc.terminationStatus == 0 else { return (nil, nil) }
-    let text = String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    ])
+    guard res.launchError == nil, res.status == 0 else { return (nil, nil) }
+    let text = String(decoding: res.stdout, as: UTF8.self)
     var ip: String?
     var loc: String?
     for line in text.split(whereSeparator: \.isNewline) {
@@ -1437,33 +1465,20 @@ final class ProxySidecar: Sendable {
 
   private static func probeTargetDomainOverSOCKS5(port: UInt16, url: String) -> (Bool, Int?, String?) {
     let start = DispatchTime.now()
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    proc.arguments = [
+    let res = runCurlProcess(args: [
       "-sS", "-I", "--max-time", "8",
       "--socks5-hostname", "127.0.0.1:\(port)",
       "-o", "/dev/null",
       "-w", "%{http_code}",
       url,
-    ]
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    proc.standardOutput = outPipe
-    proc.standardError = errPipe
-    do {
-      try proc.run()
-      proc.waitUntilExit()
-    } catch {
-      return (false, nil, error.localizedDescription)
+    ])
+    if let err = res.launchError {
+      return (false, nil, err)
     }
     let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
-    let codeStr =
-      String(data: outPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let errText =
-      String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-      .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if proc.terminationStatus == 0, let code = Int(codeStr), (100...599).contains(code) {
+    let codeStr = String(decoding: res.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    let errText = String(decoding: res.stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    if res.status == 0, let code = Int(codeStr), (100...599).contains(code) {
       return (true, elapsedMs, nil)
     }
     return (false, elapsedMs, errText.isEmpty ? "Target HTTPS probe failed" : errText)
@@ -1582,7 +1597,8 @@ extension ProxySidecar {
 
   static func detectPersona(
     config: VMProxyConfig,
-    customSocks5: String? = nil
+    customSocks5: String? = nil,
+    configURL: URL = VMProxyStore.defaultConfigURL
   ) async -> PersonaDetectionResult {
     let generatedHost = randomHostname()
     var sidecar: ProxySidecar?
@@ -1627,8 +1643,8 @@ extension ProxySidecar {
 
     if let geo = geo.info {
       if config.enabled, let tz = geo.timezone, !tz.isEmpty {
-        var mutable = config
-        mutable.routeGeoCache[config.activeRouteKey] = RouteGeoSnapshot(
+        var latest = VMProxyStore.load(from: configURL)
+        latest.routeGeoCache[config.activeRouteKey] = RouteGeoSnapshot(
           exitIP: geo.ip,
           country: geo.country,
           countryCode: geo.countryCode,
@@ -1636,7 +1652,7 @@ extension ProxySidecar {
           timezone: tz,
           updatedAt: ISO8601DateFormatter().string(from: Date())
         )
-        try? VMProxyStore.save(mutable)
+        try? VMProxyStore.save(latest, to: configURL)
       }
       return PersonaDetectionResult(
         ok: true,
@@ -1697,9 +1713,9 @@ extension ProxySidecar {
       timezone: tz,
       updatedAt: ISO8601DateFormatter().string(from: Date())
     )
-    var updated = config
-    updated.routeGeoCache[key] = snapshot
-    try? VMProxyStore.save(updated, to: configURL)
+    var latest = VMProxyStore.load(from: configURL)
+    latest.routeGeoCache[key] = snapshot
+    try? VMProxyStore.save(latest, to: configURL)
     return snapshot
   }
 
@@ -1757,27 +1773,13 @@ extension ProxySidecar {
   }
 
   private static func fetchGeoJSON(url: String, socks5HostPort: String?) -> [String: Any]? {
-    let proc = Process()
-    proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-    var args = ["-sS", "--max-time", "10"]
+    var args = ["-sS", "--max-time", "10", "--max-filesize", "65536"]
     if let socks5HostPort, !socks5HostPort.isEmpty {
       args += ["--socks5-hostname", socks5HostPort]
     }
     args.append(url)
-    proc.arguments = args
-
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    proc.standardOutput = outPipe
-    proc.standardError = errPipe
-    do {
-      try proc.run()
-      proc.waitUntilExit()
-    } catch {
-      return nil
-    }
-    guard proc.terminationStatus == 0 else { return nil }
-    let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    let res = runCurlProcess(args: args)
+    guard res.launchError == nil, res.status == 0 else { return nil }
+    return (try? JSONSerialization.jsonObject(with: res.stdout)) as? [String: Any]
   }
 }

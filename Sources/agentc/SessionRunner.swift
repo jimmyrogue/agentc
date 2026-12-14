@@ -1,4 +1,5 @@
 import AgentIsolation
+import ArgumentParser
 import Dispatch
 import HostBridge
 
@@ -106,7 +107,7 @@ enum SessionRunner {
       try HostBridgeBroker.validate(hostBinaries)
     }
 
-    let (profileName, profileDir) = options.resolveProfile(projectSettings: projectSettings)
+    let (profileName, profileDir) = try options.resolveProfile(projectSettings: projectSettings)
     let profileHomeDir = profileDir.appending(path: "home")
     let configurationsDir = options.resolveConfigurationsDir()
     let configNames = options.resolveConfigurations(
@@ -153,14 +154,33 @@ enum SessionRunner {
     }
 
     var profileIdentity = ProfileIdentityStore.loadOrCreate(in: profileDir)
+    let strictRegionGuard = projectSettings?.agent?.strictRegionGuard == true
     var autoSyncedTimezone: String?
+    var resolvedExitCountry: String?
     if let sidecar = proxySidecar {
       if let geo = await ProxySidecar.resolveCachedOrLiveGeo(
         sidecar: sidecar, config: vmProxyConfig)
       {
-        if options.timezone == nil, vmProxyConfig.autoSyncTimezone {
-          autoSyncedTimezone = geo.timezone
-          logger.info("Auto-synced VM timezone to '\(geo.timezone)' for route '\(sidecar.routeLabel)'")
+        resolvedExitCountry = geo.countryCode?.uppercased()
+        if options.timezone == nil, vmProxyConfig.autoSyncTimezone,
+          let validTZ = try? OverseasPersona.validateTimezone(geo.timezone)
+        {
+          autoSyncedTimezone = validTZ
+          logger.info("Auto-synced VM timezone to '\(validTZ)' for route '\(sidecar.routeLabel)'")
+        }
+        if strictRegionGuard {
+          if let cc = resolvedExitCountry, ProxySidecar.unsupportedRegionCodes.contains(cc) {
+            throw ValidationError(
+              "Strict region guard blocked launch: proxy exit region '\(cc)' is unsupported."
+            )
+          }
+          if let bound = profileIdentity.boundCountryCode?.uppercased(), !bound.isEmpty,
+            let cc = resolvedExitCountry, !cc.isEmpty, bound != cc
+          {
+            throw ValidationError(
+              "Strict region guard blocked launch: profile '\(profileName)' is bound to \(bound) but proxy exits in \(cc)."
+            )
+          }
         }
         let (prevCountry, updatedIdentity) = ProfileIdentityStore.recordRoute(
           in: profileDir,
@@ -176,7 +196,15 @@ enum SessionRunner {
             "Profile '\(profileName)' exit region changed from \(prevCountry) to \(curCountry) (\(geo.exitIP ?? "-"))"
           )
         }
+      } else if strictRegionGuard {
+        throw ValidationError(
+          "Strict region guard blocked launch: unable to verify proxy exit region."
+        )
       }
+    } else if strictRegionGuard && socks5Proxy == nil {
+      throw ValidationError(
+        "Strict region guard blocked launch: no proxy is active."
+      )
     }
 
     let explicitHostname =
@@ -345,9 +373,10 @@ enum SessionRunner {
     let resolvedSocks5Proxy = socks5Proxy
     do {
       let exitCode: Int32
-      if (bridge != nil || mcpProxy != nil || proxySidecar != nil) && context == nil {
+      if context == nil {
         // ACP already owns connection-wide signal handling. Ordinary run/sh need
-        // a cancellation path too, otherwise SIGTERM would orphan host children.
+        // a cancellation path too, otherwise SIGTERM would orphan host children
+        // and leave stale running session records on disk.
         let snapshot = BridgeOptionsSnapshot(options: options)
         let config = isolationConfig
         let guestPort = effectiveGuestMCPPort
@@ -466,33 +495,39 @@ enum SessionRunner {
     options: SharedOptions,
     entrypoint: [String]?
   ) async throws -> Int32 {
-    defer { Task { try? await runtime.shutdown() } }
-    if options.updateImage {
-      try await runtime.prepare()
-      let oldImage = try? await runtime.inspectImage(ref: config.image)
-      let newImage = try? await runtime.pullImage(ref: config.image)
-      if let oldImage, let newImage, oldImage.digest != newImage.digest {
-        if options.verbose {
-          logger.debug("Loaded newer image for \(config.image)")
-        }
-        if !options.keepOldImage {
-          try? await runtime.removeImage(digest: oldImage.digest)
+    do {
+      if options.updateImage {
+        try await runtime.prepare()
+        let oldImage = try? await runtime.inspectImage(ref: config.image)
+        let newImage = try? await runtime.pullImage(ref: config.image)
+        if let oldImage, let newImage, oldImage.digest != newImage.digest {
+          if options.verbose {
+            logger.debug("Loaded newer image for \(config.image)")
+          }
+          if !options.keepOldImage {
+            try? await runtime.removeImage(digest: oldImage.digest)
+          }
         }
       }
-    }
-    let session = AgentSession(config: config, runtime: runtime)
-    do {
-      try await session.start(entrypoint: entrypoint)
-    } catch let error as ProfileOwnershipError {
-      // Already phrased for a user; wrap it so it prints as an agentc message
-      // rather than a Foundation placeholder.
-      throw AgentcError.profileOwnership(error.description)
-    }
-    return try await withTaskCancellationHandler {
-      if Task.isCancelled { try? await session.stop() }
-      return try await session.wait()
-    } onCancel: {
-      Task { try? await session.stop() }
+      let session = AgentSession(config: config, runtime: runtime)
+      do {
+        try await session.start(entrypoint: entrypoint)
+      } catch let error as ProfileOwnershipError {
+        // Already phrased for a user; wrap it so it prints as an agentc message
+        // rather than a Foundation placeholder.
+        throw AgentcError.profileOwnership(error.description)
+      }
+      let code = try await withTaskCancellationHandler {
+        if Task.isCancelled { try? await session.stop() }
+        return try await session.wait()
+      } onCancel: {
+        Task { try? await session.stop() }
+      }
+      try? await runtime.shutdown()
+      return code
+    } catch {
+      try? await runtime.shutdown()
+      throw error
     }
   }
 }

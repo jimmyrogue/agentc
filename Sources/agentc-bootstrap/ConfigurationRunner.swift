@@ -158,7 +158,17 @@
         return settings
       }
 
+      func validateName(_ name: String) throws {
+        guard !name.isEmpty, name != ".", name != "..",
+          !name.contains("/"), !name.contains("\\"), !name.contains("\0")
+        else {
+          throw BootstrapError.configurationError(
+            "invalid configuration name '\(name)'")
+        }
+      }
+
       func visit(_ name: String) throws {
+        try validateName(name)
         guard !emitted.contains(name) else { return }
         if let start = visiting.firstIndex(of: name) {
           let cycle = (visiting[start...] + [name]).joined(separator: " -> ")
