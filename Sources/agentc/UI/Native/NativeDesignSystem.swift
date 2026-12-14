@@ -60,10 +60,19 @@
 
   // MARK: - Minimalist Monochrome Sidebar Icon & Restrained Agent Badges
 
+  enum NativeSidebarIconEffect: Equatable {
+    case none
+    case pulse
+    case variableColor
+  }
+
   struct NativeSidebarIcon: View {
     let systemName: String
     var isSelected: Bool = false
     var tint: Color? = nil
+    var effect: NativeSidebarIconEffect = .none
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var bounceTrigger = 0
 
     var body: some View {
       Image(systemName: systemName)
@@ -71,6 +80,22 @@
         .symbolRenderingMode(.hierarchical)
         .foregroundStyle(tint ?? (isSelected ? NativePalette.textPrimary : NativePalette.textSecondary))
         .frame(width: 18, height: 18)
+        .symbolEffect(.bounce.up.byLayer, options: .speed(1.2), value: bounceTrigger)
+        .symbolEffect(
+          .pulse.byLayer,
+          options: .repeating.speed(0.45),
+          isActive: !reduceMotion && effect == .pulse
+        )
+        .symbolEffect(
+          .variableColor.iterative.dimInactiveLayers,
+          options: .repeating.speed(0.6),
+          isActive: !reduceMotion && effect == .variableColor
+        )
+        .onChange(of: isSelected) { _, selected in
+          if selected && !reduceMotion {
+            bounceTrigger &+= 1
+          }
+        }
     }
   }
 
@@ -95,6 +120,7 @@
     let systemName: String
     let isSelected: Bool
     let iconTint: Color?
+    let iconEffect: NativeSidebarIconEffect
     let action: () -> Void
     @ViewBuilder let trailing: () -> Trailing
     @State private var hovered = false
@@ -104,6 +130,7 @@
       systemName: String,
       isSelected: Bool,
       iconTint: Color? = nil,
+      iconEffect: NativeSidebarIconEffect = .none,
       action: @escaping () -> Void,
       @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
@@ -111,6 +138,7 @@
       self.systemName = systemName
       self.isSelected = isSelected
       self.iconTint = iconTint
+      self.iconEffect = iconEffect
       self.action = action
       self.trailing = trailing
     }
@@ -118,7 +146,12 @@
     var body: some View {
       Button(action: action) {
         HStack(spacing: 9) {
-          NativeSidebarIcon(systemName: systemName, isSelected: isSelected, tint: iconTint)
+          NativeSidebarIcon(
+            systemName: systemName,
+            isSelected: isSelected,
+            tint: iconTint,
+            effect: iconEffect
+          )
           Text(title)
             .font(.callout.weight(isSelected ? .medium : .regular))
             .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)

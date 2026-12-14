@@ -13,11 +13,13 @@
             VStack(spacing: 3) {
               NativeSidebarSectionHeader(title: model.L("项目", "Project"), topPadding: 8)
 
+              let hasRunningVMs = !model.runningWorkspaceSet.isEmpty
               NativeSidebarRow(
                 title: model.L("工作区", "Workspaces"),
                 systemName: "square.stack",
                 isSelected: model.route == .workspaces,
-                iconTint: model.runningWorkspaceSet.isEmpty ? nil : NativePalette.success,
+                iconTint: hasRunningVMs ? NativePalette.success : nil,
+                iconEffect: hasRunningVMs ? .pulse : .none,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .workspaces } }
               )
 
@@ -30,11 +32,13 @@
 
               NativeSidebarSectionHeader(title: model.L("全局", "Global"))
 
+              let proxyActive = model.proxyStatus?.enabled == true
               NativeSidebarRow(
                 title: model.L("网络代理", "Network Proxy"),
                 systemName: "network",
                 isSelected: model.route == .proxy,
-                iconTint: model.proxyStatus?.enabled == true ? NativePalette.success : nil,
+                iconTint: proxyActive ? NativePalette.success : nil,
+                iconEffect: proxyActive ? .pulse : .none,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .proxy } }
               )
 
@@ -47,16 +51,20 @@
 
               NativeSidebarSectionHeader(title: model.L("监控", "Activity"))
 
-              let monitorIconTint: Color? = {
-                if (model.monitorData?.totals.errorCount ?? 0) > 0 { return NativePalette.danger }
-                if (model.monitorData?.totals.runningSessions ?? 0) > 0 { return NativePalette.success }
-                return nil
-              }()
+              let monitorErrors = (model.monitorData?.totals.errorCount ?? 0) > 0
+              let monitorRunning = (model.monitorData?.totals.runningSessions ?? 0) > 0
+              let monitorIconTint: Color? = monitorErrors
+                ? NativePalette.danger
+                : (monitorRunning ? NativePalette.success : nil)
+              let monitorIconEffect: NativeSidebarIconEffect = monitorErrors
+                ? .pulse
+                : (monitorRunning ? .variableColor : .none)
               NativeSidebarRow(
                 title: model.L("运行监控", "Monitor"),
                 systemName: "waveform.path.ecg",
                 isSelected: model.route == .monitor,
                 iconTint: monitorIconTint,
+                iconEffect: monitorIconEffect,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .monitor } }
               )
             }
