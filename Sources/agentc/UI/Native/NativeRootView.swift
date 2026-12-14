@@ -88,6 +88,7 @@
                 Text(cc)
                   .font(.caption2.monospaced().weight(.semibold))
                   .foregroundStyle(NativePalette.accent)
+                  .fixedSize()
                   .padding(.horizontal, 5)
                   .padding(.vertical, 1)
                   .background(NativePalette.accent.opacity(0.12), in: Capsule())

@@ -820,7 +820,7 @@
               )
             }
 
-            ScrollView([.vertical, .horizontal]) {
+            ScrollView([.vertical, .horizontal], showsIndicators: false) {
               Text(item.rawJSON)
                 .font(.system(size: 11, design: .monospaced))
                 .textSelection(.enabled)
