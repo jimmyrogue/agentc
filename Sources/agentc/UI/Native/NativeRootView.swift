@@ -143,9 +143,9 @@
               }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .compositingGroup()
+            .background(NativePalette.canvas)
             .id(model.route)
-            .transition(.opacity)
+            .transition(.asymmetric(insertion: .opacity, removal: .identity))
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

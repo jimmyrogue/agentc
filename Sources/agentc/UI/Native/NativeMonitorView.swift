@@ -142,9 +142,10 @@
                 MonitorEventsPane(model: model, data: data)
               }
             }
-            .compositingGroup()
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .background(NativePalette.canvas)
             .id(model.monitorSection)
-            .transition(.opacity)
+            .transition(.asymmetric(insertion: .opacity, removal: .identity))
           }
         } else {
           ProgressView()

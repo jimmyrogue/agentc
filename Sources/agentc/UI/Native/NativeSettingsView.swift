@@ -450,9 +450,10 @@
               WorkspaceJSONSettingsPane(model: model)
             }
           }
-          .compositingGroup()
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+          .background(NativePalette.canvas)
           .id(model.projectSettingsTab)
-          .transition(.opacity)
+          .transition(.asymmetric(insertion: .opacity, removal: .identity))
         }
       }
     }
