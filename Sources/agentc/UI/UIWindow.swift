@@ -307,19 +307,50 @@
         if scrollView.scrollerStyle != .overlay {
           scrollView.scrollerStyle = .overlay
         }
-        if scrollView.hasVerticalScroller {
-          scrollView.hasVerticalScroller = false
+        if !scrollView.autohidesScrollers {
+          scrollView.autohidesScrollers = true
         }
-        if scrollView.hasHorizontalScroller {
-          scrollView.hasHorizontalScroller = false
+        if scrollView.hasVerticalScroller, !(scrollView.verticalScroller is ThinOverlayScroller) {
+          let scroller = ThinOverlayScroller()
+          scroller.scrollerStyle = .overlay
+          scrollView.verticalScroller = scroller
         }
-      } else if let scroller = view as? NSScroller {
-        if !scroller.isHidden {
-          scroller.isHidden = true
+        if scrollView.hasHorizontalScroller, !(scrollView.horizontalScroller is ThinOverlayScroller) {
+          let scroller = ThinOverlayScroller()
+          scroller.scrollerStyle = .overlay
+          scrollView.horizontalScroller = scroller
         }
       }
       for sub in view.subviews {
         applyOverlayScrollers(in: sub)
+      }
+    }
+
+    /// Custom slim overlay scroller with transparent track and 4.5pt rounded pill thumb.
+    private final class ThinOverlayScroller: NSScroller {
+      override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+      override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
+        // Keep track completely transparent.
+      }
+
+      override func drawKnob() {
+        let knob = rect(for: .knob)
+        guard !knob.isEmpty else { return }
+        let isVertical = bounds.height >= bounds.width
+        let pillRect: NSRect
+        if isVertical {
+          let width: CGFloat = 4.5
+          let x = knob.maxX - width - 3
+          pillRect = NSRect(x: x, y: knob.minY + 2, width: width, height: max(18, knob.height - 4))
+        } else {
+          let height: CGFloat = 4.5
+          let y = knob.maxY - height - 3
+          pillRect = NSRect(x: knob.minX + 2, y: y, width: max(18, knob.width - 4), height: height)
+        }
+        let path = NSBezierPath(roundedRect: pillRect, xRadius: 2.25, yRadius: 2.25)
+        NSColor.labelColor.withAlphaComponent(0.24).setFill()
+        path.fill()
       }
     }
 

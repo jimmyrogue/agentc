@@ -663,7 +663,7 @@
         NativePalette.canvas
           .ignoresSafeArea()
 
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
             HStack(alignment: .top, spacing: 12) {
               VStack(alignment: .leading, spacing: 4) {
@@ -692,7 +692,6 @@
           .frame(maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .top)
         }
-        .scrollIndicators(.hidden)
         .scrollContentBackground(.hidden)
         .clipped()
       }
