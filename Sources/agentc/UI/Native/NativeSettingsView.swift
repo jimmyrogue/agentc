@@ -318,78 +318,11 @@
           if let profiles = model.profiles?.profiles, !profiles.isEmpty {
             ForEach(Array(profiles.enumerated()), id: \.element.name) { idx, item in
               if idx > 0 { Divider() }
-              HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                  HStack(spacing: 6) {
-                    Text(item.name)
-                      .font(.body.weight(.medium))
-
-                    if let cc = item.boundCountryCode, !cc.isEmpty {
-                      let isRisky = ProxySidecar.unsupportedRegionCodes.contains(cc.uppercased())
-                      NativeBadge(
-                        text: cc.uppercased(),
-                        color: isRisky ? NativePalette.danger : NativePalette.success
-                      )
-                    } else {
-                      NativeBadge(text: model.L("未绑定地区", "Unbound"), color: .secondary)
-                    }
-
-                    ForEach(item.loggedInAgents, id: \.self) { agent in
-                      NativeBadge(text: agent, color: NativePalette.accent)
-                    }
-
-                    if !item.usedByWorkspaces.isEmpty {
-                      let wsLabel = item.usedByWorkspaces.count == 1
-                        ? item.usedByWorkspaces[0]
-                        : model.L("\(item.usedByWorkspaces.count) 个项目使用", "\(item.usedByWorkspaces.count) projects")
-                      NativeBadge(text: wsLabel, color: .secondary)
-                    }
-                  }
-
-                  HStack(spacing: 6) {
-                    Text(item.sizeFormatted)
-                    if let ip = item.lastExitIP, !ip.isEmpty {
-                      Text("· \(ip)")
-                    }
-                    if let tz = item.boundTimezone, !tz.isEmpty {
-                      Text("· \(tz)")
-                    }
-                    if let mid = item.machineIdPrefix, !mid.isEmpty {
-                      Text("· ID \(mid)…")
-                    }
-                  }
-                  .font(.caption.monospaced())
-                  .foregroundStyle(.secondary)
-                  .lineLimit(1)
-                  .truncationMode(.tail)
-                }
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 6) {
-                  Button(model.L("重置指纹", "Reset ID")) {
-                    model.resetProfileIdentity(name: item.name)
-                  }
-                  .buttonStyle(NativeSecondaryButtonStyle())
-                  .help(model.L("重新生成设备 ID、MAC 并清除历史绑定地区", "Regenerate machine-id, MAC, and clear bound region"))
-
-                  Button(model.L("访达", "Finder")) {
-                    model.revealPath(item.path)
-                  }
-                  .buttonStyle(NativeSecondaryButtonStyle())
-
-                  if item.name != "default" {
-                    Button(role: .destructive) {
-                      pendingDeleteProfile = item
-                    } label: {
-                      Image(systemName: "trash")
-                    }
-                    .buttonStyle(NativeDestructiveButtonStyle())
-                  }
-                }
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, NativeMetrics.rowPadV)
+              ProfileExpandableRow(
+                model: model,
+                item: item,
+                onRequestDelete: { pendingDeleteProfile = item }
+              )
             }
           } else {
             NativeEmptyCardRow(text: model.L("暂无已保存方案", "No saved profiles"))
@@ -511,6 +444,160 @@
     let id = UUID()
     var key: String
     var val: String
+  }
+
+  private struct ProfileExpandableRow: View {
+    @Bindable var model: NativeAppModel
+    let item: ProfileItem
+    let onRequestDelete: () -> Void
+    @State private var expanded = false
+
+    private var summarySubtitle: String {
+      var parts: [String] = []
+      if !item.loggedInAgents.isEmpty {
+        let joined = item.loggedInAgents.joined(separator: "、")
+        parts.append(model.L("已登录 \(joined)", "Signed in: \(item.loggedInAgents.joined(separator: ", "))"))
+      } else {
+        parts.append(model.L("未登录任何 Agent", "No signed-in agents"))
+      }
+      parts.append(item.sizeFormatted)
+      return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        Button {
+          withAnimation(.easeInOut(duration: 0.16)) {
+            expanded.toggle()
+          }
+        } label: {
+          HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+              HStack(spacing: 7) {
+                Text(item.name)
+                  .font(.body.weight(.medium))
+                  .foregroundStyle(NativePalette.textPrimary)
+
+                if let cc = item.boundCountryCode, !cc.isEmpty {
+                  let isRisky = ProxySidecar.unsupportedRegionCodes.contains(cc.uppercased())
+                  NativeBadge(
+                    text: cc.uppercased(),
+                    color: isRisky ? NativePalette.danger : NativePalette.success
+                  )
+                } else {
+                  NativeBadge(text: model.L("未绑定", "Unbound"), color: .secondary)
+                }
+              }
+
+              Text(summarySubtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 4) {
+              Text(expanded ? model.L("收起", "Hide") : model.L("详情", "Details"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+              Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            }
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 11)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        if expanded {
+          VStack(alignment: .leading, spacing: 10) {
+            Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 6) {
+              detailRow(
+                label: model.L("绑定地区", "Bound Region"),
+                value: {
+                  if let cc = item.boundCountryCode, !cc.isEmpty {
+                    let tz = item.boundTimezone.map { "（\($0)）" } ?? ""
+                    return "\(cc.uppercased())\(tz)"
+                  }
+                  return model.L("首次通过代理启动后自动绑定", "Bound automatically on first proxy launch")
+                }()
+              )
+              detailRow(
+                label: model.L("上次出口 IP", "Last Exit IP"),
+                value: item.lastExitIP ?? "-"
+              )
+              detailRow(
+                label: model.L("关联项目", "Used By"),
+                value: item.usedByWorkspaces.isEmpty
+                  ? model.L("暂无项目绑定", "None")
+                  : item.usedByWorkspaces.joined(separator: ", ")
+              )
+              detailRow(
+                label: model.L("设备指纹", "Device ID"),
+                value: [
+                  item.machineIdPrefix.map { "ID \($0)…" },
+                  item.guestMAC.map { "MAC \($0)" },
+                ].compactMap { $0 }.joined(separator: " · ")
+              )
+              detailRow(
+                label: model.L("本地目录", "Folder"),
+                value: model.shortenPath(item.path)
+              )
+            }
+
+            Divider()
+
+            HStack(spacing: 8) {
+              Button {
+                model.revealPath(item.path)
+              } label: {
+                Label(model.L("在访达中打开", "Reveal in Finder"), systemImage: "folder")
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+
+              Button {
+                model.resetProfileIdentity(name: item.name)
+              } label: {
+                Label(model.L("换号重置指纹", "Reset Device ID"), systemImage: "arrow.triangle.2.circlepath")
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+
+              Spacer()
+
+              if item.name != "default" {
+                Button(role: .destructive) {
+                  onRequestDelete()
+                } label: {
+                  Label(model.L("删除方案", "Delete"), systemImage: "trash")
+                }
+                .buttonStyle(NativeDestructiveButtonStyle())
+              }
+            }
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 12)
+          .background(.quaternary.opacity(0.28))
+          .transition(.opacity)
+        }
+      }
+    }
+
+    private func detailRow(label: String, value: String) -> some View {
+      GridRow {
+        Text(label)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .frame(width: 78, alignment: .leading)
+        Text(value.isEmpty ? "-" : value)
+          .font(.caption.monospaced())
+          .foregroundStyle(NativePalette.textPrimary)
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
   }
 
   // MARK: - 3. Unified Project Settings Hub
