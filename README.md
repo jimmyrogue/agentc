@@ -1,38 +1,37 @@
 # agentc
 
-Run AI coding agents in isolated containers, with persistent profiles and per-project memory isolation.
+Lightweight macOS native manager and CLI for running coding agents and dev sessions inside isolated Linux VMs, with persistent profiles, per-project settings, and local observability.
 
-Works with [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [OpenAI Codex CLI](https://learn.chatgpt.com/docs/codex/cli), [GitHub Copilot CLI](https://docs.github.com/en/copilot/github-copilot-in-the-cli), and other agents through [pluggable configurations](https://github.com/laosb/agent-isolation-configurations).
+Supports [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [OpenAI Codex CLI](https://learn.chatgpt.com/docs/codex/cli), [GitHub Copilot CLI](https://docs.github.com/en/copilot/github-copilot-in-the-cli), Antigravity CLI, and other tools via [pluggable configurations](https://github.com/laosb/agent-isolation-configurations).
 
 ## Quick start
 
-**Requirements:** macOS 15+ on Apple Silicon or Intel for Apple Containerization; or macOS/Linux on x64 or arm64 with a Docker Engine API v1.44+ compatible daemon (Docker or Podman in Docker-compatible mode).
+**Requirements:** macOS 15+ on Apple Silicon (recommended, uses Apple Containerization) or a Docker Engine API v1.44+ compatible runtime on macOS/Linux.
 
-Install the latest release:
+### macOS App + CLI (recommended)
+
+Install the latest signed macOS `.app` and link the `agentc` CLI in one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/laosb/agentc/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/jimmyrogue/agentc/main/install-app.sh | bash
 ```
 
-From your project directory, launch Claude Code (the default):
+Or download the `.dmg` from [Releases](https://github.com/jimmyrogue/agentc/releases) and drag `agentc.app` into `/Applications`.
+
+### CLI usage
+
+Open the native macOS UI:
+
+```sh
+agentc ui
+```
+
+Or launch directly from any project directory:
 
 ```sh
 agentc run
-```
-
-Choose another agent or pass a prompt:
-
-```sh
 agentc run -c codex
-agentc run -c copilot
-agentc run -- "explain this code"
-```
-
-Keep separate profiles, save project defaults, or open a container shell:
-
-```sh
 agentc run -p work
-agentc init -c codex
 agentc sh
 ```
 
@@ -40,11 +39,18 @@ Use `agentc --help` or `agentc <subcommand> --help` for all options. See the [us
 
 ## Features
 
-- **Isolated execution** — run agents with Apple Containerization on macOS or a Docker-compatible runtime on macOS/Linux. Standard Docker containers share the host kernel; agentc prefers Kata Containers or gVisor when available. See [safer Docker isolation](docs/docker-runtimes.md).
-- **Persistent profiles** — keep authentication, settings, MCP servers, and memory across sessions, with separate profiles for work and personal use.
-- **Flexible agent choice** — switch or combine [agent configurations](https://github.com/laosb/agent-isolation-configurations) without rebuilding agentc.
-- **Project defaults** — save agent, resource, environment, mount, and image preferences in [`.agentc/settings.json`](docs/project-settings.md).
-- **Custom images and mounts** — use your preferred container image and share additional directories with the agent. See [images](docs/usage.md#use-a-different-image) and [mounts](docs/usage.md#share-additional-directories).
-- **Editor and scripting support** — connect [ACP clients](docs/usage.md#connect-an-editor-through-acp) with automatic workspace mounts, or pipe agent output without mixing in setup logs.
-- **Host tools, by explicit opt-in** — let containerized agents use [host commands](docs/host-bridge.md) or [host stdio MCP servers](docs/usage.md#use-host-only-mcp-tools). These commands run outside container isolation.
-- **SOCKS5 networking** — on Apple Containerization, optionally route guest IPv4 TCP, UDP, and DNS through a proxy without configuring each application. See [scope and exceptions](docs/socks5-networking.md).
+- **Native macOS workspace manager** — manage project workspaces, Linux VM sessions, profiles, images, and project settings from a lightweight SwiftUI app.
+- **Isolated Linux VMs** — run each workspace inside an isolated Apple Containerization Linux VM on macOS (or Docker-compatible runtime on macOS/Linux) with controlled directory mounts and exclusions.
+- **Persistent profiles** — maintain separate `/home/agent` environments, credentials, and session history across work and personal projects.
+- **VM-scoped network routing** — optionally route guest TCP, UDP, and DNS traffic through a dedicated proxy profile without altering host macOS network rules.
+- **Allowlisted host tool bridges** — opt in to specific macOS developer toolchains (Xcode, HarmonyOS DevEco, Android ADB, Flutter) or local HTTP/stdio MCP servers while keeping the rest of the host filesystem isolated.
+- **Local session & OpenTelemetry monitor** — inspect active VMs, token usage estimates, outbound connections, errors, and local OTLP JSON telemetry logs (`~/.agentc/telemetry/`) directly in the app.
+- **Per-project defaults** — store workspace-specific environment variables, mounts, compute limits, and launch arguments in [`.agentc/settings.json`](docs/project-settings.md).
+
+## Building from source (macOS)
+
+```sh
+./build-app.sh --dmg --install
+```
+
+This builds the release binary, bundles the Linux bootstrap and optional proxy sidecar into `dist/agentc.app` and `dist/agentc.dmg`, and installs to `/Applications/agentc.app`.
