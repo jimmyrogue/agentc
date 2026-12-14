@@ -437,21 +437,23 @@
           Spacer()
         }
 
-        Group {
-          switch model.projectSettingsTab {
-          case .files:
-            WorkspaceFilesSettingsPane(model: model)
-          case .persona:
-            WorkspacePersonaSettingsPane(model: model)
-          case .advanced:
-            WorkspaceAdvancedSettingsPane(model: model)
-          case .json:
-            WorkspaceJSONSettingsPane(model: model)
+        ZStack(alignment: .topLeading) {
+          Group {
+            switch model.projectSettingsTab {
+            case .files:
+              WorkspaceFilesSettingsPane(model: model)
+            case .persona:
+              WorkspacePersonaSettingsPane(model: model)
+            case .advanced:
+              WorkspaceAdvancedSettingsPane(model: model)
+            case .json:
+              WorkspaceJSONSettingsPane(model: model)
+            }
           }
+          .id(model.projectSettingsTab)
+          .transition(.opacity)
         }
-        .id(model.projectSettingsTab)
-        .transition(.opacity)
-        .animation(.easeInOut(duration: 0.15), value: model.projectSettingsTab)
+        .animation(.easeInOut(duration: 0.18), value: model.projectSettingsTab)
       }
     }
   }

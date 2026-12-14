@@ -16,7 +16,7 @@
                 title: model.L("工作区", "Workspaces"),
                 systemName: "square.stack",
                 isSelected: model.route == .workspaces,
-                action: { model.route = .workspaces }
+                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .workspaces } }
               ) {
                 let runningCount = model.runningWorkspaceSet.count
                 if runningCount > 0 {
@@ -33,7 +33,7 @@
                 title: model.L("运行监控", "Monitor"),
                 systemName: "waveform.path.ecg",
                 isSelected: model.route == .monitor,
-                action: { model.route = .monitor }
+                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .monitor } }
               ) {
                 if (model.monitorData?.totals.errorCount ?? 0) > 0 {
                   NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: NativePalette.danger)
@@ -48,14 +48,14 @@
                 title: model.L("项目设置", "Project Settings"),
                 systemName: "slider.horizontal.3",
                 isSelected: model.route == .projectSettings,
-                action: { model.route = .projectSettings }
+                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .projectSettings } }
               )
 
               NativeSidebarRow(
                 title: model.L("网络代理", "Network Proxy"),
                 systemName: "network",
                 isSelected: model.route == .proxy,
-                action: { model.route = .proxy }
+                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .proxy } }
               ) {
                 if model.proxyStatus?.enabled == true {
                   Circle().fill(NativePalette.success).frame(width: 6, height: 6)
@@ -66,7 +66,7 @@
                 title: model.L("系统与镜像", "System & Images"),
                 systemName: "shippingbox",
                 isSelected: model.route == .resources,
-                action: { model.route = .resources }
+                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .resources } }
               )
             }
             .padding(.horizontal, 10)
@@ -126,24 +126,27 @@
           .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 240)
           .toolbar(removing: .sidebarToggle)
         } detail: {
-          Group {
-            switch model.route {
-            case .workspaces:
-              NativeHomeView(model: model)
-            case .monitor:
-              NativeMonitorView(model: model)
-            case .projectSettings:
-              ProjectSettingsHubView(model: model)
-            case .proxy:
-              GlobalProxySettingsPane(model: model)
-            case .resources:
-              GlobalResourcesSettingsPane(model: model)
+          ZStack {
+            Group {
+              switch model.route {
+              case .workspaces:
+                NativeHomeView(model: model)
+              case .monitor:
+                NativeMonitorView(model: model)
+              case .projectSettings:
+                ProjectSettingsHubView(model: model)
+              case .proxy:
+                GlobalProxySettingsPane(model: model)
+              case .resources:
+                GlobalResourcesSettingsPane(model: model)
+              }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id(model.route)
+            .transition(.opacity)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .id(model.route)
-          .transition(.opacity)
-          .animation(.easeInOut(duration: 0.16), value: model.route)
+          .animation(.easeInOut(duration: 0.2), value: model.route)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)

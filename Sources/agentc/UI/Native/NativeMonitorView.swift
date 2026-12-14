@@ -127,23 +127,25 @@
             )
           }
 
-          Group {
-            switch model.monitorSection {
-            case .overview:
-              MonitorOverviewPane(model: model, data: data)
-            case .network:
-              MonitorNetworkPane(model: model, data: data)
-            case .otel:
-              MonitorOTelPane(model: model, data: data)
-            case .errors:
-              MonitorErrorsPane(model: model, data: data)
-            case .events:
-              MonitorEventsPane(model: model, data: data)
+          ZStack(alignment: .topLeading) {
+            Group {
+              switch model.monitorSection {
+              case .overview:
+                MonitorOverviewPane(model: model, data: data)
+              case .network:
+                MonitorNetworkPane(model: model, data: data)
+              case .otel:
+                MonitorOTelPane(model: model, data: data)
+              case .errors:
+                MonitorErrorsPane(model: model, data: data)
+              case .events:
+                MonitorEventsPane(model: model, data: data)
+              }
             }
+            .id(model.monitorSection)
+            .transition(.opacity)
           }
-          .id(model.monitorSection)
-          .transition(.opacity)
-          .animation(.easeInOut(duration: 0.15), value: model.monitorSection)
+          .animation(.easeInOut(duration: 0.18), value: model.monitorSection)
         } else {
           ProgressView()
             .frame(maxWidth: .infinity, minHeight: 160)

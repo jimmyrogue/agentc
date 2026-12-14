@@ -447,7 +447,9 @@
         ForEach(options) { opt in
           let active = selection == opt.value
           Button {
-            selection = opt.value
+            withAnimation(.easeInOut(duration: 0.18)) {
+              selection = opt.value
+            }
           } label: {
             Text(opt.title)
               .font(.callout.weight(active ? .medium : .regular))
