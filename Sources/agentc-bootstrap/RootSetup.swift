@@ -88,11 +88,17 @@
         }.joined()
       }
       let payload = Data("\(hex)\n".utf8)
-      try? payload.write(to: URL(fileURLWithPath: "/etc/machine-id"))
-      chmod("/etc/machine-id", 0o444)
+      let machineIdURL = URL(fileURLWithPath: "/etc/machine-id")
+      if (try? Data(contentsOf: machineIdURL)) != payload {
+        try? payload.write(to: machineIdURL)
+        chmod("/etc/machine-id", 0o444)
+      }
       if access("/var/lib/dbus", F_OK) == 0 {
-        try? payload.write(to: URL(fileURLWithPath: "/var/lib/dbus/machine-id"))
-        chmod("/var/lib/dbus/machine-id", 0o444)
+        let dbusURL = URL(fileURLWithPath: "/var/lib/dbus/machine-id")
+        if (try? Data(contentsOf: dbusURL)) != payload {
+          try? payload.write(to: dbusURL)
+          chmod("/var/lib/dbus/machine-id", 0o444)
+        }
       }
     }
 
@@ -113,6 +119,16 @@
       // If locale-gen is installed and the requested locale is non-default, try generating it
       // quietly; if unavailable and not C.UTF-8/en_US.UTF-8, keep /etc/default/locale consistent.
       if lang != "C.UTF-8", lang != "en_US.UTF-8", Helpers.commandExists("locale-gen") {
+        let localeGenPath = "/etc/locale.gen"
+        if access(localeGenPath, W_OK) == 0 {
+          let localeGenURL = URL(fileURLWithPath: localeGenPath)
+          let content = (try? Data(contentsOf: localeGenURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+          let entry = "\(lang) UTF-8"
+          if !content.split(separator: "\n").contains(where: { $0.trimmingCharacters(in: .whitespaces) == entry }) {
+            let updated = content.hasSuffix("\n") || content.isEmpty ? "\(content)\(entry)\n" : "\(content)\n\(entry)\n"
+            try? Data(updated.utf8).write(to: localeGenURL)
+          }
+        }
         _ = try? Helpers.run(command: "locale-gen", arguments: [lang], output: .discarded)
       }
       Helpers.mkdirp("/etc/default")

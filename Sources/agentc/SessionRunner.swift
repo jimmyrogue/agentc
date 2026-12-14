@@ -74,12 +74,23 @@ enum SessionRunner {
     let (workspace, workingSubdirectory) = options.resolveWorkspaceAndSubdirectory(
       located: locatedSettings)
 
+    let (profileName, profileDir) = try options.resolveProfile(projectSettings: projectSettings)
+    var profileIdentity = ProfileIdentityStore.loadOrCreate(in: profileDir)
+
     // Validate before downloads/setup. Host-execution bridges remain explicit
     // exceptions: their processes run on macOS, outside the guest network policy.
-    // Priority: explicit CLI --socks5-proxy > built-in global proxy > workspace socks5Proxy.
+    // Priority: explicit CLI --socks5-proxy > built-in global proxy (with per-profile route override) > workspace socks5Proxy.
     var socks5Proxy: SOCKS5Proxy?
     var proxySidecar: ProxySidecar?
-    let vmProxyConfig = VMProxyStore.load()
+    var vmProxyConfig = VMProxyStore.load()
+    if let prefNode = profileIdentity.preferredProxyNode, !prefNode.isEmpty,
+      vmProxyConfig.nodes.contains(where: { $0.name == prefNode })
+    {
+      vmProxyConfig.selectedNode = prefNode
+      if let prefLanding = profileIdentity.preferredLandingProxy {
+        vmProxyConfig.landingProxy = prefLanding == "__none__" ? nil : prefLanding
+      }
+    }
     if options.socks5Proxy == nil, vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
       let sidecar = try await ProxySidecar.start(
         config: vmProxyConfig,
@@ -107,7 +118,6 @@ enum SessionRunner {
       try HostBridgeBroker.validate(hostBinaries)
     }
 
-    let (profileName, profileDir) = try options.resolveProfile(projectSettings: projectSettings)
     let profileHomeDir = profileDir.appending(path: "home")
     let configurationsDir = options.resolveConfigurationsDir()
     let configNames = options.resolveConfigurations(
@@ -153,7 +163,6 @@ enum SessionRunner {
       return dir
     }
 
-    var profileIdentity = ProfileIdentityStore.loadOrCreate(in: profileDir)
     let strictRegionGuard = projectSettings?.agent?.strictRegionGuard == true
     var autoSyncedTimezone: String?
     var resolvedExitCountry: String?

@@ -18,6 +18,8 @@ public struct ProfileIdentity: Codable, Sendable, Equatable {
   public var boundCountryCode: String?
   public var boundTimezone: String?
   public var lastExitIP: String?
+  public var preferredProxyNode: String?
+  public var preferredLandingProxy: String?
   public var updatedAt: String?
 
   public init(
@@ -30,6 +32,8 @@ public struct ProfileIdentity: Codable, Sendable, Equatable {
     boundCountryCode: String? = nil,
     boundTimezone: String? = nil,
     lastExitIP: String? = nil,
+    preferredProxyNode: String? = nil,
+    preferredLandingProxy: String? = nil,
     updatedAt: String? = nil
   ) {
     self.machineId = machineId
@@ -41,6 +45,8 @@ public struct ProfileIdentity: Codable, Sendable, Equatable {
     self.boundCountryCode = boundCountryCode
     self.boundTimezone = boundTimezone
     self.lastExitIP = lastExitIP
+    self.preferredProxyNode = preferredProxyNode
+    self.preferredLandingProxy = preferredLandingProxy
     self.updatedAt = updatedAt
   }
 
@@ -64,7 +70,7 @@ public struct ProfileIdentity: Codable, Sendable, Equatable {
       return String(decoding: [hexChars[Int(b >> 4)], hexChars[Int(b & 0x0F)]], as: UTF8.self)
     }.joined()
 
-    let prefixes = ["mbp", "studio", "devbox", "workstation", "laptop", "air", "mini", "macbook", "thinkpad", "desktop"]
+    let prefixes = ["devbox", "workstation", "ubuntu", "thinkpad", "desktop", "laptop", "srv", "node", "builder", "box"]
     let prefix = prefixes.randomElement() ?? "workstation"
     let suffix = String(format: "%04x", UInt16.random(in: 0x1000...0xffff))
     let defaultHostname = "\(prefix)-\(suffix)"
@@ -158,6 +164,22 @@ public enum ProfileIdentityStore {
     id.updatedAt = ISO8601DateFormatter().string(from: Date())
     save(id, in: profileDir)
     return (prev, id)
+  }
+
+  @discardableResult
+  public static func updatePreferredRoute(
+    in profileDir: URL,
+    proxyNode: String?,
+    landingProxy: String?
+  ) -> ProfileIdentity {
+    var id = loadOrCreate(in: profileDir)
+    let cleanNode = proxyNode?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanLanding = landingProxy?.trimmingCharacters(in: .whitespacesAndNewlines)
+    id.preferredProxyNode = (cleanNode?.isEmpty == false) ? cleanNode : nil
+    id.preferredLandingProxy = (cleanLanding?.isEmpty == false) ? cleanLanding : nil
+    id.updatedAt = ISO8601DateFormatter().string(from: Date())
+    save(id, in: profileDir)
+    return id
   }
 
   public static func save(_ identity: ProfileIdentity, in profileDir: URL) {

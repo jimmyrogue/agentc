@@ -555,6 +555,10 @@
                 } else {
                   NativeBadge(text: model.L("未绑定", "Unbound"), color: .secondary)
                 }
+
+                if let pinned = item.preferredProxyNode, !pinned.isEmpty {
+                  NativeBadge(text: pinned, color: NativePalette.accent)
+                }
               }
 
               Text(summarySubtitle)
@@ -614,22 +618,54 @@
                 label: model.L("本地目录", "Folder"),
                 value: model.shortenPath(item.path)
               )
+              if let nodes = model.proxyStatus?.nodes, !nodes.isEmpty {
+                GridRow {
+                  Text(model.L("专属线路", "Pinned Node"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 78, alignment: .leading)
+                  NativeDropdown(
+                    selection: Binding(
+                      get: { item.preferredProxyNode ?? "" },
+                      set: { newNode in
+                        model.updateProfileRoute(
+                          name: item.name,
+                          proxyNode: newNode.isEmpty ? nil : newNode,
+                          landingProxy: item.preferredLandingProxy
+                        )
+                      }
+                    ),
+                    options: [
+                      .init(value: "", title: model.L("跟随全局代理", "Follow Global Proxy"))
+                    ] + nodes.map { .init(value: $0.name, title: "\($0.name) (\($0.type))") }
+                  )
+                  .frame(maxWidth: 260, alignment: .leading)
+                }
+              }
             }
 
             Divider()
 
             HStack(spacing: 8) {
               Button {
+                Task { await model.launchOAuthBrowser(profileName: item.name) }
+              } label: {
+                Label(model.L("同线路登录", "OAuth Browser"), systemImage: "safari")
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+              .disabled((model.proxyStatus?.nodes ?? []).isEmpty)
+
+              Button {
                 model.revealPath(item.path)
               } label: {
-                Label(model.L("在访达中打开", "Reveal in Finder"), systemImage: "folder")
+                Label(model.L("访达", "Finder"), systemImage: "folder")
               }
               .buttonStyle(NativeSecondaryButtonStyle())
 
               Button {
                 model.resetProfileIdentity(name: item.name)
               } label: {
-                Label(model.L("换号重置指纹", "Reset Device ID"), systemImage: "arrow.triangle.2.circlepath")
+                Label(model.L("重置指纹", "Reset ID"), systemImage: "arrow.triangle.2.circlepath")
               }
               .buttonStyle(NativeSecondaryButtonStyle())
 

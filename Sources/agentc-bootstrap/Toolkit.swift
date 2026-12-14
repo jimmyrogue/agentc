@@ -32,6 +32,12 @@
     /// there is one, and to the toolkit's only where there is not.
     static func appendToPath(_ path: inout String) {
       guard access(binDirectory, X_OK) == 0 else { return }
+      // Skip polluting PATH with /agent-isolation/toolkit/bin when the image
+      // already provides curl on the existing PATH.
+      let hasSystemCurl = path.split(separator: ":").contains { dir in
+        !dir.isEmpty && access("\(dir)/curl", X_OK) == 0
+      }
+      guard !hasSystemCurl else { return }
       path = "\(path):\(binDirectory)"
     }
 

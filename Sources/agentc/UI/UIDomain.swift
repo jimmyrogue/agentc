@@ -449,6 +449,8 @@ struct ProfileItem: Codable, Sendable, Equatable {
   let boundCountryCode: String?
   let boundTimezone: String?
   let lastExitIP: String?
+  let preferredProxyNode: String?
+  let preferredLandingProxy: String?
   let machineIdPrefix: String?
   let guestMAC: String?
   let defaultHostname: String?
@@ -544,6 +546,18 @@ final class UIService: Sendable {
   private let activeWorkspace: Mutex<URL>
   private let stateLock = Mutex<Void>(())
   private let setupState = Mutex(SetupProgressState())
+  private let oauthSidecars = Mutex<[String: ProxySidecar]>([:])
+
+  deinit {
+    let active = oauthSidecars.withLock { dict -> [ProxySidecar] in
+      let vals = Array(dict.values)
+      dict.removeAll()
+      return vals
+    }
+    for sidecar in active {
+      sidecar.stop()
+    }
+  }
 
   private struct SetupProgressState: Sendable {
     var running: Bool = false
@@ -1500,6 +1514,8 @@ final class UIService: Sendable {
             boundCountryCode: identity.boundCountryCode,
             boundTimezone: identity.boundTimezone,
             lastExitIP: identity.lastExitIP,
+            preferredProxyNode: identity.preferredProxyNode,
+            preferredLandingProxy: identity.preferredLandingProxy,
             machineIdPrefix: String(identity.machineId.prefix(12)),
             guestMAC: identity.guestMACString,
             defaultHostname: identity.defaultHostname,
@@ -1513,6 +1529,72 @@ final class UIService: Sendable {
       storageDirectory: config.profilesDir.path,
       profiles: items
     )
+  }
+
+  func updateProfileRoute(
+    name: String,
+    proxyNode: String?,
+    landingProxy: String?
+  ) throws -> ProfilesResponse {
+    let dir = config.profilesDir.appendingPathComponent(name, isDirectory: true)
+    ProfileIdentityStore.updatePreferredRoute(
+      in: dir,
+      proxyNode: proxyNode,
+      landingProxy: landingProxy
+    )
+    return try listProfiles()
+  }
+
+  func launchOAuthBrowser(profileName: String) async throws -> String {
+    let dir = config.profilesDir.appendingPathComponent(profileName, isDirectory: true)
+    let identity = ProfileIdentityStore.loadOrCreate(in: dir)
+    var cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    if let prefNode = identity.preferredProxyNode, !prefNode.isEmpty,
+      cfg.nodes.contains(where: { $0.name == prefNode })
+    {
+      cfg.selectedNode = prefNode
+      if let prefLanding = identity.preferredLandingProxy {
+        cfg.landingProxy = prefLanding == "__none__" ? nil : prefLanding
+      }
+    }
+    guard !cfg.nodes.isEmpty else {
+      throw UIServiceError(.badRequest, "No proxy nodes configured.")
+    }
+    let sidecar = try await ProxySidecar.start(config: cfg, logLevel: "warning")
+    let previous = oauthSidecars.withLock { dict -> ProxySidecar? in
+      let old = dict[profileName]
+      dict[profileName] = sidecar
+      return old
+    }
+    previous?.stop()
+
+    let socksURL = "socks5://127.0.0.1:\(sidecar.socks5Proxy.port)"
+    #if os(macOS)
+      let fm = FileManager.default
+      let candidates = [
+        "/Applications/Google Chrome.app",
+        "/Applications/Brave Browser.app",
+        "/Applications/Arc.app",
+        "/Applications/Microsoft Edge.app",
+        "/Applications/Chromium.app",
+      ]
+      if let appPath = candidates.first(where: { fm.fileExists(atPath: $0) }) {
+        let browserDataDir = dir.appendingPathComponent("oauth-browser", isDirectory: true)
+        try? fm.createDirectory(at: browserDataDir, withIntermediateDirectories: true)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        proc.arguments = [
+          "-na", appPath, "--args",
+          "--proxy-server=\(socksURL)",
+          "--user-data-dir=\(browserDataDir.path)",
+          "--no-first-run",
+          "https://claude.ai",
+        ]
+        try proc.run()
+        return "\(sidecar.routeLabel) (\(socksURL))"
+      }
+    #endif
+    return socksURL
   }
 
   private func detectLoggedInAgents(homeDir: URL, fm: FileManager) -> [String] {

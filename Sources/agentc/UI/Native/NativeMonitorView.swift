@@ -178,6 +178,57 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        if data.modelHealth.assistantTurns > 0 {
+          let mh = data.modelHealth
+          let cachePct = Int((mh.cacheHitRatio * 100).rounded())
+          let thinkPct = Int((Double(mh.thinkingTurns) / Double(max(1, mh.assistantTurns)) * 100).rounded())
+          NativeSection(model.L("模型与推理健康度", "Model & Reasoning Health")) {
+            VStack(alignment: .leading, spacing: 10) {
+              HStack(spacing: 18) {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(model.L("Cache 命中率", "Cache Hit"))
+                    .font(.caption)
+                    .foregroundStyle(NativePalette.textSecondary)
+                  Text("\(cachePct)%")
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(cachePct >= 50 ? NativePalette.success : NativePalette.warning)
+                }
+                Divider().frame(height: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(model.L("Thinking 占比", "Thinking Rate"))
+                    .font(.caption)
+                    .foregroundStyle(NativePalette.textSecondary)
+                  Text("\(thinkPct)% · \(mh.medianThinkingChars) " + model.L("字", "ch"))
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(NativePalette.textPrimary)
+                }
+                Divider().frame(height: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(model.L("429 / 529 限流", "429 / 529 Limits"))
+                    .font(.caption)
+                    .foregroundStyle(NativePalette.textSecondary)
+                  Text("\(mh.rateLimitErrors)")
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(mh.rateLimitErrors > 0 ? NativePalette.danger : NativePalette.textPrimary)
+                }
+                Spacer()
+              }
+
+              if !mh.models.isEmpty {
+                Divider()
+                HStack(spacing: 6) {
+                  ForEach(mh.models.prefix(5), id: \.name) { m in
+                    NativeBadge(text: "\(m.name) × \(m.count)", color: .secondary)
+                  }
+                  Spacer()
+                }
+              }
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 11)
+          }
+        }
+
         NativeSection(model.L("运行记录", "Sessions")) {
           if data.sessions.isEmpty {
             NativeEmptyCardRow(text: model.L("还没有运行记录", "No sessions yet"))

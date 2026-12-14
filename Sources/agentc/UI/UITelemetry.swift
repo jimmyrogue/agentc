@@ -99,11 +99,21 @@ struct MonitorOTelItem: Codable, Sendable, Equatable, Identifiable {
   let markNote: String?
 }
 
+struct MonitorModelHealth: Codable, Sendable, Equatable {
+  let assistantTurns: Int
+  let thinkingTurns: Int
+  let medianThinkingChars: Int
+  let cacheHitRatio: Double
+  let rateLimitErrors: Int
+  let models: [MonitorCounterItem]
+}
+
 struct MonitorResponse: Codable, Sendable, Equatable {
   let window: String
   let workspaceFilter: String?
   let telemetryDir: String
   let totals: MonitorTotals
+  let modelHealth: MonitorModelHealth
   let sessions: [MonitorSessionItem]
   let skills: [MonitorCounterItem]
   let mcpTools: [MonitorCounterItem]
@@ -283,6 +293,7 @@ enum UITelemetry {
         workspaceFilter: cached.response.workspaceFilter,
         telemetryDir: cached.response.telemetryDir,
         totals: cached.response.totals,
+        modelHealth: cached.response.modelHealth,
         sessions: updatedSessions,
         skills: cached.response.skills,
         mcpTools: cached.response.mcpTools,
@@ -530,6 +541,12 @@ enum UITelemetry {
     }
 
     // 3. Profile JSONL logs (Claude Code + Codex + Antigravity + Copilot)
+    var modelMap: [String: CounterAcc] = [:]
+    var assistantTurns = 0
+    var thinkingTurns = 0
+    var thinkingLengths: [Int] = []
+    var rateLimitErrors = 0
+
     for file in claudeFiles {
       parseClaudeJSONL(
         file: file,
@@ -547,6 +564,11 @@ enum UITelemetry {
         skillMap: &skillMap,
         mcpMap: &mcpMap,
         toolMap: &toolMap,
+        modelMap: &modelMap,
+        assistantTurns: &assistantTurns,
+        thinkingTurns: &thinkingTurns,
+        thinkingLengths: &thinkingLengths,
+        rateLimitErrors: &rateLimitErrors,
         rawErrors: &rawErrors,
         rawFeed: &rawFeed
       )
@@ -717,11 +739,34 @@ enum UITelemetry {
       parseDate: parseDate
     )
 
+    let sortedThinking = thinkingLengths.sorted()
+    let medianThinking = sortedThinking.isEmpty ? 0 : sortedThinking[sortedThinking.count / 2]
+    let totalPromptInput = inputTokens + cacheReadTokens + cacheWriteTokens
+    let cacheHitRatio = totalPromptInput > 0 ? Double(cacheReadTokens) / Double(totalPromptInput) : 0
+    let sortedModels = modelMap.map { key, acc in
+      MonitorCounterItem(
+        name: key,
+        count: acc.count,
+        errorCount: acc.errorCount,
+        lastUsedAt: acc.lastUsed.map(formatDate),
+        subtitle: acc.subtitle
+      )
+    }.sorted { $0.count > $1.count }
+    let modelHealth = MonitorModelHealth(
+      assistantTurns: assistantTurns,
+      thinkingTurns: thinkingTurns,
+      medianThinkingChars: medianThinking,
+      cacheHitRatio: (cacheHitRatio * 1000).rounded() / 1000,
+      rateLimitErrors: rateLimitErrors,
+      models: Array(sortedModels.prefix(8))
+    )
+
     let response = MonitorResponse(
       window: normalizedWindow,
       workspaceFilter: activeFilter,
       telemetryDir: store.baseDirectory.path,
       totals: totals,
+      modelHealth: modelHealth,
       sessions: Array(sessionItems.prefix(40)),
       skills: Array(skills.prefix(30)),
       mcpTools: Array(mcpTools.prefix(40)),
@@ -852,6 +897,11 @@ enum UITelemetry {
     skillMap: inout [String: CounterAcc],
     mcpMap: inout [String: CounterAcc],
     toolMap: inout [String: CounterAcc],
+    modelMap: inout [String: CounterAcc],
+    assistantTurns: inout Int,
+    thinkingTurns: inout Int,
+    thinkingLengths: inout [Int],
+    rateLimitErrors: inout Int,
     rawErrors: inout [RawError],
     rawFeed: inout [RawFeed]
   ) {
@@ -875,6 +925,10 @@ enum UITelemetry {
 
       if let type = obj["type"] as? String, type == "error" {
         let msg = extractErrorText(obj["error"] ?? obj["message"]) ?? "Claude session error"
+        let lowerMsg = msg.lowercased()
+        if lowerMsg.contains("429") || lowerMsg.contains("529") || lowerMsg.contains("overloaded") || lowerMsg.contains("rate_limit") {
+          rateLimitErrors += 1
+        }
         rawErrors.append(
           RawError(date: ts, source: "Claude", workspace: wsLabel, title: "API / Session Error", detail: msg)
         )
@@ -890,6 +944,12 @@ enum UITelemetry {
       if let usage = message["usage"] as? [String: Any] {
         let msgId = message["id"] as? String
         if msgId == nil || seenMessageIds.insert(msgId!).inserted {
+          assistantTurns += 1
+          var mAcc = modelMap[model] ?? CounterAcc()
+          mAcc.count += 1
+          if mAcc.lastUsed == nil || ts > mAcc.lastUsed! { mAcc.lastUsed = ts }
+          modelMap[model] = mAcc
+
           let inp = intValue(usage["input_tokens"])
           let out = intValue(usage["output_tokens"])
           let cRead = intValue(usage["cache_read_input_tokens"])
@@ -905,8 +965,12 @@ enum UITelemetry {
       }
 
       guard let content = message["content"] as? [[String: Any]] else { continue }
+      var turnThinkingChars = 0
       for block in content {
         let blockType = block["type"] as? String
+        if blockType == "thinking", let text = block["thinking"] as? String {
+          turnThinkingChars += text.count
+        }
         if blockType == "tool_use", let name = block["name"] as? String {
           toolCalls += 1
           let inputObj = block["input"] as? [String: Any]
@@ -953,6 +1017,10 @@ enum UITelemetry {
             RawFeed(date: ts, kind: "error", title: "Tool error", detail: errText, workspace: wsLabel, ok: false)
           )
         }
+      }
+      if turnThinkingChars > 0 {
+        thinkingTurns += 1
+        thinkingLengths.append(turnThinkingChars)
       }
     }
   }

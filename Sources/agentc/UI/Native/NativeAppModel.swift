@@ -696,6 +696,37 @@
       }
     }
 
+    func updateProfileRoute(name: String, proxyNode: String?, landingProxy: String?) {
+      let svc = service
+      Task { [weak self] in
+        let result: Result<ProfilesResponse, Error> = await Task.detached(priority: .userInitiated) {
+          Result { try svc.updateProfileRoute(name: name, proxyNode: proxyNode, landingProxy: landingProxy) }
+        }.value
+        guard let self else { return }
+        switch result {
+        case .success(let updated):
+          self.profiles = updated
+          self.refreshActiveProfileIdentity()
+          self.showToast(self.L("已更新方案专属线路", "Updated profile route"))
+        case .failure(let err as UIServiceError):
+          self.showToast(err.message, isError: true)
+        case .failure(let err):
+          self.showToast(err.localizedDescription, isError: true)
+        }
+      }
+    }
+
+    func launchOAuthBrowser(profileName: String) async {
+      do {
+        let info = try await service.launchOAuthBrowser(profileName: profileName)
+        showToast(L("已用同出口线路打开浏览器：\(info)", "Opened OAuth browser via \(info)"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
     func deleteImage(reference: String) async {
       do {
         self.images = try await service.deleteImage(reference: reference)
