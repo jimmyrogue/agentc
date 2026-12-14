@@ -302,6 +302,7 @@
   struct GlobalResourcesSettingsPane: View {
     @Bindable var model: NativeAppModel
     @State private var newProfileName = ""
+    @State private var showCreateProfileSheet = false
     @State private var pendingDeleteProfile: ProfileItem?
 
     var body: some View {
@@ -313,7 +314,16 @@
       ) {
         NativeSection(
           model.L("账号方案", "Profiles"),
-          footer: model.L("每个方案独立保存登录状态、聊天记录和设备指纹；换号时新建方案或重置指纹即可避免关联。", "Each profile isolates logins, chat history, and device identity. Create a new profile or reset identity when switching accounts.")
+          footer: model.L("每个方案独立保存登录状态、聊天记录和设备指纹；换号时新建方案或重置指纹即可避免关联。", "Each profile isolates logins, chat history, and device identity. Create a new profile or reset identity when switching accounts."),
+          headerTrailing: {
+            Button {
+              newProfileName = ""
+              showCreateProfileSheet = true
+            } label: {
+              Label(model.L("新建方案", "New Profile"), systemImage: "plus")
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+          }
         ) {
           if let profiles = model.profiles?.profiles, !profiles.isEmpty {
             ForEach(Array(profiles.enumerated()), id: \.element.name) { idx, item in
@@ -327,22 +337,49 @@
           } else {
             NativeEmptyCardRow(text: model.L("暂无已保存方案", "No saved profiles"))
           }
-
-          Divider()
-
-          HStack(spacing: 8) {
-            TextField(model.L("新建方案名称（如 work-us）", "New profile name (e.g. work-us)"), text: $newProfileName)
-              .textFieldStyle(.roundedBorder)
-            Button(model.L("新建方案", "Create")) {
-              model.createProfile(name: newProfileName)
-              newProfileName = ""
+        }
+        .sheet(isPresented: $showCreateProfileSheet) {
+          VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(model.L("新建账号方案", "New Profile"))
+                .font(.headline)
+              Text(model.L("独立保存登录态、历史对话和设备指纹，避免多账号关联。", "Isolates logins, chat history, and device identity for another account."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
-            .buttonStyle(NativeSecondaryButtonStyle())
-            .disabled(newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            TextField(model.L("输入方案名称（如 work-us）", "Profile name (e.g. work-us)"), text: $newProfileName)
+              .textFieldStyle(.roundedBorder)
+              .onSubmit {
+                let name = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                model.createProfile(name: name)
+                newProfileName = ""
+                showCreateProfileSheet = false
+              }
+
+            HStack {
+              Spacer()
+              Button(model.L("取消", "Cancel")) {
+                showCreateProfileSheet = false
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+
+              Button(model.L("创建", "Create")) {
+                let name = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { return }
+                model.createProfile(name: name)
+                newProfileName = ""
+                showCreateProfileSheet = false
+              }
+              .buttonStyle(NativePrimaryButtonStyle())
+              .disabled(newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+              .keyboardShortcut(.defaultAction)
+            }
           }
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.vertical, 9)
-          .background(.quaternary.opacity(0.2))
+          .padding(20)
+          .frame(width: 360)
+          .background(NativePalette.canvas)
         }
         .alert(
           model.L("确认删除账号方案？", "Delete Profile?"),
