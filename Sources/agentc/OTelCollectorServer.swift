@@ -22,6 +22,7 @@
     private let rawLogURL: URL
     private let stopped = Mutex(false)
     private let fileLock = Mutex(())
+    private let concurrencyLimit = DispatchSemaphore(value: 16)
 
     init(sessionId: String, workspacePath: String, telemetryDir: URL = TelemetryStore.defaultTelemetryDirectory()) throws {
       self.sessionId = sessionId
@@ -96,8 +97,17 @@
           if errno == EINTR { continue }
           break
         }
+        if concurrencyLimit.wait(timeout: .now()) != .success {
+          close(clientFD)
+          continue
+        }
         DispatchQueue.global(qos: .utility).async { [weak self] in
-          self?.handleConnection(clientFD)
+          guard let self else {
+            close(clientFD)
+            return
+          }
+          defer { self.concurrencyLimit.signal() }
+          self.handleConnection(clientFD)
         }
       }
     }

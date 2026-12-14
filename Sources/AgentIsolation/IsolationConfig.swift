@@ -189,6 +189,7 @@ public enum OverseasPersona {
     if let effectiveLocale = locale ?? (socks5Active ? defaultLocale : nil) {
       if result["LANG"] == nil { result["LANG"] = effectiveLocale }
       if result["LC_ALL"] == nil { result["LC_ALL"] = effectiveLocale }
+      if result["LC_CTYPE"] == nil { result["LC_CTYPE"] = effectiveLocale }
       if result["LANGUAGE"] == nil {
         let base = effectiveLocale.split(separator: ".").first.map(String.init) ?? "en_US"
         let short = base.split(separator: "_").first.map(String.init) ?? "en"
@@ -218,6 +219,19 @@ public enum OverseasPersona {
         {
           result.removeValue(forKey: key)
         }
+      }
+      // Strip macOS-specific host metadata env vars that can leak host OS or region encoding.
+      let macHostLeakKeys = [
+        "__CF_USER_TEXT_ENCODING",
+        "Apple_PubSub_Socket_Render",
+        "XPC_FLAGS",
+        "XPC_SERVICE_NAME",
+        "CFBundleIdentifier",
+        "SECURITYSESSIONID",
+        "LaunchInstanceID",
+      ]
+      for key in macHostLeakKeys {
+        result.removeValue(forKey: key)
       }
     }
     return result

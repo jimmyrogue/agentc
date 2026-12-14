@@ -639,6 +639,127 @@ struct UIServerTests {
     #expect(updated.landingProxy == "socks5://u:p@5.6.7.8:1080")
   }
 
+  @Test("UITelemetry snapshot cache accelerates unchanged polls and invalidates on mark updates")
+  func testTelemetrySnapshotCacheAndInvalidation() throws {
+    let env = try TestEnvironment()
+    defer { env.cleanup() }
+
+    let claudeDir = env.profilesDir
+      .appendingPathComponent("default/home/.claude/projects/demo", isDirectory: true)
+    try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+
+    let nowISO = ISO8601DateFormatter().string(from: Date())
+    let sampleLine =
+      #"{"timestamp":"\#(nowISO)","cwd":"\#(env.workspaceDir.path)","type":"assistant","message":{"model":"claude-sonnet-4-5","usage":{"input_tokens":120,"output_tokens":45,"cache_read_input_tokens":300,"cache_creation_input_tokens":0},"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a.swift"}}]}}"#
+    let fileContent = Array(repeating: sampleLine, count: 200).joined(separator: "\n") + "\n"
+    for i in 0..<25 {
+      try fileContent.write(
+        to: claudeDir.appendingPathComponent("session-\(i).jsonl"),
+        atomically: true,
+        encoding: .utf8
+      )
+    }
+
+    try FileManager.default.createDirectory(
+      at: env.telemetryStore.baseDirectory,
+      withIntermediateDirectories: true
+    )
+    let otelLine =
+      #"{"path":"/v1/logs","payload":{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"attributes":[{"key":"event.name","value":{"stringValue":"claude_code.api_request"}}],"body":{"stringValue":"claude_code.api_request"}}]}]}]},"sessionId":"s1","ts":"\#(nowISO)","workspacePath":"\#(env.workspaceDir.path)"}"#
+      + "\n"
+    try otelLine.write(
+      to: env.telemetryStore.baseDirectory.appendingPathComponent("otel-raw.jsonl"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    UITelemetry.invalidateSnapshotCache()
+    let clock = ContinuousClock()
+    var coldSnapshot: MonitorResponse?
+    let coldDuration = clock.measure {
+      coldSnapshot = UITelemetry.buildSnapshot(
+        profilesDir: env.profilesDir,
+        store: env.telemetryStore,
+        window: "24h",
+        workspaceFilter: nil
+      )
+    }
+
+    var warmDurations: [Duration] = []
+    var warmSnapshot: MonitorResponse?
+    for _ in 0..<5 {
+      let d = clock.measure {
+        warmSnapshot = UITelemetry.buildSnapshot(
+          profilesDir: env.profilesDir,
+          store: env.telemetryStore,
+          window: "24h",
+          workspaceFilter: nil
+        )
+      }
+      warmDurations.append(d)
+    }
+
+    let cold = try #require(coldSnapshot)
+    let warm = try #require(warmSnapshot)
+    #expect(cold == warm)
+    #expect(cold.totals.toolCalls == 5000)
+    #expect(cold.otelRecords.count == 1)
+
+    let coldMs = Double(coldDuration.components.seconds) * 1000.0
+      + Double(coldDuration.components.attoseconds) / 1e15
+    let warmMsList = warmDurations.map {
+      Double($0.components.seconds) * 1000.0 + Double($0.components.attoseconds) / 1e15
+    }.sorted()
+    let warmMedianMs = warmMsList[warmMsList.count / 2]
+    print(
+      String(
+        format: "[BENCH] UITelemetry.buildSnapshot cold=%.2fms warm_median=%.2fms speedup=%.1fx",
+        coldMs, warmMedianMs, coldMs / max(warmMedianMs, 0.001)
+      )
+    )
+    #expect(warmMedianMs < coldMs)
+
+    let otelID = try #require(cold.otelRecords.first?.id)
+    UITelemetry.saveOTelMark(
+      in: env.telemetryStore.baseDirectory,
+      id: otelID,
+      tag: "suspicious",
+      note: "check payload"
+    )
+    let afterMark = UITelemetry.buildSnapshot(
+      profilesDir: env.profilesDir,
+      store: env.telemetryStore,
+      window: "24h",
+      workspaceFilter: nil
+    )
+    #expect(afterMark.otelRecords.first?.markTag == "suspicious")
+    #expect(afterMark.otelRecords.first?.markNote == "check payload")
+  }
+
+  @Test("OverseasPersona strips macOS host fingerprint env vars and sets LC_CTYPE")
+  func testOverseasPersonaStripsMacHostLeaksAndSetsLCType() {
+    let input: [String: String] = [
+      "__CF_USER_TEXT_ENCODING": "0x1F5:0x19:0x34",
+      "Apple_PubSub_Socket_Render": "/private/tmp/com.apple.launchd.xxx/Render",
+      "XPC_SERVICE_NAME": "com.apple.Terminal",
+      "HTTP_PROXY": "http://127.0.0.1:7890",
+      "CUSTOM_KEEP": "ok",
+    ]
+    let out = OverseasPersona.applyDefaults(
+      to: input,
+      timezone: "America/Los_Angeles",
+      locale: "en_US.UTF-8",
+      socks5Active: true,
+      telemetryMode: "minimal"
+    )
+    #expect(out["__CF_USER_TEXT_ENCODING"] == nil)
+    #expect(out["Apple_PubSub_Socket_Render"] == nil)
+    #expect(out["XPC_SERVICE_NAME"] == nil)
+    #expect(out["HTTP_PROXY"] == nil)
+    #expect(out["LC_CTYPE"] == "en_US.UTF-8")
+    #expect(out["CUSTOM_KEEP"] == "ok")
+  }
+
   private final class TestEnvironment {
     let root: URL
     let workspaceDir: URL

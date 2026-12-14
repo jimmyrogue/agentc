@@ -1,4 +1,5 @@
 import AgentIsolation
+import Synchronization
 
 #if canImport(FoundationEssentials)
   import FoundationEssentials
@@ -117,6 +118,24 @@ enum UITelemetry {
   private static let maxLogFilesPerAgent = 40
   private static let maxTailBytesPerFile = 4 * 1024 * 1024
 
+  private struct SnapshotCacheKey: Hashable, Sendable {
+    let telemetryDir: String
+    let profilesDir: String
+    let window: String
+    let workspaceFilter: String?
+  }
+
+  private struct SnapshotCacheEntry: Sendable {
+    let fingerprint: String
+    let response: MonitorResponse
+  }
+
+  private static let snapshotCache = Mutex<[SnapshotCacheKey: SnapshotCacheEntry]>([:])
+
+  static func invalidateSnapshotCache() {
+    snapshotCache.withLock { $0.removeAll() }
+  }
+
   private struct CounterAcc {
     var count: Int = 0
     var errorCount: Int = 0
@@ -201,6 +220,79 @@ enum UITelemetry {
     let trimmedFilter = workspaceFilter?.trimmingCharacters(in: .whitespacesAndNewlines)
     let activeFilter = (trimmedFilter?.isEmpty == false) ? trimmedFilter : nil
     let filterName = activeFilter.map { URL(fileURLWithPath: $0).lastPathComponent.lowercased() }
+
+    let profileHomes = discoverProfileHomes(profilesDir: profilesDir)
+    var claudeFiles: [URL] = []
+    var codexFiles: [URL] = []
+    var agyFiles: [URL] = []
+    var copilotFiles: [URL] = []
+    var fpParts: [String] = [
+      normalizedWindow == "all" ? "all" : "b\(Int(now.timeIntervalSince1970 / 60))",
+      clearedSince.map { "c\(Int($0.timeIntervalSince1970))" } ?? "c0",
+    ]
+    appendDirectoryFingerprint(store.baseDirectory, into: &fpParts)
+    for home in profileHomes {
+      let cFiles = recentJSONLFiles(in: home.appendingPathComponent(".claude/projects", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fingerprint: &fpParts)
+      claudeFiles.append(contentsOf: cFiles)
+      let xFiles = recentJSONLFiles(in: home.appendingPathComponent(".codex/sessions", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fingerprint: &fpParts)
+      codexFiles.append(contentsOf: xFiles)
+      let aFiles = recentJSONLFiles(in: home.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fileNameFilter: "transcript.jsonl", fingerprint: &fpParts)
+      agyFiles.append(contentsOf: aFiles)
+      let pFiles = recentJSONLFiles(in: home.appendingPathComponent(".copilot/session-state", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fingerprint: &fpParts)
+      copilotFiles.append(contentsOf: pFiles)
+    }
+
+    let cacheKey = SnapshotCacheKey(
+      telemetryDir: store.baseDirectory.path,
+      profilesDir: profilesDir.path,
+      window: normalizedWindow,
+      workspaceFilter: activeFilter
+    )
+    let fingerprint = fpParts.joined(separator: "|")
+    if let cached = snapshotCache.withLock({ $0[cacheKey] }),
+      cached.fingerprint == fingerprint
+    {
+      if cached.response.totals.runningSessions == 0 {
+        return cached.response
+      }
+      let isoCheck = ISO8601DateFormatter()
+      isoCheck.formatOptions = [.withInternetDateTime]
+      let updatedSessions = cached.response.sessions.map { item -> MonitorSessionItem in
+        guard item.status == "running", let started = isoCheck.date(from: item.startedAt) else {
+          return item
+        }
+        return MonitorSessionItem(
+          sessionId: item.sessionId,
+          status: item.status,
+          mode: item.mode,
+          workspacePath: item.workspacePath,
+          workspaceName: item.workspaceName,
+          profile: item.profile,
+          primaryAgent: item.primaryAgent,
+          image: item.image,
+          runtime: item.runtime,
+          startedAt: item.startedAt,
+          endedAt: item.endedAt,
+          durationSeconds: max(0, Int(now.timeIntervalSince(started))),
+          exitCode: item.exitCode,
+          errorMessage: item.errorMessage
+        )
+      }
+      return MonitorResponse(
+        window: cached.response.window,
+        workspaceFilter: cached.response.workspaceFilter,
+        telemetryDir: cached.response.telemetryDir,
+        totals: cached.response.totals,
+        sessions: updatedSessions,
+        skills: cached.response.skills,
+        mcpTools: cached.response.mcpTools,
+        tools: cached.response.tools,
+        domains: cached.response.domains,
+        errors: cached.response.errors,
+        events: cached.response.events,
+        otelRecords: cached.response.otelRecords
+      )
+    }
 
     let isoFormatter = ISO8601DateFormatter()
     isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -437,96 +529,88 @@ enum UITelemetry {
       }
     }
 
-    // 3. Profile JSONL logs (Claude Code + Codex)
-    let profileHomes = discoverProfileHomes(profilesDir: profilesDir)
-    for home in profileHomes {
-      let claudeDir = home.appendingPathComponent(".claude/projects", isDirectory: true)
-      for file in recentJSONLFiles(in: claudeDir, since: sinceDate, limit: maxLogFilesPerAgent) {
-        parseClaudeJSONL(
-          file: file,
-          sinceDate: sinceDate,
-          matchesWorkspace: matchesWorkspace,
-          parseDate: parseDate,
-          inputTokens: &inputTokens,
-          outputTokens: &outputTokens,
-          cacheReadTokens: &cacheReadTokens,
-          cacheWriteTokens: &cacheWriteTokens,
-          estimatedCostUSD: &estimatedCostUSD,
-          toolCalls: &toolCalls,
-          skillCalls: &skillCalls,
-          mcpCalls: &mcpCalls,
-          skillMap: &skillMap,
-          mcpMap: &mcpMap,
-          toolMap: &toolMap,
-          rawErrors: &rawErrors,
-          rawFeed: &rawFeed
-        )
-      }
+    // 3. Profile JSONL logs (Claude Code + Codex + Antigravity + Copilot)
+    for file in claudeFiles {
+      parseClaudeJSONL(
+        file: file,
+        sinceDate: sinceDate,
+        matchesWorkspace: matchesWorkspace,
+        parseDate: parseDate,
+        inputTokens: &inputTokens,
+        outputTokens: &outputTokens,
+        cacheReadTokens: &cacheReadTokens,
+        cacheWriteTokens: &cacheWriteTokens,
+        estimatedCostUSD: &estimatedCostUSD,
+        toolCalls: &toolCalls,
+        skillCalls: &skillCalls,
+        mcpCalls: &mcpCalls,
+        skillMap: &skillMap,
+        mcpMap: &mcpMap,
+        toolMap: &toolMap,
+        rawErrors: &rawErrors,
+        rawFeed: &rawFeed
+      )
+    }
 
-      let codexDir = home.appendingPathComponent(".codex/sessions", isDirectory: true)
-      for file in recentJSONLFiles(in: codexDir, since: sinceDate, limit: maxLogFilesPerAgent) {
-        parseCodexJSONL(
-          file: file,
-          sinceDate: sinceDate,
-          matchesWorkspace: matchesWorkspace,
-          parseDate: parseDate,
-          inputTokens: &inputTokens,
-          outputTokens: &outputTokens,
-          cacheReadTokens: &cacheReadTokens,
-          estimatedCostUSD: &estimatedCostUSD,
-          toolCalls: &toolCalls,
-          skillCalls: &skillCalls,
-          mcpCalls: &mcpCalls,
-          skillMap: &skillMap,
-          mcpMap: &mcpMap,
-          toolMap: &toolMap,
-          rawErrors: &rawErrors,
-          rawFeed: &rawFeed
-        )
-      }
+    for file in codexFiles {
+      parseCodexJSONL(
+        file: file,
+        sinceDate: sinceDate,
+        matchesWorkspace: matchesWorkspace,
+        parseDate: parseDate,
+        inputTokens: &inputTokens,
+        outputTokens: &outputTokens,
+        cacheReadTokens: &cacheReadTokens,
+        estimatedCostUSD: &estimatedCostUSD,
+        toolCalls: &toolCalls,
+        skillCalls: &skillCalls,
+        mcpCalls: &mcpCalls,
+        skillMap: &skillMap,
+        mcpMap: &mcpMap,
+        toolMap: &toolMap,
+        rawErrors: &rawErrors,
+        rawFeed: &rawFeed
+      )
+    }
 
-      let agyBrainDir = home.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true)
-      for file in recentJSONLFiles(in: agyBrainDir, since: sinceDate, limit: maxLogFilesPerAgent)
-      where file.lastPathComponent == "transcript.jsonl" {
-        parseAntigravityJSONL(
-          file: file,
-          sinceDate: sinceDate,
-          matchesWorkspace: matchesWorkspace,
-          parseDate: parseDate,
-          inputTokens: &inputTokens,
-          outputTokens: &outputTokens,
-          cacheReadTokens: &cacheReadTokens,
-          estimatedCostUSD: &estimatedCostUSD,
-          toolCalls: &toolCalls,
-          skillCalls: &skillCalls,
-          mcpCalls: &mcpCalls,
-          skillMap: &skillMap,
-          mcpMap: &mcpMap,
-          toolMap: &toolMap,
-          rawErrors: &rawErrors,
-          rawFeed: &rawFeed
-        )
-      }
+    for file in agyFiles {
+      parseAntigravityJSONL(
+        file: file,
+        sinceDate: sinceDate,
+        matchesWorkspace: matchesWorkspace,
+        parseDate: parseDate,
+        inputTokens: &inputTokens,
+        outputTokens: &outputTokens,
+        cacheReadTokens: &cacheReadTokens,
+        estimatedCostUSD: &estimatedCostUSD,
+        toolCalls: &toolCalls,
+        skillCalls: &skillCalls,
+        mcpCalls: &mcpCalls,
+        skillMap: &skillMap,
+        mcpMap: &mcpMap,
+        toolMap: &toolMap,
+        rawErrors: &rawErrors,
+        rawFeed: &rawFeed
+      )
+    }
 
-      let copilotDir = home.appendingPathComponent(".copilot/session-state", isDirectory: true)
-      for file in recentJSONLFiles(in: copilotDir, since: sinceDate, limit: maxLogFilesPerAgent) {
-        parseCopilotJSONL(
-          file: file,
-          sinceDate: sinceDate,
-          matchesWorkspace: matchesWorkspace,
-          parseDate: parseDate,
-          inputTokens: &inputTokens,
-          outputTokens: &outputTokens,
-          cacheReadTokens: &cacheReadTokens,
-          estimatedCostUSD: &estimatedCostUSD,
-          toolCalls: &toolCalls,
-          mcpCalls: &mcpCalls,
-          mcpMap: &mcpMap,
-          toolMap: &toolMap,
-          rawErrors: &rawErrors,
-          rawFeed: &rawFeed
-        )
-      }
+    for file in copilotFiles {
+      parseCopilotJSONL(
+        file: file,
+        sinceDate: sinceDate,
+        matchesWorkspace: matchesWorkspace,
+        parseDate: parseDate,
+        inputTokens: &inputTokens,
+        outputTokens: &outputTokens,
+        cacheReadTokens: &cacheReadTokens,
+        estimatedCostUSD: &estimatedCostUSD,
+        toolCalls: &toolCalls,
+        mcpCalls: &mcpCalls,
+        mcpMap: &mcpMap,
+        toolMap: &toolMap,
+        rawErrors: &rawErrors,
+        rawFeed: &rawFeed
+      )
     }
 
     let skills = skillMap.map { key, acc in
@@ -633,7 +717,7 @@ enum UITelemetry {
       parseDate: parseDate
     )
 
-    return MonitorResponse(
+    let response = MonitorResponse(
       window: normalizedWindow,
       workspaceFilter: activeFilter,
       telemetryDir: store.baseDirectory.path,
@@ -647,6 +731,11 @@ enum UITelemetry {
       events: Array(sortedFeed),
       otelRecords: otelRecords
     )
+    snapshotCache.withLock { cache in
+      if cache.count >= 8 { cache.removeAll() }
+      cache[cacheKey] = SnapshotCacheEntry(fingerprint: fingerprint, response: response)
+    }
+    return response
   }
 
   private static func discoverProfileHomes(profilesDir: URL) -> [URL] {
@@ -670,7 +759,32 @@ enum UITelemetry {
     return homes
   }
 
-  private static func recentJSONLFiles(in root: URL, since: Date?, limit: Int) -> [URL] {
+  private static func appendDirectoryFingerprint(_ dir: URL, into parts: inout [String]) {
+    let fm = FileManager.default
+    guard
+      let entries = try? fm.contentsOfDirectory(
+        at: dir,
+        includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
+        options: [.skipsHiddenFiles]
+      )
+    else { return }
+    for url in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+      guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
+        vals.isRegularFile == true
+      else { continue }
+      let mtime = Int((vals.contentModificationDate ?? .distantPast).timeIntervalSince1970 * 1000)
+      let size = vals.fileSize ?? 0
+      parts.append("t:\(url.lastPathComponent):\(size):\(mtime)")
+    }
+  }
+
+  private static func recentJSONLFiles(
+    in root: URL,
+    since: Date?,
+    limit: Int,
+    fileNameFilter: String? = nil,
+    fingerprint: inout [String]
+  ) -> [URL] {
     let fm = FileManager.default
     var isDir: ObjCBool = false
     guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
@@ -679,21 +793,27 @@ enum UITelemetry {
     guard
       let enumerator = fm.enumerator(
         at: root,
-        includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+        includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
         options: [.skipsPackageDescendants]
       )
     else { return [] }
 
-    var files: [(url: URL, mtime: Date)] = []
+    var files: [(url: URL, mtime: Date, size: Int)] = []
     for case let url as URL in enumerator {
       guard url.pathExtension == "jsonl" else { continue }
-      let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
+      if let fileNameFilter, url.lastPathComponent != fileNameFilter { continue }
+      let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey])
       guard vals?.isRegularFile == true else { continue }
       let mtime = vals?.contentModificationDate ?? .distantPast
       if let since, mtime < since { continue }
-      files.append((url, mtime))
+      files.append((url, mtime, vals?.fileSize ?? 0))
     }
-    return files.sorted { $0.mtime > $1.mtime }.prefix(limit).map(\.url)
+    let selected = files.sorted { $0.mtime > $1.mtime }.prefix(limit)
+    for item in selected {
+      let ms = Int(item.mtime.timeIntervalSince1970 * 1000)
+      fingerprint.append("\(item.url.lastPathComponent):\(item.size):\(ms)")
+    }
+    return selected.map(\.url)
   }
 
   private static func readTailLines(from file: URL) -> [Substring] {
@@ -1276,12 +1396,14 @@ enum UITelemetry {
       try? data.write(to: url, options: .atomic)
       try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
+    invalidateSnapshotCache()
   }
 
   static func clearOTelRawLogs(in telemetryDir: URL) {
     let fm = FileManager.default
     try? fm.removeItem(at: telemetryDir.appendingPathComponent("otel-raw.jsonl"))
     try? fm.removeItem(at: telemetryDir.appendingPathComponent("otel-raw.jsonl.old"))
+    invalidateSnapshotCache()
   }
 
   private static func loadOTelRecords(

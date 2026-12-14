@@ -110,6 +110,7 @@
     var toast: NativeToast?
 
     private var monitorTask: Task<Void, Never>?
+    private var monitorRefreshTask: Task<Void, Never>?
     private var setupPollTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
@@ -565,7 +566,18 @@
 
     func refreshMonitor() {
       let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
-      self.monitorData = service.monitor(window: monitorWindow, workspace: ws)
+      let window = monitorWindow
+      let svc = service
+      monitorRefreshTask?.cancel()
+      monitorRefreshTask = Task { [weak self] in
+        let snapshot = await Task.detached(priority: .userInitiated) {
+          svc.monitor(window: window, workspace: ws)
+        }.value
+        guard !Task.isCancelled, let self else { return }
+        if self.monitorWindow == window && (self.monitorWorkspaceFilter.isEmpty ? nil : self.monitorWorkspaceFilter) == ws {
+          self.monitorData = snapshot
+        }
+      }
     }
 
     func clearMonitorLogs() {

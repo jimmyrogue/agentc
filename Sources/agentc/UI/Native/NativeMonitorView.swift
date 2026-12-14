@@ -949,16 +949,33 @@
     return "\(secs / 3600)h\((secs % 3600) / 60)m"
   }
 
-  private func parseISODate(_ iso: String?) -> Date? {
-    guard let iso, !iso.isEmpty else { return nil }
-    let f1 = ISO8601DateFormatter()
-    f1.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let d = f1.date(from: iso) { return d }
-    let f2 = ISO8601DateFormatter()
-    f2.formatOptions = [.withInternetDateTime]
-    return f2.date(from: iso)
+  @MainActor
+  private enum MonitorDateFormatters {
+    static let isoFractional: ISO8601DateFormatter = {
+      let f = ISO8601DateFormatter()
+      f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+      return f
+    }()
+    static let isoBasic: ISO8601DateFormatter = {
+      let f = ISO8601DateFormatter()
+      f.formatOptions = [.withInternetDateTime]
+      return f
+    }()
+    static let absDisplay: DateFormatter = {
+      let df = DateFormatter()
+      df.dateFormat = "yyyy-MM-dd HH:mm:ss"
+      return df
+    }()
   }
 
+  @MainActor
+  private func parseISODate(_ iso: String?) -> Date? {
+    guard let iso, !iso.isEmpty else { return nil }
+    return MonitorDateFormatters.isoFractional.date(from: iso)
+      ?? MonitorDateFormatters.isoBasic.date(from: iso)
+  }
+
+  @MainActor
   private func formatRelISO(_ iso: String?) -> String {
     guard let d = parseISODate(iso) else { return "-" }
     let diff = max(0, Int(Date().timeIntervalSince(d)))
@@ -968,10 +985,9 @@
     return "\(diff / 86400)d"
   }
 
+  @MainActor
   private func formatAbsISO(_ iso: String?) -> String {
     guard let d = parseISODate(iso) else { return iso ?? "-" }
-    let df = DateFormatter()
-    df.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    return df.string(from: d)
+    return MonitorDateFormatters.absDisplay.string(from: d)
   }
 #endif
