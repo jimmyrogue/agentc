@@ -9,8 +9,7 @@
       NativePageScaffold(
         title: model.L("工作区", "Workspaces"),
         scopeBadge: "\(workspaceItems.count)",
-        scopeIsGlobal: false,
-        subtitle: model.L("选个项目文件夹，点一下就能开始干活。", "Pick a project folder and launch in one click.")
+        scopeIsGlobal: false
       ) {
         HStack(spacing: 8) {
           if let proxy = model.proxyStatus, proxy.enabled {

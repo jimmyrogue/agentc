@@ -22,14 +22,10 @@
       NativePageScaffold(
         title: model.L("网络代理", "Network Proxy"),
         scopeBadge: model.L("全局生效", "Global"),
-        scopeIsGlobal: true,
-        subtitle: model.L("只给虚拟机用，不影响你 Mac 正常上网。", "Only for VMs. Does not affect your Mac.")
+        scopeIsGlobal: true
       ) {
         NativeSection {
-          NativeSettingRow(
-            model.L("开启代理", "Enable Proxy"),
-            subtitle: model.L("开启后，所有虚拟机自动走这里的线路。", "All VMs automatically use the route below.")
-          ) {
+          NativeSettingRow(model.L("开启代理", "Enable Proxy")) {
             Toggle("", isOn: Binding(
               get: { proxy.enabled },
               set: { model.updateProxy(enabled: $0) }
@@ -42,13 +38,8 @@
         if proxy.enabled {
           NativeSection(model.L("代理线路", "Proxy Route")) {
             VStack(alignment: .leading, spacing: 8) {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(model.L("导入节点", "Import Nodes"))
-                  .font(.body.weight(.medium))
-                Text(model.L("贴链接、订阅地址，或选 Clash 配置文件。", "Paste links, subscription URL, or pick a Clash YAML file."))
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-              }
+              Text(model.L("导入节点", "Import Nodes"))
+                .font(.body.weight(.medium))
               HStack(spacing: 8) {
                 TextField(model.L("粘贴链接、订阅地址或 YAML 路径", "Paste link, subscription URL, or YAML path"), text: $sourceInput)
                   .textFieldStyle(.roundedBorder)
@@ -74,10 +65,7 @@
 
             Divider()
 
-            NativeSettingRow(
-              model.L("主节点", "Primary Node"),
-              subtitle: model.L("主要走的线路", "Main outbound node")
-            ) {
+            NativeSettingRow(model.L("主节点", "Primary Node")) {
               NativeDropdown(
                 selection: Binding(
                   get: { proxy.selectedNode ?? proxy.nodes.first?.name ?? "" },
@@ -92,10 +80,7 @@
 
             Divider()
 
-            NativeSettingRow(
-              model.L("落地节点（可选）", "Landing Node (Optional)"),
-              subtitle: model.L("再套一层住宅线路，更像真实家庭网络", "Extra residential hop for cleaner exit IP")
-            ) {
+            NativeSettingRow(model.L("落地节点（可选）", "Landing Node (Optional)")) {
               NativeDropdown(
                 selection: landingBinding,
                 options: landingDropdownOptions
@@ -129,13 +114,10 @@
 
             NativeSettingRow(
               model.L("自动同步时区", "Auto-sync Timezone"),
-              subtitle: {
-                if let tz = proxy.cachedRouteTimezone {
-                  let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
-                  return model.L("当前线路：\(tz)\(loc)", "Current route: \(tz)\(loc)")
-                }
-                return model.L("自动把虚拟机时间调成节点所在地时间", "Match VM clock to your proxy exit location")
-              }()
+              subtitle: proxy.cachedRouteTimezone.map { tz in
+                let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
+                return "\(tz)\(loc)"
+              }
             ) {
               Toggle(
                 "",
@@ -223,10 +205,6 @@
                       .foregroundStyle(.red)
                       .textSelection(.enabled)
                   }
-                } else {
-                  Text(model.L("测一下当前线路干不干净、能不能正常连 Claude。", "Check if your exit IP is clean and can reach Claude."))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,12 +305,10 @@
       NativePageScaffold(
         title: model.L("系统与镜像", "System & Images"),
         scopeBadge: model.L("全局生效", "Global"),
-        scopeIsGlobal: true,
-        subtitle: model.L("管账号、清镜像、更新脚本都在这里。", "Manage accounts, cached images, and scripts.")
+        scopeIsGlobal: true
       ) {
         NativeSection(
           model.L("账号方案", "Profiles"),
-          footer: model.L("每个方案相当于一台独立电脑，换号时新建一个就不会串号。", "Each profile acts like a separate machine so accounts never mix."),
           headerTrailing: {
             Button {
               newProfileName = ""
@@ -432,7 +408,6 @@
               "Downloaded Images · \(formatBytesShort(totalImageBytes))"
                 + (reclaimableImageBytes > 0 ? " (\(formatBytesShort(reclaimableImageBytes)) unused)" : "")
             ),
-          footer: model.L("标着「未使用」的镜像可以放心删掉腾空间。", "Images marked Unused can be safely deleted to free space."),
           headerTrailing: {
             if !unusedImages.isEmpty {
               Button {
@@ -510,17 +485,12 @@
 
         NativeSection(model.L("自动安装脚本", "Install Scripts")) {
           HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 6) {
-                Circle()
-                  .fill(model.configs?.isCloned == true ? Color.green : Color.orange)
-                  .frame(width: 7, height: 7)
-                Text(model.L("Agent 自动安装脚本", "Agent Install Scripts"))
-                  .font(.body.weight(.medium))
-              }
-              Text("Claude · Codex · Antigravity · Copilot")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+              Circle()
+                .fill(model.configs?.isCloned == true ? Color.green : Color.orange)
+                .frame(width: 7, height: 7)
+              Text(model.L("Agent 自动安装脚本", "Agent Install Scripts"))
+                .font(.body.weight(.medium))
             }
             Spacer()
             Button(model.isUpdatingConfigs ? model.L("更新中…", "Updating…") : model.L("检查更新", "Check Updates")) {
@@ -718,8 +688,7 @@
       NativePageScaffold(
         title: model.L("项目设置", "Project Settings"),
         scopeBadge: model.activeWorkspaceName,
-        scopeIsGlobal: false,
-        subtitle: model.L("改完自动保存，下次启动生效。", "Auto-saved. Applies on next launch.")
+        scopeIsGlobal: false
       ) {
         if !(model.workspaces?.workspaces ?? []).isEmpty {
           NativeDropdown(
@@ -783,10 +752,7 @@
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         NativeSection(model.L("目录与隔离", "Directories & Isolation")) {
-          NativeSettingRow(
-            model.L("隐藏目录", "Hidden Folders"),
-            subtitle: model.L("不让 AI 看到的文件夹，逗号隔开", "Folders hidden from AI, comma-separated")
-          ) {
+          NativeSettingRow(model.L("隐藏目录", "Hidden Folders")) {
             TextField(".env, secrets", text: $excludesText)
               .textFieldStyle(.roundedBorder)
               .font(.callout.monospaced())
@@ -797,10 +763,7 @@
 
           Divider()
 
-          NativeSettingRow(
-            model.L("额外开放目录", "Extra Shared Folders"),
-            subtitle: model.L("额外让 AI 访问的目录，逗号隔开", "Extra folders AI can access, comma-separated")
-          ) {
+          NativeSettingRow(model.L("额外开放目录", "Extra Shared Folders")) {
             TextField("~/.gitconfig, ~/docs", text: $mountsText)
               .textFieldStyle(.roundedBorder)
               .font(.callout.monospaced())
@@ -831,10 +794,7 @@
 
           Divider()
 
-          NativeSettingRow(
-            model.L("容器内路径", "Container Path"),
-            subtitle: model.L("默认用 /workspace，不暴露你的用户名", "Default /workspace hides your username")
-          ) {
+          NativeSettingRow(model.L("容器内路径", "Container Path")) {
             NativeDropdown(
               selection: mountSchemeBinding,
               options: [
@@ -1070,8 +1030,8 @@
           NativeSettingRow(
             model.L("账号方案", "Profile"),
             subtitle: model.activeProfileIdentity?.boundCountryCode.map { cc in
-              model.L("绑定地区 \(cc) · \(model.activeProfileIdentity?.lastExitIP ?? "-")", "Bound \(cc) · \(model.activeProfileIdentity?.lastExitIP ?? "-")")
-            } ?? model.L("决定用哪个账号和历史记录", "Chooses which account and history to use")
+              "\(cc) · \(model.activeProfileIdentity?.lastExitIP ?? "-")"
+            }
           ) {
             HStack(spacing: 8) {
               if let cc = model.activeProfileIdentity?.boundCountryCode, !cc.isEmpty {
@@ -1099,10 +1059,7 @@
 
           Divider()
 
-          NativeSettingRow(
-            model.L("屏蔽上报", "Telemetry"),
-            subtitle: model.L("挡掉统计上报，不影响正常更新", "Blocks analytics, keeps updates")
-          ) {
+          NativeSettingRow(model.L("屏蔽上报", "Telemetry")) {
             NativeDropdown(
               selection: Binding(
                 get: { telemetryMode },
@@ -1122,10 +1079,7 @@
 
           Divider()
 
-          NativeSettingRow(
-            model.L("异常地区阻止启动", "Strict Region Guard"),
-            subtitle: model.L("节点地区不对时拦住不让启动", "Stops launch if exit region is risky or mismatched")
-          ) {
+          NativeSettingRow(model.L("异常地区阻止启动", "Strict Region Guard")) {
             Toggle(
               "",
               isOn: Binding(
@@ -1241,10 +1195,7 @@
 
             Divider()
 
-            NativeSettingRow(
-              model.L("独立 SOCKS5", "Custom SOCKS5"),
-              subtitle: model.L("仅关闭全局代理时生效", "Used when Global Proxy is off")
-            ) {
+            NativeSettingRow(model.L("独立 SOCKS5", "Custom SOCKS5")) {
               TextField("socks5://127.0.0.1:1080", text: $socks5Proxy)
                 .textFieldStyle(.roundedBorder)
                 .font(.callout.monospaced())
@@ -1386,10 +1337,7 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        NativeSection(
-          model.L("调用 Mac 本机工具", "Host Mac Tools"),
-          footer: model.L("允许 AI 调用选中的本机命令（如 hdc、xcodebuild），其他文件照常隔离。", "Let AI run selected Mac tools (hdc, xcodebuild) while other files stay isolated.")
-        ) {
+        NativeSection(model.L("调用 Mac 本机工具", "Host Mac Tools")) {
           ForEach(Array(hostPresets.enumerated()), id: \.element.id) { idx, preset in
             if idx > 0 { Divider() }
             let enabled = isPresetEnabled(preset)
@@ -1400,19 +1348,14 @@
                 .frame(width: 24, height: 24)
                 .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
 
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                  Text(model.L(preset.nameZh, preset.nameEn))
-                    .font(.body.weight(.medium))
-                  if preset.installed {
-                    NativeBadge(text: preset.toolNames.joined(separator: " · "), color: .secondary)
-                  } else {
-                    NativeBadge(text: model.L("未安装", "Not Installed"), color: .secondary)
-                  }
+              HStack(spacing: 6) {
+                Text(model.L(preset.nameZh, preset.nameEn))
+                  .font(.body.weight(.medium))
+                if preset.installed {
+                  NativeBadge(text: preset.toolNames.joined(separator: " · "), color: .secondary)
+                } else {
+                  NativeBadge(text: model.L("未安装", "Not Installed"), color: .secondary)
                 }
-                Text(model.L(preset.subtitleZh, preset.subtitleEn))
-                  .font(.caption)
-                  .foregroundStyle(NativePalette.textSecondary)
               }
 
               Spacer(minLength: 8)

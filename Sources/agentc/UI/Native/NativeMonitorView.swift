@@ -8,8 +8,7 @@
       NativePageScaffold(
         title: model.L("运行监控", "Monitor"),
         scopeBadge: "\(wsLabel) · \(windowLabel)",
-        scopeIsGlobal: false,
-        subtitle: model.L("看哪些在跑、花了多少 Token、连了什么网。", "Live sessions, token usage, and network activity.")
+        scopeIsGlobal: false
       ) {
         HStack(spacing: 8) {
           Button {

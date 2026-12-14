@@ -700,7 +700,7 @@
     let title: String
     let scopeBadge: String?
     let scopeIsGlobal: Bool
-    let subtitle: String
+    let subtitle: String?
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let content: () -> Content
 
@@ -708,7 +708,7 @@
       title: String,
       scopeBadge: String? = nil,
       scopeIsGlobal: Bool = false,
-      subtitle: String,
+      subtitle: String? = nil,
       @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
       @ViewBuilder content: @escaping () -> Content
     ) {
@@ -727,7 +727,7 @@
 
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: subtitle == nil ? .center : .top, spacing: 12) {
               VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                   Text(title)
@@ -740,9 +740,11 @@
                     )
                   }
                 }
-                Text(subtitle)
-                  .font(.callout)
-                  .foregroundStyle(NativePalette.textSecondary)
+                if let subtitle, !subtitle.isEmpty {
+                  Text(subtitle)
+                    .font(.callout)
+                    .foregroundStyle(NativePalette.textSecondary)
+                }
               }
               Spacer(minLength: 8)
               trailing()
