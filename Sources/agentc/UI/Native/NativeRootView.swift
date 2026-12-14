@@ -17,18 +17,9 @@
                 title: model.L("工作区", "Workspaces"),
                 systemName: "square.stack",
                 isSelected: model.route == .workspaces,
+                iconTint: model.runningWorkspaceSet.isEmpty ? nil : NativePalette.success,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .workspaces } }
-              ) {
-                let runningCount = model.runningWorkspaceSet.count
-                if runningCount > 0 {
-                  Text("\(runningCount)")
-                    .font(.caption2.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(NativePalette.success)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(NativePalette.success.opacity(0.13), in: Capsule())
-                }
-              }
+              )
 
               NativeSidebarRow(
                 title: model.L("项目设置", "Project Settings"),
@@ -43,12 +34,9 @@
                 title: model.L("网络代理", "Network Proxy"),
                 systemName: "network",
                 isSelected: model.route == .proxy,
+                iconTint: model.proxyStatus?.enabled == true ? NativePalette.success : nil,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .proxy } }
-              ) {
-                if model.proxyStatus?.enabled == true {
-                  Circle().fill(NativePalette.success).frame(width: 6, height: 6)
-                }
-              }
+              )
 
               NativeSidebarRow(
                 title: model.L("系统与镜像", "System & Images"),
@@ -59,18 +47,18 @@
 
               NativeSidebarSectionHeader(title: model.L("监控", "Activity"))
 
+              let monitorIconTint: Color? = {
+                if (model.monitorData?.totals.errorCount ?? 0) > 0 { return NativePalette.danger }
+                if (model.monitorData?.totals.runningSessions ?? 0) > 0 { return NativePalette.success }
+                return nil
+              }()
               NativeSidebarRow(
                 title: model.L("运行监控", "Monitor"),
                 systemName: "waveform.path.ecg",
                 isSelected: model.route == .monitor,
+                iconTint: monitorIconTint,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .monitor } }
-              ) {
-                if (model.monitorData?.totals.errorCount ?? 0) > 0 {
-                  NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: NativePalette.danger)
-                } else if (model.monitorData?.totals.runningSessions ?? 0) > 0 {
-                  Circle().fill(NativePalette.success).frame(width: 6, height: 6)
-                }
-              }
+              )
             }
             .padding(.horizontal, 12)
             .padding(.top, 4)

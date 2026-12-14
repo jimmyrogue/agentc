@@ -63,12 +63,13 @@
   struct NativeSidebarIcon: View {
     let systemName: String
     var isSelected: Bool = false
+    var tint: Color? = nil
 
     var body: some View {
       Image(systemName: systemName)
         .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
         .symbolRenderingMode(.hierarchical)
-        .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
+        .foregroundStyle(tint ?? (isSelected ? NativePalette.textPrimary : NativePalette.textSecondary))
         .frame(width: 18, height: 18)
     }
   }
@@ -93,6 +94,7 @@
     let title: String
     let systemName: String
     let isSelected: Bool
+    let iconTint: Color?
     let action: () -> Void
     @ViewBuilder let trailing: () -> Trailing
     @State private var hovered = false
@@ -101,12 +103,14 @@
       title: String,
       systemName: String,
       isSelected: Bool,
+      iconTint: Color? = nil,
       action: @escaping () -> Void,
       @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
       self.title = title
       self.systemName = systemName
       self.isSelected = isSelected
+      self.iconTint = iconTint
       self.action = action
       self.trailing = trailing
     }
@@ -114,12 +118,13 @@
     var body: some View {
       Button(action: action) {
         HStack(spacing: 9) {
-          NativeSidebarIcon(systemName: systemName, isSelected: isSelected)
+          NativeSidebarIcon(systemName: systemName, isSelected: isSelected, tint: iconTint)
           Text(title)
             .font(.callout.weight(isSelected ? .medium : .regular))
             .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
             .lineLimit(1)
-          Spacer(minLength: 4)
+            .layoutPriority(1)
+          Spacer(minLength: 0)
           trailing()
         }
         .padding(.horizontal, 10)
