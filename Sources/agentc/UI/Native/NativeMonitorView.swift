@@ -142,10 +142,10 @@
                 MonitorEventsPane(model: model, data: data)
               }
             }
+            .compositingGroup()
             .id(model.monitorSection)
             .transition(.opacity)
           }
-          .animation(.easeInOut(duration: 0.18), value: model.monitorSection)
         } else {
           ProgressView()
             .frame(maxWidth: .infinity, minHeight: 160)

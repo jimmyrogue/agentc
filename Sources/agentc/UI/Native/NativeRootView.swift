@@ -16,7 +16,7 @@
                 title: model.L("工作区", "Workspaces"),
                 systemName: "square.stack",
                 isSelected: model.route == .workspaces,
-                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .workspaces } }
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .workspaces } }
               ) {
                 let runningCount = model.runningWorkspaceSet.count
                 if runningCount > 0 {
@@ -33,7 +33,7 @@
                 title: model.L("运行监控", "Monitor"),
                 systemName: "waveform.path.ecg",
                 isSelected: model.route == .monitor,
-                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .monitor } }
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .monitor } }
               ) {
                 if (model.monitorData?.totals.errorCount ?? 0) > 0 {
                   NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: NativePalette.danger)
@@ -48,14 +48,14 @@
                 title: model.L("项目设置", "Project Settings"),
                 systemName: "slider.horizontal.3",
                 isSelected: model.route == .projectSettings,
-                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .projectSettings } }
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .projectSettings } }
               )
 
               NativeSidebarRow(
                 title: model.L("网络代理", "Network Proxy"),
                 systemName: "network",
                 isSelected: model.route == .proxy,
-                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .proxy } }
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .proxy } }
               ) {
                 if model.proxyStatus?.enabled == true {
                   Circle().fill(NativePalette.success).frame(width: 6, height: 6)
@@ -66,7 +66,7 @@
                 title: model.L("系统与镜像", "System & Images"),
                 systemName: "shippingbox",
                 isSelected: model.route == .resources,
-                action: { withAnimation(.easeInOut(duration: 0.2)) { model.route = .resources } }
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .resources } }
               )
             }
             .padding(.horizontal, 10)
@@ -127,6 +127,7 @@
           .toolbar(removing: .sidebarToggle)
         } detail: {
           ZStack {
+            NativePalette.canvas.ignoresSafeArea()
             Group {
               switch model.route {
               case .workspaces:
@@ -142,11 +143,11 @@
               }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .compositingGroup()
             .id(model.route)
             .transition(.opacity)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .animation(.easeInOut(duration: 0.2), value: model.route)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)

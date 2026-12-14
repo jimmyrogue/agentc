@@ -450,10 +450,10 @@
               WorkspaceJSONSettingsPane(model: model)
             }
           }
+          .compositingGroup()
           .id(model.projectSettingsTab)
           .transition(.opacity)
         }
-        .animation(.easeInOut(duration: 0.18), value: model.projectSettingsTab)
       }
     }
   }

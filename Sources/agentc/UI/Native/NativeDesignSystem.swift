@@ -447,7 +447,7 @@
         ForEach(options) { opt in
           let active = selection == opt.value
           Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(.easeOut(duration: 0.14)) {
               selection = opt.value
             }
           } label: {
