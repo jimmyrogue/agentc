@@ -10,7 +10,7 @@
         NavigationSplitView(columnVisibility: $columnVisibility) {
           VStack(spacing: 0) {
             VStack(spacing: 2) {
-              NativeSidebarSectionHeader(title: model.L("控制台", "Overview"), topPadding: 6)
+              NativeSidebarSectionHeader(title: model.L("常用", "Core"), topPadding: 6)
 
               NativeSidebarRow(
                 title: model.L("工作区", "Workspaces"),
@@ -42,10 +42,17 @@
                 }
               }
 
-              NativeSidebarSectionHeader(title: model.L("本机全局", "Global"))
+              NativeSidebarSectionHeader(title: model.L("配置", "Configure"))
 
               NativeSidebarRow(
-                title: model.L("全局代理", "Global Proxy"),
+                title: model.L("项目设置", "Project Settings"),
+                systemName: "slider.horizontal.3",
+                isSelected: model.route == .projectSettings,
+                action: { model.route = .projectSettings }
+              )
+
+              NativeSidebarRow(
+                title: model.L("网络代理", "Network Proxy"),
                 systemName: "network",
                 isSelected: model.route == .proxy,
                 action: { model.route = .proxy }
@@ -56,52 +63,10 @@
               }
 
               NativeSidebarRow(
-                title: model.L("本机资源", "Resources"),
+                title: model.L("系统与镜像", "System & Images"),
                 systemName: "shippingbox",
                 isSelected: model.route == .resources,
                 action: { model.route = .resources }
-              )
-
-              NativeSidebarSectionHeader(title: model.L("工作区配置", "Workspace Settings"))
-
-              if !(model.workspaces?.workspaces ?? []).isEmpty {
-                NativeDropdown(
-                  selection: workspaceSelectionBinding,
-                  options: (model.workspaces?.workspaces ?? []).map {
-                    .init(value: $0.path, title: $0.name)
-                  },
-                  leadingIcon: "folder"
-                )
-                .padding(.horizontal, 2)
-                .padding(.bottom, 4)
-              }
-
-              NativeSidebarRow(
-                title: model.L("文件与环境", "Files & Env"),
-                systemName: "folder",
-                isSelected: model.route == .files,
-                action: { model.route = .files }
-              )
-
-              NativeSidebarRow(
-                title: model.L("伪装与网络", "Persona & Net"),
-                systemName: "shield",
-                isSelected: model.route == .persona,
-                action: { model.route = .persona }
-              )
-
-              NativeSidebarRow(
-                title: model.L("MCP 与高级", "MCP & Advanced"),
-                systemName: "slider.horizontal.3",
-                isSelected: model.route == .advanced,
-                action: { model.route = .advanced }
-              )
-
-              NativeSidebarRow(
-                title: model.L("原始 JSON", "Raw JSON"),
-                systemName: "curlybraces",
-                isSelected: model.route == .json,
-                action: { model.route = .json }
               )
             }
             .padding(.horizontal, 10)
@@ -167,18 +132,12 @@
               NativeHomeView(model: model)
             case .monitor:
               NativeMonitorView(model: model)
+            case .projectSettings:
+              ProjectSettingsHubView(model: model)
             case .proxy:
               GlobalProxySettingsPane(model: model)
             case .resources:
               GlobalResourcesSettingsPane(model: model)
-            case .files:
-              WorkspaceFilesSettingsPane(model: model)
-            case .persona:
-              WorkspacePersonaSettingsPane(model: model)
-            case .advanced:
-              WorkspaceAdvancedSettingsPane(model: model)
-            case .json:
-              WorkspaceJSONSettingsPane(model: model)
             }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -262,17 +221,6 @@
       .task {
         await model.initialLoad()
       }
-    }
-
-    private var workspaceSelectionBinding: Binding<String> {
-      Binding(
-        get: { model.activeWorkspacePath },
-        set: { newPath in
-          if !newPath.isEmpty && newPath != model.activeWorkspacePath {
-            model.selectWorkspace(path: newPath)
-          }
-        }
-      )
     }
 
     private var runtimeShortLabel: String {

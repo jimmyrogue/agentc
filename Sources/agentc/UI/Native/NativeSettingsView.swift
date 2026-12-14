@@ -20,10 +20,10 @@
 
     var body: some View {
       NativePageScaffold(
-        title: model.L("全局代理", "Global Proxy"),
-        scopeBadge: model.L("本机全局", "Global"),
+        title: model.L("网络代理", "Network Proxy"),
+        scopeBadge: model.L("全局生效", "Global"),
         scopeIsGlobal: true,
-        subtitle: model.L("所有工作区共享的虚拟机网络出口，不影响宿主机分流。", "Shared VM-only global proxy across all workspaces without modifying host rules.")
+        subtitle: model.L("所有虚拟机共享此代理出口，不影响本机日常上网分流。", "Shared proxy exit for all VMs without changing your Mac's network rules.")
       ) {
         NativeSection {
           NativeSettingRow(
@@ -252,10 +252,10 @@
 
     var body: some View {
       NativePageScaffold(
-        title: model.L("本机资源", "Resources"),
-        scopeBadge: model.L("本机全局", "Global"),
+        title: model.L("系统与镜像", "System & Images"),
+        scopeBadge: model.L("全局生效", "Global"),
         scopeIsGlobal: true,
-        subtitle: model.L("账号数据方案、官方预设脚本与本地 Linux 镜像缓存，所有工作区共享。", "Profiles, preset repository, and cached Linux images shared across workspaces.")
+        subtitle: model.L("管理隔离方案（Profile）、预设脚本与本地 Linux 镜像缓存。", "Manage isolated Profiles, preset scripts, and cached Linux images.")
       ) {
         NativeSection(
           model.L("账号数据方案 (Profiles)", "Account Profiles"),
@@ -389,6 +389,71 @@
     var val: String
   }
 
+  // MARK: - 3. Unified Project Settings Hub
+
+  struct ProjectSettingsHubView: View {
+    @Bindable var model: NativeAppModel
+
+    private var workspaceBinding: Binding<String> {
+      Binding(
+        get: { model.activeWorkspacePath },
+        set: { newPath in
+          if !newPath.isEmpty && newPath != model.activeWorkspacePath {
+            model.selectWorkspace(path: newPath)
+          }
+        }
+      )
+    }
+
+    var body: some View {
+      NativePageScaffold(
+        title: model.L("项目设置", "Project Settings"),
+        scopeBadge: model.activeWorkspaceName,
+        scopeIsGlobal: false,
+        subtitle: model.L("仅影响当前选中的项目，修改后将在下次启动虚拟机时生效。", "Applies only to the selected project and takes effect on the next VM launch.")
+      ) {
+        if !(model.workspaces?.workspaces ?? []).isEmpty {
+          NativeDropdown(
+            selection: workspaceBinding,
+            options: (model.workspaces?.workspaces ?? []).map {
+              .init(value: $0.path, title: $0.name)
+            },
+            leadingIcon: "folder"
+          )
+          .frame(width: 190)
+        }
+      } content: {
+        HStack {
+          NativeSegmentedControl(
+            selection: $model.projectSettingsTab,
+            options: [
+              .init(value: .files, title: model.L("文件与环境", "Files & Env")),
+              .init(value: .persona, title: model.L("隐私与伪装", "Privacy & Persona")),
+              .init(value: .advanced, title: model.L("工具与 MCP", "Tools & MCP")),
+              .init(value: .json, title: model.L("配置文件", "Config JSON")),
+            ]
+          )
+          .fixedSize(horizontal: true, vertical: false)
+          Spacer()
+        }
+
+        Group {
+          switch model.projectSettingsTab {
+          case .files:
+            WorkspaceFilesSettingsPane(model: model)
+          case .persona:
+            WorkspacePersonaSettingsPane(model: model)
+          case .advanced:
+            WorkspaceAdvancedSettingsPane(model: model)
+          case .json:
+            WorkspaceJSONSettingsPane(model: model)
+          }
+        }
+        .transaction { $0.animation = nil }
+      }
+    }
+  }
+
   struct WorkspaceFilesSettingsPane: View {
     @Bindable var model: NativeAppModel
     @State private var excludesText = ""
@@ -400,15 +465,16 @@
     }
 
     var body: some View {
-      NativePageScaffold(
-        title: model.L("文件与环境", "Files & Env"),
-        scopeBadge: model.activeWorkspaceName,
-        scopeIsGlobal: false,
-        subtitle: model.L("控制当前工作区哪些目录对容器可见，以及注入的环境变量。", "Control container directory visibility and custom environment variables.")
-      ) {
-        Button(model.L("保存更改", "Save Changes")) { saveAll() }
-          .buttonStyle(NativePrimaryButtonStyle())
-      } content: {
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        HStack {
+          Text(model.L("控制当前项目哪些目录对容器可见，以及启动时注入的环境变量。", "Control which directories are visible inside the VM and custom environment variables."))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Spacer()
+          Button(model.L("保存更改", "Save Changes")) { saveAll() }
+            .buttonStyle(NativePrimaryButtonStyle())
+        }
+
         NativeSection(model.L("目录隔离与挂载", "Directory Isolation & Mounts")) {
           NativeSettingRow(
             model.L("排除目录", "Excluded Folders"),
@@ -596,19 +662,19 @@
     @State private var socks5Proxy = ""
     @State private var socks5Dns = ""
     @State private var telemetryMode = "minimal"
+    @State private var showCustomSocks5 = false
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
     }
 
     var body: some View {
-      NativePageScaffold(
-        title: model.L("伪装与网络", "Persona & Network"),
-        scopeBadge: model.activeWorkspaceName,
-        scopeIsGlobal: false,
-        subtitle: model.L("设置当前工作区容器内的主机名、时区、语言与单独 SOCKS5 覆盖。", "Guest hostname, timezone, locale, and optional per-workspace SOCKS5 override.")
-      ) {
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         HStack(spacing: 8) {
+          Text(model.L("对齐容器地区、设备指纹与遥测隐私级别，降低风控与信息泄漏风险。", "Align guest region, hardware identity, and telemetry privacy level."))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Spacer()
           Button {
             Task { await autoMatchFromRoute() }
           } label: {
@@ -627,7 +693,7 @@
           Button(model.L("保存更改", "Save Changes")) { save() }
             .buttonStyle(NativePrimaryButtonStyle())
         }
-      } content: {
+
         let preflight = model.preflightWarnings
         if preflight.isEmpty {
           HStack(spacing: 8) {
@@ -805,32 +871,47 @@
         }
 
         NativeSection(
-          model.L("单独 SOCKS5 覆盖", "Per-Workspace SOCKS5 Override"),
+          model.L("高级网络覆盖", "Advanced Network Override"),
           footer: model.proxyStatus?.enabled == true
-            ? model.L("当前已开启「全局代理」，此处配置会被全局代理覆盖。", "Built-in Global Proxy is active and takes precedence over this override.")
+            ? model.L("当前已开启「网络代理」，全局代理优先于此处的单独配置。", "Global Network Proxy is active and takes precedence over per-project SOCKS5.")
             : nil
         ) {
-          NativeSettingRow(
-            model.L("自定义 SOCKS5 地址", "Custom SOCKS5"),
-            subtitle: model.L("仅在关闭「全局代理」时对当前工作区生效。", "Used only when Built-in Global Proxy is off.")
+          DisclosureGroup(
+            isExpanded: $showCustomSocks5
           ) {
-            TextField("socks5://127.0.0.1:1080", text: $socks5Proxy)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
-          }
+            Divider()
+            NativeSettingRow(
+              model.L("自定义 SOCKS5 地址", "Custom SOCKS5"),
+              subtitle: model.L("仅在关闭「网络代理」时对当前项目生效。", "Used only when Global Network Proxy is off.")
+            ) {
+              TextField("socks5://127.0.0.1:1080", text: $socks5Proxy)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth)
+            }
 
-          Divider()
+            Divider()
 
-          NativeSettingRow(
-            "SOCKS5 DNS",
-            subtitle: model.L("配合自定义 SOCKS5 使用的远端 DNS，默认 1.1.1.1:53。", "Upstream DNS over SOCKS5 (default 1.1.1.1:53).")
-          ) {
-            TextField("1.1.1.1:53", text: $socks5Dns)
-              .textFieldStyle(.roundedBorder)
-              .font(.callout.monospaced())
-              .frame(width: NativeMetrics.controlWidth)
+            NativeSettingRow(
+              "SOCKS5 DNS",
+              subtitle: model.L("配合自定义 SOCKS5 使用的远端 DNS，默认 1.1.1.1:53。", "Upstream DNS over SOCKS5 (default 1.1.1.1:53).")
+            ) {
+              TextField("1.1.1.1:53", text: $socks5Dns)
+                .textFieldStyle(.roundedBorder)
+                .font(.callout.monospaced())
+                .frame(width: NativeMetrics.controlWidth)
+            }
+          } label: {
+            HStack(spacing: 8) {
+              Text(model.L("单独 SOCKS5 覆盖（可选）", "Per-Project SOCKS5 Override (Optional)"))
+                .font(.body.weight(.medium))
+              if !socks5Proxy.isEmpty {
+                NativeBadge(text: model.L("已配置", "Set"), color: NativePalette.accent)
+              }
+            }
           }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 10)
         }
       }
       .onAppear { loadFromModel() }
@@ -911,15 +992,16 @@
     }
 
     var body: some View {
-      NativePageScaffold(
-        title: model.L("MCP 与高级", "MCP & Advanced"),
-        scopeBadge: model.activeWorkspaceName,
-        scopeIsGlobal: false,
-        subtitle: model.L("配置宿主机 MCP 桥接、Agent 启动参数与底层专家选项。", "Host MCP bridge, launch arguments, and expert container options.")
-      ) {
-        Button(model.L("保存更改", "Save Changes")) { save() }
-          .buttonStyle(NativePrimaryButtonStyle())
-      } content: {
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        HStack {
+          Text(model.L("按需开启宿主机开发工具桥接、MCP 代理与底层启动参数。", "Enable host developer tool bridges, MCP proxy, and launch arguments."))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+          Spacer()
+          Button(model.L("保存更改", "Save Changes")) { save() }
+            .buttonStyle(NativePrimaryButtonStyle())
+        }
+
         NativeSection(
           model.L("宿主机命令桥接（Host Binaries）", "Host Command Bridge (Host Binaries)"),
           footer: model.L(
@@ -1313,19 +1395,20 @@
     @Bindable var model: NativeAppModel
 
     var body: some View {
-      NativePageScaffold(
-        title: model.L("原始 JSON", "Raw JSON"),
-        scopeBadge: model.activeWorkspaceName,
-        scopeIsGlobal: false,
-        subtitle: model.shortenPath(model.project?.settingsPath ?? ".agentc/settings.json")
-      ) {
-        Button {
-          model.copyText(model.project?.rawJSON ?? "{}", toastMessage: model.L("已复制 JSON", "Copied JSON"))
-        } label: {
-          Label(model.L("复制 JSON", "Copy JSON"), systemImage: "doc.on.doc")
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        HStack {
+          Text(model.shortenPath(model.project?.settingsPath ?? ".agentc/settings.json"))
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+          Spacer()
+          Button {
+            model.copyText(model.project?.rawJSON ?? "{}", toastMessage: model.L("已复制 JSON", "Copied JSON"))
+          } label: {
+            Label(model.L("复制 JSON", "Copy JSON"), systemImage: "doc.on.doc")
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
         }
-        .buttonStyle(NativeSecondaryButtonStyle())
-      } content: {
+
         NativeSection {
           Text(model.project?.rawJSON ?? "{}")
             .font(.callout.monospaced())

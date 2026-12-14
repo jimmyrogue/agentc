@@ -8,8 +8,13 @@
   enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
     case monitor
+    case projectSettings
     case proxy
     case resources
+    var id: String { rawValue }
+  }
+
+  enum NativeProjectSettingsTab: String, CaseIterable, Identifiable, Hashable {
     case files
     case persona
     case advanced
@@ -77,6 +82,12 @@
     }
 
     var monitorSection: NativeMonitorSection = .overview
+    var projectSettingsTab: NativeProjectSettingsTab = .files
+
+    func openProjectSettings(_ tab: NativeProjectSettingsTab = .files) {
+      self.projectSettingsTab = tab
+      self.route = .projectSettings
+    }
 
     // Domain snapshots
     var overview: OverviewResponse?

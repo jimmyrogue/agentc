@@ -10,7 +10,7 @@
         title: model.L("工作区", "Workspaces"),
         scopeBadge: "\(workspaceItems.count)",
         scopeIsGlobal: false,
-        subtitle: model.L("选择一个本地代码目录，在独立隔离的 Linux 虚拟机中启动 Agent。", "Launch isolated Linux VM agent sessions for your local projects.")
+        subtitle: model.L("添加本地代码目录后，一键在独立隔离的 Linux 虚拟机中启动 Agent。", "Add a local project folder and launch an isolated Linux VM agent in one click.")
       ) {
         HStack(spacing: 8) {
           if let proxy = model.proxyStatus, proxy.enabled {
@@ -49,8 +49,8 @@
               .foregroundStyle(NativePalette.textPrimary)
               .lineLimit(2)
             Spacer(minLength: 8)
-            Button(model.L("查看", "Inspect")) {
-              model.route = .persona
+            Button(model.L("去处理", "Review")) {
+              model.openProjectSettings(.persona)
             }
             .buttonStyle(NativeSecondaryButtonStyle())
           }
@@ -63,17 +63,23 @@
           )
         }
 
-        NativeSection(model.L("已添加的工作区", "Configured Workspaces")) {
+        NativeSection(model.L("项目列表", "Projects")) {
           if workspaceItems.isEmpty {
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
               Image(systemName: "folder.badge.plus")
                 .font(.system(size: 28))
                 .foregroundStyle(.secondary)
-              Text(model.L("暂无工作区", "No Workspaces"))
+              Text(model.L("还没有添加项目", "No Projects Yet"))
                 .font(.headline)
-              Text(model.L("点击右上角「添加工作区」，选择一个代码目录即可开始。", "Click Add Workspace to pick a project directory."))
+              Text(
+                model.L(
+                  "三步开始：1. 在「网络代理」选好节点 → 2. 添加代码目录 → 3. 点启动进入隔离终端。",
+                  "3 steps: 1. Pick a node in Network Proxy → 2. Add a project folder → 3. Click Launch."
+                )
+              )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
               Button(model.L("添加工作区", "Add Workspace")) {
                 Task { await model.pickAndAddWorkspace() }
               }
@@ -323,7 +329,7 @@
           }
           Button {
             model.selectWorkspace(path: workspace.path)
-            model.route = .files
+            model.openProjectSettings(.files)
           } label: {
             Label(model.L("工作区设置…", "Workspace Settings…"), systemImage: "gearshape")
           }
@@ -469,7 +475,7 @@
           Spacer()
           Button {
             model.selectWorkspace(path: workspace.path)
-            model.route = .files
+            model.openProjectSettings(.files)
           } label: {
             Label(model.L("完整工作区配置…", "All Workspace Settings…"), systemImage: "gearshape")
               .font(.caption)
