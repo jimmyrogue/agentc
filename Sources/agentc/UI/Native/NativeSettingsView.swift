@@ -304,6 +304,30 @@
     @State private var newProfileName = ""
     @State private var showCreateProfileSheet = false
     @State private var pendingDeleteProfile: ProfileItem?
+    @State private var showPruneImagesAlert = false
+
+    private var userImages: [ImageItem] {
+      (model.images?.images ?? []).filter { !$0.isSystemImage }
+    }
+
+    private var unusedImages: [ImageItem] {
+      userImages.filter { $0.usedByWorkspaces.isEmpty }
+    }
+
+    private var totalImageBytes: UInt64 {
+      userImages.reduce(0) { $0 + $1.storageUsage }
+    }
+
+    private var reclaimableImageBytes: UInt64 {
+      unusedImages.reduce(0) { $0 + $1.storageUsage }
+    }
+
+    private func formatBytesShort(_ bytes: UInt64) -> String {
+      let gb = Double(bytes) / 1_073_741_824.0
+      if gb >= 1.0 { return String(format: "%.1f GB", gb) }
+      let mb = Double(bytes) / 1_048_576.0
+      return String(format: "%.0f MB", max(1, mb))
+    }
 
     var body: some View {
       NativePageScaffold(
@@ -405,56 +429,57 @@
           )
         }
 
-        NativeSection(model.L("内置工具脚本", "Built-in Scripts")) {
-          HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 6) {
-                Circle()
-                  .fill(model.configs?.isCloned == true ? Color.green : Color.orange)
-                  .frame(width: 7, height: 7)
-                Text(model.L("自动安装脚本", "Auto-install Scripts"))
-                  .font(.body.weight(.medium))
-                if let sha = model.configs?.commitShortHash {
-                  NativeBadge(text: sha, color: .secondary)
-                }
-              }
-              Text(model.L("内置 Claude、Codex、Antigravity 等一键安装脚本。", "One-click install scripts for Claude, Codex, and Antigravity."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            Spacer()
-            if let dir = model.configs?.directory, model.configs?.isCloned == true {
-              Button(model.L("访达", "Finder")) {
-                model.revealPath(dir)
+        NativeSection(
+          userImages.isEmpty
+            ? model.L("已下载的镜像", "Downloaded Images")
+            : model.L(
+              "已下载的镜像 · 共 \(formatBytesShort(totalImageBytes))"
+                + (reclaimableImageBytes > 0 ? "（可清理 \(formatBytesShort(reclaimableImageBytes))）" : ""),
+              "Downloaded Images · \(formatBytesShort(totalImageBytes))"
+                + (reclaimableImageBytes > 0 ? " (\(formatBytesShort(reclaimableImageBytes)) unused)" : "")
+            ),
+          footer: model.L("系统底层引导镜像已自动隐藏防误删。未被引用的旧镜像可放心清理释放空间。", "System boot images are hidden to prevent accidental deletion. Unused images can be pruned safely."),
+          headerTrailing: {
+            if !unusedImages.isEmpty {
+              Button {
+                showPruneImagesAlert = true
+              } label: {
+                Label(model.L("清理未使用", "Prune Unused"), systemImage: "sparkles")
               }
               .buttonStyle(NativeSecondaryButtonStyle())
             }
-            Button(model.isUpdatingConfigs ? model.L("更新中…", "Updating…") : model.L("更新", "Update")) {
-              Task { await model.updateConfigsRepo() }
-            }
-            .buttonStyle(NativeSecondaryButtonStyle())
-            .disabled(model.isUpdatingConfigs)
           }
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.vertical, NativeMetrics.rowPadV)
-        }
-
-        NativeSection(
-          model.L("已下载的镜像", "Downloaded Images"),
-          footer: model.L("删除不用的旧镜像可释放磁盘空间。", "Delete unused images to free disk space.")
         ) {
-          if let imgs = model.images?.images, !imgs.isEmpty {
-            ForEach(Array(imgs.enumerated()), id: \.element.reference) { idx, img in
+          if !userImages.isEmpty {
+            ForEach(Array(userImages.enumerated()), id: \.element.reference) { idx, img in
               if idx > 0 { Divider() }
               HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(img.reference)
-                    .font(.callout.monospaced())
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                  Text(img.sizeFormatted)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 3) {
+                  HStack(spacing: 6) {
+                    Text(img.reference)
+                      .font(.callout.monospaced())
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                    if !img.usedByWorkspaces.isEmpty {
+                      NativeBadge(
+                        text: model.L("使用中", "In Use"),
+                        color: NativePalette.success
+                      )
+                    } else {
+                      NativeBadge(
+                        text: model.L("未使用", "Unused"),
+                        color: .secondary
+                      )
+                    }
+                  }
+                  Text(
+                    img.usedByWorkspaces.isEmpty
+                      ? img.sizeFormatted
+                      : "\(img.sizeFormatted) · \(img.usedByWorkspaces.joined(separator: ", "))"
+                  )
+                  .font(.caption.monospaced())
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
                 }
                 Spacer()
                 Button(role: .destructive) {
@@ -470,6 +495,48 @@
           } else {
             NativeEmptyCardRow(text: model.L("暂无本地托管镜像", "No cached images"))
           }
+        }
+        .alert(
+          model.L("清理未使用镜像？", "Prune Unused Images?"),
+          isPresented: $showPruneImagesAlert
+        ) {
+          Button(model.L("立即清理", "Prune"), role: .destructive) {
+            let refs = unusedImages.map(\.reference)
+            Task { await model.pruneUnusedImages(references: refs) }
+          }
+          Button(model.L("取消", "Cancel"), role: .cancel) {}
+        } message: {
+          Text(
+            model.L(
+              "将删除 \(unusedImages.count) 个未被任何项目使用的镜像，可释放约 \(formatBytesShort(reclaimableImageBytes)) 磁盘空间。",
+              "Deletes \(unusedImages.count) unused image(s), freeing about \(formatBytesShort(reclaimableImageBytes))."
+            )
+          )
+        }
+
+        NativeSection(model.L("自动安装脚本", "Install Scripts")) {
+          HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
+                Circle()
+                  .fill(model.configs?.isCloned == true ? Color.green : Color.orange)
+                  .frame(width: 7, height: 7)
+                Text(model.L("内置 Agent 安装脚本", "Built-in Agent Scripts"))
+                  .font(.body.weight(.medium))
+              }
+              Text("Claude · Codex · Antigravity · Copilot")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(model.isUpdatingConfigs ? model.L("更新中…", "Updating…") : model.L("检查更新", "Check Updates")) {
+              Task { await model.updateConfigsRepo() }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+            .disabled(model.isUpdatingConfigs)
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, NativeMetrics.rowPadV)
         }
       }
     }
@@ -1151,11 +1218,46 @@
           }
         }
 
-        if let pid = model.activeProfileIdentity {
-          NativeSection(
-            model.L("设备指纹（\(model.activeProfileName)）", "Device Identity (\(model.activeProfileName))"),
-            footer: model.L("同一方案固定设备 ID 与 MAC，重启不漂移。", "Stable machine-id and MAC per Profile across restarts.")
+        NativeSection(
+          model.L("账号方案与设备指纹", "Account Profile & Device Identity"),
+          footer: model.L("切换账号方案会立即生效，同一方案固定设备 ID 与 MAC，重启不漂移。", "Switching profiles applies immediately. Each profile keeps a stable machine-id and MAC."),
+          headerTrailing: {
+            Button(model.L("管理方案", "Manage")) {
+              withAnimation(.easeOut(duration: 0.14)) {
+                model.route = .resources
+              }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+          }
+        ) {
+          NativeSettingRow(
+            model.L("当前账号方案", "Active Profile"),
+            subtitle: model.L("决定该项目使用哪套登录态、聊天记录与设备指纹。", "Selects which logins, chat history, and device identity this project uses.")
           ) {
+            NativeDropdown(
+              selection: Binding(
+                get: { model.activeProfileName },
+                set: { newProfile in
+                  var s = currentSettings
+                  var a = s.agent ?? ProjectSettings.AgentSettings()
+                  a.profile = newProfile == "default" ? nil : newProfile
+                  s.agent = a
+                  model.saveProjectSettings(
+                    s,
+                    toastMessage: model.L("已切换至账号方案「\(newProfile)」", "Switched to profile '\(newProfile)'")
+                  )
+                  model.refreshActiveProfileIdentity()
+                }
+              ),
+              options: profilePickerOptions,
+              leadingIcon: "person.crop.circle"
+            )
+            .frame(width: NativeMetrics.controlWidth)
+          }
+
+          if let pid = model.activeProfileIdentity {
+            Divider()
+
             NativeSettingRow(
               "Machine ID / MAC",
               subtitle: "\(String(pid.machineId.prefix(16)))… · \(pid.guestMACString)"
@@ -1228,6 +1330,23 @@
       }
       .onAppear { loadFromModel() }
       .onChange(of: model.project?.workspacePath) { _, _ in loadFromModel() }
+    }
+
+    private var profilePickerOptions: [NativeDropdown<String>.Option] {
+      var names = Set<String>(["default", model.activeProfileName])
+      for p in model.profiles?.profiles ?? [] {
+        names.insert(p.name)
+      }
+      let sorted = names.sorted { lhs, rhs in
+        if lhs == "default" { return true }
+        if rhs == "default" { return false }
+        return lhs < rhs
+      }
+      return sorted.map { name in
+        let cc = model.profiles?.profiles.first(where: { $0.name == name })?.boundCountryCode
+        let suffix = cc.map { " (\($0.uppercased()))" } ?? ""
+        return .init(value: name, title: "\(name)\(suffix)")
+      }
     }
 
     private func loadFromModel() {

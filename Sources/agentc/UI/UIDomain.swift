@@ -470,6 +470,8 @@ struct ImageItem: Codable, Sendable, Equatable {
   let digest: String?
   let mediaType: String?
   let platforms: [String]
+  let usedByWorkspaces: [String]
+  let isSystemImage: Bool
 }
 
 struct ImagesResponse: Codable, Sendable, Equatable {
@@ -1473,6 +1475,20 @@ final class UIService: Sendable {
     return map
   }
 
+  private func mapWorkspacesByImage() -> [String: [String]] {
+    let persisted = loadPersistedState()
+    var map: [String: [String]] = [:]
+    for path in persisted.recentWorkspaces {
+      let wsURL = URL(fileURLWithPath: path)
+      let wsName = wsURL.lastPathComponent
+      let settings = try? ProjectSettings.findLocatedValidated(from: wsURL)?.settings
+      let rawImage = settings?.agent?.image?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let ref = (rawImage?.isEmpty == false) ? rawImage! : "ghcr.io/laosb/claudec:latest"
+      map[ref, default: []].append(wsName)
+    }
+    return map
+  }
+
   func deleteProfile(name: String) throws -> ProfilesResponse {
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     do {
@@ -1571,8 +1587,11 @@ final class UIService: Sendable {
 
     do {
       let managed = try await options.withRuntime { try await $0.listImages() }
+      let workspacesByImage = mapWorkspacesByImage()
       let items = managed.map { image in
-        ImageItem(
+        let isSystem = image.name.lowercased().contains("containerization/vminit")
+        let used = workspacesByImage[image.reference] ?? workspacesByImage[image.name] ?? []
+        return ImageItem(
           name: image.name,
           tag: image.tag,
           reference: image.reference,
@@ -1580,7 +1599,9 @@ final class UIService: Sendable {
           sizeFormatted: Self.formatBytes(image.storageUsage),
           digest: image.digest,
           mediaType: image.mediaType,
-          platforms: image.platforms ?? []
+          platforms: image.platforms ?? [],
+          usedByWorkspaces: used,
+          isSystemImage: isSystem
         )
       }
       return ImagesResponse(

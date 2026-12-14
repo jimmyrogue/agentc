@@ -655,6 +655,22 @@
       }
     }
 
+    func pruneUnusedImages(references: [String]) async {
+      guard !references.isEmpty else { return }
+      var removed = 0
+      for ref in references {
+        if let updated = try? await service.deleteImage(reference: ref) {
+          self.images = updated
+          removed += 1
+        }
+      }
+      if removed > 0 {
+        showToast(L("已清理 \(removed) 个未使用镜像", "Pruned \(removed) unused image(s)"))
+      } else {
+        showToast(L("没有可清理的镜像", "No images were removed"), isError: true)
+      }
+    }
+
     // MARK: - Monitor Actions
 
     func refreshMonitor() {
