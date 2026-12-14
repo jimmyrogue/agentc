@@ -9,7 +9,7 @@
         title: model.L("运行监控", "Monitor"),
         scopeBadge: "\(wsLabel) · \(windowLabel)",
         scopeIsGlobal: false,
-        subtitle: model.L("实时追踪虚拟机会话、Token 估算、代理出口路由、报错与调试事件流。", "Live VM sessions, token estimates, proxy exit routes, errors, and debug events.")
+        subtitle: model.L("查看运行中的虚拟机、网络出口与遥测日志。", "Live VMs, outbound routes, and local telemetry.")
       ) {
         HStack(spacing: 8) {
           Button {
@@ -42,10 +42,10 @@
             selection: $model.monitorSection,
             options: [
               .init(value: .overview, title: model.L("总览", "Overview")),
-              .init(value: .network, title: model.L("网络与 MCP", "Network & MCP")),
-              .init(value: .otel, title: model.L("遥测 OTel", "Telemetry")),
+              .init(value: .network, title: model.L("网络", "Network")),
+              .init(value: .otel, title: model.L("遥测", "OTel")),
               .init(value: .errors, title: model.L("报错", "Errors")),
-              .init(value: .events, title: model.L("事件流", "Events")),
+              .init(value: .events, title: model.L("日志", "Logs")),
             ]
           )
 
@@ -421,16 +421,24 @@
       [
         ("all", "全部", "All"),
         ("network", "网络", "Network"),
-        ("dns", "DNS", "DNS"),
-        ("mcp", "MCP", "MCP"),
-        ("skill", "Skill", "Skill"),
-        ("error", "报错", "Error"),
-        ("session", "会话", "Session"),
+        ("tools", "工具", "Tools"),
+        ("error", "报错", "Errors"),
       ]
     }
 
     private var filtered: [MonitorFeedItem] {
-      data.events.filter { model.monitorEventKindFilter == "all" || $0.kind == model.monitorEventKindFilter }
+      data.events.filter { item in
+        switch model.monitorEventKindFilter {
+        case "network":
+          return item.kind == "network" || item.kind == "dns"
+        case "tools":
+          return item.kind == "mcp" || item.kind == "skill"
+        case "error":
+          return item.kind == "error" || !item.ok
+        default:
+          return true
+        }
+      }
     }
 
     var body: some View {
@@ -536,12 +544,12 @@
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         NativeSection(
           model.L(
-            "本地 OTel 遥测捕获 · \(filtered.count) 条（已标记 \(markedRecords.count)）",
-            "Local OTel Capture · \(filtered.count) (\(markedRecords.count) marked)"
+            "遥测记录 · \(filtered.count) 条（已标记 \(markedRecords.count)）",
+            "Telemetry · \(filtered.count) (\(markedRecords.count) marked)"
           ),
           footer: model.L(
-            "自动监听容器内 otel.internal:4318 上报的明文 OTLP JSON（仅存本机 ~/.agentc/telemetry/otel-raw.jsonl），可一键标记可疑项并附备注。",
-            "Captures plaintext OTLP JSON from otel.internal:4318 locally (~/.agentc/telemetry/otel-raw.jsonl). Flag suspicious items and add notes."
+            "仅保存在本机 ~/.agentc/telemetry/otel-raw.jsonl，可标记可疑项并加备注。",
+            "Stored locally in ~/.agentc/telemetry/otel-raw.jsonl. Flag suspicious records and add notes."
           )
         ) {
           VStack(spacing: 0) {
@@ -552,9 +560,7 @@
                   options: [
                     .init(value: "all", title: model.L("全部", "All")),
                     .init(value: "marked", title: model.L("已标记", "Marked")),
-                    .init(value: "suspicious", title: model.L("可疑", "Suspicious")),
-                    .init(value: "investigate", title: model.L("待查", "Review")),
-                    .init(value: "normal", title: model.L("正常", "Normal")),
+                    .init(value: "suspicious", title: model.L("可疑", "Flagged")),
                     .init(value: "error", title: model.L("错误", "Error")),
                   ]
                 )

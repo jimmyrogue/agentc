@@ -23,12 +23,12 @@
         title: model.L("网络代理", "Network Proxy"),
         scopeBadge: model.L("全局生效", "Global"),
         scopeIsGlobal: true,
-        subtitle: model.L("所有虚拟机共享此代理出口，不影响本机日常上网分流。", "Shared proxy exit for all VMs without changing your Mac's network rules.")
+        subtitle: model.L("所有虚拟机共用的代理出口，不影响本机上网。", "Shared proxy exit for all VMs without changing Mac routing.")
       ) {
         NativeSection {
           NativeSettingRow(
-            model.L("启用内置全局代理", "Enable Built-in Global Proxy"),
-            subtitle: model.L("开启后虚拟机全部出站与 DNS 流量经内置 Mihomo 转发。", "Routes all VM outbound and DNS traffic through bundled Mihomo.")
+            model.L("启用内置全局代理", "Enable Global Proxy"),
+            subtitle: model.L("转发虚拟机全部流量和 DNS。", "Routes all VM outbound traffic and DNS.")
           ) {
             Toggle("", isOn: Binding(
               get: { proxy.enabled },
@@ -75,8 +75,8 @@
             Divider()
 
             NativeSettingRow(
-              model.L("前置 / 出口节点", "Primary / Exit Node"),
-              subtitle: model.L("虚拟机出站与 53 端口 DNS 解析使用的海外节点。", "Overseas node used for VM traffic and DNS-over-TCP resolution.")
+              model.L("出口节点", "Exit Node"),
+              subtitle: model.L("虚拟机出站使用的海外节点。", "Overseas node for VM outbound traffic.")
             ) {
               NativeDropdown(
                 selection: Binding(
@@ -93,8 +93,8 @@
             Divider()
 
             NativeSettingRow(
-              model.L("链式落地（可选）", "Chained Landing (Optional)"),
-              subtitle: model.L("第二跳住宅 / ISP 节点，自动经前置节点中转，对外隐藏机房 IP。建议与前置节点选同地区以保持 GeoDNS 一致。", "Second-hop residential/ISP node tunneled through primary. Match primary region for GeoDNS consistency.")
+              model.L("落地节点（可选）", "Landing Node (Optional)"),
+              subtitle: model.L("二跳住宅/ISP 节点，隐藏机房 IP。", "Optional second-hop residential/ISP node.")
             ) {
               NativeDropdown(
                 selection: landingBinding,
@@ -255,11 +255,11 @@
         title: model.L("系统与镜像", "System & Images"),
         scopeBadge: model.L("全局生效", "Global"),
         scopeIsGlobal: true,
-        subtitle: model.L("管理隔离方案（Profile）、预设脚本与本地 Linux 镜像缓存。", "Manage isolated Profiles, preset scripts, and cached Linux images.")
+        subtitle: model.L("管理隔离方案、预设脚本和本地镜像。", "Manage Profiles, preset scripts, and cached images.")
       ) {
         NativeSection(
-          model.L("账号数据方案 (Profiles)", "Account Profiles"),
-          footer: model.L("每个方案对应独立的容器 /home/agent 目录，保存登录态与历史对话。", "Each profile owns an isolated /home/agent storing logins and chat history.")
+          model.L("隔离方案", "Profiles"),
+          footer: model.L("每个方案独立保存登录态与对话历史。", "Each profile keeps isolated logins and chat history.")
         ) {
           if let profiles = model.profiles?.profiles, !profiles.isEmpty {
             ForEach(Array(profiles.enumerated()), id: \.element.name) { idx, item in
@@ -410,7 +410,7 @@
         title: model.L("项目设置", "Project Settings"),
         scopeBadge: model.activeWorkspaceName,
         scopeIsGlobal: false,
-        subtitle: model.L("仅影响当前选中的项目，修改后将在下次启动虚拟机时生效。", "Applies only to the selected project and takes effect on the next VM launch.")
+        subtitle: model.L("仅影响当前项目，下次启动虚拟机时生效。", "Applies to this project on next VM launch.")
       ) {
         if !(model.workspaces?.workspaces ?? []).isEmpty {
           NativeDropdown(
@@ -427,10 +427,10 @@
           NativeSegmentedControl(
             selection: $model.projectSettingsTab,
             options: [
-              .init(value: .files, title: model.L("文件与环境", "Files & Env")),
-              .init(value: .persona, title: model.L("隐私与伪装", "Privacy & Persona")),
-              .init(value: .advanced, title: model.L("工具与 MCP", "Tools & MCP")),
-              .init(value: .json, title: model.L("配置文件", "Config JSON")),
+              .init(value: .files, title: model.L("文件", "Files")),
+              .init(value: .persona, title: model.L("伪装", "Persona")),
+              .init(value: .advanced, title: model.L("工具", "Tools")),
+              .init(value: .json, title: "JSON"),
             ]
           )
           .fixedSize(horizontal: true, vertical: false)
@@ -467,18 +467,15 @@
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         HStack {
-          Text(model.L("控制当前项目哪些目录对容器可见，以及启动时注入的环境变量。", "Control which directories are visible inside the VM and custom environment variables."))
-            .font(.caption)
-            .foregroundStyle(.secondary)
           Spacer()
-          Button(model.L("保存更改", "Save Changes")) { saveAll() }
+          Button(model.L("保存更改", "Save")) { saveAll() }
             .buttonStyle(NativePrimaryButtonStyle())
         }
 
-        NativeSection(model.L("目录隔离与挂载", "Directory Isolation & Mounts")) {
+        NativeSection(model.L("目录与挂载", "Directories & Mounts")) {
           NativeSettingRow(
             model.L("排除目录", "Excluded Folders"),
-            subtitle: model.L("用空目录遮蔽敏感文件夹，Agent 无法读取（逗号分隔）。", "Mask sensitive folders with empty overlays, comma-separated.")
+            subtitle: model.L("隐藏敏感目录，Agent 不可见（逗号分隔）。", "Hide sensitive folders from the agent (comma-separated).")
           ) {
             TextField(".env, secrets", text: $excludesText)
               .textFieldStyle(.roundedBorder)
@@ -491,7 +488,7 @@
 
           NativeSettingRow(
             model.L("额外挂载", "Additional Mounts"),
-            subtitle: model.L("把宿主机其他目录或文件映射进容器（逗号分隔）。", "Map extra host paths into the container, comma-separated.")
+            subtitle: model.L("挂载其他本机目录或文件（逗号分隔）。", "Mount extra host paths (comma-separated).")
           ) {
             TextField("~/.gitconfig, ~/docs", text: $mountsText)
               .textFieldStyle(.roundedBorder)
@@ -671,9 +668,6 @@
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         HStack(spacing: 8) {
-          Text(model.L("对齐容器地区、设备指纹与遥测隐私级别，降低风控与信息泄漏风险。", "Align guest region, hardware identity, and telemetry privacy level."))
-            .font(.caption)
-            .foregroundStyle(.secondary)
           Spacer()
           Button {
             Task { await autoMatchFromRoute() }
@@ -684,13 +678,13 @@
                 Text(model.L("检测中…", "Detecting…"))
               }
             } else {
-              Label(model.L("按线路自动匹配", "Match Route"), systemImage: "globe")
+              Label(model.L("按线路匹配", "Match Route"), systemImage: "globe")
             }
           }
           .buttonStyle(NativeSecondaryButtonStyle())
           .disabled(model.isDetectingPersona)
 
-          Button(model.L("保存更改", "Save Changes")) { save() }
+          Button(model.L("保存更改", "Save")) { save() }
             .buttonStyle(NativePrimaryButtonStyle())
         }
 
@@ -824,8 +818,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("遥测与非必要流量控制", "Telemetry Privacy Mode"),
-            subtitle: model.L("「仅关遥测」屏蔽 Datadog/报错上报但保留自动更新与新模型特性；「全静默」额外开启 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC。", "Minimal disables telemetry/error reporting while keeping auto-updates; Silent also sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC.")
+            model.L("遥测控制", "Telemetry Mode"),
+            subtitle: model.L("推荐「仅关遥测」，屏蔽埋点并保留更新。", "Minimal blocks telemetry while keeping updates.")
           ) {
             NativeDropdown(
               selection: $telemetryMode,
@@ -841,8 +835,8 @@
 
         if let pid = model.activeProfileIdentity {
           NativeSection(
-            model.L("当前 Profile 持久化设备指纹（\(model.activeProfileName)）", "Persistent Profile Identity (\(model.activeProfileName))"),
-            footer: model.L("同一 Profile 每次启动保持固定 machine-id、MAC 与默认主机名，模拟真实长期使用的开发机。", "Stable machine-id, MAC, and default hostname persisted per Profile across sessions.")
+            model.L("设备指纹（\(model.activeProfileName)）", "Device Identity (\(model.activeProfileName))"),
+            footer: model.L("同一方案固定设备 ID 与 MAC，重启不漂移。", "Stable machine-id and MAC per Profile across restarts.")
           ) {
             NativeSettingRow(
               "Machine ID / MAC",
@@ -994,19 +988,16 @@
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         HStack {
-          Text(model.L("按需开启宿主机开发工具桥接、MCP 代理与底层启动参数。", "Enable host developer tool bridges, MCP proxy, and launch arguments."))
-            .font(.caption)
-            .foregroundStyle(.secondary)
           Spacer()
-          Button(model.L("保存更改", "Save Changes")) { save() }
+          Button(model.L("保存更改", "Save")) { save() }
             .buttonStyle(NativePrimaryButtonStyle())
         }
 
         NativeSection(
-          model.L("宿主机命令桥接（Host Binaries）", "Host Command Bridge (Host Binaries)"),
+          model.L("宿主机工具桥接", "Host Tool Bridges"),
           footer: model.L(
-            "按需一键开启本机开发工具链，容器内 Agent 可直接调用对应命令（如 hdc、hvigorw、xcodebuild），启动时自动授权 --allow-host-binaries，同时仍隔离宿主机其他文件。",
-            "Enable allowlisted macOS host toolchains for the guest agent (e.g. hdc, hvigorw, xcodebuild). Automatically passes --allow-host-binaries on launch."
+            "按需开放本机开发命令（如 hdc、xcodebuild），其余文件仍隔离。",
+            "Allowlist host toolchains (hdc, xcodebuild) while keeping other files isolated."
           )
         ) {
           ForEach(Array(hostPresets.enumerated()), id: \.element.id) { idx, preset in
