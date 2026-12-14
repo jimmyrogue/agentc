@@ -826,9 +826,11 @@
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
+                .background(NativeOverlayScrollerBridge())
             }
             .frame(maxHeight: 260)
             .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
             .overlay(
               RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
                 .strokeBorder(NativePalette.border, lineWidth: 1)
