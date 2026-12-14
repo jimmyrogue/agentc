@@ -25,6 +25,9 @@
       service: UIService,
       onClose: @escaping @Sendable () -> Void = {}
     ) {
+      // Force sleek overlay scroller style at the AppKit process level before
+      // NSApplication initializes so legacy thick scrollbar tracks never appear.
+      UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
       let app = NSApplication.shared
       app.setActivationPolicy(showsDockIcon ? .regular : .accessory)
       if showsDockIcon {
@@ -286,6 +289,38 @@
 
       self.window = window
       NSApp.activate(ignoringOtherApps: true)
+      DispatchQueue.main.async { [weak window] in
+        if let root = window?.contentView {
+          Self.applyOverlayScrollers(in: root)
+        }
+      }
+    }
+
+    func windowDidUpdate(_ notification: Notification) {
+      if let root = window?.contentView {
+        Self.applyOverlayScrollers(in: root)
+      }
+    }
+
+    private static func applyOverlayScrollers(in view: NSView) {
+      if let scrollView = view as? NSScrollView {
+        if scrollView.scrollerStyle != .overlay {
+          scrollView.scrollerStyle = .overlay
+        }
+        if scrollView.hasVerticalScroller {
+          scrollView.hasVerticalScroller = false
+        }
+        if scrollView.hasHorizontalScroller {
+          scrollView.hasHorizontalScroller = false
+        }
+      } else if let scroller = view as? NSScroller {
+        if !scroller.isHidden {
+          scroller.isHidden = true
+        }
+      }
+      for sub in view.subviews {
+        applyOverlayScrollers(in: sub)
+      }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
