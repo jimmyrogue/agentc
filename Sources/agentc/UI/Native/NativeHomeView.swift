@@ -376,6 +376,54 @@
   private struct WorkspaceParamsDrawer: View {
     @Bindable var model: NativeAppModel
     let workspace: WorkspaceSummary
+    @State private var showCustomImageSheet = false
+    @State private var customImageDraft = ""
+
+    private static let customImageSentinel = "__custom_image__"
+
+    private struct PresetImage {
+      let ref: String
+      let zhTitle: String
+      let enTitle: String
+    }
+
+    private static let recommendedImages: [PresetImage] = [
+      PresetImage(
+        ref: "ghcr.io/jimmyrogue/agentc-dev:latest",
+        zhTitle: "全能云开发镜像 (agentc-dev · 推荐)",
+        enTitle: "Full Cloud Dev (agentc-dev · Recommended)"
+      ),
+      PresetImage(
+        ref: "ubuntu:24.04",
+        zhTitle: "Ubuntu 24.04 LTS (官方标准)",
+        enTitle: "Ubuntu 24.04 LTS (Official)"
+      ),
+      PresetImage(
+        ref: "debian:bookworm",
+        zhTitle: "Debian 12 Bookworm (官方标准)",
+        enTitle: "Debian 12 Bookworm (Official)"
+      ),
+      PresetImage(
+        ref: "node:24-bookworm",
+        zhTitle: "Node.js 24 LTS (Debian)",
+        enTitle: "Node.js 24 LTS (Debian)"
+      ),
+      PresetImage(
+        ref: "python:3.12-bookworm",
+        zhTitle: "Python 3.12 (Debian)",
+        enTitle: "Python 3.12 (Debian)"
+      ),
+      PresetImage(
+        ref: "golang:1.24-bookworm",
+        zhTitle: "Go 1.24 (Debian)",
+        enTitle: "Go 1.24 (Debian)"
+      ),
+      PresetImage(
+        ref: "rust:1-bookworm",
+        zhTitle: "Rust Stable (Debian)",
+        enTitle: "Rust Stable (Debian)"
+      ),
+    ]
 
     private var currentSettings: ProjectSettings {
       model.projectCache[workspace.path]?.settings ?? ProjectSettings()
@@ -397,11 +445,9 @@
               .frame(width: 72, alignment: .leading)
             NativeDropdown(
               selection: imageBinding,
-              options: [
-                .init(value: "", title: model.L("官方默认 (claudec:latest)", "Official Default (claudec:latest)"))
-              ] + availableImageRefs.map { .init(value: $0, title: $0) }
+              options: imageDropdownOptions
             )
-            .frame(maxWidth: 320, alignment: .leading)
+            .frame(maxWidth: 360, alignment: .leading)
           }
 
           GridRow {
@@ -486,14 +532,105 @@
       .padding(.horizontal, NativeMetrics.rowPadH)
       .padding(.bottom, 12)
       .background(.quaternary.opacity(0.25))
+      .sheet(isPresented: $showCustomImageSheet) {
+        VStack(alignment: .leading, spacing: 14) {
+          Text(model.L("自定义容器镜像", "Custom Container Image"))
+            .font(.headline)
+          Text(
+            model.L(
+              "输入任意 Docker Hub / GHCR / OCI 镜像地址（需支持 arm64 Linux），首次启动时会自动拉取。",
+              "Enter any Docker Hub / GHCR / OCI image reference (arm64 Linux). It will be pulled automatically on first launch."
+            )
+          )
+          .font(.caption)
+          .foregroundStyle(NativePalette.textSecondary)
+          .fixedSize(horizontal: false, vertical: true)
+
+          TextField(
+            model.L("例如 ghcr.io/your-org/dev:latest 或 ubuntu:24.04", "e.g. ghcr.io/your-org/dev:latest or ubuntu:24.04"),
+            text: $customImageDraft
+          )
+          .textFieldStyle(.roundedBorder)
+          .font(.system(.body, design: .monospaced))
+          .onSubmit {
+            commitCustomImage()
+          }
+
+          HStack {
+            Spacer()
+            Button(model.L("取消", "Cancel")) {
+              showCustomImageSheet = false
+            }
+            .keyboardShortcut(.cancelAction)
+            Button(model.L("保存镜像", "Save Image")) {
+              commitCustomImage()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(customImageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+        }
+        .padding(20)
+        .frame(width: 440)
+      }
     }
 
-    private var availableImageRefs: [String] {
-      var refs = (model.images?.images.map(\.reference) ?? [])
-      if let cur = currentAgent.image, !cur.isEmpty, !refs.contains(cur) {
-        refs.insert(cur, at: 0)
+    private func commitCustomImage() {
+      let trimmed = customImageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      var s = currentSettings
+      var a = s.agent ?? ProjectSettings.AgentSettings()
+      a.image = trimmed == "ghcr.io/laosb/claudec:latest" ? nil : trimmed
+      s.agent = a
+      model.saveProjectSettings(s, workspacePath: workspace.path, toastMessage: model.L("镜像已更新", "Image updated"))
+      showCustomImageSheet = false
+    }
+
+    private var imageDropdownOptions: [NativeDropdown<String>.Option] {
+      let localRefs = Set(
+        (model.images?.images ?? [])
+          .filter { !$0.isSystemImage }
+          .map(\.reference)
+      )
+      let downloadedSuffix = model.L(" · 已下载", " · Local")
+      var options: [NativeDropdown<String>.Option] = []
+      var seen: Set<String> = ["", "ghcr.io/laosb/claudec:latest"]
+
+      let defaultHasLocal = localRefs.contains("ghcr.io/laosb/claudec:latest")
+      options.append(
+        .init(
+          value: "",
+          title: model.L("官方精简默认 (claudec:latest)", "Official Minimal (claudec:latest)")
+            + (defaultHasLocal ? downloadedSuffix : "")
+        )
+      )
+
+      for preset in Self.recommendedImages {
+        seen.insert(preset.ref)
+        let label = model.L(preset.zhTitle, preset.enTitle)
+        let suffix = localRefs.contains(preset.ref) ? downloadedSuffix : ""
+        options.append(.init(value: preset.ref, title: label + suffix))
       }
-      return refs
+
+      // Include any other user-downloaded non-system images not in presets.
+      for ref in localRefs.sorted() where !seen.contains(ref) {
+        seen.insert(ref)
+        options.append(.init(value: ref, title: ref + downloadedSuffix))
+      }
+
+      // Preserve current custom image if not yet downloaded or in presets.
+      if let cur = currentAgent.image, !cur.isEmpty, !seen.contains(cur) {
+        seen.insert(cur)
+        options.append(.init(value: cur, title: cur + model.L(" (自定义)", " (Custom)")))
+      }
+
+      options.append(
+        .init(
+          value: Self.customImageSentinel,
+          title: model.L("自定义镜像…", "Custom Image…")
+        )
+      )
+      return options
     }
 
     private var currentEnvLayers: [String] {
@@ -504,8 +641,16 @@
 
     private var imageBinding: Binding<String> {
       Binding(
-        get: { currentAgent.image ?? "" },
+        get: {
+          let raw = currentAgent.image ?? ""
+          return raw == "ghcr.io/laosb/claudec:latest" ? "" : raw
+        },
         set: { newValue in
+          if newValue == Self.customImageSentinel {
+            customImageDraft = currentAgent.image ?? ""
+            showCustomImageSheet = true
+            return
+          }
           var s = currentSettings
           var a = s.agent ?? ProjectSettings.AgentSettings()
           a.image = newValue.isEmpty ? nil : newValue
