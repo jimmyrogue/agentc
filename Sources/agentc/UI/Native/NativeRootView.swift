@@ -114,10 +114,6 @@
                 }
                 .buttonStyle(.plain)
                 .help(model.L("查看运行中的虚拟机", "Inspect running VMs"))
-              } else if let ver = model.overview?.version, !ver.isEmpty {
-                Text(ver)
-                  .font(.caption2.monospaced())
-                  .foregroundStyle(NativePalette.textTertiary)
               }
             }
             .padding(.horizontal, 14)
