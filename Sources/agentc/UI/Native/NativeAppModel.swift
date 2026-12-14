@@ -76,7 +76,7 @@
           stopMonitorPolling()
         }
         if route == .resources {
-          Task { await refreshResources() }
+          refreshResourcesIfStale()
         }
       }
     }
@@ -122,6 +122,8 @@
 
     private var monitorTask: Task<Void, Never>?
     private var monitorRefreshTask: Task<Void, Never>?
+    private var resourcesRefreshTask: Task<Void, Never>?
+    private var lastResourcesRefreshAt: Date?
     private var setupPollTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
@@ -162,20 +164,25 @@
       isRefreshing = true
       defer { isRefreshing = false }
 
-      async let ov = service.overview()
-      async let cfg = service.getConfigs()
-      async let setup = service.getSetupStatus()
-      async let imgs = service.listImages()
+      let svc = service
+      async let ov = svc.overview()
+      async let cfg = svc.getConfigs()
+      async let setup = svc.getSetupStatus()
+      async let imgs = svc.listImages()
+      async let profs = Task.detached(priority: .utility) {
+        try? svc.listProfiles()
+      }.value
 
-      self.workspaces = service.listWorkspaces()
-      self.terminals = service.listTerminals()
-      self.proxyStatus = service.getProxyStatus()
-      self.profiles = try? service.listProfiles()
+      self.workspaces = svc.listWorkspaces()
+      self.terminals = svc.listTerminals()
+      self.proxyStatus = svc.getProxyStatus()
 
       self.overview = await ov
       self.configs = await cfg
       self.setupStatus = await setup
       self.images = await imgs
+      self.profiles = await profs
+      self.lastResourcesRefreshAt = Date()
 
       reloadActiveProject()
       if route == .monitor {
@@ -189,12 +196,29 @@
       }
     }
 
-    func refreshResources() async {
-      self.profiles = try? service.listProfiles()
-      async let cfg = service.getConfigs()
-      async let imgs = service.listImages()
-      self.configs = await cfg
-      self.images = await imgs
+    func refreshResourcesIfStale() {
+      if let last = lastResourcesRefreshAt,
+        profiles != nil,
+        images != nil,
+        Date().timeIntervalSince(last) < 60
+      {
+        return
+      }
+      resourcesRefreshTask?.cancel()
+      let svc = service
+      resourcesRefreshTask = Task { [weak self] in
+        async let profs = Task.detached(priority: .utility) {
+          try? svc.listProfiles()
+        }.value
+        async let cfg = svc.getConfigs()
+        async let imgs = svc.listImages()
+        let (p, c, i) = await (profs, cfg, imgs)
+        guard !Task.isCancelled, let self else { return }
+        self.profiles = p
+        self.configs = c
+        self.images = i
+        self.lastResourcesRefreshAt = Date()
+      }
     }
 
     func reloadActiveProject() {
