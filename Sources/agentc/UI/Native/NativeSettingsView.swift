@@ -449,7 +449,9 @@
             WorkspaceJSONSettingsPane(model: model)
           }
         }
-        .transaction { $0.animation = nil }
+        .id(model.projectSettingsTab)
+        .transition(.opacity)
+        .animation(.easeInOut(duration: 0.15), value: model.projectSettingsTab)
       }
     }
   }
@@ -464,13 +466,38 @@
       model.project?.settings ?? ProjectSettings()
     }
 
+    private var hasUnsavedChanges: Bool {
+      let a = currentSettings.agent
+      let savedExcludes = (a?.excludes ?? []).joined(separator: ", ")
+      let savedMounts = (a?.additionalMounts ?? []).joined(separator: ", ")
+      if excludesText != savedExcludes || mountsText != savedMounts { return true }
+      var draftEnv: [String: String] = [:]
+      for p in envPairs {
+        let k = p.key.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !k.isEmpty { draftEnv[k] = p.val }
+      }
+      return draftEnv != (a?.environment ?? [:])
+    }
+
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        HStack {
+        HStack(spacing: 8) {
           Spacer()
+          if hasUnsavedChanges {
+            HStack(spacing: 5) {
+              Circle().fill(NativePalette.warning).frame(width: 6, height: 6)
+              Text(model.L("有未保存更改", "Unsaved changes"))
+                .font(.caption)
+                .foregroundStyle(NativePalette.warning)
+            }
+            .transition(.opacity)
+          }
           Button(model.L("保存更改", "Save")) { saveAll() }
             .buttonStyle(NativePrimaryButtonStyle())
+            .disabled(!hasUnsavedChanges)
+            .opacity(hasUnsavedChanges ? 1 : 0.45)
         }
+        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
 
         NativeSection(model.L("目录与挂载", "Directories & Mounts")) {
           NativeSettingRow(
@@ -665,10 +692,35 @@
       model.project?.settings ?? ProjectSettings()
     }
 
+    private var hasUnsavedChanges: Bool {
+      let a = currentSettings.agent
+      let savedMode: String
+      if let mode = a?.telemetryMode, !mode.isEmpty {
+        savedMode = mode
+      } else {
+        savedMode = (a?.disableTelemetry ?? true) ? "minimal" : "default"
+      }
+      return hostname != (a?.hostname ?? "")
+        || timezone != (a?.timezone ?? "")
+        || locale != (a?.locale ?? "")
+        || socks5Proxy != (a?.socks5Proxy ?? "")
+        || socks5Dns != (a?.socks5Dns ?? "")
+        || telemetryMode != savedMode
+    }
+
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         HStack(spacing: 8) {
           Spacer()
+          if hasUnsavedChanges {
+            HStack(spacing: 5) {
+              Circle().fill(NativePalette.warning).frame(width: 6, height: 6)
+              Text(model.L("有未保存更改", "Unsaved changes"))
+                .font(.caption)
+                .foregroundStyle(NativePalette.warning)
+            }
+            .transition(.opacity)
+          }
           Button {
             Task { await autoMatchFromRoute() }
           } label: {
@@ -686,7 +738,10 @@
 
           Button(model.L("保存更改", "Save")) { save() }
             .buttonStyle(NativePrimaryButtonStyle())
+            .disabled(!hasUnsavedChanges)
+            .opacity(hasUnsavedChanges ? 1 : 0.45)
         }
+        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
 
         let preflight = model.preflightWarnings
         if preflight.isEmpty {
@@ -985,13 +1040,38 @@
       model.project?.settings ?? ProjectSettings()
     }
 
+    private var hasUnsavedChanges: Bool {
+      let a = currentSettings.agent
+      return mcpUpstream != (a?.mcpProxy?.upstream ?? "")
+        || mcpPort != (a?.mcpProxy?.port.map(String.init) ?? "")
+        || mcpAlias != (a?.mcpProxy?.aliasHostname ?? "")
+        || defaultArgs != (a?.defaultArguments ?? []).joined(separator: ", ")
+        || additionalArgs != (a?.additionalArguments ?? []).joined(separator: ", ")
+        || bootstrap != (a?.bootstrap ?? "")
+        || respectEntrypoint != (a?.respectImageEntrypoint ?? false)
+        || acpBridge != (a?.acp?.bridgeHostStdioMcp ?? false)
+        || dockerRuntime != (currentSettings.docker?.runtime ?? "")
+    }
+
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        HStack {
+        HStack(spacing: 8) {
           Spacer()
+          if hasUnsavedChanges {
+            HStack(spacing: 5) {
+              Circle().fill(NativePalette.warning).frame(width: 6, height: 6)
+              Text(model.L("有未保存更改", "Unsaved changes"))
+                .font(.caption)
+                .foregroundStyle(NativePalette.warning)
+            }
+            .transition(.opacity)
+          }
           Button(model.L("保存更改", "Save")) { save() }
             .buttonStyle(NativePrimaryButtonStyle())
+            .disabled(!hasUnsavedChanges)
+            .opacity(hasUnsavedChanges ? 1 : 0.45)
         }
+        .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
 
         NativeSection(
           model.L("宿主机工具桥接", "Host Tool Bridges"),

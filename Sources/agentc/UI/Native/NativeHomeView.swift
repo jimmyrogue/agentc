@@ -99,7 +99,7 @@
                 isRunning: model.runningWorkspaceSet.contains(ws.path),
                 isExpanded: model.expandedWorkspacePath == ws.path,
                 onToggleExpand: {
-                  withAnimation(.snappy(duration: 0.24)) {
+                  withAnimation(.easeInOut(duration: 0.16)) {
                     if model.expandedWorkspacePath == ws.path {
                       model.expandedWorkspacePath = nil
                     } else {

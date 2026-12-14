@@ -141,7 +141,9 @@
               MonitorEventsPane(model: model, data: data)
             }
           }
-          .transaction { $0.animation = nil }
+          .id(model.monitorSection)
+          .transition(.opacity)
+          .animation(.easeInOut(duration: 0.15), value: model.monitorSection)
         } else {
           ProgressView()
             .frame(maxWidth: .infinity, minHeight: 160)
@@ -833,6 +835,7 @@
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 10)
           .background(.quaternary.opacity(0.35))
+          .transition(.opacity)
         }
       }
       .onAppear {
@@ -972,6 +975,7 @@
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 10)
           .background(.quaternary.opacity(0.35))
+          .transition(.opacity)
         }
       }
     }

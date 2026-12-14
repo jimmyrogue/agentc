@@ -141,7 +141,9 @@
             }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .transaction { $0.animation = nil }
+          .id(model.route)
+          .transition(.opacity)
+          .animation(.easeInOut(duration: 0.16), value: model.route)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -160,9 +162,10 @@
           .overlay(Capsule().strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
           .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
           .padding(.bottom, 16)
-          .transition(.move(edge: .bottom).combined(with: .opacity))
+          .transition(.opacity)
         }
       }
+      .animation(.easeInOut(duration: 0.16), value: model.toast)
       .toolbar {
         ToolbarItem(placement: .navigation) {
           HStack(spacing: 10) {
