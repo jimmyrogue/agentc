@@ -128,24 +128,11 @@
         } detail: {
           ZStack {
             NativePalette.canvas.ignoresSafeArea()
-            Group {
-              switch model.route {
-              case .workspaces:
-                NativeHomeView(model: model)
-              case .monitor:
-                NativeMonitorView(model: model)
-              case .projectSettings:
-                ProjectSettingsHubView(model: model)
-              case .proxy:
-                GlobalProxySettingsPane(model: model)
-              case .resources:
-                GlobalResourcesSettingsPane(model: model)
-              }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(NativePalette.canvas)
-            .id(model.route)
-            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            persistentRoutePage(.workspaces) { NativeHomeView(model: model) }
+            persistentRoutePage(.monitor) { NativeMonitorView(model: model) }
+            persistentRoutePage(.projectSettings) { ProjectSettingsHubView(model: model) }
+            persistentRoutePage(.proxy) { GlobalProxySettingsPane(model: model) }
+            persistentRoutePage(.resources) { GlobalResourcesSettingsPane(model: model) }
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -228,6 +215,20 @@
       .task {
         await model.initialLoad()
       }
+    }
+
+    @ViewBuilder
+    private func persistentRoutePage<Content: View>(
+      _ route: NativeRoute,
+      @ViewBuilder content: () -> Content
+    ) -> some View {
+      let active = model.route == route
+      content()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(active ? 1 : 0)
+        .allowsHitTesting(active)
+        .accessibilityHidden(!active)
+        .zIndex(active ? 1 : 0)
     }
 
     private var runtimeShortLabel: String {

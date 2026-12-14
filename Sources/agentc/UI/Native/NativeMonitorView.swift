@@ -143,9 +143,8 @@
               }
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background(NativePalette.canvas)
             .id(model.monitorSection)
-            .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            .transition(.opacity)
           }
         } else {
           ProgressView()

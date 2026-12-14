@@ -451,9 +451,8 @@
             }
           }
           .frame(maxWidth: .infinity, alignment: .topLeading)
-          .background(NativePalette.canvas)
           .id(model.projectSettingsTab)
-          .transition(.asymmetric(insertion: .opacity, removal: .identity))
+          .transition(.opacity)
         }
       }
     }
