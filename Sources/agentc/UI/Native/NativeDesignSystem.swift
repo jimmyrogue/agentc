@@ -75,16 +75,17 @@
 
   struct NativeSidebarSectionHeader: View {
     let title: String
-    var topPadding: CGFloat = 14
+    var topPadding: CGFloat = 18
 
     var body: some View {
       Text(title)
-        .font(.caption.weight(.medium))
+        .font(.caption2.weight(.semibold))
+        .tracking(0.3)
         .foregroundStyle(NativePalette.textTertiary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.top, topPadding)
-        .padding(.bottom, 4)
+        .padding(.bottom, 5)
     }
   }
 
@@ -112,7 +113,7 @@
 
     var body: some View {
       Button(action: action) {
-        HStack(spacing: 8) {
+        HStack(spacing: 9) {
           NativeSidebarIcon(systemName: systemName, isSelected: isSelected)
           Text(title)
             .font(.callout.weight(isSelected ? .medium : .regular))
@@ -122,7 +123,7 @@
           trailing()
         }
         .padding(.horizontal, 10)
-        .frame(height: 30)
+        .frame(height: 32)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)

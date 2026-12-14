@@ -10,8 +10,8 @@
       ZStack(alignment: .bottom) {
         NavigationSplitView(columnVisibility: $columnVisibility) {
           VStack(spacing: 0) {
-            VStack(spacing: 2) {
-              NativeSidebarSectionHeader(title: model.L("常用", "Core"), topPadding: 6)
+            VStack(spacing: 3) {
+              NativeSidebarSectionHeader(title: model.L("项目", "Project"), topPadding: 8)
 
               NativeSidebarRow(
                 title: model.L("工作区", "Workspaces"),
@@ -31,26 +31,13 @@
               }
 
               NativeSidebarRow(
-                title: model.L("运行监控", "Monitor"),
-                systemName: "waveform.path.ecg",
-                isSelected: model.route == .monitor,
-                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .monitor } }
-              ) {
-                if (model.monitorData?.totals.errorCount ?? 0) > 0 {
-                  NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: NativePalette.danger)
-                } else if (model.monitorData?.totals.runningSessions ?? 0) > 0 {
-                  Circle().fill(NativePalette.success).frame(width: 6, height: 6)
-                }
-              }
-
-              NativeSidebarSectionHeader(title: model.L("配置", "Configure"))
-
-              NativeSidebarRow(
                 title: model.L("项目设置", "Project Settings"),
                 systemName: "slider.horizontal.3",
                 isSelected: model.route == .projectSettings,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .projectSettings } }
               )
+
+              NativeSidebarSectionHeader(title: model.L("全局", "Global"))
 
               NativeSidebarRow(
                 title: model.L("网络代理", "Network Proxy"),
@@ -69,8 +56,24 @@
                 isSelected: model.route == .resources,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .resources } }
               )
+
+              NativeSidebarSectionHeader(title: model.L("监控", "Activity"))
+
+              NativeSidebarRow(
+                title: model.L("运行监控", "Monitor"),
+                systemName: "waveform.path.ecg",
+                isSelected: model.route == .monitor,
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .monitor } }
+              ) {
+                if (model.monitorData?.totals.errorCount ?? 0) > 0 {
+                  NativeBadge(text: "\(model.monitorData?.totals.errorCount ?? 0)", color: NativePalette.danger)
+                } else if (model.monitorData?.totals.runningSessions ?? 0) > 0 {
+                  Circle().fill(NativePalette.success).frame(width: 6, height: 6)
+                }
+              }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
 
             Spacer(minLength: 8)
 
@@ -132,7 +135,7 @@
             .padding(.vertical, 9)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-          .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 240)
+          .navigationSplitViewColumnWidth(min: 204, ideal: 220, max: 248)
           .toolbar(removing: .sidebarToggle)
         } detail: {
           ZStack {
