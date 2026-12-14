@@ -545,56 +545,68 @@
           )
         ) {
           VStack(spacing: 0) {
-            HStack(spacing: 8) {
-              NativeSegmentedControl(
-                selection: $model.monitorOTelFilter,
-                options: [
-                  .init(value: "all", title: model.L("全部", "All")),
-                  .init(value: "marked", title: model.L("已标记", "Marked")),
-                  .init(value: "suspicious", title: model.L("可疑", "Suspicious")),
-                  .init(value: "investigate", title: model.L("待查", "Review")),
-                  .init(value: "normal", title: model.L("正常", "Normal")),
-                  .init(value: "error", title: model.L("错误", "Error")),
-                ]
-              )
+            VStack(spacing: 8) {
+              HStack(spacing: 8) {
+                NativeSegmentedControl(
+                  selection: $model.monitorOTelFilter,
+                  options: [
+                    .init(value: "all", title: model.L("全部", "All")),
+                    .init(value: "marked", title: model.L("已标记", "Marked")),
+                    .init(value: "suspicious", title: model.L("可疑", "Suspicious")),
+                    .init(value: "investigate", title: model.L("待查", "Review")),
+                    .init(value: "normal", title: model.L("正常", "Normal")),
+                    .init(value: "error", title: model.L("错误", "Error")),
+                  ]
+                )
+                .fixedSize(horizontal: true, vertical: false)
 
-              Spacer(minLength: 8)
+                Spacer(minLength: 8)
+
+                Button {
+                  copyMarkedRecords()
+                } label: {
+                  Label(model.L("复制已标记", "Copy Marked"), systemImage: "doc.on.doc")
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+                .disabled(markedRecords.isEmpty)
+
+                Button {
+                  let rawPath = URL(fileURLWithPath: data.telemetryDir).appendingPathComponent("otel-raw.jsonl").path
+                  model.revealPath(FileManager.default.fileExists(atPath: rawPath) ? rawPath : data.telemetryDir)
+                } label: {
+                  Label(model.L("原始文件", "Raw File"), systemImage: "doc.text")
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              }
 
               HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                   .font(.caption)
                   .foregroundStyle(.secondary)
                 TextField(
-                  model.L("搜索事件名、属性或备注...", "Search event, attribute, note..."),
+                  model.L("搜索事件名、属性、备注或原始 JSON...", "Search event, attribute, note, or raw JSON..."),
                   text: $model.monitorOTelSearch
                 )
                 .textFieldStyle(.plain)
                 .font(.caption)
-                .frame(width: 170)
+                if !model.monitorOTelSearch.isEmpty {
+                  Button {
+                    model.monitorOTelSearch = ""
+                  } label: {
+                    Image(systemName: "xmark.circle.fill")
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                  }
+                  .buttonStyle(.plain)
+                }
               }
-              .padding(.horizontal, 8)
+              .padding(.horizontal, 10)
               .frame(height: NativeMetrics.controlHeight)
               .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
               .overlay(
                 RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
                   .strokeBorder(NativePalette.border, lineWidth: 1)
               )
-
-              Button {
-                copyMarkedRecords()
-              } label: {
-                Label(model.L("复制已标记", "Copy Marked"), systemImage: "doc.on.doc")
-              }
-              .buttonStyle(NativeSecondaryButtonStyle())
-              .disabled(markedRecords.isEmpty)
-
-              Button {
-                let rawPath = URL(fileURLWithPath: data.telemetryDir).appendingPathComponent("otel-raw.jsonl").path
-                model.revealPath(FileManager.default.fileExists(atPath: rawPath) ? rawPath : data.telemetryDir)
-              } label: {
-                Label(model.L("原始文件", "Raw File"), systemImage: "doc.text")
-              }
-              .buttonStyle(NativeSecondaryButtonStyle())
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
             .padding(.vertical, 10)
