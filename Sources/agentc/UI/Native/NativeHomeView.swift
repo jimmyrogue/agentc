@@ -10,7 +10,7 @@
         title: model.L("工作区", "Workspaces"),
         scopeBadge: "\(workspaceItems.count)",
         scopeIsGlobal: false,
-        subtitle: model.L("添加本地代码目录后，一键在独立隔离的 Linux 虚拟机中启动 Agent。", "Add a local project folder and launch an isolated Linux VM agent in one click.")
+        subtitle: model.L("添加代码目录，在独立隔离环境里一键启动 Agent。", "Add a project folder and launch an isolated agent in one click.")
       ) {
         HStack(spacing: 8) {
           if let proxy = model.proxyStatus, proxy.enabled {
@@ -125,11 +125,11 @@
     let setup: SetupStatusResponse
 
     var body: some View {
-      NativeSection(model.L("运行环境初始化", "Environment Setup")) {
+      NativeSection(model.L("首次使用准备", "First-Run Setup")) {
         VStack(alignment: .leading, spacing: 10) {
           HStack {
             Label {
-              Text(model.L("首次使用需下载基础组件与 Linux 内核", "First-run setup downloads bootstrap, presets, and Linux kernel"))
+              Text(model.L("需要下载运行组件和 Linux 内核", "Downloads runtime components and Linux kernel"))
                 .font(.body.weight(.medium))
             } icon: {
               Image(systemName: setup.error != nil ? "exclamationmark.triangle.fill" : "sparkles")
@@ -290,7 +290,7 @@
                 Button {
                   Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
                 } label: {
-                  Label(model.L("打开容器 Shell", "Open Container Shell"), systemImage: "apple.terminal")
+                  Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
                 }
               } label: {
                 Image(systemName: "chevron.down")
@@ -325,13 +325,13 @@
           Button {
             Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
           } label: {
-            Label(model.L("打开容器 Shell", "Open Container Shell"), systemImage: "apple.terminal")
+            Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
           }
           Button {
             model.selectWorkspace(path: workspace.path)
             model.openProjectSettings(.files)
           } label: {
-            Label(model.L("工作区设置…", "Workspace Settings…"), systemImage: "gearshape")
+            Label(model.L("项目设置…", "Project Settings…"), systemImage: "gearshape")
           }
           Button {
             model.revealPath(workspace.path)
@@ -405,7 +405,7 @@
           }
 
           GridRow {
-            Text(model.L("虚拟机算力", "Compute"))
+            Text(model.L("性能配额", "Compute"))
               .font(.caption.weight(.medium))
               .foregroundStyle(NativePalette.textSecondary)
             HStack(spacing: 8) {
@@ -429,7 +429,7 @@
           }
 
           GridRow {
-            Text(model.L("终端与方案", "Terminal"))
+            Text(model.L("终端与账号", "Terminal & Profile"))
               .font(.caption.weight(.medium))
               .foregroundStyle(NativePalette.textSecondary)
             HStack(spacing: 8) {
@@ -453,7 +453,7 @@
 
           if !model.nonInteractiveEnvPresets.isEmpty {
             GridRow {
-              Text(model.L("工具环境", "Toolchains"))
+              Text(model.L("预装工具", "Toolchains"))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
               HStack(spacing: 6) {
@@ -477,7 +477,7 @@
             model.selectWorkspace(path: workspace.path)
             model.openProjectSettings(.files)
           } label: {
-            Label(model.L("完整工作区配置…", "All Workspace Settings…"), systemImage: "gearshape")
+            Label(model.L("更多设置…", "More Settings…"), systemImage: "gearshape")
               .font(.caption)
           }
           .buttonStyle(.link)
@@ -564,7 +564,7 @@
         opts.append(
           .init(
             value: "__create_isolated__",
-            title: model.L("＋ 创建专属环境 (\(slug))", "+ Isolated (\(slug))")
+            title: model.L("＋ 新建独立账号 (\(slug))", "+ New Profile (\(slug))")
           )
         )
       }

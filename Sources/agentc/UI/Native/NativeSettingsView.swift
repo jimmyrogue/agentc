@@ -27,8 +27,8 @@
       ) {
         NativeSection {
           NativeSettingRow(
-            model.L("启用内置全局代理", "Enable Global Proxy"),
-            subtitle: model.L("转发虚拟机全部流量和 DNS。", "Routes all VM outbound traffic and DNS.")
+            model.L("开启代理", "Enable Proxy"),
+            subtitle: model.L("让所有虚拟机走代理上网，不影响本机。", "Route all VM traffic through proxy without affecting your Mac.")
           ) {
             Toggle("", isOn: Binding(
               get: { proxy.enabled },
@@ -40,12 +40,12 @@
         }
 
         if proxy.enabled {
-          NativeSection(model.L("节点与出口链路", "Nodes & Exit Route")) {
+          NativeSection(model.L("代理线路", "Proxy Route")) {
             VStack(alignment: .leading, spacing: 8) {
               VStack(alignment: .leading, spacing: 2) {
-                Text(model.L("节点 / 订阅 / Clash YAML", "Node / Subscription / YAML"))
+                Text(model.L("导入节点", "Import Nodes"))
                   .font(.body.weight(.medium))
-                Text(model.L("支持 vless / hy2 / ss / trojan 链接、订阅地址或本地 YAML 文件。", "Supports share links, subscription URLs, or local Clash YAML files."))
+                Text(model.L("粘贴节点链接、订阅地址，或直接选择 Clash YAML 文件。", "Paste share links, subscription URLs, or pick a Clash YAML file."))
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
@@ -75,8 +75,8 @@
             Divider()
 
             NativeSettingRow(
-              model.L("出口节点", "Exit Node"),
-              subtitle: model.L("虚拟机出站使用的海外节点。", "Overseas node for VM outbound traffic.")
+              model.L("主节点", "Primary Node"),
+              subtitle: model.L("虚拟机连接外网使用的节点。", "Node used for VM outbound traffic.")
             ) {
               NativeDropdown(
                 selection: Binding(
@@ -94,7 +94,7 @@
 
             NativeSettingRow(
               model.L("落地节点（可选）", "Landing Node (Optional)"),
-              subtitle: model.L("二跳住宅/ISP 节点，隐藏机房 IP。", "Optional second-hop residential/ISP node.")
+              subtitle: model.L("再加一层住宅/ISP 节点，隐藏机房 IP。", "Optional second-hop residential/ISP node.")
             ) {
               NativeDropdown(
                 selection: landingBinding,
@@ -128,7 +128,7 @@
             Divider()
 
             NativeSettingRow(
-              model.L("启动时自动跟随线路时区", "Auto-sync VM Timezone to Route"),
+              model.L("自动同步时区", "Auto-sync Timezone"),
               subtitle: {
                 if let tz = proxy.cachedRouteTimezone {
                   let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
@@ -158,7 +158,7 @@
 
             HStack(alignment: .center, spacing: 16) {
               VStack(alignment: .leading, spacing: 2) {
-                Text(model.L("连通性测试", "Connectivity Test"))
+                Text(model.L("测速与出口检查", "Connection Check"))
                   .font(.body.weight(.medium))
                 if let res = model.proxyTestResult {
                   if res.ok {
@@ -177,7 +177,7 @@
                       .textSelection(.enabled)
                   }
                 } else {
-                  Text(model.L("模拟虚拟机真实路径测试 DNS 解析与最终出口 IP。", "Probe VM DNS resolution and final exit IP."))
+                  Text(model.L("检查代理是否通畅，并查看最终出口 IP。", "Check connectivity and inspect final exit IP."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -258,8 +258,8 @@
         subtitle: model.L("管理隔离方案、预设脚本和本地镜像。", "Manage Profiles, preset scripts, and cached images.")
       ) {
         NativeSection(
-          model.L("隔离方案", "Profiles"),
-          footer: model.L("每个方案独立保存登录态与对话历史。", "Each profile keeps isolated logins and chat history.")
+          model.L("账号方案", "Profiles"),
+          footer: model.L("每个方案独立保存登录状态和聊天记录。", "Each profile keeps isolated logins and chat history.")
         ) {
           if let profiles = model.profiles?.profiles, !profiles.isEmpty {
             ForEach(Array(profiles.enumerated()), id: \.element.name) { idx, item in
@@ -311,20 +311,20 @@
           .background(.quaternary.opacity(0.2))
         }
 
-        NativeSection(model.L("官方预设仓库", "Preset Repository")) {
+        NativeSection(model.L("内置工具脚本", "Built-in Scripts")) {
           HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
               HStack(spacing: 6) {
                 Circle()
                   .fill(model.configs?.isCloned == true ? Color.green : Color.orange)
                   .frame(width: 7, height: 7)
-                Text(model.L("官方配置预设", "Official Agent Presets"))
+                Text(model.L("自动安装脚本", "Auto-install Scripts"))
                   .font(.body.weight(.medium))
                 if let sha = model.configs?.commitShortHash {
                   NativeBadge(text: sha, color: .secondary)
                 }
               }
-              Text(model.L("内置 Claude / Codex / agy / Node 等自动安装脚本。", "Install scripts for Claude, Codex, agy, Node, and toolchains."))
+              Text(model.L("内置 Claude、Codex、Antigravity 等一键安装脚本。", "One-click install scripts for Claude, Codex, and Antigravity."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
@@ -346,8 +346,8 @@
         }
 
         NativeSection(
-          model.L("本地容器镜像缓存", "Local Container Images"),
-          footer: model.L("本机已下载的 Linux 虚拟机镜像，可清理旧版本释放空间。", "Cached Linux VM images on disk.")
+          model.L("已下载的镜像", "Downloaded Images"),
+          footer: model.L("删除不用的旧镜像可释放磁盘空间。", "Delete unused images to free disk space.")
         ) {
           if let imgs = model.images?.images, !imgs.isEmpty {
             ForEach(Array(imgs.enumerated()), id: \.element.reference) { idx, img in
@@ -503,8 +503,8 @@
 
         NativeSection(model.L("目录与挂载", "Directories & Mounts")) {
           NativeSettingRow(
-            model.L("排除目录", "Excluded Folders"),
-            subtitle: model.L("隐藏敏感目录，Agent 不可见（逗号分隔）。", "Hide sensitive folders from the agent (comma-separated).")
+            model.L("隐藏目录", "Hidden Folders"),
+            subtitle: model.L("填在这里的文件夹对 Agent 完全不可见（逗号分隔）。", "Folders listed here are hidden from the agent (comma-separated).")
           ) {
             TextField(".env, secrets", text: $excludesText)
               .textFieldStyle(.roundedBorder)
@@ -516,8 +516,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("额外挂载", "Additional Mounts"),
-            subtitle: model.L("挂载其他本机目录或文件（逗号分隔）。", "Mount extra host paths (comma-separated).")
+            model.L("额外开放目录", "Extra Shared Folders"),
+            subtitle: model.L("把本机其他目录或文件共享给 Agent（逗号分隔）。", "Share extra host folders or files with the agent (comma-separated).")
           ) {
             TextField("~/.gitconfig, ~/docs", text: $mountsText)
               .textFieldStyle(.roundedBorder)
@@ -549,8 +549,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("挂载路径模式", "Mount Path Scheme"),
-            subtitle: model.L("默认映射为 /workspace，避免暴露本机用户名。", "Defaults to /workspace to hide host username.")
+            model.L("容器内路径", "Container Path"),
+            subtitle: model.L("默认显示为 /workspace，不暴露你的 Mac 用户名。", "Defaults to /workspace so your Mac username stays hidden.")
           ) {
             NativeDropdown(
               selection: mountSchemeBinding,
@@ -787,7 +787,7 @@
           )
         }
 
-        NativeSection(model.L("系统环境伪装", "Guest Persona")) {
+        NativeSection(model.L("地区与设备信息", "Region & Device")) {
           if let det = model.personaDetection {
             HStack(spacing: 8) {
               Image(systemName: det.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -829,8 +829,8 @@
           }
 
           NativeSettingRow(
-            model.L("主机名", "Hostname"),
-            subtitle: model.L("容器内显示的电脑名，留空默认 dev。", "Guest hostname (default dev).")
+            model.L("电脑名称", "Hostname"),
+            subtitle: model.L("容器里显示的机器名，留空默认 dev。", "Machine name inside the VM (default dev).")
           ) {
             HStack(spacing: 6) {
               TextField("dev", text: $hostname)
@@ -852,7 +852,7 @@
 
           NativeSettingRow(
             model.L("时区", "Timezone"),
-            subtitle: model.L("留空在代理模式下默认 America/Los_Angeles。", "Defaults to America/Los_Angeles in proxy mode.")
+            subtitle: model.L("留空时自动跟随代理地区（默认洛杉矶）。", "Follows proxy region when blank (default Los Angeles).")
           ) {
             TextField("America/Los_Angeles", text: $timezone)
               .textFieldStyle(.roundedBorder)
@@ -863,8 +863,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("区域语言", "Locale"),
-            subtitle: model.L("留空在代理模式下默认 en_US.UTF-8。", "Defaults to en_US.UTF-8 in proxy mode.")
+            model.L("系统语言", "Language"),
+            subtitle: model.L("留空默认英文（en_US.UTF-8）。", "Defaults to en_US.UTF-8 when blank.")
           ) {
             TextField("en_US.UTF-8", text: $locale)
               .textFieldStyle(.roundedBorder)
@@ -875,8 +875,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("遥测控制", "Telemetry Mode"),
-            subtitle: model.L("推荐「仅关遥测」，屏蔽埋点并保留更新。", "Minimal blocks telemetry while keeping updates.")
+            model.L("屏蔽上报", "Telemetry"),
+            subtitle: model.L("推荐「仅关遥测」，拦截埋点同时保留更新。", "Minimal blocks telemetry while keeping updates.")
           ) {
             NativeDropdown(
               selection: $telemetryMode,
@@ -922,9 +922,9 @@
         }
 
         NativeSection(
-          model.L("高级网络覆盖", "Advanced Network Override"),
+          model.L("独立代理（高级）", "Custom Proxy (Advanced)"),
           footer: model.proxyStatus?.enabled == true
-            ? model.L("当前已开启「网络代理」，全局代理优先于此处的单独配置。", "Global Network Proxy is active and takes precedence over per-project SOCKS5.")
+            ? model.L("已开启全局「网络代理」，会优先使用全局代理。", "Global Network Proxy is on and takes precedence.")
             : nil
         ) {
           DisclosureGroup(
@@ -933,7 +933,7 @@
             Divider()
             NativeSettingRow(
               model.L("自定义 SOCKS5 地址", "Custom SOCKS5"),
-              subtitle: model.L("仅在关闭「网络代理」时对当前项目生效。", "Used only when Global Network Proxy is off.")
+              subtitle: model.L("仅关闭全局代理时对当前项目生效。", "Used only when Global Proxy is off.")
             ) {
               TextField("socks5://127.0.0.1:1080", text: $socks5Proxy)
                 .textFieldStyle(.roundedBorder)
@@ -945,7 +945,7 @@
 
             NativeSettingRow(
               "SOCKS5 DNS",
-              subtitle: model.L("配合自定义 SOCKS5 使用的远端 DNS，默认 1.1.1.1:53。", "Upstream DNS over SOCKS5 (default 1.1.1.1:53).")
+              subtitle: model.L("配合自定义 SOCKS5 使用，默认 1.1.1.1:53。", "Upstream DNS for custom SOCKS5 (default 1.1.1.1:53).")
             ) {
               TextField("1.1.1.1:53", text: $socks5Dns)
                 .textFieldStyle(.roundedBorder)
@@ -954,7 +954,7 @@
             }
           } label: {
             HStack(spacing: 8) {
-              Text(model.L("单独 SOCKS5 覆盖（可选）", "Per-Project SOCKS5 Override (Optional)"))
+              Text(model.L("单独指定 SOCKS5 代理", "Use Custom SOCKS5 Proxy"))
                 .font(.body.weight(.medium))
               if !socks5Proxy.isEmpty {
                 NativeBadge(text: model.L("已配置", "Set"), color: NativePalette.accent)
@@ -1076,10 +1076,10 @@
         .animation(.easeInOut(duration: 0.15), value: hasUnsavedChanges)
 
         NativeSection(
-          model.L("宿主机工具桥接", "Host Tool Bridges"),
+          model.L("调用本机开发工具", "Host Developer Tools"),
           footer: model.L(
-            "按需开放本机开发命令（如 hdc、xcodebuild），其余文件仍隔离。",
-            "Allowlist host toolchains (hdc, xcodebuild) while keeping other files isolated."
+            "开启后 Agent 可直接调用 Mac 上的 hdc、xcodebuild 等命令，其他文件仍保持隔离。",
+            "Allow the agent to run selected Mac tools (hdc, xcodebuild) while keeping other files isolated."
           )
         ) {
           ForEach(Array(hostPresets.enumerated()), id: \.element.id) { idx, preset in
@@ -1214,10 +1214,10 @@
           }
         }
 
-        NativeSection(model.L("宿主机 MCP 桥接", "Host MCP Bridge")) {
+        NativeSection(model.L("连接本机 MCP 服务", "Local MCP Bridge")) {
           NativeSettingRow(
-            model.L("MCP 代理上游", "MCP Proxy Upstream"),
-            subtitle: model.L("把宿主机本地 HTTP MCP 服务安全转发进容器。", "Forward a local host HTTP MCP service into the container.")
+            model.L("本机 MCP 地址", "Local MCP URL"),
+            subtitle: model.L("把 Mac 上运行的 HTTP MCP 转发给容器。", "Forward a local HTTP MCP server into the VM.")
           ) {
             TextField("http://127.0.0.1:3425", text: $mcpUpstream)
               .textFieldStyle(.roundedBorder)
@@ -1228,8 +1228,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("容器内 MCP 端口", "Container MCP Port"),
-            subtitle: model.L("容器内访问 mcp.internal 的端口，默认 3426。", "Port exposed on mcp.internal (default 3426).")
+            model.L("容器端口", "VM Port"),
+            subtitle: model.L("容器内访问 mcp.internal 的端口，默认 3426。", "Port on mcp.internal (default 3426).")
           ) {
             TextField("3426", text: $mcpPort)
               .textFieldStyle(.roundedBorder)
@@ -1240,8 +1240,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("MCP 脱敏主机名", "MCP Alias Hostname"),
-            subtitle: model.L("替换 MCP 响应中的宿主机真实名称。", "Neutral hostname replacing your Mac name in MCP responses.")
+            model.L("对外显示名", "Alias Hostname"),
+            subtitle: model.L("隐藏你的 Mac 真实电脑名。", "Hides your real Mac hostname in MCP responses.")
           ) {
             TextField("dev-host", text: $mcpAlias)
               .textFieldStyle(.roundedBorder)
@@ -1250,10 +1250,10 @@
           }
         }
 
-        NativeSection(model.L("Agent 启动参数", "Agent Launch Arguments")) {
+        NativeSection(model.L("启动参数", "Launch Arguments")) {
           NativeSettingRow(
-            model.L("默认参数", "Default Arguments"),
-            subtitle: model.L("未手动传参时的默认参数，逗号分隔。", "Fallback CLI arguments, comma-separated.")
+            model.L("默认参数", "Default Args"),
+            subtitle: model.L("没手动传参时自动附带（逗号分隔）。", "Used when no args are passed (comma-separated).")
           ) {
             TextField("--model, opus", text: $defaultArgs)
               .textFieldStyle(.roundedBorder)
@@ -1264,8 +1264,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("附加参数", "Additional Arguments"),
-            subtitle: model.L("每次启动都会追加的命令行参数，逗号分隔。", "Arguments appended to every launch, comma-separated.")
+            model.L("附加参数", "Extra Args"),
+            subtitle: model.L("每次启动都会追加（逗号分隔）。", "Appended to every launch (comma-separated).")
           ) {
             TextField("--verbose", text: $additionalArgs)
               .textFieldStyle(.roundedBorder)

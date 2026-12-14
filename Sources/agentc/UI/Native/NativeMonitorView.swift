@@ -15,7 +15,7 @@
           Button {
             Task { await model.exportMonitorAudit() }
           } label: {
-            Label(model.L("导出审计", "Export"), systemImage: "square.and.arrow.up")
+            Label(model.L("导出", "Export"), systemImage: "square.and.arrow.up")
           }
           .buttonStyle(NativeSecondaryButtonStyle())
 
@@ -78,13 +78,13 @@
           // Keep KPI cards consistently anchored at top so switching sub-tabs never shifts content layout
           LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
             KPICard(
-              title: model.L("运行中 VM", "Active VMs"),
+              title: model.L("运行中", "Running"),
               value: "\(data.totals.runningSessions)",
-              sub: model.L("\(data.totals.totalSessions) 会话", "\(data.totals.totalSessions) sessions"),
+              sub: model.L("\(data.totals.totalSessions) 次会话", "\(data.totals.totalSessions) sessions"),
               accent: data.totals.runningSessions > 0 ? NativePalette.success : NativePalette.textPrimary
             )
             KPICard(
-              title: model.L("Token · 估算", "Tokens · Est."),
+              title: model.L("Token 用量", "Tokens"),
               value: compactNumber(data.totals.totalTokens),
               sub: String(format: "$%.2f", data.totals.estimatedCostUSD),
               accent: NativePalette.textPrimary
@@ -92,13 +92,13 @@
             KPICard(
               title: "Skill · MCP",
               value: "\(data.totals.skillCalls + data.totals.mcpCalls)",
-              sub: model.L("\(data.totals.toolCalls) 工具调用", "\(data.totals.toolCalls) tools"),
+              sub: model.L("\(data.totals.toolCalls) 次调用", "\(data.totals.toolCalls) tools"),
               accent: NativePalette.textPrimary
             )
             KPICard(
-              title: model.L("报错 · 外联", "Errors · Net"),
+              title: model.L("报错 / 请求", "Errors / Net"),
               value: "\(data.totals.errorCount)",
-              sub: model.L("\(data.totals.networkRequests) 请求", "\(data.totals.networkRequests) reqs"),
+              sub: model.L("\(data.totals.networkRequests) 次访问", "\(data.totals.networkRequests) reqs"),
               accent: data.totals.errorCount > 0 ? NativePalette.danger : NativePalette.textPrimary
             )
           }
@@ -179,9 +179,9 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        NativeSection(model.L("虚拟机会话", "VM Sessions")) {
+        NativeSection(model.L("运行记录", "Sessions")) {
           if data.sessions.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无虚拟机运行记录", "No VM sessions yet"))
+            NativeEmptyCardRow(text: model.L("还没有运行记录", "No sessions yet"))
           } else {
             ForEach(Array(data.sessions.prefix(12).enumerated()), id: \.element.sessionId) { idx, s in
               if idx > 0 { Divider() }
@@ -271,9 +271,9 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        NativeSection(model.L("外联域名与连接（最新优先）", "Outbound Domains & Connections (Latest First)")) {
+        NativeSection(model.L("访问的网站与连接", "Outbound Connections")) {
           if data.domains.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无外联记录（开启全局代理或 SOCKS5 后自动采集）", "No outbound network events yet"))
+            NativeEmptyCardRow(text: model.L("暂无访问记录（开启代理后自动统计）", "No outbound connections yet"))
           } else {
             ForEach(Array(data.domains.prefix(40).enumerated()), id: \.offset) { idx, dom in
               if idx > 0 { Divider() }
@@ -372,9 +372,9 @@
     let data: MonitorResponse
 
     var body: some View {
-      NativeSection(model.L("报错列表", "Recorded Errors")) {
+      NativeSection(model.L("最近报错", "Recent Errors")) {
         if data.errors.isEmpty {
-          NativeEmptyCardRow(text: model.L("该时间段内无报错记录", "No errors in this window"))
+          NativeEmptyCardRow(text: model.L("当前时间段没有报错", "No errors in this window"))
         } else {
           ForEach(Array(data.errors.enumerated()), id: \.offset) { idx, e in
             if idx > 0 { Divider() }
@@ -458,9 +458,9 @@
           }
         }
 
-        NativeSection(model.L("活动事件流", "Activity Stream")) {
+        NativeSection(model.L("全部日志", "Activity Log")) {
           if filtered.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无活动事件", "No activity events yet"))
+            NativeEmptyCardRow(text: model.L("暂无日志记录", "No logs yet"))
           } else {
             ForEach(Array(filtered.enumerated()), id: \.offset) { idx, ev in
               if idx > 0 { Divider() }
