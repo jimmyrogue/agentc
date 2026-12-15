@@ -11,6 +11,9 @@
 #   --skip-build         Reuse the existing ./agentc binary instead of running ./build.sh
 #   --sign IDENTITY      Code-signing identity (default: "-" ad-hoc; enables Hardened Runtime if non-adhoc)
 #   --notarize PROFILE   Submit signed DMG/app to Apple notarytool using the given keychain profile and staple
+#   --notarize-key PATH  Submit via App Store Connect API .p8 key (requires --notarize-key-id and --notarize-issuer)
+#   --notarize-key-id ID App Store Connect API Key ID for --notarize-key
+#   --notarize-issuer ID App Store Connect API Issuer UUID for --notarize-key
 set -euo pipefail
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -26,6 +29,9 @@ MAKE_DMG=false
 SKIP_BUILD=false
 SIGN_IDENTITY="-"
 NOTARIZE_PROFILE=""
+NOTARIZE_KEY=""
+NOTARIZE_KEY_ID=""
+NOTARIZE_ISSUER=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -59,6 +65,30 @@ while [[ $# -gt 0 ]]; do
             ;;
         --notarize=*)
             NOTARIZE_PROFILE="${1#*=}"
+            shift
+            ;;
+        --notarize-key)
+            NOTARIZE_KEY="$2"
+            shift 2
+            ;;
+        --notarize-key=*)
+            NOTARIZE_KEY="${1#*=}"
+            shift
+            ;;
+        --notarize-key-id)
+            NOTARIZE_KEY_ID="$2"
+            shift 2
+            ;;
+        --notarize-key-id=*)
+            NOTARIZE_KEY_ID="${1#*=}"
+            shift
+            ;;
+        --notarize-issuer)
+            NOTARIZE_ISSUER="$2"
+            shift 2
+            ;;
+        --notarize-issuer=*)
+            NOTARIZE_ISSUER="${1#*=}"
             shift
             ;;
         *)
@@ -292,14 +322,25 @@ if [[ "${MAKE_DMG}" == true ]]; then
     echo "Done → ${DMG_PATH}"
 fi
 
+NOTARY_AUTH_ARGS=()
 if [[ -n "${NOTARIZE_PROFILE}" ]]; then
+    NOTARY_AUTH_ARGS=(--keychain-profile "${NOTARIZE_PROFILE}")
+elif [[ -n "${NOTARIZE_KEY}" ]]; then
+    if [[ -z "${NOTARIZE_KEY_ID}" || -z "${NOTARIZE_ISSUER}" ]]; then
+        echo "Error: --notarize-key requires --notarize-key-id and --notarize-issuer" >&2
+        exit 1
+    fi
+    NOTARY_AUTH_ARGS=(--key "${NOTARIZE_KEY}" --key-id "${NOTARIZE_KEY_ID}" --issuer "${NOTARIZE_ISSUER}")
+fi
+
+if [[ ${#NOTARY_AUTH_ARGS[@]} -gt 0 ]]; then
     if [[ "${SIGN_IDENTITY}" == "-" ]]; then
-        echo "Error: --notarize requires a Developer ID --sign identity" >&2
+        echo "Error: notarization requires a Developer ID --sign identity" >&2
         exit 1
     fi
     if [[ "${MAKE_DMG}" == true ]]; then
-        echo "Submitting ${DMG_PATH} for Apple notarization (profile: ${NOTARIZE_PROFILE})..."
-        xcrun notarytool submit "${DMG_PATH}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+        echo "Submitting ${DMG_PATH} for Apple notarization..."
+        xcrun notarytool submit "${DMG_PATH}" "${NOTARY_AUTH_ARGS[@]}" --wait
         echo "Stapling notarization ticket to ${DMG_PATH} and ${APP_BUNDLE}..."
         xcrun stapler staple "${DMG_PATH}"
         xcrun stapler staple "${APP_BUNDLE}"
@@ -307,8 +348,8 @@ if [[ -n "${NOTARIZE_PROFILE}" ]]; then
     else
         NOTARY_ZIP="${TMP_DIR}/${APP_NAME}.zip"
         ditto -c -k --keepParent "${APP_BUNDLE}" "${NOTARY_ZIP}"
-        echo "Submitting ${APP_BUNDLE} for Apple notarization (profile: ${NOTARIZE_PROFILE})..."
-        xcrun notarytool submit "${NOTARY_ZIP}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+        echo "Submitting ${APP_BUNDLE} for Apple notarization..."
+        xcrun notarytool submit "${NOTARY_ZIP}" "${NOTARY_AUTH_ARGS[@]}" --wait
         echo "Stapling notarization ticket to ${APP_BUNDLE}..."
         xcrun stapler staple "${APP_BUNDLE}"
     fi
