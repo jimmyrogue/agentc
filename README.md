@@ -39,13 +39,13 @@ Use `agentc --help` or `agentc <subcommand> --help` for all options. See the [us
 
 ## Features
 
-- **Native macOS workspace manager** — manage project workspaces, Linux VM sessions, profiles, images, and project settings from a lightweight SwiftUI app.
+- **Native macOS workspace manager & menu bar monitor** — manage project workspaces, Linux VM sessions, profiles, images, and project settings from a lightweight SwiftUI app, with a menu bar popover showing live running VMs, 24h token/cost stats, network proxy status, quick workspace launch, and one-click app restart.
 - **Isolated Linux VMs** — run each workspace inside an isolated Apple Containerization Linux VM on macOS (or Docker-compatible runtime on macOS/Linux) with controlled directory mounts and exclusions.
 - **Persistent profiles** — maintain separate `/home/agent` environments, credentials, and session history across work and personal projects.
 - **VM-scoped network routing** — optionally route guest TCP, UDP, and DNS traffic through a dedicated proxy profile without altering host macOS network rules.
-- **Allowlisted host tool bridges** — opt in to specific macOS developer toolchains (Xcode, HarmonyOS DevEco, Android ADB, Flutter) or local HTTP/stdio MCP servers while keeping the rest of the host filesystem isolated.
+- **Allowlisted & on-demand host tool bridges** — opt in to macOS developer toolchains (Xcode, HarmonyOS DevEco, Android ADB, Flutter) or local HTTP/stdio MCP servers, or let agents request host commands on demand via `host-exec <cmd>` with macOS notification alerts, interactive approval (Once / Session / Always / Don't ask again), automatic non-conflicting `PATH` shims without container restarts, and an audit history in Settings.
 - **Local session & OpenTelemetry monitor** — inspect active VMs, token usage estimates, outbound connections, errors, and local OTLP JSON telemetry logs (`~/.agentc/telemetry/`) directly in the app.
-- **Per-project defaults** — store workspace-specific environment variables, mounts, compute limits, and launch arguments in [`.agentc/settings.json`](docs/project-settings.md).
+- **Per-project defaults** — store workspace-specific environment variables, mounts, compute limits, host tool policies, and launch arguments in [`.agentc/settings.json`](docs/project-settings.md).
 
 ## Building from source (macOS)
 
