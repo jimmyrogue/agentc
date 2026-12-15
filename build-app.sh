@@ -2,14 +2,15 @@
 # Package agentc as a standalone macOS .app bundle (dist/agentc.app) and optional .dmg.
 #
 # Usage:
-#   ./build-app.sh [--debug] [--install] [--dmg] [--skip-build] [--sign IDENTITY]
+#   ./build-app.sh [--debug] [--install] [--dmg] [--skip-build] [--sign IDENTITY] [--notarize PROFILE]
 #
 # Options:
-#   --debug          Build debug binary instead of release
-#   --install        Install the signed bundle to /Applications/agentc.app
-#   --dmg            Also create a drag-to-Applications dist/agentc.dmg
-#   --skip-build     Reuse the existing ./agentc binary instead of running ./build.sh
-#   --sign IDENTITY  Code-signing identity (default: "-" ad-hoc; enables Hardened Runtime if non-adhoc)
+#   --debug              Build debug binary instead of release
+#   --install            Install the signed bundle to /Applications/agentc.app
+#   --dmg                Also create a drag-to-Applications dist/agentc.dmg
+#   --skip-build         Reuse the existing ./agentc binary instead of running ./build.sh
+#   --sign IDENTITY      Code-signing identity (default: "-" ad-hoc; enables Hardened Runtime if non-adhoc)
+#   --notarize PROFILE   Submit signed DMG/app to Apple notarytool using the given keychain profile and staple
 set -euo pipefail
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -24,6 +25,7 @@ INSTALL=false
 MAKE_DMG=false
 SKIP_BUILD=false
 SIGN_IDENTITY="-"
+NOTARIZE_PROFILE=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -49,6 +51,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --sign=*)
             SIGN_IDENTITY="${1#*=}"
+            shift
+            ;;
+        --notarize)
+            NOTARIZE_PROFILE="$2"
+            shift 2
+            ;;
+        --notarize=*)
+            NOTARIZE_PROFILE="${1#*=}"
             shift
             ;;
         *)
@@ -254,11 +264,16 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
 PLIST
 
 echo "Signing ${APP_BUNDLE} with identity '${SIGN_IDENTITY}'..."
-SIGN_ARGS=(--sign "${SIGN_IDENTITY}" --entitlements "${ENTITLEMENTS}" --force --deep)
+SIGN_COMMON_ARGS=(--sign "${SIGN_IDENTITY}" --force)
 if [[ "${SIGN_IDENTITY}" != "-" ]]; then
-    SIGN_ARGS+=(--options runtime --timestamp)
+    SIGN_COMMON_ARGS+=(--options runtime --timestamp)
 fi
-codesign "${SIGN_ARGS[@]}" "${APP_BUNDLE}"
+# Sign nested Mach-O sidecar binaries explicitly before the outer bundle (required for notarization;
+# avoids --deep stumbling over non-Mach-O resources such as the Linux ELF bootstrap).
+if [[ -f "${RESOURCES_DIR}/mihomo" ]]; then
+    codesign "${SIGN_COMMON_ARGS[@]}" "${RESOURCES_DIR}/mihomo"
+fi
+codesign "${SIGN_COMMON_ARGS[@]}" --entitlements "${ENTITLEMENTS}" "${APP_BUNDLE}"
 codesign --verify --deep --strict "${APP_BUNDLE}"
 echo "Done → ${APP_BUNDLE}"
 
@@ -275,6 +290,28 @@ if [[ "${MAKE_DMG}" == true ]]; then
         codesign --sign "${SIGN_IDENTITY}" --timestamp --force "${DMG_PATH}"
     fi
     echo "Done → ${DMG_PATH}"
+fi
+
+if [[ -n "${NOTARIZE_PROFILE}" ]]; then
+    if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+        echo "Error: --notarize requires a Developer ID --sign identity" >&2
+        exit 1
+    fi
+    if [[ "${MAKE_DMG}" == true ]]; then
+        echo "Submitting ${DMG_PATH} for Apple notarization (profile: ${NOTARIZE_PROFILE})..."
+        xcrun notarytool submit "${DMG_PATH}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+        echo "Stapling notarization ticket to ${DMG_PATH} and ${APP_BUNDLE}..."
+        xcrun stapler staple "${DMG_PATH}"
+        xcrun stapler staple "${APP_BUNDLE}"
+        xcrun stapler validate "${DMG_PATH}"
+    else
+        NOTARY_ZIP="${TMP_DIR}/${APP_NAME}.zip"
+        ditto -c -k --keepParent "${APP_BUNDLE}" "${NOTARY_ZIP}"
+        echo "Submitting ${APP_BUNDLE} for Apple notarization (profile: ${NOTARIZE_PROFILE})..."
+        xcrun notarytool submit "${NOTARY_ZIP}" --keychain-profile "${NOTARIZE_PROFILE}" --wait
+        echo "Stapling notarization ticket to ${APP_BUNDLE}..."
+        xcrun stapler staple "${APP_BUNDLE}"
+    fi
 fi
 
 if [[ "${INSTALL}" == true ]]; then
