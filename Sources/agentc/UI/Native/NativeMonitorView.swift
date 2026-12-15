@@ -102,30 +102,6 @@
             )
           }
 
-          if data.totals.recentHourRequests >= 300 || data.totals.totalTokens >= 5_000_000 {
-            HStack(spacing: 8) {
-              Image(systemName: "flame.fill")
-                .foregroundStyle(NativePalette.warning)
-                .font(.system(size: 13))
-              Text(
-                model.L(
-                  "用量偏高 · 近 1 小时发了 \(data.totals.recentHourRequests) 次请求，看看是不是卡死循环了。",
-                  "High activity · \(data.totals.recentHourRequests) requests in the last hour. Check for loops."
-                )
-              )
-              .font(.caption)
-              .foregroundStyle(NativePalette.textPrimary)
-              Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(NativePalette.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-                .strokeBorder(NativePalette.warning.opacity(0.28), lineWidth: 1)
-            )
-          }
-
           ZStack(alignment: .topLeading) {
             Group {
               switch model.monitorSection {
