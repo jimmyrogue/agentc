@@ -4,3 +4,6 @@
 /prompt.md
 /dist
 __pycache__/
+.DS_Store
+.swiftpm/xcode/xcuserdata/
+*.xcuserstate
