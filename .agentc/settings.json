@@ -1,11 +1,11 @@
 {
-  "agent": {
-    "additionalMounts": [
-      "../agent-isolation-configurations"
+  "agent" : {
+    "configurations" : [
+      "node24",
+      "claude"
     ],
-    "configurations": ["claude"],
-    "cpus": 4,
-    "image": "swift:6.3",
-    "memoryMiB": 2560
+    "cpus" : 4,
+    "image" : "ghcr.io/jimmyrogue/agentc-dev:latest",
+    "memoryMiB" : 2560
   }
 }
