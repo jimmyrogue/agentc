@@ -450,6 +450,9 @@
         onToggleDockIcon: { [weak self] in
           self?.menuToggleDockIcon(nil)
         },
+        onRestart: { [weak self] in
+          self?.restartApp()
+        },
         onQuit: {
           NSApp.terminate(nil)
         }
@@ -458,6 +461,27 @@
       hosting.sizingOptions = .preferredContentSize
       popover.contentViewController = hosting
       return popover
+    }
+
+    private func restartApp() {
+      closeStatusPopover()
+      let bundlePath = Bundle.main.bundlePath
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+      if bundlePath.hasSuffix(".app") {
+        let escaped = bundlePath.replacingOccurrences(of: "'", with: "'\\''")
+        proc.arguments = ["-c", "sleep 0.35 && /usr/bin/open -n '\(escaped)'"]
+      } else {
+        let execPath = CommandLine.arguments[0].replacingOccurrences(of: "'", with: "'\\''")
+        let args = CommandLine.arguments.dropFirst().map {
+          "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }.joined(separator: " ")
+        proc.arguments = ["-c", "sleep 0.35 && '\(execPath)' \(args) >/dev/null 2>&1 &"]
+      }
+      proc.standardOutput = FileHandle.nullDevice
+      proc.standardError = FileHandle.nullDevice
+      try? proc.run()
+      NSApp.terminate(nil)
     }
 
     private func launchWorkspaceFromPopover(workspacePath: String, mode: String) {

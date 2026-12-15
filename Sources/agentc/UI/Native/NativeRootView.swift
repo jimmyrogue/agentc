@@ -75,19 +75,21 @@
 
             Divider()
 
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
               Circle()
                 .fill((model.overview?.runtime.isEmpty == false) ? NativePalette.success : NativePalette.warning)
                 .frame(width: 7, height: 7)
               Text(runtimeShortLabel)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(NativePalette.textSecondary)
+                .lineLimit(1)
                 .fixedSize()
 
               if let cc = sidebarCountryCode {
                 Text(cc)
                   .font(.caption2.monospaced().weight(.semibold))
                   .foregroundStyle(NativePalette.accent)
+                  .lineLimit(1)
                   .fixedSize()
                   .padding(.horizontal, 5)
                   .padding(.vertical, 1)
@@ -107,7 +109,10 @@
                     Text("\(runningVMCount) VM")
                       .font(.caption2.monospacedDigit().weight(.medium))
                       .foregroundStyle(NativePalette.success)
+                      .lineLimit(1)
+                      .fixedSize()
                   }
+                  .fixedSize()
                   .padding(.horizontal, 6)
                   .padding(.vertical, 2)
                   .background(NativePalette.success.opacity(0.12), in: Capsule())
@@ -127,7 +132,7 @@
               .focusEffectDisabled()
               .help(model.L("关于 agentc", "About agentc"))
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 10)
             .padding(.vertical, 9)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

@@ -15,6 +15,7 @@
     let onPickWorkspace: () -> Void
     let onLaunchWorkspace: (String, String) -> Void
     let onToggleDockIcon: () -> Void
+    let onRestart: () -> Void
     let onQuit: () -> Void
 
     @State private var tab: MenuBarPopoverTab = .monitor
@@ -579,6 +580,20 @@
         .buttonStyle(.plain)
 
         Spacer()
+
+        Button {
+          onRestart()
+        } label: {
+          HStack(spacing: 3) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+              .font(.caption2)
+            Text(model.L("重启", "Restart"))
+              .font(.caption.weight(.medium))
+          }
+          .foregroundStyle(NativePalette.textSecondary)
+        }
+        .buttonStyle(.plain)
+        .help(model.L("重新启动 agentc", "Restart agentc"))
 
         Button {
           onQuit()
