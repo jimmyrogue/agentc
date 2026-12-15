@@ -84,19 +84,25 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     pickProxyFile: (@Sendable () async -> URL?)? = nil
   ) -> UIService {
     let workspaceURL: URL
+    let hasExplicitWorkspace: Bool
     if let workspace, !workspace.isEmpty {
       workspaceURL = URL(fileURLWithPath: workspace).standardizedFileURL
+      hasExplicitWorkspace = true
     } else {
       let cwd = FileManager.default.currentDirectoryPath
       if cwd == "/" || cwd.isEmpty {
-        workspaceURL = Self.resolveDefaultAppWorkspace()
+        let resolved = Self.resolveDefaultAppWorkspace()
+        workspaceURL = resolved.url
+        hasExplicitWorkspace = resolved.explicit
       } else {
         workspaceURL = URL(fileURLWithPath: cwd).standardizedFileURL
+        hasExplicitWorkspace = true
       }
     }
 
     let config = UIServiceConfig(
       workspace: workspaceURL,
+      hasExplicitWorkspace: hasExplicitWorkspace,
       profilesDir: ProfilesCommand.resolveStorageDirectory(explicit: profilesDir),
       configurationsDir: ConfigurationsManager.resolveDirectory(explicit: configurationsDir),
       runtime: runtime,
@@ -123,7 +129,7 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     return (server, service)
   }
 
-  private static func resolveDefaultAppWorkspace() -> URL {
+  private static func resolveDefaultAppWorkspace() -> (url: URL, explicit: Bool) {
     let stateFile = MigrationCheck.homeDir.appendingPathComponent(".agentc/ui-state.json")
     if let data = try? Data(contentsOf: stateFile),
       let persisted = try? JSONDecoder().decode(UIPersistedState.self, from: data)
@@ -132,11 +138,11 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
       for candidate in persisted.recentWorkspaces {
         var isDir: ObjCBool = false
         if fm.fileExists(atPath: candidate, isDirectory: &isDir), isDir.boolValue {
-          return URL(fileURLWithPath: candidate).standardizedFileURL
+          return (URL(fileURLWithPath: candidate).standardizedFileURL, true)
         }
       }
     }
-    return MigrationCheck.homeDir
+    return (MigrationCheck.homeDir, false)
   }
 
   mutating func run() async throws {

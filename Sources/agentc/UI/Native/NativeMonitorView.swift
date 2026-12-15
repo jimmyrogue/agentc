@@ -871,6 +871,8 @@
               )
             }
 
+            let otelLineCount = max(1, item.rawJSON.reduce(into: 1) { if $1 == "\n" { $0 += 1 } })
+            let otelHeight = min(340, max(160, CGFloat(otelLineCount) * 15 + 24))
             ScrollView([.vertical, .horizontal]) {
               Text(item.rawJSON)
                 .font(.system(size: 11, design: .monospaced))
@@ -878,7 +880,7 @@
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             }
-            .frame(maxHeight: 260)
+            .frame(height: otelHeight)
             .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
             .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
             .overlay(
@@ -987,6 +989,38 @@
     let fields: [(String, String)]
     @ViewBuilder let label: () -> LabelContent
     @State private var expanded = false
+    @State private var showFullDetailSheet = false
+
+    private var nonEmptyFields: [(String, String)] {
+      fields.filter { !$0.1.isEmpty }
+    }
+
+    private func isLongDetailField(_ pair: (String, String)) -> Bool {
+      let key = pair.0.lowercased()
+      if (key == "detail" || key == "error"), pair.1 != "-" {
+        return true
+      }
+      return pair.1.contains("\n") || pair.1.count > 120
+    }
+
+    private var metaFields: [(String, String)] {
+      nonEmptyFields.filter { !isLongDetailField($0) }
+    }
+
+    private var detailFields: [(String, String)] {
+      nonEmptyFields.filter { isLongDetailField($0) }
+    }
+
+    private func estimatedDetailHeight(for text: String) -> CGFloat? {
+      let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+      let wrappedLines = lines.reduce(0) { acc, line in
+        acc + max(1, (line.count + 79) / 80)
+      }
+      if wrappedLines <= 5 && text.count < 240 {
+        return nil
+      }
+      return min(340, max(180, CGFloat(wrappedLines) * 16 + 24))
+    }
 
     var body: some View {
       VStack(spacing: 0) {
@@ -1003,25 +1037,83 @@
         .buttonStyle(.plain)
 
         if expanded {
-          VStack(alignment: .leading, spacing: 6) {
-            HStack {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
               Text("Debug Detail")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
               Spacer()
+              if !detailFields.isEmpty {
+                Button {
+                  showFullDetailSheet = true
+                } label: {
+                  Label("放大查看", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              }
               Button(copyLabel, action: copyAction)
                 .buttonStyle(NativeSecondaryButtonStyle())
             }
-            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
-              ForEach(Array(fields.filter { !$0.1.isEmpty }.enumerated()), id: \.offset) { _, pair in
-                GridRow {
-                  Text(pair.0)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+
+            if !metaFields.isEmpty {
+              Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
+                ForEach(Array(metaFields.enumerated()), id: \.offset) { _, pair in
+                  GridRow {
+                    Text(pair.0)
+                      .font(.caption.monospaced())
+                      .foregroundStyle(.secondary)
+                    Text(pair.1)
+                      .font(.caption.monospaced())
+                      .textSelection(.enabled)
+                      .fixedSize(horizontal: false, vertical: true)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                  }
+                }
+              }
+            }
+
+            ForEach(Array(detailFields.enumerated()), id: \.offset) { _, pair in
+              VStack(alignment: .leading, spacing: 4) {
+                Text(pair.0)
+                  .font(.caption2.monospaced().weight(.semibold))
+                  .foregroundStyle(.secondary)
+
+                if let scrollHeight = estimatedDetailHeight(for: pair.1) {
+                  ScrollView(.vertical) {
+                    Text(pair.1)
+                      .font(.system(size: 11.5, design: .monospaced))
+                      .foregroundStyle(NativePalette.textPrimary)
+                      .textSelection(.enabled)
+                      .fixedSize(horizontal: false, vertical: true)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .padding(10)
+                  }
+                  .frame(height: scrollHeight)
+                  .background(
+                    NativePalette.surface,
+                    in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                  )
+                  .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+                  .overlay(
+                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                      .strokeBorder(NativePalette.border, lineWidth: 1)
+                  )
+                } else {
                   Text(pair.1)
-                    .font(.caption.monospaced())
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(NativePalette.textPrimary)
                     .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(
+                      NativePalette.surface,
+                      in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                    )
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                        .strokeBorder(NativePalette.border, lineWidth: 1)
+                    )
                 }
               }
             }
@@ -1031,6 +1123,80 @@
           .background(.quaternary.opacity(0.35))
           .transition(.opacity)
         }
+      }
+      .sheet(isPresented: $showFullDetailSheet) {
+        VStack(alignment: .leading, spacing: 12) {
+          HStack {
+            Text("Debug Detail")
+              .font(.headline)
+            Spacer()
+            Button(copyLabel, action: copyAction)
+              .buttonStyle(NativeSecondaryButtonStyle())
+            Button("关闭") {
+              showFullDetailSheet = false
+            }
+            .buttonStyle(NativePrimaryButtonStyle())
+            .keyboardShortcut(.cancelAction)
+          }
+
+          if !metaFields.isEmpty {
+            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
+              ForEach(Array(metaFields.enumerated()), id: \.offset) { _, pair in
+                GridRow {
+                  Text(pair.0)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                  Text(pair.1)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+              }
+            }
+            .padding(10)
+            .background(
+              NativePalette.surface,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                .strokeBorder(NativePalette.border, lineWidth: 1)
+            )
+          }
+
+          ScrollView([.vertical, .horizontal]) {
+            VStack(alignment: .leading, spacing: 12) {
+              ForEach(Array(detailFields.enumerated()), id: \.offset) { _, pair in
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(pair.0)
+                    .font(.caption.monospaced().weight(.semibold))
+                    .foregroundStyle(.secondary)
+                  Text(pair.1)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(NativePalette.textPrimary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+              }
+            }
+            .padding(12)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .background(
+            NativePalette.surface,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+          )
+          .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              .strokeBorder(NativePalette.border, lineWidth: 1)
+          )
+        }
+        .padding(18)
+        .frame(minWidth: 640, idealWidth: 720, minHeight: 420, idealHeight: 500)
+        .background(NativePalette.canvas)
       }
     }
   }

@@ -121,6 +121,13 @@ enum ProxySidecarError: Error, LocalizedError, CustomStringConvertible {
   var errorDescription: String? { description }
 }
 
+struct DetectedProxySource: Codable, Sendable, Equatable, Identifiable {
+  var id: String { configPath }
+  let appName: String
+  let configPath: String
+  let nodeCount: Int
+}
+
 enum VMProxyStore {
   static var defaultConfigURL: URL {
     MigrationCheck.homeDir.appendingPathComponent(".agentc/proxy-profile.json")
@@ -173,6 +180,73 @@ enum VMProxyStore {
     candidates.append(URL(fileURLWithPath: "/usr/local/bin/mihomo"))
 
     return candidates.first { fm.isExecutableFile(atPath: $0.path) }
+  }
+
+  /// Scans common macOS Clash / Mihomo client profile directories for ready-to-import YAML configs.
+  static func detectLocalProxyConfigs() -> [DetectedProxySource] {
+    #if os(macOS)
+      let fm = FileManager.default
+      let home = MigrationCheck.homeDir
+      let appSupport = home.appendingPathComponent("Library/Application Support", isDirectory: true)
+
+      let searchTargets: [(appName: String, dir: URL)] = [
+        ("Clash Party", appSupport.appendingPathComponent("clash-party/profiles", isDirectory: true)),
+        ("Mihomo Party", appSupport.appendingPathComponent("mihomo-party/profiles", isDirectory: true)),
+        (
+          "Clash Verge",
+          appSupport.appendingPathComponent(
+            "io.github.clash-verge-rev.clash-verge-rev/profiles", isDirectory: true)
+        ),
+        ("FlClash", appSupport.appendingPathComponent("com.follow.clash/profiles", isDirectory: true)),
+        ("ClashX", home.appendingPathComponent(".config/clash", isDirectory: true)),
+      ]
+
+      var results: [DetectedProxySource] = []
+      var seenPaths: Set<String> = []
+
+      for target in searchTargets {
+        guard let entries = try? fm.contentsOfDirectory(
+          at: target.dir,
+          includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey, .fileSizeKey],
+          options: [.skipsHiddenFiles]
+        ) else {
+          continue
+        }
+
+        let yamlFiles = entries.filter { url in
+          let ext = url.pathExtension.lowercased()
+          guard ext == "yaml" || ext == "yml" else { return false }
+          let vals = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+          guard vals?.isRegularFile == true else { return false }
+          let size = vals?.fileSize ?? 0
+          return size > 64 && size < 8 * 1024 * 1024
+        }.sorted { lhs, rhs in
+          let lDate = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+          let rDate = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+          return lDate > rDate
+        }
+
+        for file in yamlFiles.prefix(4) {
+          let stdPath = file.standardizedFileURL.path
+          guard seenPaths.insert(stdPath).inserted else { continue }
+          guard let raw = try? String(contentsOf: file, encoding: .utf8) else { continue }
+          let nodes = VMProxyParser.parsePayload(raw)
+          if !nodes.isEmpty {
+            results.append(
+              DetectedProxySource(
+                appName: target.appName,
+                configPath: stdPath,
+                nodeCount: nodes.count
+              )
+            )
+            break
+          }
+        }
+      }
+      return results
+    #else
+      return []
+    #endif
   }
 }
 

@@ -72,17 +72,27 @@
                 .font(.headline)
               Text(
                 model.L(
-                  "先在左侧「网络代理」选好线路，再添加文件夹点启动。",
-                  "Pick a route in Network Proxy, add a folder, then click Launch."
+                  "添加一个项目文件夹，或一键创建体验沙箱即可在隔离 Linux 虚拟机中启动 AI 助手。（网络代理为可选项）",
+                  "Add a project folder or create a sandbox playground to launch AI agents inside an isolated Linux VM. Network proxy is optional."
                 )
               )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-              Button(model.L("添加项目", "Add Project")) {
-                Task { await model.pickAndAddWorkspace() }
+                .frame(maxWidth: 420)
+              HStack(spacing: 10) {
+                Button(model.L("添加项目", "Add Project")) {
+                  Task { await model.pickAndAddWorkspace() }
+                }
+                .buttonStyle(NativePrimaryButtonStyle())
+
+                Button {
+                  Task { await model.createPlaygroundWorkspace() }
+                } label: {
+                  Label(model.L("创建体验沙箱", "Create Playground"), systemImage: "sparkles")
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
               }
-              .buttonStyle(NativePrimaryButtonStyle())
               .padding(.top, 2)
             }
             .frame(maxWidth: .infinity)
@@ -123,43 +133,79 @@
     @Bindable var model: NativeAppModel
     let setup: SetupStatusResponse
 
+    private var isRunning: Bool {
+      setup.running || model.isPreparingSetup
+    }
+
     var body: some View {
       NativeSection(model.L("首次准备", "First-Run Setup")) {
         VStack(alignment: .leading, spacing: 10) {
           HStack {
             Label {
-              Text(model.L("还差几个运行文件，点一下自动装好。", "A few runtime files are needed. Click to install."))
+              if isRunning {
+                let stepName = setup.currentStep.map { model.setupStepLabel($0) }
+                Text(
+                  stepName.map {
+                    model.L("正在自动准备：\($0)…", "Preparing automatically: \($0)…")
+                  } ?? model.L("正在自动准备运行环境…", "Preparing runtime automatically…")
+                )
                 .font(.body.weight(.medium))
+              } else if setup.error != nil {
+                Text(model.L("部分运行文件准备失败，可重试或配置网络代理。", "Runtime setup failed. Retry or configure Network Proxy."))
+                  .font(.body.weight(.medium))
+              } else {
+                Text(model.L("还差几个运行文件，正在等待自动安装。", "A few runtime files are needed."))
+                  .font(.body.weight(.medium))
+              }
             } icon: {
-              Image(systemName: setup.error != nil ? "exclamationmark.triangle.fill" : "sparkles")
-                .foregroundStyle(setup.error != nil ? .red : .orange)
+              if isRunning {
+                ProgressView().controlSize(.small)
+              } else {
+                Image(systemName: setup.error != nil ? "exclamationmark.triangle.fill" : "sparkles")
+                  .foregroundStyle(setup.error != nil ? .red : .orange)
+              }
             }
             Spacer()
+            if setup.error != nil {
+              Button(model.L("网络代理", "Network Proxy")) {
+                model.route = .proxy
+              }
+              .buttonStyle(NativeSecondaryButtonStyle())
+            }
             Button {
               Task { await model.prepareSetup() }
             } label: {
-              if setup.running || model.isPreparingSetup {
-                HStack(spacing: 6) {
-                  ProgressView().controlSize(.small)
-                  Text(model.L("准备中…", "Preparing…"))
-                }
+              if isRunning {
+                Text(model.L("准备中…", "Preparing…"))
+              } else if setup.error != nil {
+                Text(model.L("重试", "Retry"))
               } else {
                 Text(model.L("一键准备", "Prepare Now"))
               }
             }
             .buttonStyle(NativePrimaryButtonStyle())
-            .disabled(setup.running || model.isPreparingSetup)
+            .disabled(isRunning)
           }
 
           HStack(spacing: 8) {
             ForEach(setup.items, id: \.id) { item in
+              let isCurrent = isRunning && setup.currentStep == item.id && !item.installed
               HStack(spacing: 5) {
-                Image(systemName: item.installed ? "checkmark.circle.fill" : "circle.dashed")
-                  .foregroundStyle(item.installed ? .green : .secondary)
+                if item.installed {
+                  Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.caption)
+                } else if isCurrent {
+                  ProgressView()
+                    .controlSize(.mini)
+                } else {
+                  Image(systemName: "circle.dashed")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                }
+                Text(model.setupStepLabel(item.id))
                   .font(.caption)
-                Text(stepLabel(item.id))
-                  .font(.caption)
-                  .foregroundStyle(item.installed ? .primary : .secondary)
+                  .foregroundStyle(item.installed || isCurrent ? .primary : .secondary)
               }
               .padding(.horizontal, 8)
               .padding(.vertical, 3)
@@ -175,16 +221,6 @@
         }
         .padding(.horizontal, NativeMetrics.rowPadH)
         .padding(.vertical, NativeMetrics.rowPadV)
-      }
-    }
-
-    private func stepLabel(_ id: String) -> String {
-      switch id {
-      case "bootstrap": return model.L("引导组件", "Bootstrap")
-      case "presets": return model.L("预设脚本", "Presets")
-      case "kernel": return model.L("Linux 内核", "Linux Kernel")
-      case "image": return model.L("基础镜像", "Base Image")
-      default: return id
       }
     }
   }

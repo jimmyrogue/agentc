@@ -757,6 +757,56 @@ struct UIServerTests {
     #expect(out["CUSTOM_KEEP"] == "ok")
   }
 
+  @Test("Fresh app launch without explicit workspace starts empty and does not leak fallback home")
+  func freshAppWorkspaceAndOnboardingState() throws {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("agentc-onboarding-test-\(UUID())", isDirectory: true)
+    let fallbackHome = root.appendingPathComponent("fake-home", isDirectory: true)
+    let firstProject = root.appendingPathComponent("first-project", isDirectory: true)
+    let profilesDir = root.appendingPathComponent("profiles", isDirectory: true)
+    let configsDir = root.appendingPathComponent("configurations", isDirectory: true)
+    let uiStateFile = root.appendingPathComponent("ui-state.json")
+    try FileManager.default.createDirectory(at: fallbackHome, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: firstProject, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: configsDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let config = UIServiceConfig(
+      workspace: fallbackHome,
+      hasExplicitWorkspace: false,
+      profilesDir: profilesDir,
+      configurationsDir: configsDir,
+      runtime: .docker,
+      dockerEndpoint: nil,
+      storagePath: nil,
+      uiStateFile: uiStateFile,
+      telemetryStore: TelemetryStore(baseDirectory: root.appendingPathComponent("telemetry", isDirectory: true)),
+      proxyConfigFile: root.appendingPathComponent("proxy-profile.json")
+    )
+    let service = UIService(config: config)
+
+    // 1. Fresh launch: workspaces should be empty (fallback home must NOT be inserted)
+    let initial = service.listWorkspaces()
+    #expect(initial.workspaces.isEmpty)
+    #expect(initial.recentWorkspaces.isEmpty)
+    #expect(!service.isOnboardingCompleted())
+
+    // 2. Selecting the first real project must NOT backfill fallbackHome
+    let afterSelect = try service.selectWorkspace(path: firstProject.path)
+    #expect(afterSelect.recentWorkspaces == [firstProject.standardizedFileURL.path])
+    #expect(!afterSelect.recentWorkspaces.contains(fallbackHome.standardizedFileURL.path))
+
+    // 3. Removing the only workspace leaves the list empty
+    let afterRemove = try service.removeWorkspace(path: firstProject.path)
+    #expect(afterRemove.workspaces.isEmpty)
+    #expect(service.listWorkspaces().workspaces.isEmpty)
+
+    // 4. Onboarding completion persists cleanly
+    service.completeOnboarding()
+    #expect(service.isOnboardingCompleted())
+  }
+
   private final class TestEnvironment {
     let root: URL
     let workspaceDir: URL

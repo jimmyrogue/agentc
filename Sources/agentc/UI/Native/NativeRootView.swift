@@ -231,6 +231,9 @@
       .sheet(isPresented: $showAboutSheet) {
         NativeAboutSheet(model: model)
       }
+      .sheet(isPresented: $model.showOnboardingSheet) {
+        NativeOnboardingSheet(model: model)
+      }
       .sheet(item: $model.pendingHostBridgeRequest) { req in
         HostBridgeApprovalSheet(model: model, request: req)
       }

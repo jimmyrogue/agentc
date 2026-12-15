@@ -111,10 +111,24 @@ hdiutil attach "${DMG_PATH}" -mountpoint "${MOUNT_POINT}" -nobrowse -readonly -q
 APP_SRC="${MOUNT_POINT}/agentc.app"
 [[ -d "${APP_SRC}" ]] || err "agentc.app not found inside DMG."
 
-if pgrep -x agentc >/dev/null 2>&1; then
-  info "Stopping running agentc..."
-  pkill -x agentc || true
-  sleep 0.5
+# Only stop the GUI app (never kill CLI `agentc run` / `agentc sh` VM sessions).
+GUI_PIDS="$(ps -axo pid=,args= | awk '
+  /\/Applications\/agentc\.app\/Contents\/MacOS\/agentc([[:space:]]|$)/ {
+    cmd = $0
+    sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", cmd)
+    if (cmd ~ /agentc([[:space:]]+(-psn_[^[:space:]]+|ui([[:space:]]|$)))?$/) {
+      print $1
+    }
+  }
+')"
+if [[ -n "${GUI_PIDS}" ]]; then
+  info "Stopping running agentc GUI (leaving active VM sessions untouched)..."
+  osascript -e 'tell application id "sb.lao.agentc" to quit' >/dev/null 2>&1 || true
+  sleep 0.6
+  for pid in ${GUI_PIDS}; do
+    kill "${pid}" >/dev/null 2>&1 || true
+  done
+  sleep 0.3
 fi
 
 info "Installing to ${APP_DEST}..."

@@ -7,6 +7,10 @@ import Synchronization
   import AgentIsolationAppleContainerRuntime
 #endif
 
+#if os(macOS) && canImport(ServiceManagement)
+  import ServiceManagement
+#endif
+
 #if canImport(System)
   import System
 #else
@@ -21,6 +25,7 @@ import Synchronization
 
 struct UIServiceConfig: Sendable {
   let workspace: URL
+  let hasExplicitWorkspace: Bool
   let profilesDir: URL
   let configurationsDir: URL
   let runtime: RuntimeChoice?
@@ -35,6 +40,7 @@ struct UIServiceConfig: Sendable {
 
   init(
     workspace: URL,
+    hasExplicitWorkspace: Bool = true,
     profilesDir: URL,
     configurationsDir: URL,
     runtime: RuntimeChoice?,
@@ -48,6 +54,7 @@ struct UIServiceConfig: Sendable {
     pickProxyFile: (@Sendable () async -> URL?)? = nil
   ) {
     self.workspace = workspace
+    self.hasExplicitWorkspace = hasExplicitWorkspace
     self.profilesDir = profilesDir
     self.configurationsDir = configurationsDir
     self.runtime = runtime
@@ -72,15 +79,18 @@ struct UIPersistedState: Codable, Sendable, Equatable {
   var recentWorkspaces: [String]
   var preferredTerminal: String?
   var workspaceAppearances: [String: WorkspaceAppearance]
+  var onboardingCompleted: Bool
 
   init(
     recentWorkspaces: [String] = [],
     preferredTerminal: String? = nil,
-    workspaceAppearances: [String: WorkspaceAppearance] = [:]
+    workspaceAppearances: [String: WorkspaceAppearance] = [:],
+    onboardingCompleted: Bool = false
   ) {
     self.recentWorkspaces = recentWorkspaces
     self.preferredTerminal = preferredTerminal
     self.workspaceAppearances = workspaceAppearances
+    self.onboardingCompleted = onboardingCompleted
   }
 
   init(from decoder: any Decoder) throws {
@@ -91,6 +101,8 @@ struct UIPersistedState: Codable, Sendable, Equatable {
       String.self, forKey: .preferredTerminal)
     self.workspaceAppearances =
       try container.decodeIfPresent([String: WorkspaceAppearance].self, forKey: .workspaceAppearances) ?? [:]
+    self.onboardingCompleted =
+      try container.decodeIfPresent(Bool.self, forKey: .onboardingCompleted) ?? false
   }
 }
 
@@ -385,6 +397,20 @@ struct SetupStatusResponse: Codable, Sendable, Equatable {
   let items: [SetupCheckItem]
 }
 
+struct CLIInstallStatus: Codable, Sendable, Equatable {
+  let installed: Bool
+  let linkPath: String
+  let targetPath: String
+  let inShellPath: Bool
+  let shellProfilePath: String
+}
+
+struct LaunchAtLoginStatus: Codable, Sendable, Equatable {
+  let available: Bool
+  let enabled: Bool
+  let requiresApproval: Bool
+}
+
 struct VMProxyNodeSummary: Codable, Sendable, Equatable {
   let name: String
   let type: String
@@ -543,7 +569,12 @@ struct UIServiceError: Error, Sendable {
 
 final class UIService: Sendable {
   let config: UIServiceConfig
-  private let activeWorkspace: Mutex<URL>
+  private struct ActiveWorkspaceState: Sendable {
+    var url: URL
+    var explicit: Bool
+  }
+
+  private let activeWorkspace: Mutex<ActiveWorkspaceState>
   private let stateLock = Mutex<Void>(())
   private let setupState = Mutex(SetupProgressState())
   private let oauthSidecars = Mutex<[String: ProxySidecar]>([:])
@@ -569,11 +600,20 @@ final class UIService: Sendable {
 
   init(config: UIServiceConfig) {
     self.config = config
-    self.activeWorkspace = Mutex(config.workspace.standardizedFileURL)
+    self.activeWorkspace = Mutex(
+      ActiveWorkspaceState(
+        url: config.workspace.standardizedFileURL,
+        explicit: config.hasExplicitWorkspace
+      )
+    )
   }
 
   func currentWorkspaceURL() -> URL {
-    activeWorkspace.withLock { $0 }
+    activeWorkspace.withLock { $0.url }
+  }
+
+  private func hasExplicitWorkspace() -> Bool {
+    activeWorkspace.withLock { $0.explicit }
   }
 
   func overview() async -> OverviewResponse {
@@ -613,16 +653,20 @@ final class UIService: Sendable {
   }
 
   func listWorkspaces() -> WorkspacesResponse {
-    let current = currentWorkspaceURL().path
+    let wsState = activeWorkspace.withLock { $0 }
+    let current = wsState.url.path
     let recents = stateLock.withLock { _ -> [String] in
       let persisted = loadPersistedState().recentWorkspaces
+      if !wsState.explicit {
+        return Self.normalizeRecentWorkspaces(leading: [], existing: persisted)
+      }
       if persisted.contains(current) {
         return Self.normalizeRecentWorkspaces(leading: [], existing: persisted)
       }
       return Self.normalizeRecentWorkspaces(leading: [current], existing: persisted)
     }
     return WorkspacesResponse(
-      currentWorkspace: current,
+      currentWorkspace: wsState.explicit ? current : (recents.first ?? ""),
       recentWorkspaces: recents,
       workspaces: buildWorkspaceSummaries(paths: recents),
       runningWorkspaces: UITelemetry.runningWorkspacePaths(store: config.telemetryStore),
@@ -645,16 +689,19 @@ final class UIService: Sendable {
       throw UIServiceError(.badRequest, "Workspace directory does not exist: \(targetURL.path)")
     }
 
-    let previousURL = activeWorkspace.withLock { current -> URL in
+    let previousState = activeWorkspace.withLock { current -> ActiveWorkspaceState in
       let old = current
-      current = targetURL
+      current = ActiveWorkspaceState(url: targetURL, explicit: true)
       return old
     }
 
     let recents = stateLock.withLock { _ -> [String] in
       var state = loadPersistedState()
+      let leadingPrevious: [String] =
+        (previousState.explicit && !state.recentWorkspaces.contains(previousState.url.path))
+        ? [previousState.url.path] : []
       let existing = Self.normalizeRecentWorkspaces(
-        leading: state.recentWorkspaces.contains(previousURL.path) ? [] : [previousURL.path],
+        leading: leadingPrevious,
         existing: state.recentWorkspaces
       )
       let merged: [String]
@@ -677,6 +724,25 @@ final class UIService: Sendable {
     )
   }
 
+  /// Creates (or reuses) a lightweight sandbox folder at `~/agentc-playground` so new users
+  /// can try running an agent immediately without pointing at a real repository.
+  func createPlaygroundWorkspace() throws -> WorkspacesResponse {
+    let fm = FileManager.default
+    let playgroundURL = MigrationCheck.homeDir.appendingPathComponent("agentc-playground", isDirectory: true)
+    try fm.createDirectory(at: playgroundURL, withIntermediateDirectories: true)
+    let readmeURL = playgroundURL.appendingPathComponent("README.md")
+    if !fm.fileExists(atPath: readmeURL.path) {
+      let starter = """
+        # agentc Playground
+
+        This is an isolated sandbox folder created by agentc so you can try Claude Code, Codex,
+        or a Linux shell safely without touching your other Mac files.
+        """
+      try? (starter + "\n").write(to: readmeURL, atomically: true, encoding: .utf8)
+    }
+    return try selectWorkspace(path: playgroundURL.path)
+  }
+
   func removeWorkspace(path: String) throws -> WorkspacesResponse {
     let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
@@ -686,8 +752,9 @@ final class UIService: Sendable {
 
     let remaining = stateLock.withLock { _ -> [String] in
       var state = loadPersistedState()
-      let current = currentWorkspaceURL().path
-      let all = Self.normalizeRecentWorkspaces(leading: [current], existing: state.recentWorkspaces)
+      let wsState = activeWorkspace.withLock { $0 }
+      let leading = wsState.explicit ? [wsState.url.path] : []
+      let all = Self.normalizeRecentWorkspaces(leading: leading, existing: state.recentWorkspaces)
       let filtered = all.filter { $0 != targetPath }
       state.recentWorkspaces = filtered
       savePersistedState(state)
@@ -697,16 +764,25 @@ final class UIService: Sendable {
     let nextCurrent: String
     if let first = remaining.first {
       activeWorkspace.withLock { current in
-        if current.path == targetPath {
-          current = URL(fileURLWithPath: first).standardizedFileURL
+        if current.url.path == targetPath || !current.explicit {
+          current = ActiveWorkspaceState(
+            url: URL(fileURLWithPath: first).standardizedFileURL,
+            explicit: true
+          )
         }
       }
       nextCurrent = currentWorkspaceURL().path
     } else {
-      nextCurrent = currentWorkspaceURL().path
+      activeWorkspace.withLock { current in
+        current.explicit = false
+      }
+      nextCurrent = ""
     }
 
-    let normalized = Self.normalizeRecentWorkspaces(leading: remaining.isEmpty ? [] : [nextCurrent], existing: remaining)
+    let normalized = Self.normalizeRecentWorkspaces(
+      leading: remaining.isEmpty ? [] : [nextCurrent],
+      existing: remaining
+    )
     return WorkspacesResponse(
       currentWorkspace: nextCurrent,
       recentWorkspaces: normalized,
@@ -1063,6 +1139,173 @@ final class UIService: Sendable {
         $0.error = error.localizedDescription
       }
     }
+  }
+
+  // MARK: - Onboarding, CLI Link & System Integration
+
+  func isOnboardingCompleted() -> Bool {
+    stateLock.withLock { _ in loadPersistedState().onboardingCompleted }
+  }
+
+  func completeOnboarding() {
+    stateLock.withLock { _ in
+      var state = loadPersistedState()
+      guard !state.onboardingCompleted else { return }
+      state.onboardingCompleted = true
+      savePersistedState(state)
+    }
+  }
+
+  func detectLocalProxyConfigs() -> [DetectedProxySource] {
+    VMProxyStore.detectLocalProxyConfigs()
+  }
+
+  private static var cliLinkDir: URL {
+    MigrationCheck.homeDir.appendingPathComponent(".local/bin", isDirectory: true)
+  }
+
+  private static var cliLinkURL: URL {
+    cliLinkDir.appendingPathComponent("agentc")
+  }
+
+  private static func preferredShellProfileURL() -> URL {
+    let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+    let home = MigrationCheck.homeDir
+    if shell.hasSuffix("/fish") {
+      return home.appendingPathComponent(".config/fish/config.fish")
+    }
+    if shell.hasSuffix("/bash") {
+      let bashProfile = home.appendingPathComponent(".bash_profile")
+      if FileManager.default.fileExists(atPath: bashProfile.path) {
+        return bashProfile
+      }
+      return home.appendingPathComponent(".bashrc")
+    }
+    return home.appendingPathComponent(".zshrc")
+  }
+
+  private static func isLocalBinInShellPath(profileURL: URL) -> Bool {
+    let localBin = cliLinkDir.path
+    if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+      let parts = envPath.split(separator: ":").map(String.init)
+      if parts.contains(localBin) || parts.contains("$HOME/.local/bin") || parts.contains("~/.local/bin") {
+        return true
+      }
+    }
+    if let profileText = try? String(contentsOf: profileURL, encoding: .utf8) {
+      if profileText.contains(".local/bin") {
+        return true
+      }
+    }
+    return false
+  }
+
+  func getCLIInstallStatus() -> CLIInstallStatus {
+    let fm = FileManager.default
+    let linkURL = Self.cliLinkURL
+    let targetPath = Self.resolveAgentcExecutablePath()
+    let profileURL = Self.preferredShellProfileURL()
+
+    var installed = false
+    if let dest = try? fm.destinationOfSymbolicLink(atPath: linkURL.path) {
+      let resolvedDest = URL(fileURLWithPath: dest).standardizedFileURL.path
+      installed = fm.isExecutableFile(atPath: resolvedDest)
+    } else if fm.isExecutableFile(atPath: linkURL.path) {
+      installed = true
+    }
+
+    return CLIInstallStatus(
+      installed: installed,
+      linkPath: linkURL.path,
+      targetPath: targetPath,
+      inShellPath: Self.isLocalBinInShellPath(profileURL: profileURL),
+      shellProfilePath: profileURL.path
+    )
+  }
+
+  @discardableResult
+  func ensureCLILinked() -> CLIInstallStatus {
+    let fm = FileManager.default
+    let linkDir = Self.cliLinkDir
+    let linkURL = Self.cliLinkURL
+    let targetPath = Self.resolveAgentcExecutablePath()
+
+    guard fm.isExecutableFile(atPath: targetPath) else {
+      return getCLIInstallStatus()
+    }
+
+    let isAppBundle = targetPath.contains(".app/Contents/MacOS/")
+    let needsLink: Bool = {
+      if let dest = try? fm.destinationOfSymbolicLink(atPath: linkURL.path) {
+        let stdDest = URL(fileURLWithPath: dest).standardizedFileURL.path
+        if !fm.isExecutableFile(atPath: stdDest) { return true }
+        if isAppBundle && stdDest != URL(fileURLWithPath: targetPath).standardizedFileURL.path {
+          return true
+        }
+        return false
+      }
+      return !fm.fileExists(atPath: linkURL.path)
+    }()
+
+    if needsLink {
+      try? fm.createDirectory(at: linkDir, withIntermediateDirectories: true)
+      try? fm.removeItem(at: linkURL)
+      try? fm.createSymbolicLink(atPath: linkURL.path, withDestinationPath: targetPath)
+    }
+
+    return getCLIInstallStatus()
+  }
+
+  func addCLIToShellProfile() throws -> CLIInstallStatus {
+    let profileURL = Self.preferredShellProfileURL()
+    let fm = FileManager.default
+    let parent = profileURL.deletingLastPathComponent()
+    try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+
+    let existing = (try? String(contentsOf: profileURL, encoding: .utf8)) ?? ""
+    if !existing.contains(".local/bin") {
+      let line: String
+      if profileURL.lastPathComponent == "config.fish" {
+        line = "\n# Added by agentc\nfish_add_path ~/.local/bin\n"
+      } else {
+        line = "\n# Added by agentc\nexport PATH=\"$HOME/.local/bin:$PATH\"\n"
+      }
+      let updated = existing.hasSuffix("\n") || existing.isEmpty ? (existing + line) : (existing + "\n" + line)
+      try updated.write(to: profileURL, atomically: true, encoding: .utf8)
+    }
+    return ensureCLILinked()
+  }
+
+  func getLaunchAtLoginStatus() -> LaunchAtLoginStatus {
+    #if os(macOS) && canImport(ServiceManagement)
+      guard Bundle.main.bundleURL.pathExtension == "app" else {
+        return LaunchAtLoginStatus(available: false, enabled: false, requiresApproval: false)
+      }
+      let status = SMAppService.mainApp.status
+      return LaunchAtLoginStatus(
+        available: true,
+        enabled: status == .enabled,
+        requiresApproval: status == .requiresApproval
+      )
+    #else
+      return LaunchAtLoginStatus(available: false, enabled: false, requiresApproval: false)
+    #endif
+  }
+
+  func setLaunchAtLogin(_ enabled: Bool) throws -> LaunchAtLoginStatus {
+    #if os(macOS) && canImport(ServiceManagement)
+      guard Bundle.main.bundleURL.pathExtension == "app" else {
+        return LaunchAtLoginStatus(available: false, enabled: false, requiresApproval: false)
+      }
+      if enabled {
+        try SMAppService.mainApp.register()
+      } else {
+        try SMAppService.mainApp.unregister()
+      }
+      return getLaunchAtLoginStatus()
+    #else
+      return LaunchAtLoginStatus(available: false, enabled: false, requiresApproval: false)
+    #endif
   }
 
   private func buildWorkspaceSummaries(paths: [String]) -> [WorkspaceSummary] {

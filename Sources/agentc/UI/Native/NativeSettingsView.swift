@@ -35,6 +35,42 @@
           }
         }
 
+        if !model.detectedProxySources.isEmpty {
+          NativeSection(model.L("本机代理配置自动发现", "Detected Local Proxy Configs")) {
+            ForEach(Array(model.detectedProxySources.enumerated()), id: \.element.id) { idx, source in
+              if idx > 0 { Divider() }
+              HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 6) {
+                    Text(source.appName)
+                      .font(.body.weight(.medium))
+                    NativeBadge(
+                      text: model.L("\(source.nodeCount) 节点", "\(source.nodeCount) nodes"),
+                      color: NativePalette.accent
+                    )
+                  }
+                  Text(model.shortenPath(source.configPath))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+                Spacer()
+                Button(model.isImportingProxy ? model.L("导入中…", "Importing…") : model.L("一键导入", "Import")) {
+                  Task {
+                    await model.importDetectedProxy(source)
+                    sourceInput = model.proxyStatus?.sourceInput ?? source.configPath
+                  }
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+                .disabled(model.isImportingProxy)
+              }
+              .padding(.horizontal, NativeMetrics.rowPadH)
+              .padding(.vertical, NativeMetrics.rowPadV)
+            }
+          }
+        }
+
         if proxy.enabled {
           NativeSection(model.L("代理线路", "Proxy Route")) {
             VStack(alignment: .leading, spacing: 8) {
@@ -481,6 +517,86 @@
               "Deletes \(unusedImages.count) unused image(s), freeing about \(formatBytesShort(reclaimableImageBytes))."
             )
           )
+        }
+
+        NativeSection(model.L("应用与系统整合", "App & System Integration")) {
+          NativeSettingRow(
+            model.L("命令行工具 (agentc)", "CLI Command (agentc)"),
+            subtitle: {
+              guard let cli = model.cliStatus else { return nil }
+              if cli.installed && cli.inShellPath {
+                return model.L("已链接至 ~/.local/bin/agentc（PATH 已生效）", "Linked at ~/.local/bin/agentc (in PATH)")
+              }
+              if cli.installed {
+                return model.L("已链接至 ~/.local/bin/agentc，需写入 Shell PATH", "Linked at ~/.local/bin/agentc — add to shell PATH")
+              }
+              return model.L("未安装命令行链接", "CLI symlink not installed")
+            }()
+          ) {
+            if let cli = model.cliStatus {
+              if !cli.installed {
+                Button(model.L("安装链接", "Install CLI")) {
+                  model.installCLILink()
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              } else if !cli.inShellPath {
+                Button(model.L("写入 Shell PATH", "Add to PATH")) {
+                  model.addCLIToShellProfile()
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              } else {
+                NativeBadge(text: model.L("已就绪", "Ready"), color: NativePalette.success)
+              }
+            }
+          }
+
+          Divider()
+
+          NativeSettingRow(model.L("默认启动终端", "Default Terminal")) {
+            NativeDropdown(
+              selection: Binding(
+                get: { model.terminals?.selectedTerminal ?? "terminal" },
+                set: { model.selectTerminal(id: $0) }
+              ),
+              options: (model.terminals?.terminals ?? []).map {
+                .init(value: $0.id, title: $0.name)
+              },
+              placeholder: "Terminal"
+            )
+            .frame(width: NativeMetrics.controlWidth)
+          }
+
+          if let login = model.launchAtLogin, login.available {
+            Divider()
+            NativeSettingRow(
+              model.L("开机自动启动", "Launch at Login"),
+              subtitle: login.requiresApproval
+                ? model.L("请在系统设置 → 登录项中批准", "Approve in System Settings → Login Items")
+                : model.L("登录 macOS 后自动在菜单栏运行", "Start automatically in the menu bar on login")
+            ) {
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { login.enabled },
+                  set: { model.setLaunchAtLogin($0) }
+                )
+              )
+              .labelsHidden()
+              .toggleStyle(.switch)
+            }
+          }
+
+          Divider()
+
+          NativeSettingRow(
+            model.L("新手引导", "First-Run Guide"),
+            subtitle: model.L("重新查看首次配置检查与快速上手向导", "Re-open the initial setup and quick-start sheet")
+          ) {
+            Button(model.L("打开引导", "Open Guide")) {
+              model.openOnboarding()
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+          }
         }
 
         NativeSection(model.L("自动安装脚本", "Install Scripts")) {

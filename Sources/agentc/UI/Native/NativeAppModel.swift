@@ -104,9 +104,13 @@
     var personaDetection: PersonaDetectionResult?
     var activeProfileIdentity: ProfileIdentity?
     var monitorData: MonitorResponse?
+    var cliStatus: CLIInstallStatus?
+    var launchAtLogin: LaunchAtLoginStatus?
+    var detectedProxySources: [DetectedProxySource] = []
 
     // UI transient state
     var expandedWorkspacePath: String?
+    var showOnboardingSheet = false
     var isRefreshing = false
     var isPreparingSetup = false
     var isImportingProxy = false
@@ -129,6 +133,7 @@
     private var setupPollTask: Task<Void, Never>?
     private var bridgeApprovalTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
+    private var didAutoStartSetup = false
 
     init(service: UIService) {
       self.service = service
@@ -162,7 +167,33 @@
     func initialLoad() async {
       startHostBridgeApprovalPolling()
       refreshBridgeApprovalHistory()
+      cliStatus = service.ensureCLILinked()
+      launchAtLogin = service.getLaunchAtLoginStatus()
       await refreshAll(showFeedback: false)
+
+      let svc = service
+      Task.detached(priority: .utility) { [weak self] in
+        let detected = svc.detectLocalProxyConfigs()
+        await MainActor.run {
+          self?.detectedProxySources = detected
+        }
+      }
+
+      if let setup = setupStatus, !setup.ready, !setup.running, setup.error == nil, !didAutoStartSetup {
+        didAutoStartSetup = true
+        await prepareSetup()
+      }
+
+      if !service.isOnboardingCompleted() {
+        let hasWorkspaces = !(workspaces?.workspaces.isEmpty ?? true)
+        let setupReady = setupStatus?.ready == true
+        if setupReady && hasWorkspaces {
+          // Existing user upgrading to this version: mark onboarded silently.
+          service.completeOnboarding()
+        } else {
+          showOnboardingSheet = true
+        }
+      }
     }
 
     func refreshBridgeApprovalHistory() {
@@ -270,6 +301,8 @@
       self.workspaces = svc.listWorkspaces()
       self.terminals = svc.listTerminals()
       self.proxyStatus = svc.getProxyStatus()
+      self.cliStatus = svc.getCLIInstallStatus()
+      self.launchAtLogin = svc.getLaunchAtLoginStatus()
       self.projectCache.removeAll()
 
       self.overview = await ov
@@ -510,6 +543,18 @@
       }
     }
 
+    func createPlaygroundWorkspace() async {
+      do {
+        let updated = try service.createPlaygroundWorkspace()
+        self.workspaces = updated
+        reloadActiveProject()
+        self.overview = await service.overview()
+        showToast(L("已创建体验沙箱 ~/agentc-playground", "Created playground ~/agentc-playground"))
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
     func removeWorkspace(path: String) {
       do {
         self.workspaces = try service.removeWorkspace(path: path)
@@ -574,6 +619,18 @@
     }
 
     func launch(workspacePath: String, mode: String, agentId: String? = nil) async {
+      if let setup = setupStatus, !setup.ready {
+        if !setup.running && !isPreparingSetup {
+          await prepareSetup()
+        }
+        showToast(
+          L(
+            "首次运行环境正在自动准备中，完成后即可启动",
+            "Runtime is preparing automatically — ready to launch shortly"
+          )
+        )
+        return
+      }
       if let blockReason = launchBlockReason(for: workspacePath) {
         showToast(blockReason, isError: true)
         return
@@ -613,10 +670,67 @@
 
     // MARK: - Setup Actions
 
+    func setupStepLabel(_ id: String) -> String {
+      switch id {
+      case "bootstrap": return L("引导组件", "Bootstrap")
+      case "presets": return L("预设脚本", "Presets")
+      case "kernel": return L("Linux 内核", "Linux Kernel")
+      case "image": return L("基础镜像", "Base Image")
+      default: return id
+      }
+    }
+
     func prepareSetup() async {
       isPreparingSetup = true
       self.setupStatus = await service.startSetupPrepare()
       startSetupPolling()
+    }
+
+    func dismissOnboarding(markCompleted: Bool = true) {
+      if markCompleted {
+        service.completeOnboarding()
+      }
+      showOnboardingSheet = false
+    }
+
+    func openOnboarding() {
+      showOnboardingSheet = true
+    }
+
+    func installCLILink() {
+      cliStatus = service.ensureCLILinked()
+      if cliStatus?.installed == true {
+        showToast(L("已安装 agentc 命令行链接", "Linked agentc CLI"))
+      } else {
+        showToast(L("CLI 链接失败，请检查 ~/.local/bin 权限", "Failed to link CLI in ~/.local/bin"), isError: true)
+      }
+    }
+
+    func addCLIToShellProfile() {
+      do {
+        cliStatus = try service.addCLIToShellProfile()
+        showToast(L("已将 ~/.local/bin 写入 Shell 配置，重开终端生效", "Added ~/.local/bin to shell profile"))
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+      do {
+        launchAtLogin = try service.setLaunchAtLogin(enabled)
+        if launchAtLogin?.requiresApproval == true {
+          showToast(L("请在系统设置 → 登录项中允许 agentc", "Approve agentc in System Settings → Login Items"))
+        } else {
+          showToast(enabled ? L("已开启开机自启", "Launch at Login enabled") : L("已关闭开机自启", "Launch at Login disabled"))
+        }
+      } catch {
+        launchAtLogin = service.getLaunchAtLoginStatus()
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func importDetectedProxy(_ source: DetectedProxySource) async {
+      await importProxy(source: source.configPath)
     }
 
     private func startSetupPolling() {
