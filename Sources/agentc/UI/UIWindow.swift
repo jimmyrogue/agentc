@@ -7,7 +7,7 @@
     fileprivate static let showDockIconKey = "agentc.ui.showDockIcon"
 
     @MainActor
-    fileprivate static var showsDockIcon: Bool {
+    static var showsDockIcon: Bool {
       get {
         if UserDefaults.standard.object(forKey: showDockIconKey) == nil {
           return true
@@ -233,6 +233,7 @@
     private let onClose: @Sendable () -> Void
     private var window: NSWindow?
     private var statusItem: NSStatusItem?
+    private var statusPopover: NSPopover?
     private var didClose = false
 
     private static let knownAgentLabels: [(id: String, name: String)] = [
@@ -394,11 +395,90 @@
         button.image = UIWindow.makeMenuBarIcon()
         button.imagePosition = .imageOnly
         button.toolTip = "agentc"
+        button.target = self
+        button.action = #selector(toggleStatusPopover(_:))
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
       }
-      let menu = NSMenu()
-      menu.delegate = self
-      item.menu = menu
       self.statusItem = item
+    }
+
+    @objc private func toggleStatusPopover(_ sender: Any?) {
+      if let popover = statusPopover, popover.isShown {
+        popover.performClose(sender)
+        return
+      }
+      guard let button = statusItem?.button else { return }
+      let popover = statusPopover ?? makeStatusPopover()
+      self.statusPopover = popover
+      model.refreshMonitor()
+      model.workspaces = service.listWorkspaces()
+      model.proxyStatus = service.getProxyStatus()
+      NSApp.activate(ignoringOtherApps: true)
+      popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      popover.contentViewController?.view.window?.makeKey()
+    }
+
+    private func closeStatusPopover() {
+      statusPopover?.performClose(nil)
+    }
+
+    private func makeStatusPopover() -> NSPopover {
+      let popover = NSPopover()
+      popover.behavior = .transient
+      popover.animates = true
+      let rootView = NativeMenuBarPopoverView(
+        model: model,
+        onOpenMainWindow: { [weak self] route in
+          guard let self else { return }
+          self.closeStatusPopover()
+          if let route {
+            self.model.route = route
+          }
+          self.showMainWindow()
+          self.syncNativeState()
+        },
+        onPickWorkspace: { [weak self] in
+          guard let self else { return }
+          self.closeStatusPopover()
+          self.menuPickWorkspace(nil)
+        },
+        onLaunchWorkspace: { [weak self] wsPath, mode in
+          guard let self else { return }
+          self.closeStatusPopover()
+          self.launchWorkspaceFromPopover(workspacePath: wsPath, mode: mode)
+        },
+        onToggleDockIcon: { [weak self] in
+          self?.menuToggleDockIcon(nil)
+        },
+        onQuit: {
+          NSApp.terminate(nil)
+        }
+      )
+      let hosting = NSHostingController(rootView: rootView)
+      hosting.sizingOptions = .preferredContentSize
+      popover.contentViewController = hosting
+      return popover
+    }
+
+    private func launchWorkspaceFromPopover(workspacePath: String, mode: String) {
+      let svc = service
+      Task {
+        do {
+          let result = try await svc.launch(
+            mode: mode,
+            configurations: nil,
+            workspacePath: workspacePath
+          )
+          if result.copyOnly {
+            await MainActor.run {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(result.command, forType: .string)
+            }
+          }
+        } catch {
+          logger.error("Menu bar launch failed: \(error.localizedDescription)")
+        }
+      }
     }
 
     func menuWillOpen(_ menu: NSMenu) {

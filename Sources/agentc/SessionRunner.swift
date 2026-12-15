@@ -309,11 +309,18 @@ enum SessionRunner {
     isolationConfig.ioOverride = context?.io
     isolationConfig.mcpRelayBootstrap = context?.mcpRelayBootstrap
 
+    let wantsOnDemandHostRequests =
+      (projectSettings?.agent?.allowHostCommandRequests != false)
+      && (projectSettings?.agent?.respectImageEntrypoint != true)
+      && !options.respectImageEntrypoint
+    let bootstrapSupportsHostBridge: Bool = {
+      guard case .file = bootstrap.mode else { return false }
+      return bootstrap.capabilities.contains(.hostBridge) || options.bootstrapHostBridge
+    }()
+    let allowHostRequests = wantsOnDemandHostRequests && bootstrapSupportsHostBridge
     var bridge: HostBridgeBroker?
-    if !hostBinaries.isEmpty {
-      guard case .file = bootstrap.mode,
-        bootstrap.capabilities.contains(.hostBridge) || options.bootstrapHostBridge
-      else {
+    if !hostBinaries.isEmpty || allowHostRequests {
+      guard bootstrapSupportsHostBridge else {
         throw BridgeError(
           "Host binaries require a host-bridge-v1 capable agentc-bootstrap. Update the installed "
             + "bootstrap, or use --bootstrap <new-binary> --bootstrap-host-bridge. "
@@ -324,7 +331,8 @@ enum SessionRunner {
       bridge = try HostBridgeBroker(
         mappings: hostBinaries,
         workspace: workspace.path,
-        containerWorkspacePath: containerWsPath
+        containerWorkspacePath: containerWsPath,
+        allowRequests: allowHostRequests
       )
       isolationConfig.hostBridge = bridge?.attachment
     }

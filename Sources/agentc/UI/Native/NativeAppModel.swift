@@ -119,12 +119,15 @@
     var monitorOTelFilter: String = "all"
     var monitorOTelSearch: String = ""
     var toast: NativeToast?
+    var pendingHostBridgeRequest: HostBridgeApprovalRequest?
+    var bridgeApprovalHistory: [HostBridgeApprovalHistoryEntry] = []
 
     private var monitorTask: Task<Void, Never>?
     private var monitorRefreshTask: Task<Void, Never>?
     private var resourcesRefreshTask: Task<Void, Never>?
     private var lastResourcesRefreshAt: Date?
     private var setupPollTask: Task<Void, Never>?
+    private var bridgeApprovalTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
     init(service: UIService) {
@@ -157,7 +160,98 @@
     }
 
     func initialLoad() async {
+      startHostBridgeApprovalPolling()
+      refreshBridgeApprovalHistory()
       await refreshAll(showFeedback: false)
+    }
+
+    func refreshBridgeApprovalHistory() {
+      bridgeApprovalHistory = HostBridgeApprovalStore.loadHistory(workspacePath: nil)
+    }
+
+    func clearBridgeApprovalHistory(workspacePath: String?) {
+      HostBridgeApprovalStore.clearHistory(workspacePath: workspacePath)
+      refreshBridgeApprovalHistory()
+      showToast(L("已清空申请记录", "Cleared request history"))
+    }
+
+    func promoteHistoryEntryToAlways(_ entry: HostBridgeApprovalHistoryEntry) {
+      do {
+        try HostBridgeApprovalStore.persistAlwaysMapping(
+          workspacePath: entry.workspacePath,
+          command: entry.command,
+          hostPath: entry.hostPath
+        )
+        projectCache.removeValue(forKey: entry.workspacePath)
+        reloadActiveProject()
+        refreshBridgeApprovalHistory()
+        showToast(L("已将 \(entry.command) 设为永久允许", "Permanently allowed \(entry.command)"))
+      } catch {
+        showToast(L("保存失败：\(error.localizedDescription)", "Failed to save: \(error.localizedDescription)"), isError: true)
+      }
+    }
+
+    func startHostBridgeApprovalPolling() {
+      guard bridgeApprovalTask == nil else { return }
+      bridgeApprovalTask = Task { [weak self] in
+        var tick = 0
+        while !Task.isCancelled {
+          if tick % 3 == 0 {
+            HostBridgeApprovalStore.touchUIHeartbeat()
+          }
+          tick += 1
+          let pending = HostBridgeApprovalStore.listPendingRequests()
+          await MainActor.run {
+            guard let self else { return }
+            if let current = self.pendingHostBridgeRequest {
+              if !pending.contains(where: { $0.id == current.id }) {
+                self.pendingHostBridgeRequest = pending.first
+              }
+            } else if let next = pending.first {
+              self.pendingHostBridgeRequest = next
+              NSApp.requestUserAttention(.criticalRequest)
+              NSApp.activate(ignoringOtherApps: true)
+            }
+          }
+          try? await Task.sleep(for: .milliseconds(600))
+        }
+      }
+    }
+
+    func decideHostBridgeRequest(
+      _ decision: HostBridgeApprovalDecision,
+      rememberAsDefault: Bool = false
+    ) {
+      guard let req = pendingHostBridgeRequest else { return }
+      if rememberAsDefault {
+        try? HostBridgeApprovalStore.saveApprovalPolicy(
+          workspacePath: req.workspacePath, policy: decision.rawValue)
+      }
+      do {
+        try HostBridgeApprovalStore.submitResponse(request: req, decision: decision)
+      } catch {
+        showToast(L("写入授权结果失败：\(error.localizedDescription)", "Failed to submit approval: \(error.localizedDescription)"), isError: true)
+      }
+      pendingHostBridgeRequest = nil
+      refreshBridgeApprovalHistory()
+      if decision == .always || rememberAsDefault {
+        Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(350))
+          await MainActor.run {
+            self?.projectCache.removeValue(forKey: req.workspacePath)
+            self?.reloadActiveProject()
+            if rememberAsDefault {
+              self?.showToast(
+                self?.L("已记住选择，后续本机命令申请将不再询问", "Choice saved — future requests won't prompt") ?? ""
+              )
+            } else if decision == .always {
+              self?.showToast(
+                self?.L("已永久允许本机命令 \(req.command)", "Permanently allowed host tool \(req.command)") ?? ""
+              )
+            }
+          }
+        }
+      }
     }
 
     func refreshAll(showFeedback: Bool = false) async {

@@ -226,6 +226,9 @@
       .sheet(isPresented: $showAboutSheet) {
         NativeAboutSheet(model: model)
       }
+      .sheet(item: $model.pendingHostBridgeRequest) { req in
+        HostBridgeApprovalSheet(model: model, request: req)
+      }
     }
 
     @ViewBuilder
@@ -387,6 +390,128 @@
         }
         Spacer()
       }
+    }
+  }
+  private struct HostBridgeApprovalSheet: View {
+    var model: NativeAppModel
+    let request: HostBridgeApprovalRequest
+    @State private var dontAskAgain = false
+
+    private var commandLine: String {
+      if request.arguments.isEmpty { return request.command }
+      return ([request.command] + request.arguments).joined(separator: " ")
+    }
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 16) {
+        HStack(spacing: 12) {
+          Image(systemName: "terminal.fill")
+            .font(.system(size: 18, weight: .semibold))
+            .foregroundStyle(NativePalette.accent)
+            .frame(width: 38, height: 38)
+            .background(NativePalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          VStack(alignment: .leading, spacing: 2) {
+            Text(model.L("Agent 请求调用 Mac 本机命令", "Agent Requests Host Command"))
+              .font(.headline)
+            Text(model.L("来自沙箱「\(request.workspaceName)」", "From sandbox \"\(request.workspaceName)\""))
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+          Spacer()
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+          VStack(alignment: .leading, spacing: 4) {
+            Text(model.L("请求执行的命令", "Command"))
+              .font(.caption.weight(.medium))
+              .foregroundStyle(NativePalette.textSecondary)
+            Text(commandLine)
+              .font(.callout.monospaced().weight(.medium))
+              .textSelection(.enabled)
+              .lineLimit(4)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 8)
+              .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+          }
+
+          HStack(spacing: 6) {
+            Text(model.L("本机路径：", "Host path:"))
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+            Text(request.hostPath)
+              .font(.caption.monospaced())
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+              .help(request.hostPath)
+          }
+
+          if let reason = request.reason, !reason.isEmpty {
+            HStack(alignment: .top, spacing: 6) {
+              Text(model.L("说明：", "Reason:"))
+                .font(.caption)
+                .foregroundStyle(NativePalette.textSecondary)
+              Text(reason)
+                .font(.caption)
+                .foregroundStyle(NativePalette.textPrimary)
+                .lineLimit(3)
+            }
+          }
+        }
+
+        Text(
+          model.L(
+            "同意后该命令将在你的 Mac 上直接执行（不受容器隔离）。选择「本会话允许」或「永久允许」后，沙箱内会自动补全该命令，无需重启。",
+            "Approved commands execute directly on your Mac outside container isolation. Choosing Session or Always automatically registers the command in the sandbox without restarting."
+          )
+        )
+        .font(.caption)
+        .foregroundStyle(NativePalette.textTertiary)
+        .fixedSize(horizontal: false, vertical: true)
+
+        Toggle(isOn: $dontAskAgain) {
+          Text(
+            model.L(
+              "不再询问（后续自动按本次选择处理，可在项目设置中修改）",
+              "Don't ask again (apply this choice to future requests; changeable in Settings)"
+            )
+          )
+          .font(.caption)
+          .foregroundStyle(NativePalette.textSecondary)
+        }
+        .toggleStyle(.checkbox)
+
+        Divider()
+
+        HStack(spacing: 8) {
+          Button(model.L("拒绝", "Deny")) {
+            model.decideHostBridgeRequest(.deny, rememberAsDefault: dontAskAgain)
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+          .keyboardShortcut(.cancelAction)
+
+          Spacer()
+
+          Button(model.L("仅本次", "Once")) {
+            model.decideHostBridgeRequest(.once, rememberAsDefault: dontAskAgain)
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+
+          Button(model.L("本会话允许", "Session")) {
+            model.decideHostBridgeRequest(.session, rememberAsDefault: dontAskAgain)
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+
+          Button(model.L("永久允许", "Always")) {
+            model.decideHostBridgeRequest(.always, rememberAsDefault: dontAskAgain)
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .keyboardShortcut(.defaultAction)
+        }
+      }
+      .padding(20)
+      .frame(width: 480)
     }
   }
 #endif

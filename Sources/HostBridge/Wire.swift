@@ -18,19 +18,29 @@ public struct BridgeLaunch: Codable, Sendable {
   public var arguments: [String]
   public var environment: [String: String]
   public var relativeCwd: String?
+  /// Present when `mapping == BridgeLaunch.requestMapping` (on-demand `host-exec`).
+  public var requestedCommand: String?
+  /// Optional agent-supplied justification shown in the host approval dialog.
+  public var reason: String?
+
+  public static let requestMapping = "__request__"
 
   public init(
     token: String,
     mapping: String,
     arguments: [String],
     environment: [String: String],
-    relativeCwd: String? = nil
+    relativeCwd: String? = nil,
+    requestedCommand: String? = nil,
+    reason: String? = nil
   ) {
     self.token = token
     self.mapping = mapping
     self.arguments = arguments
     self.environment = environment
     self.relativeCwd = relativeCwd
+    self.requestedCommand = requestedCommand
+    self.reason = reason
   }
 }
 
@@ -41,6 +51,9 @@ public struct BridgeManifest: Codable, Sendable {
   public var token: String
   public var workspacePath: String?
   public var entries: [Entry]
+  /// When true, the guest may invoke `/usr/local/bin/host-exec <cmd>` to
+  /// request host commands subject to user approval.
+  public var allowRequests: Bool?
 
   public struct Entry: Codable, Sendable {
     public var id: String
@@ -54,10 +67,16 @@ public struct BridgeManifest: Codable, Sendable {
     }
   }
 
-  public init(token: String, workspacePath: String? = nil, entries: [Entry]) {
+  public init(
+    token: String,
+    workspacePath: String? = nil,
+    entries: [Entry],
+    allowRequests: Bool? = nil
+  ) {
     self.token = token
     self.workspacePath = workspacePath
     self.entries = entries
+    self.allowRequests = allowRequests
   }
 }
 
@@ -76,6 +95,9 @@ public struct BridgeFrame: Sendable {
   public enum Kind: UInt8, Sendable {
     case launch = 1
     case stdin, stdout, stderr, stdinEOF, stdinReady, signal, exit, failure
+    /// Host advises the guest to install a non-conflicting PATH-tail shim for
+    /// a newly approved command name (UTF-8 payload).
+    case shim = 10
   }
   public let kind: Kind
   public let data: Data

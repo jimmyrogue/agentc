@@ -1,5 +1,6 @@
 #if canImport(FoundationEssentials) && canImport(Musl)
   import FoundationEssentials
+  import HostBridge
   import Musl
 
   /// Settings from an agent configuration's settings.json.
@@ -41,6 +42,12 @@
 
       // The toolkit goes last, and everything after this point prepends, so it
       // stays last: its tools are only reached for names nothing else provides.
+      if access(BridgeManifest.filePath, F_OK) == 0 {
+        let dynamicHostBin = "\(home)/\(GuestBridge.dynamicBinSubpath)"
+        try? FileManager.default.createDirectory(
+          atPath: dynamicHostBin, withIntermediateDirectories: true)
+        path = "\(path):\(dynamicHostBin)"
+      }
       Toolkit.appendToPath(&path)
       Toolkit.exportCABundleIfImageHasNone()
 

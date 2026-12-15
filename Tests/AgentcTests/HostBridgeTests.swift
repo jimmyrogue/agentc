@@ -120,6 +120,60 @@ struct HostBridgeTests {
           containerPath: "/bin/host", hostCommand: "/bin/cat", forwardEnvironment: ["*"])
       ])
     }
+    // Directories have X_OK on POSIX but must be rejected as hostCommand.
+    #expect(throws: BridgeError.self) {
+      try HostBridgeBroker.validate([
+        .init(containerPath: "/usr/local/bin/bad-dir", hostCommand: "/tmp")
+      ])
+    }
+  }
+
+  @Test func resolverAndContainerSafePaths() {
+    #expect(HostCommandResolver.resolve("sh") != nil)
+    #expect(HostCommandResolver.resolve("/tmp") == nil)
+    #expect(HostCommandResolver.isDirectory("/tmp"))
+    #expect(!HostCommandResolver.isExecutableRegularFile("/tmp"))
+    #expect(HostCommandResolver.containerSafePath(for: "node") == "/usr/local/bin/host-node")
+    #expect(HostCommandResolver.containerSafePath(for: "git") == "/usr/local/bin/host-git")
+    #expect(HostCommandResolver.containerSafePath(for: "docker") == "/usr/local/bin/docker")
+  }
+
+  @Test func onDemandRequestReusesPreconfiguredMapping() async throws {
+    try await blockingIO {
+      let directory = try temporaryLogDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+      let broker = try HostBridgeBroker(
+        mappings: [
+          .init(containerPath: "/usr/local/bin/host-echo", hostCommand: "/bin/echo")
+        ],
+        workspace: directory.path,
+        allowRequests: true)
+      defer { broker.stop() }
+      #expect(broker.manifest.allowRequests == true)
+      let inputFile = directory.appendingPathComponent("in")
+      try Data().write(to: inputFile)
+      let outputFile = directory.appendingPathComponent("out")
+      let errorFile = directory.appendingPathComponent("err")
+      let stdin = open(inputFile.path, O_RDONLY)
+      let stdout = open(outputFile.path, O_WRONLY | O_CREAT, 0o600)
+      let stderr = open(errorFile.path, O_WRONLY | O_CREAT, 0o600)
+      defer {
+        close(stdin)
+        close(stdout)
+        close(stderr)
+      }
+      let termination = try GuestBridge.relay(
+        socketPath: broker.attachment.socket,
+        launch: .init(
+          token: broker.manifest.token,
+          mapping: BridgeLaunch.requestMapping,
+          arguments: ["hello-bridge"],
+          environment: [:],
+          requestedCommand: "echo"),
+        stdinFD: stdin, stdoutFD: stdout, stderrFD: stderr, forwardSignals: false)
+      #expect(termination == .init(code: 0))
+      #expect(try Data(contentsOf: outputFile) == Data("hello-bridge\n".utf8))
+    }
   }
 
   @Test func byteStreamsEOFAndExit() async throws {

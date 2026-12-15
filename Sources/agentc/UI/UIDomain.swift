@@ -2399,7 +2399,7 @@ final class UIService: Sendable {
         parts.append("--socks5-proxy")
         parts.append(shellQuoteIfNeeded(proxy))
       }
-      if !(agent.hostBinaries ?? []).isEmpty {
+      if !(agent.hostBinaries ?? []).isEmpty || agent.allowHostCommandRequests == true {
         parts.append("--allow-host-binaries")
       }
     }

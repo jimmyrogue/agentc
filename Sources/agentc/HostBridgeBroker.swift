@@ -24,11 +24,13 @@ final class HostBridgeBroker: Sendable {
   private let root: URL
   private let listener: Int32
   private let mappings: [String: HostBinaryMapping]
+  private let allowRequests: Bool
   private let workspace: String
   private let hostEnvironment: [String: String]
   private struct State {
     var stopped = false
     var connections: Set<Int32> = []
+    var sessionMappings: [String: HostBinaryMapping] = [:]
   }
   private let state = Mutex(State())
   private let workers = DispatchGroup()
@@ -36,10 +38,12 @@ final class HostBridgeBroker: Sendable {
   init(
     mappings declarations: [HostBinaryMapping],
     workspace: String,
-    containerWorkspacePath: String? = nil
+    containerWorkspacePath: String? = nil,
+    allowRequests: Bool = false
   ) throws {
     try Self.validate(declarations)
     self.workspace = workspace
+    self.allowRequests = allowRequests
     self.hostEnvironment = Self.sanitizedHostEnvironment(ProcessInfo.processInfo.environment)
     var mappings: [String: HostBinaryMapping] = [:]
     var entries: [BridgeManifest.Entry] = []
@@ -55,7 +59,8 @@ final class HostBridgeBroker: Sendable {
     manifest = .init(
       token: UUID().uuidString + UUID().uuidString,
       workspacePath: containerWorkspacePath,
-      entries: entries
+      entries: entries,
+      allowRequests: allowRequests ? true : nil
     )
     // A short path is necessary on Darwin (sun_path is only 104 bytes). The
     // private parent is never mounted; the readable guest subtree is mounted RO.
@@ -105,9 +110,12 @@ final class HostBridgeBroker: Sendable {
         !["/proc", "/sys", "/dev", "/etc", "/run", "/agent-isolation", "/entrypoint-bootstrap"]
           .contains(where: { path == $0 || path.hasPrefix($0 + "/") })
       else { throw BridgeError("Invalid, reserved, or duplicate host bridge path: \(path)") }
-      guard mapping.hostCommand.hasPrefix("/"), !mapping.hostCommand.contains("\0"),
-        access(mapping.hostCommand, X_OK) == 0
+      guard HostCommandResolver.isExecutableRegularFile(mapping.hostCommand)
       else {
+        if HostCommandResolver.isDirectory(mapping.hostCommand) {
+          throw BridgeError(
+            "Host command must be an executable file, not a directory: \(mapping.hostCommand)")
+        }
         throw BridgeError(
           "Host command must be an absolute executable path: \(mapping.hostCommand)")
       }
@@ -209,10 +217,81 @@ final class HostBridgeBroker: Sendable {
     }
     do {
       let request = try connection.readLaunch()
-      guard request.version == 1, request.token == manifest.token,
-        let mapping = mappings[request.mapping]
-      else {
+      guard request.version == 1, request.token == manifest.token else {
         throw BridgeError("Unauthorized host bridge launch")
+      }
+      let mapping: HostBinaryMapping
+      var emitShimCommand: String? = nil
+      if request.mapping == BridgeLaunch.requestMapping {
+        guard allowRequests, let requested = request.requestedCommand,
+          !requested.isEmpty, !requested.contains("/"), !requested.contains("\0"),
+          requested != ".", requested != ".."
+        else {
+          throw BridgeError("Unauthorized host bridge request")
+        }
+        if let existing = findAuthorizedMapping(forCommandName: requested) {
+          mapping = existing
+        } else {
+          guard let resolvedHost = HostCommandResolver.resolve(requested) else {
+            throw BridgeError("Host command '\(requested)' was not found on this Mac")
+          }
+          let approvalReq = HostBridgeApprovalRequest(
+            id: UUID().uuidString,
+            workspacePath: workspace,
+            workspaceName: URL(fileURLWithPath: workspace).lastPathComponent,
+            command: requested,
+            hostPath: resolvedHost,
+            arguments: request.arguments,
+            reason: request.reason,
+            createdAt: Date().timeIntervalSince1970,
+            pid: getpid()
+          )
+          let decision: HostBridgeApprovalDecision
+          if let autoPolicy = HostBridgeApprovalStore.loadApprovalPolicy(workspacePath: workspace) {
+            HostBridgeApprovalStore.recordHistory(request: approvalReq, decision: autoPolicy)
+            decision = autoPolicy
+          } else {
+            decision = HostBridgeApprovalStore.requestApproval(
+              approvalReq,
+              isCancelled: { [self] in state.withLock { $0.stopped } }
+            )
+          }
+          switch decision {
+          case .deny:
+            throw BridgeError("Host command '\(requested)' was denied by user")
+          case .once:
+            mapping = HostBinaryMapping(
+              containerPath: HostCommandResolver.containerSafePath(for: requested),
+              hostCommand: resolvedHost,
+              forwardArguments: true
+            )
+          case .session:
+            let approved = HostBinaryMapping(
+              containerPath: HostCommandResolver.containerSafePath(for: requested),
+              hostCommand: resolvedHost,
+              forwardArguments: true
+            )
+            state.withLock { $0.sessionMappings[requested] = approved }
+            mapping = approved
+            emitShimCommand = requested
+          case .always:
+            let approved = HostBinaryMapping(
+              containerPath: HostCommandResolver.containerSafePath(for: requested),
+              hostCommand: resolvedHost,
+              forwardArguments: true
+            )
+            state.withLock { $0.sessionMappings[requested] = approved }
+            try? HostBridgeApprovalStore.persistAlwaysMapping(
+              workspacePath: workspace, command: requested, hostPath: resolvedHost)
+            mapping = approved
+            emitShimCommand = requested
+          }
+        }
+      } else {
+        guard let configured = mappings[request.mapping] else {
+          throw BridgeError("Unauthorized host bridge launch")
+        }
+        mapping = configured
       }
       guard !request.arguments.contains(where: { $0.contains("\0") }),
         mapping.forwardArguments != false || request.arguments.isEmpty
@@ -225,6 +304,9 @@ final class HostBridgeBroker: Sendable {
       let process = try HostBridgeProcess(
         command: mapping.hostCommand, arguments: (mapping.arguments ?? []) + request.arguments,
         environment: environment, cwd: effectiveCwd)
+      if let shimCmd = emitShimCommand {
+        try connection.enqueue(.init(.shim, Data(shimCmd.utf8)))
+      }
       try process.relay(connection)
     } catch {
       // No host paths, environment values, or raw POSIX errors are leaked to the guest.
@@ -232,6 +314,20 @@ final class HostBridgeBroker: Sendable {
       try? connection.enqueue(.init(.failure, Data(message.utf8)))
       try? connection.flush()
     }
+  }
+
+  private func findAuthorizedMapping(forCommandName name: String) -> HostBinaryMapping? {
+    if let cached = state.withLock({ $0.sessionMappings[name] }) {
+      return cached
+    }
+    let hostPrefixed = "host-\(name)"
+    for mapping in mappings.values {
+      let base = URL(fileURLWithPath: mapping.containerPath).lastPathComponent
+      if base == name || base == hostPrefixed {
+        return mapping
+      }
+    }
+    return nil
   }
 
   /// Resolves a guest-supplied workspace-relative subdirectory to a host directory,

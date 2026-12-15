@@ -63,6 +63,12 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     public var bootstrap: String?
     public var respectImageEntrypoint: Bool?
     public var hostBinaries: [HostBinaryMapping]?
+    /// When true (or nil with --allow-host-binaries), agents inside the container
+    /// may invoke `host-exec <cmd>` to request host tools subject to user approval.
+    public var allowHostCommandRequests: Bool?
+    /// Automatic policy for on-demand `host-exec` requests: "ask" (default/nil),
+    /// "once", "session", "always", or "deny".
+    public var hostCommandApprovalPolicy: String?
     public var disableTelemetry: Bool?
     /// Granular telemetry privacy mode: "minimal" (blocks telemetry/error reporting,
     /// keeps auto-updater & feature flags), "silent" (sets CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1),
@@ -121,6 +127,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       bootstrap: String? = nil,
       respectImageEntrypoint: Bool? = nil,
       hostBinaries: [HostBinaryMapping]? = nil,
+      allowHostCommandRequests: Bool? = nil,
+      hostCommandApprovalPolicy: String? = nil,
       disableTelemetry: Bool? = nil,
       telemetryMode: String? = nil,
       strictRegionGuard: Bool? = nil,
@@ -147,6 +155,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.bootstrap = bootstrap
       self.respectImageEntrypoint = respectImageEntrypoint
       self.hostBinaries = hostBinaries
+      self.allowHostCommandRequests = allowHostCommandRequests
+      self.hostCommandApprovalPolicy = hostCommandApprovalPolicy
       self.disableTelemetry = disableTelemetry
       self.telemetryMode = telemetryMode
       self.strictRegionGuard = strictRegionGuard

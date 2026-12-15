@@ -16,6 +16,10 @@ if CommandLine.arguments.count >= 3,
   GuestBridge.invoke(
     mapping: CommandLine.arguments[2], arguments: Array(CommandLine.arguments.dropFirst(3)))
 }
+if CommandLine.arguments.count >= 2,
+  CommandLine.arguments[1] == GuestBridge.hostExecFlag {
+  GuestBridge.invokeHostExec(arguments: Array(CommandLine.arguments.dropFirst(2)))
+}
 
 #if canImport(FoundationEssentials) && canImport(Musl)
   import FoundationEssentials

@@ -1372,15 +1372,61 @@
     @State private var showAdvanced = false
     @State private var hostBinaries: [HostBinaryMapping] = []
     @State private var hostPresets: [HostBinaryPreset] = []
+    @State private var allowHostCommandRequests = true
+    @State private var hostApprovalPolicy = "ask"
     @State private var showCustomHostBinary = false
     @State private var newContainerCmd = ""
     @State private var newHostCmd = ""
+    @State private var lastAutoResolvedHostCmd: String?
     @State private var newHostArgs = ""
     @State private var isLoading = false
     @State private var autoSaveTask: Task<Void, Never>?
 
+    /// Bridged commands not covered by any currently enabled preset.
+    private var customHostBinaries: [HostBinaryMapping] {
+      let enabledPresetPaths = Set(
+        hostPresets
+          .filter { isPresetEnabled($0) }
+          .flatMap { $0.mappings.map(\.containerPath) }
+      )
+      return hostBinaries.filter { !enabledPresetPaths.contains($0.containerPath) }
+    }
+
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
+    }
+
+    private var workspaceApprovalHistory: [HostBridgeApprovalHistoryEntry] {
+      guard let ws = model.project?.workspacePath else { return [] }
+      let norm = URL(fileURLWithPath: ws).standardizedFileURL.path
+      return model.bridgeApprovalHistory.filter {
+        URL(fileURLWithPath: $0.workspacePath).standardizedFileURL.path == norm
+      }
+    }
+
+    private func decisionLabel(_ decision: HostBridgeApprovalDecision) -> (String, Color) {
+      switch decision {
+      case .once: return (model.L("仅本次", "Once"), .secondary)
+      case .session: return (model.L("本会话", "Session"), NativePalette.accent)
+      case .always: return (model.L("永久", "Always"), NativePalette.success)
+      case .deny: return (model.L("已拒绝", "Denied"), NativePalette.danger)
+      }
+    }
+
+    private func isAlreadyPermanent(_ command: String) -> Bool {
+      let safeName = URL(fileURLWithPath: HostCommandResolver.containerSafePath(for: command)).lastPathComponent
+      return hostBinaries.contains {
+        let base = URL(fileURLWithPath: $0.containerPath).lastPathComponent
+        return base == command || base == safeName
+      }
+    }
+
+    private func relativeTime(_ timestamp: TimeInterval) -> String {
+      let delta = max(0, Int(Date().timeIntervalSince1970 - timestamp))
+      if delta < 60 { return model.L("刚刚", "Just now") }
+      if delta < 3600 { return model.L("\(delta / 60) 分钟前", "\(delta / 60)m ago") }
+      if delta < 86400 { return model.L("\(delta / 3600) 小时前", "\(delta / 3600)h ago") }
+      return model.L("\(delta / 86400) 天前", "\(delta / 86400)d ago")
     }
 
     private var advancedActiveCount: Int {
@@ -1394,6 +1440,76 @@
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         NativeSection(model.L("调用 Mac 本机工具", "Host Mac Tools")) {
+          HStack(spacing: 12) {
+            Image(systemName: "hand.raised.app")
+              .font(.system(size: 13.5, weight: .medium))
+              .foregroundStyle(NativePalette.accent)
+              .frame(width: 24, height: 24)
+              .background(NativePalette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+              Text(model.L("允许 Agent 按需申请本机命令", "Allow Agent to Request Host Commands"))
+                .font(.body.weight(.medium))
+              Text(
+                model.L(
+                  "沙箱内可通过 host-exec 申请本机工具，经你弹窗同意后自动补全并立即生效",
+                  "Agents can request host tools via host-exec; approved commands take effect immediately"
+                )
+              )
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+            }
+
+            Spacer(minLength: 8)
+
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { allowHostCommandRequests },
+                set: {
+                  allowHostCommandRequests = $0
+                  persistHostBinaries(
+                    toast: $0
+                      ? model.L("已允许 Agent 按需申请本机命令", "Enabled on-demand host tool requests")
+                      : model.L("已关闭 Agent 按需申请", "Disabled on-demand host tool requests")
+                  )
+                }
+              )
+            )
+            .toggleStyle(.switch)
+            .labelsHidden()
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 10)
+
+          if allowHostCommandRequests {
+            Divider()
+            NativeSettingRow(model.L("新命令审批策略", "Request Approval Policy")) {
+              Picker(
+                "",
+                selection: Binding(
+                  get: { hostApprovalPolicy },
+                  set: {
+                    hostApprovalPolicy = $0
+                    persistHostBinaries(
+                      toast: model.L("已更新本机命令审批策略", "Updated host command approval policy")
+                    )
+                  }
+                )
+              ) {
+                Text(model.L("每次弹窗询问", "Ask every time")).tag("ask")
+                Text(model.L("自动本会话允许", "Auto-allow for session")).tag("session")
+                Text(model.L("自动永久允许", "Auto-allow permanently")).tag("always")
+                Text(model.L("自动仅本次允许", "Auto-allow once")).tag("once")
+                Text(model.L("自动拒绝", "Auto-deny")).tag("deny")
+              }
+              .labelsHidden()
+              .frame(width: 170)
+            }
+          }
+
+          Divider()
+
           ForEach(Array(hostPresets.enumerated()), id: \.element.id) { idx, preset in
             if idx > 0 { Divider() }
             let enabled = isPresetEnabled(preset)
@@ -1431,30 +1547,66 @@
             .padding(.vertical, 10)
           }
 
-          if !hostBinaries.isEmpty {
+          if !customHostBinaries.isEmpty {
             Divider()
-            HStack(spacing: 6) {
-              ForEach(hostBinaries, id: \.containerPath) { item in
-                HStack(spacing: 4) {
+            VStack(spacing: 0) {
+              HStack {
+                Text(model.L("自定义与已授权命令", "Custom & Approved Commands"))
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(NativePalette.textSecondary)
+                Spacer()
+                Text("\(customHostBinaries.count)")
+                  .font(.caption2.monospacedDigit())
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+              .padding(.horizontal, NativeMetrics.rowPadH)
+              .padding(.top, 8)
+              .padding(.bottom, 4)
+
+              ForEach(Array(customHostBinaries.enumerated()), id: \.element.containerPath) { idx, item in
+                if idx > 0 {
+                  Divider().padding(.leading, NativeMetrics.rowPadH)
+                }
+                HStack(spacing: 10) {
                   Text(URL(fileURLWithPath: item.containerPath).lastPathComponent)
-                    .font(.caption.monospaced().weight(.medium))
+                    .font(.caption.monospaced().weight(.semibold))
+                    .foregroundStyle(NativePalette.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .fixedSize()
+
+                  Text(item.hostCommand)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(item.hostCommand)
+
+                  if let args = item.arguments, !args.isEmpty {
+                    Text(args.joined(separator: " "))
+                      .font(.caption2.monospaced())
+                      .foregroundStyle(NativePalette.textTertiary)
+                      .lineLimit(1)
+                      .truncationMode(.tail)
+                  }
+
+                  Spacer(minLength: 8)
+
                   Button {
                     removeHostBinary(containerPath: item.containerPath)
                   } label: {
-                    Image(systemName: "xmark")
-                      .font(.system(size: 8.5, weight: .bold))
+                    Image(systemName: "xmark.circle.fill")
+                      .font(.system(size: 13))
                       .foregroundStyle(NativePalette.textTertiary)
                   }
                   .buttonStyle(.plain)
+                  .help(model.L("移除此命令", "Remove command"))
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(NativePalette.surfaceSubtle, in: Capsule())
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 7)
               }
-              Spacer()
             }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 8)
           }
 
           Divider()
@@ -1462,11 +1614,14 @@
           if showCustomHostBinary {
             VStack(alignment: .leading, spacing: 8) {
               HStack(spacing: 8) {
-                TextField(model.L("命令名（如 hdc）", "Cmd (e.g. hdc)"), text: $newContainerCmd)
+                TextField(model.L("命令名（如 docker）", "Cmd (e.g. docker)"), text: $newContainerCmd)
                   .textFieldStyle(.roundedBorder)
                   .font(.callout.monospaced())
                   .frame(width: 150)
-                TextField(model.L("宿主机可执行路径", "Host executable path"), text: $newHostCmd)
+                  .onChange(of: newContainerCmd) { _, newValue in
+                    autoResolveHostPath(for: newValue)
+                  }
+                TextField(model.L("宿主机可执行路径（自动匹配）", "Host executable path (auto-detected)"), text: $newHostCmd)
                   .textFieldStyle(.roundedBorder)
                   .font(.callout.monospaced())
               }
@@ -1500,6 +1655,81 @@
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
             .padding(.vertical, 9)
+          }
+        }
+
+        NativeSection(model.L("Agent 申请记录", "Agent Request History")) {
+          if workspaceApprovalHistory.isEmpty {
+            HStack(spacing: 8) {
+              Image(systemName: "clock")
+                .font(.caption)
+                .foregroundStyle(NativePalette.textTertiary)
+              Text(
+                model.L(
+                  "暂无申请记录。沙箱内 Agent 通过 host-exec 申请的命令及审批结果会显示在这里。",
+                  "No requests yet. Host commands requested by agents via host-exec will appear here."
+                )
+              )
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+              Spacer()
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 11)
+          } else {
+            HStack {
+              Text(model.L("最近 \(workspaceApprovalHistory.count) 条", "Recent \(workspaceApprovalHistory.count)"))
+                .font(.caption)
+                .foregroundStyle(NativePalette.textSecondary)
+              Spacer()
+              Button(model.L("清空记录", "Clear")) {
+                model.clearBridgeApprovalHistory(workspacePath: model.project?.workspacePath)
+              }
+              .buttonStyle(.plain)
+              .font(.caption)
+              .foregroundStyle(NativePalette.textTertiary)
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 7)
+
+            ForEach(workspaceApprovalHistory.prefix(15)) { entry in
+              Divider()
+              let badge = decisionLabel(entry.decision)
+              HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 6) {
+                    Text(entry.command)
+                      .font(.caption.monospaced().weight(.semibold))
+                    NativeBadge(text: badge.0, color: badge.1)
+                    Text(relativeTime(entry.decidedAt))
+                      .font(.caption2)
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                  Text(
+                    entry.arguments.isEmpty
+                      ? entry.hostPath
+                      : "\(entry.command) \(entry.arguments.joined(separator: " "))"
+                  )
+                  .font(.caption2.monospaced())
+                  .foregroundStyle(NativePalette.textSecondary)
+                  .lineLimit(1)
+                  .truncationMode(.tail)
+                  .help(entry.hostPath)
+                }
+
+                Spacer(minLength: 8)
+
+                if (entry.decision == .once || entry.decision == .session) && !isAlreadyPermanent(entry.command) {
+                  Button(model.L("设为永久", "Always")) {
+                    model.promoteHistoryEntryToAlways(entry)
+                  }
+                  .buttonStyle(NativeSecondaryButtonStyle())
+                  .controlSize(.small)
+                }
+              }
+              .padding(.horizontal, NativeMetrics.rowPadH)
+              .padding(.vertical, 8)
+            }
           }
         }
 
@@ -1638,8 +1868,17 @@
           }
         }
       }
-      .onAppear { loadFromModel() }
-      .onChange(of: model.project?.workspacePath) { _, _ in loadFromModel() }
+      .onAppear {
+        loadFromModel()
+        model.refreshBridgeApprovalHistory()
+      }
+      .onChange(of: model.project?.workspacePath) { _, _ in
+        loadFromModel()
+        model.refreshBridgeApprovalHistory()
+      }
+      .onChange(of: model.project?.settings) { _, _ in
+        loadFromModel()
+      }
       .onDisappear { autoSaveTask?.cancel() }
     }
 
@@ -1649,6 +1888,8 @@
       let a = currentSettings.agent
       hostPresets = HostBinaryPresetCatalog.discover()
       hostBinaries = a?.hostBinaries ?? []
+      allowHostCommandRequests = a?.allowHostCommandRequests ?? true
+      hostApprovalPolicy = a?.hostCommandApprovalPolicy ?? "ask"
       mcpUpstream = a?.mcpProxy?.upstream ?? ""
       mcpPort = a?.mcpProxy?.port.map(String.init) ?? ""
       mcpAlias = a?.mcpProxy?.aliasHostname ?? ""
@@ -1696,13 +1937,49 @@
       persistHostBinaries(toast: model.L("已移除桥接命令", "Removed bridged command"))
     }
 
+    private func autoResolveHostPath(for rawCmd: String) {
+      let cmd = rawCmd.trimmingCharacters(in: .whitespacesAndNewlines)
+      let currentHost = newHostCmd.trimmingCharacters(in: .whitespacesAndNewlines)
+      let canOverwrite = currentHost.isEmpty || currentHost == lastAutoResolvedHostCmd
+      guard canOverwrite else { return }
+      guard !cmd.isEmpty, !cmd.contains("/") else {
+        if currentHost == lastAutoResolvedHostCmd {
+          newHostCmd = ""
+          lastAutoResolvedHostCmd = nil
+        }
+        return
+      }
+      if let resolved = HostCommandResolver.resolve(cmd) {
+        newHostCmd = resolved
+        lastAutoResolvedHostCmd = resolved
+      } else if currentHost == lastAutoResolvedHostCmd {
+        newHostCmd = ""
+        lastAutoResolvedHostCmd = nil
+      }
+    }
+
     private func addCustomHostBinary() {
-      guard let rawGuest = trimmed(newContainerCmd), let rawHost = trimmed(newHostCmd) else { return }
-      let containerPath = rawGuest.hasPrefix("/") ? rawGuest : "/usr/local/bin/\(rawGuest)"
+      guard let rawGuest = trimmed(newContainerCmd), let rawHostInput = trimmed(newHostCmd) else { return }
+      let resolvedHost = rawHostInput.hasPrefix("/") ? rawHostInput : (HostCommandResolver.resolve(rawHostInput) ?? rawHostInput)
+      if HostCommandResolver.isDirectory(resolvedHost) {
+        model.showToast(
+          model.L("宿主机路径不能是目录，请填写具体可执行文件：\(resolvedHost)", "Host path must be an executable file, not a directory: \(resolvedHost)"),
+          isError: true
+        )
+        return
+      }
+      guard HostCommandResolver.isExecutableRegularFile(resolvedHost) else {
+        model.showToast(
+          model.L("宿主机路径不存在或不可执行：\(resolvedHost)", "Host executable not found or not executable: \(resolvedHost)"),
+          isError: true
+        )
+        return
+      }
+      let containerPath = rawGuest.hasPrefix("/") ? rawGuest : HostCommandResolver.containerSafePath(for: rawGuest)
       let args = trimmed(newHostArgs)?.split(separator: " ").map(String.init)
       let mapping = HostBinaryMapping(
         containerPath: containerPath,
-        hostCommand: rawHost,
+        hostCommand: resolvedHost,
         arguments: (args?.isEmpty == false) ? args : nil,
         forwardArguments: true
       )
@@ -1711,6 +1988,7 @@
       hostBinaries = next
       newContainerCmd = ""
       newHostCmd = ""
+      lastAutoResolvedHostCmd = nil
       newHostArgs = ""
       showCustomHostBinary = false
       persistHostBinaries(toast: model.L("已添加 \(URL(fileURLWithPath: containerPath).lastPathComponent)", "Added \(containerPath)"))
@@ -1720,6 +1998,8 @@
       var s = currentSettings
       var a = s.agent ?? ProjectSettings.AgentSettings()
       a.hostBinaries = hostBinaries.isEmpty ? nil : hostBinaries
+      a.allowHostCommandRequests = allowHostCommandRequests ? nil : false
+      a.hostCommandApprovalPolicy = hostApprovalPolicy == "ask" ? nil : hostApprovalPolicy
       s.agent = a
       model.saveProjectSettings(s, toastMessage: toast)
     }

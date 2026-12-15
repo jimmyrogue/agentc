@@ -23,6 +23,9 @@ private func bridgeSignal(_ number: Int32) {
 
 public enum GuestBridge {
   public static let invocationFlag = "--agentc-host-bridge"
+  public static let hostExecFlag = "--agentc-host-exec"
+  public static let hostExecPath = "/usr/local/bin/host-exec"
+  public static let dynamicBinSubpath = ".local/share/agentc/host-bin"
 
   /// Runs before the bootstrap's ordinary setup or privilege drop.
   public static func invoke(mapping: String, arguments: [String]) -> Never {
@@ -38,18 +41,7 @@ public enum GuestBridge {
       for name in entry.forwardEnvironment {
         if let value = getenv(name) { environment[name] = String(cString: value) }
       }
-      var relativeCwd: String? = nil
-      if let wsRoot = manifest.workspacePath, !wsRoot.isEmpty {
-        var cwdBuf = [CChar](repeating: 0, count: 4096)
-        if cwdBuf.withUnsafeMutableBufferPointer({ getcwd($0.baseAddress, $0.count) != nil }) {
-          let cwd = cwdBuf.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
-          let prefix = wsRoot.hasSuffix("/") ? wsRoot : wsRoot + "/"
-          if cwd.hasPrefix(prefix) {
-            let rel = String(cwd.dropFirst(prefix.count))
-            if !rel.isEmpty { relativeCwd = rel }
-          }
-        }
-      }
+      let relativeCwd = currentRelativeCwd(workspacePath: manifest.workspacePath)
       let result = try relay(
         socketPath: BridgeManifest.socketPath,
         launch: .init(
@@ -59,21 +51,131 @@ public enum GuestBridge {
           environment: environment,
           relativeCwd: relativeCwd
         ))
-      if let name = result.signal,
-        let number = BridgePOSIX.signals.first(where: { $0.0 == name })?.1
-      {
-        signal(number, SIG_DFL)
-        var mask = sigset_t()
-        sigemptyset(&mask)
-        sigaddset(&mask, number)
-        sigprocmask(SIG_UNBLOCK, &mask, nil)
-        raise(number)
-      }
-      exit(result.code)
+      finishWithTermination(result)
     } catch {
       var message = Data("bridge error: \(error)\n".utf8)
       try? BridgePOSIX.write(STDERR_FILENO, buffer: &message)
       exit(125)
+    }
+  }
+
+  /// On-demand host command request (`host-exec [--reason <text>] [--] <cmd> [args...]`).
+  public static func invokeHostExec(arguments: [String]) -> Never {
+    do {
+      var reason: String? = nil
+      var idx = 0
+      while idx < arguments.count {
+        let arg = arguments[idx]
+        if arg == "-h" || arg == "--help" {
+          let help = Data(
+            ("Usage: host-exec [--reason <text>] [--] <command> [args...]\n"
+              + "Requests execution of a macOS host command via the agentc host bridge.\n")
+              .utf8)
+          var out = help
+          try? BridgePOSIX.write(STDOUT_FILENO, buffer: &out)
+          exit(0)
+        } else if arg == "--reason", idx + 1 < arguments.count {
+          reason = arguments[idx + 1]
+          idx += 2
+        } else if arg.hasPrefix("--reason=") {
+          reason = String(arg.dropFirst("--reason=".count))
+          idx += 1
+        } else if arg == "--" {
+          idx += 1
+          break
+        } else {
+          break
+        }
+      }
+      guard idx < arguments.count else {
+        throw BridgeError("Usage: host-exec [--reason <text>] [--] <command> [args...]")
+      }
+      let command = arguments[idx]
+      let cmdArgs = Array(arguments.dropFirst(idx + 1))
+      guard !command.isEmpty, !command.contains("/"), !command.contains("\0"),
+        command != ".", command != ".."
+      else {
+        throw BridgeError("Invalid host command name: \(command)")
+      }
+      let manifest = try JSONDecoder().decode(
+        BridgeManifest.self, from: Data(contentsOf: URL(fileURLWithPath: BridgeManifest.filePath)))
+      guard manifest.allowRequests == true else {
+        throw BridgeError("On-demand host command requests are disabled for this session")
+      }
+      let relativeCwd = currentRelativeCwd(workspacePath: manifest.workspacePath)
+      let result = try relay(
+        socketPath: BridgeManifest.socketPath,
+        launch: .init(
+          token: manifest.token,
+          mapping: BridgeLaunch.requestMapping,
+          arguments: cmdArgs,
+          environment: [:],
+          relativeCwd: relativeCwd,
+          requestedCommand: command,
+          reason: reason
+        ),
+        handshakeTimeoutSeconds: 130)
+      finishWithTermination(result)
+    } catch {
+      var message = Data("bridge error: \(error)\n".utf8)
+      try? BridgePOSIX.write(STDERR_FILENO, buffer: &message)
+      exit(125)
+    }
+  }
+
+  private static func currentRelativeCwd(workspacePath: String?) -> String? {
+    guard let wsRoot = workspacePath, !wsRoot.isEmpty else { return nil }
+    var cwdBuf = [CChar](repeating: 0, count: 4096)
+    guard cwdBuf.withUnsafeMutableBufferPointer({ getcwd($0.baseAddress, $0.count) != nil }) else {
+      return nil
+    }
+    let cwd = cwdBuf.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+    let prefix = wsRoot.hasSuffix("/") ? wsRoot : wsRoot + "/"
+    guard cwd.hasPrefix(prefix) else { return nil }
+    let rel = String(cwd.dropFirst(prefix.count))
+    return rel.isEmpty ? nil : rel
+  }
+
+  private static func finishWithTermination(_ result: BridgeTermination) -> Never {
+    if let name = result.signal,
+      let number = BridgePOSIX.signals.first(where: { $0.0 == name })?.1
+    {
+      signal(number, SIG_DFL)
+      var mask = sigset_t()
+      sigemptyset(&mask)
+      sigaddset(&mask, number)
+      sigprocmask(SIG_UNBLOCK, &mask, nil)
+      raise(number)
+    }
+    exit(result.code)
+  }
+
+  /// Install a non-conflicting dynamic shim in `~/.local/share/agentc/host-bin/<cmd>`
+  /// so subsequent invocations can call `<cmd>` directly without restarting the container.
+  private static func installDynamicShimIfNonConflicting(command: String) {
+    guard !command.isEmpty, !command.contains("/"), !command.contains("\0"),
+      command != ".", command != "..",
+      command.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") })
+    else { return }
+    let home = getenv("HOME").map { String(cString: $0) } ?? "/home/agent"
+    let shimDir = "\(home)/\(dynamicBinSubpath)"
+    let shimPath = "\(shimDir)/\(command)"
+    // Skip if another executable with this name already exists on PATH outside shimDir.
+    if let rawPath = getenv("PATH").map({ String(cString: $0) }) {
+      for dir in rawPath.split(separator: ":").map(String.init) where !dir.isEmpty && dir != shimDir {
+        let candidate = dir.hasSuffix("/") ? "\(dir)\(command)" : "\(dir)/\(command)"
+        if access(candidate, X_OK) == 0 { return }
+      }
+    }
+    try? FileManager.default.createDirectory(
+      atPath: shimDir, withIntermediateDirectories: true)
+    let script = "#!/bin/sh\nexec /entrypoint-bootstrap/bootstrap \(hostExecFlag) \(command) \"$@\"\n"
+    let fd = open(shimPath, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o755)
+    guard fd >= 0 else { return }
+    defer { close(fd) }
+    var data = Data(script.utf8)
+    while !data.isEmpty {
+      if (try? BridgePOSIX.write(fd, buffer: &data)) == nil { break }
     }
   }
 
@@ -82,7 +184,8 @@ public enum GuestBridge {
   public static func relay(
     socketPath: String, launch: BridgeLaunch,
     stdinFD: Int32 = STDIN_FILENO, stdoutFD: Int32 = STDOUT_FILENO,
-    stderrFD: Int32 = STDERR_FILENO, forwardSignals: Bool = true
+    stderrFD: Int32 = STDERR_FILENO, forwardSignals: Bool = true,
+    handshakeTimeoutSeconds: Int = 10
   ) throws -> BridgeTermination {
     let signals = try BridgePOSIX.pipe()
     defer {
@@ -111,7 +214,7 @@ public enum GuestBridge {
     var stdinReady = false
     var stdinEnded = false
     var termination: BridgeTermination?
-    let handshakeDeadline = ContinuousClock.now + .seconds(10)
+    let handshakeDeadline = ContinuousClock.now + .seconds(handshakeTimeoutSeconds)
     var connected = false
 
     while termination == nil || !stdout.isEmpty || !stderr.isEmpty {
@@ -170,6 +273,9 @@ public enum GuestBridge {
             stdinReady = false
             stdinEnded = true
             connection.output.removeAll()
+          case .shim:
+            let name = String(decoding: frame.data, as: UTF8.self)
+            installDynamicShimIfNonConflicting(command: name)
           case .failure:
             throw BridgeError(String(decoding: frame.data, as: UTF8.self))
           default: throw BridgeError("Unexpected host bridge response")
@@ -233,6 +339,18 @@ public enum GuestBridge {
       } catch {
         close(fd)
         throw error
+      }
+    }
+    if manifest.allowRequests == true {
+      let hostExecURL = URL(fileURLWithPath: hostExecPath)
+      try FileManager.default.createDirectory(
+        at: hostExecURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+      let fd = open(hostExecPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o755)
+      if fd >= 0 {
+        var script = Data(
+          "#!/bin/sh\nexec /entrypoint-bootstrap/bootstrap \(hostExecFlag) \"$@\"\n".utf8)
+        while !script.isEmpty { try BridgePOSIX.write(fd, buffer: &script) }
+        close(fd)
       }
     }
   }
