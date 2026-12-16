@@ -302,6 +302,7 @@ enum UITelemetry {
         telemetryDir: cached.response.telemetryDir,
         totals: cached.response.totals,
         modelHealth: cached.response.modelHealth,
+        hourlyUsage: cached.response.hourlyUsage,
         sessions: updatedSessions,
         skills: cached.response.skills,
         mcpTools: cached.response.mcpTools,
