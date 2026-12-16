@@ -108,12 +108,20 @@ struct MonitorModelHealth: Codable, Sendable, Equatable {
   let models: [MonitorCounterItem]
 }
 
+struct MonitorHourlyBucket: Codable, Sendable, Equatable {
+  let hour: Int
+  let tokens: Int
+  let costUSD: Double
+  let requests: Int
+}
+
 struct MonitorResponse: Codable, Sendable, Equatable {
   let window: String
   let workspaceFilter: String?
   let telemetryDir: String
   let totals: MonitorTotals
   let modelHealth: MonitorModelHealth
+  let hourlyUsage: [MonitorHourlyBucket]
   let sessions: [MonitorSessionItem]
   let skills: [MonitorCounterItem]
   let mcpTools: [MonitorCounterItem]
@@ -546,6 +554,17 @@ enum UITelemetry {
     var thinkingTurns = 0
     var thinkingLengths: [Int] = []
     var rateLimitErrors = 0
+    var hourlyTokens = Array(repeating: 0, count: 24)
+    var hourlyCost = Array(repeating: 0.0, count: 24)
+    var hourlyRequests = Array(repeating: 0, count: 24)
+    let calendar = Calendar.current
+    let recordHourly: (Date, Int, Double) -> Void = { date, tokens, cost in
+      let h = calendar.component(.hour, from: date)
+      guard (0..<24).contains(h) else { return }
+      hourlyTokens[h] += tokens
+      hourlyCost[h] += cost
+      hourlyRequests[h] += 1
+    }
 
     for file in claudeFiles {
       parseClaudeJSONL(
@@ -570,7 +589,8 @@ enum UITelemetry {
         thinkingLengths: &thinkingLengths,
         rateLimitErrors: &rateLimitErrors,
         rawErrors: &rawErrors,
-        rawFeed: &rawFeed
+        rawFeed: &rawFeed,
+        recordHourly: recordHourly
       )
     }
 
@@ -591,7 +611,8 @@ enum UITelemetry {
         mcpMap: &mcpMap,
         toolMap: &toolMap,
         rawErrors: &rawErrors,
-        rawFeed: &rawFeed
+        rawFeed: &rawFeed,
+        recordHourly: recordHourly
       )
     }
 
@@ -612,7 +633,8 @@ enum UITelemetry {
         mcpMap: &mcpMap,
         toolMap: &toolMap,
         rawErrors: &rawErrors,
-        rawFeed: &rawFeed
+        rawFeed: &rawFeed,
+        recordHourly: recordHourly
       )
     }
 
@@ -631,7 +653,8 @@ enum UITelemetry {
         mcpMap: &mcpMap,
         toolMap: &toolMap,
         rawErrors: &rawErrors,
-        rawFeed: &rawFeed
+        rawFeed: &rawFeed,
+        recordHourly: recordHourly
       )
     }
 
@@ -761,12 +784,22 @@ enum UITelemetry {
       models: Array(sortedModels.prefix(8))
     )
 
+    let hourlyUsage = (0..<24).map { h in
+      MonitorHourlyBucket(
+        hour: h,
+        tokens: hourlyTokens[h],
+        costUSD: (hourlyCost[h] * 10000).rounded() / 10000,
+        requests: hourlyRequests[h]
+      )
+    }
+
     let response = MonitorResponse(
       window: normalizedWindow,
       workspaceFilter: activeFilter,
       telemetryDir: store.baseDirectory.path,
       totals: totals,
       modelHealth: modelHealth,
+      hourlyUsage: hourlyUsage,
       sessions: Array(sessionItems.prefix(40)),
       skills: Array(skills.prefix(30)),
       mcpTools: Array(mcpTools.prefix(40)),
@@ -903,7 +936,8 @@ enum UITelemetry {
     thinkingLengths: inout [Int],
     rateLimitErrors: inout Int,
     rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed]
+    rawFeed: inout [RawFeed],
+    recordHourly: (Date, Int, Double) -> Void
   ) {
     let fallbackDate =
       (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
@@ -958,9 +992,11 @@ enum UITelemetry {
           outputTokens += out
           cacheReadTokens += cRead
           cacheWriteTokens += cWrite
-          estimatedCostUSD += estimateCost(
+          let cost = estimateCost(
             model: model, input: inp, output: out, cacheRead: cRead, cacheWrite: cWrite
           )
+          estimatedCostUSD += cost
+          recordHourly(ts, inp + out + cRead + cWrite, cost)
         }
       }
 
@@ -1041,7 +1077,8 @@ enum UITelemetry {
     mcpMap: inout [String: CounterAcc],
     toolMap: inout [String: CounterAcc],
     rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed]
+    rawFeed: inout [RawFeed],
+    recordHourly: (Date, Int, Double) -> Void
   ) {
     let fallbackDate =
       (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
@@ -1084,9 +1121,11 @@ enum UITelemetry {
           inputTokens += inp
           outputTokens += out
           cacheReadTokens += cached
-          estimatedCostUSD += estimateCost(
+          let cost = estimateCost(
             model: currentModel, input: inp, output: out, cacheRead: cached, cacheWrite: 0
           )
+          estimatedCostUSD += cost
+          recordHourly(ts, inp + out + cached, cost)
         } else if evtType == "error" || evtType == "turn_aborted" {
           let detail = extractErrorText(payload["message"] ?? payload["reason"]) ?? evtType
           rawErrors.append(
@@ -1140,7 +1179,8 @@ enum UITelemetry {
     mcpMap: inout [String: CounterAcc],
     toolMap: inout [String: CounterAcc],
     rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed]
+    rawFeed: inout [RawFeed],
+    recordHourly: (Date, Int, Double) -> Void
   ) {
     let lines = readTailLines(from: file)
     var sessionCwd: String? = nil
@@ -1175,9 +1215,11 @@ enum UITelemetry {
           inputTokens += inTok
           outputTokens += outTok
           cacheReadTokens += cacheRead
-          estimatedCostUSD += estimateCost(
+          let cost = estimateCost(
             model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
           )
+          estimatedCostUSD += cost
+          recordHourly(ts, inTok + outTok + cacheRead, cost)
         }
 
         if let calls = obj["tool_calls"] as? [[String: Any]] {
@@ -1270,7 +1312,8 @@ enum UITelemetry {
     mcpMap: inout [String: CounterAcc],
     toolMap: inout [String: CounterAcc],
     rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed]
+    rawFeed: inout [RawFeed],
+    recordHourly: (Date, Int, Double) -> Void
   ) {
     let lines = readTailLines(from: file)
     var sessionCwd: String? = nil
@@ -1300,9 +1343,11 @@ enum UITelemetry {
           outputTokens += outTok
           cacheReadTokens += cacheRead
           let model = (payload["model"] as? String) ?? "copilot"
-          estimatedCostUSD += estimateCost(
+          let cost = estimateCost(
             model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
           )
+          estimatedCostUSD += cost
+          recordHourly(ts, inTok + outTok + cacheRead, cost)
         }
       }
 

@@ -1,11 +1,21 @@
 #if os(macOS) && canImport(SwiftUI) && canImport(AppKit)
   import AppKit
+  #if canImport(Charts)
+    import Charts
+  #endif
   import SwiftUI
 
   enum MenuBarPopoverTab: String, CaseIterable, Identifiable {
     case monitor
     case workspaces
     case network
+    var id: String { rawValue }
+  }
+
+  private enum PopoverChartMetric: String, CaseIterable, Identifiable {
+    case tokens
+    case cost
+    case requests
     var id: String { rawValue }
   }
 
@@ -18,6 +28,7 @@
     let onQuit: () -> Void
 
     @State private var tab: MenuBarPopoverTab = .monitor
+    @State private var chartMetric: PopoverChartMetric = .tokens
 
     private var totals: MonitorTotals? {
       model.monitorData?.totals
@@ -79,7 +90,7 @@
           .padding(.horizontal, 14)
           .padding(.bottom, 12)
         }
-        .frame(maxHeight: 370)
+        .frame(maxHeight: 430)
 
         Divider()
 
@@ -87,7 +98,7 @@
           .padding(.horizontal, 14)
           .padding(.vertical, 9)
       }
-      .frame(width: 344)
+      .frame(width: 360)
       .background(NativePalette.canvas)
       .onAppear {
         model.refreshMonitor()
@@ -287,7 +298,12 @@
         .padding(.vertical, 10)
       }
 
-      // Card 2: Running sandboxes
+      // Card 2: Magpie-style 24h usage bar chart
+      #if canImport(Charts)
+        usageChartCard
+      #endif
+
+      // Card 3: Running sandboxes
       popoverCard {
         if runningSessions.isEmpty {
           HStack(spacing: 8) {
@@ -340,6 +356,155 @@
         }
       }
     }
+
+    #if canImport(Charts)
+      private var chartBarTint: Color {
+        switch chartMetric {
+        case .tokens: return Color(red: 0.86, green: 0.45, blue: 0.06)
+        case .cost: return Color(red: 0.14, green: 0.62, blue: 0.36)
+        case .requests: return NativePalette.accent
+        }
+      }
+
+      private func chartMetricValue(for bucket: MonitorHourlyBucket) -> Double {
+        switch chartMetric {
+        case .tokens: return Double(bucket.tokens)
+        case .cost: return bucket.costUSD
+        case .requests: return Double(bucket.requests)
+        }
+      }
+
+      private func formatChartAxisValue(_ raw: Double) -> String {
+        switch chartMetric {
+        case .tokens:
+          if raw <= 0 { return "0" }
+          if raw >= 1_000_000 { return String(format: "%.0fM", raw / 1_000_000) }
+          if raw >= 1_000 { return String(format: "%.0fK", raw / 1_000) }
+          return String(format: "%.0f", raw)
+        case .cost:
+          if raw <= 0 { return "$0" }
+          if raw >= 10 { return String(format: "$%.0f", raw) }
+          return String(format: "$%.1f", raw)
+        case .requests:
+          return String(format: "%.0f", raw)
+        }
+      }
+
+      private var usageChartCard: some View {
+        let buckets = model.monitorData?.hourlyUsage ?? (0..<24).map {
+          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0)
+        }
+        let maxVal = buckets.map(chartMetricValue).max() ?? 0
+        let topModel = model.monitorData?.modelHealth.models.first
+
+        return popoverCard {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+              chartMetricPill(.tokens, label: "Token")
+              chartMetricPill(.cost, label: model.L("费用", "Cost"))
+              chartMetricPill(.requests, label: model.L("请求", "Reqs"))
+              Spacer()
+              Text(model.L("近 24h", "24h"))
+                .font(.caption2)
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+
+            Chart(buckets, id: \.hour) { bucket in
+              BarMark(
+                x: .value("Hour", bucket.hour),
+                y: .value("Value", chartMetricValue(for: bucket)),
+                width: .fixed(7)
+              )
+              .foregroundStyle(chartBarTint)
+              .cornerRadius(2.5)
+            }
+            .chartXScale(domain: -0.5...23.5)
+            .chartYScale(domain: 0...(maxVal > 0 ? maxVal * 1.18 : 1))
+            .chartXAxis {
+              AxisMarks(values: [0, 4, 8, 12, 16, 20]) { value in
+                AxisValueLabel {
+                  if let h = value.as(Int.self) {
+                    Text(String(format: "%02d:00", h))
+                      .font(.system(size: 9.5).monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartYAxis {
+              AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+                  .foregroundStyle(NativePalette.border.opacity(0.7))
+                AxisValueLabel {
+                  if let v = value.as(Double.self) {
+                    Text(formatChartAxisValue(v))
+                      .font(.system(size: 9.5).monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .frame(height: 98)
+
+            if let topModel {
+              VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                  RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(chartBarTint)
+                    .frame(width: 7, height: 7)
+                  Text(topModel.name)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NativePalette.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                  Spacer()
+                  Text(
+                    chartMetric == .cost
+                      ? formatCost(totals?.estimatedCostUSD ?? 0)
+                      : (chartMetric == .requests
+                        ? "\(model.monitorData?.modelHealth.assistantTurns ?? topModel.count)"
+                        : formatTokens(totals?.totalTokens ?? 0))
+                  )
+                  .font(.caption.monospacedDigit().weight(.semibold))
+                  .foregroundStyle(NativePalette.textPrimary)
+                }
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                  .fill(chartBarTint)
+                  .frame(height: 3.5)
+              }
+            }
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 10)
+        }
+      }
+
+      private func chartMetricPill(_ metric: PopoverChartMetric, label: String) -> some View {
+        let selected = chartMetric == metric
+        return Button {
+          withAnimation(.snappy(duration: 0.14)) {
+            chartMetric = metric
+          }
+        } label: {
+          Text(label)
+            .font(.system(size: 11, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+              selected ? NativePalette.surfaceSubtle : Color.clear,
+              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+      }
+    #endif
 
     // MARK: - Workspaces Tab
 
