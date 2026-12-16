@@ -286,11 +286,40 @@
       @MainActor
       static func relaunchGUIApp(at appURL: URL) {
         let escaped = appURL.path.replacingOccurrences(of: "'", with: "'\\''")
+        let pid = ProcessInfo.processInfo.processIdentifier
+
+        // Dismiss any attached modal sheets (e.g. About sheet), otherwise AppKit
+        // silently defers/ignores NSApp.terminate(nil).
+        for window in NSApp.windows {
+          for sheet in window.sheets {
+            window.endSheet(sheet)
+          }
+        }
+
+        // Wait for this GUI PID to exit cleanly (with a TERM fallback) before launching
+        // the updated bundle so two GUI instances never appear side-by-side.
+        let script = """
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 \(pid) 2>/dev/null || break
+            sleep 0.1
+          done
+          if kill -0 \(pid) 2>/dev/null; then
+            kill -TERM \(pid) 2>/dev/null || true
+            sleep 0.25
+          fi
+          /usr/bin/open '\(escaped)'
+          """
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-c", "sleep 0.45 && /usr/bin/open -n '\(escaped)'"]
+        proc.arguments = ["-c", script]
         try? proc.run()
+
         NSApp.terminate(nil)
+        // Guaranteed fallback in case a modal/sheet still blocks NSApp.terminate.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+          Darwin.exit(0)
+        }
       }
     #endif
 
