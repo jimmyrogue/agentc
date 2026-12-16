@@ -925,37 +925,39 @@
         if data.errors.isEmpty {
           NativeEmptyCardRow(text: model.L("当前时间段没有报错", "No errors in this window"))
         } else {
-          ForEach(Array(data.errors.enumerated()), id: \.element.timestamp) { idx, e in
-            if idx > 0 { Divider() }
-            DebugExpandableRow(
-              copyAction: {
-                let txt = "[\(formatAbsISO(e.timestamp))] [\(e.source)] \(e.title)\n\(e.detail ?? "")"
-                model.copyText(txt, toastMessage: model.L("已复制报错详情", "Copied error detail"))
-              },
-              copyLabel: model.L("复制", "Copy"),
-              fields: [
-                ("Time", formatAbsISO(e.timestamp)),
-                ("Source", e.source),
-                ("Workspace", e.workspace ?? "-"),
-                ("Title", e.title),
-                ("Detail", e.detail ?? "-"),
-              ]
-            ) {
-              HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(spacing: 6) {
-                    NativeBadge(text: e.source, color: .red)
-                    Text(e.title).font(.body.weight(.medium))
+          LazyVStack(spacing: 0) {
+            ForEach(Array(data.errors.enumerated()), id: \.offset) { idx, e in
+              if idx > 0 { Divider() }
+              DebugExpandableRow(
+                copyAction: {
+                  let txt = "[\(formatAbsISO(e.timestamp))] [\(e.source)] \(e.title)\n\(e.detail ?? "")"
+                  model.copyText(txt, toastMessage: model.L("已复制报错详情", "Copied error detail"))
+                },
+                copyLabel: model.L("复制", "Copy"),
+                fields: [
+                  ("Time", formatAbsISO(e.timestamp)),
+                  ("Source", e.source),
+                  ("Workspace", e.workspace ?? "-"),
+                  ("Title", e.title),
+                  ("Detail", e.detail ?? "-"),
+                ]
+              ) {
+                HStack {
+                  VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                      NativeBadge(text: e.source, color: .red)
+                      Text(e.title).font(.body.weight(.medium))
+                    }
+                    Text((e.workspace.map { "[\($0)] " } ?? "") + (e.detail ?? ""))
+                      .font(.caption)
+                      .foregroundStyle(.secondary)
+                      .lineLimit(1)
                   }
-                  Text((e.workspace.map { "[\($0)] " } ?? "") + (e.detail ?? ""))
-                    .font(.caption)
+                  Spacer()
+                  Text(formatRelISO(e.timestamp))
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
                 }
-                Spacer()
-                Text(formatRelISO(e.timestamp))
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
               }
             }
           }
@@ -969,6 +971,7 @@
   private struct MonitorEventsPane: View {
     @Bindable var model: NativeAppModel
     let data: MonitorResponse
+    @State private var visibleLimit = 50
 
     private var filterKinds: [(id: String, zh: String, en: String)] {
       [
@@ -1003,6 +1006,7 @@
               isSelected: model.monitorEventKindFilter == item.id
             ) {
               model.monitorEventKindFilter = item.id
+              visibleLimit = 50
             }
           }
         }
@@ -1011,43 +1015,67 @@
           if filtered.isEmpty {
             NativeEmptyCardRow(text: model.L("暂无日志记录", "No logs yet"))
           } else {
-            ForEach(Array(filtered.enumerated()), id: \.element.timestamp) { idx, ev in
-              if idx > 0 { Divider() }
-              DebugExpandableRow(
-                copyAction: {
-                  let txt = "[\(formatAbsISO(ev.timestamp))] [\(ev.kind)] \(ev.title)\n\(ev.detail ?? "")"
-                  model.copyText(txt, toastMessage: model.L("已复制事件详情", "Copied event detail"))
-                },
-                copyLabel: model.L("复制", "Copy"),
-                fields: [
-                  ("Time", formatAbsISO(ev.timestamp)),
-                  ("Kind", "\(ev.kind) (\(ev.ok ? "ok" : "error"))"),
-                  ("Workspace", ev.workspace ?? "-"),
-                  ("Title", ev.title),
-                  ("Detail", ev.detail ?? "-"),
-                ]
-              ) {
-                HStack {
-                  VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                      NativeBadge(
-                        text: ev.kind,
-                        color: !ev.ok ? .red : (ev.kind == "skill" ? .accentColor : (ev.kind == "session" ? .green : .secondary))
-                      )
-                      Text(ev.title).font(.callout.monospaced()).lineLimit(1)
+            let visibleItems = Array(filtered.prefix(visibleLimit))
+            LazyVStack(spacing: 0) {
+              ForEach(Array(visibleItems.enumerated()), id: \.offset) { idx, ev in
+                if idx > 0 { Divider() }
+                DebugExpandableRow(
+                  copyAction: {
+                    let txt = "[\(formatAbsISO(ev.timestamp))] [\(ev.kind)] \(ev.title)\n\(ev.detail ?? "")"
+                    model.copyText(txt, toastMessage: model.L("已复制事件详情", "Copied event detail"))
+                  },
+                  copyLabel: model.L("复制", "Copy"),
+                  fields: [
+                    ("Time", formatAbsISO(ev.timestamp)),
+                    ("Kind", "\(ev.kind) (\(ev.ok ? "ok" : "error"))"),
+                    ("Workspace", ev.workspace ?? "-"),
+                    ("Title", ev.title),
+                    ("Detail", ev.detail ?? "-"),
+                  ]
+                ) {
+                  HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                      HStack(spacing: 6) {
+                        NativeBadge(
+                          text: ev.kind,
+                          color: !ev.ok ? .red : (ev.kind == "skill" ? .accentColor : (ev.kind == "session" ? .green : .secondary))
+                        )
+                        Text(ev.title).font(.callout.monospaced()).lineLimit(1)
+                      }
+                      if ev.detail != nil || ev.workspace != nil {
+                        Text((ev.workspace.map { "[\($0)] " } ?? "") + (ev.detail ?? ""))
+                          .font(.caption)
+                          .foregroundStyle(.secondary)
+                          .lineLimit(1)
+                      }
                     }
-                    if ev.detail != nil || ev.workspace != nil {
-                      Text((ev.workspace.map { "[\($0)] " } ?? "") + (ev.detail ?? ""))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    }
+                    Spacer()
+                    Text(formatRelISO(ev.timestamp))
+                      .font(.caption.monospacedDigit())
+                      .foregroundStyle(.secondary)
                   }
-                  Spacer()
-                  Text(formatRelISO(ev.timestamp))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
                 }
+              }
+
+              if filtered.count > visibleLimit {
+                Divider()
+                Button {
+                  visibleLimit += 80
+                } label: {
+                  Text(
+                    model.L(
+                      "加载更多（还有 \(filtered.count - visibleLimit) 条）",
+                      "Load More (\(filtered.count - visibleLimit) remaining)"
+                    )
+                  )
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(NativePalette.accent)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 10)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
               }
             }
           }
@@ -1484,13 +1512,25 @@
   private struct DebugExpandableRow<LabelContent: View>: View {
     let copyAction: () -> Void
     let copyLabel: String
-    let fields: [(String, String)]
+    let fieldsProvider: () -> [(String, String)]
     @ViewBuilder let label: () -> LabelContent
     @State private var expanded = false
     @State private var showFullDetailSheet = false
 
-    private var nonEmptyFields: [(String, String)] {
-      fields.filter { !$0.1.isEmpty }
+    init(
+      copyAction: @escaping () -> Void,
+      copyLabel: String,
+      fields: @escaping @autoclosure () -> [(String, String)],
+      @ViewBuilder label: @escaping () -> LabelContent
+    ) {
+      self.copyAction = copyAction
+      self.copyLabel = copyLabel
+      self.fieldsProvider = fields
+      self.label = label
+    }
+
+    private func nonEmptyFields(from all: [(String, String)]) -> [(String, String)] {
+      all.filter { !$0.1.isEmpty }
     }
 
     private func isLongDetailField(_ pair: (String, String)) -> Bool {
@@ -1499,14 +1539,6 @@
         return true
       }
       return pair.1.contains("\n") || pair.1.count > 120
-    }
-
-    private var metaFields: [(String, String)] {
-      nonEmptyFields.filter { !isLongDetailField($0) }
-    }
-
-    private var detailFields: [(String, String)] {
-      nonEmptyFields.filter { isLongDetailField($0) }
     }
 
     private func estimatedDetailHeight(for text: String) -> CGFloat? {
@@ -1535,6 +1567,9 @@
         .buttonStyle(.plain)
 
         if expanded {
+          let resolvedFields = nonEmptyFields(from: fieldsProvider())
+          let metaFields = resolvedFields.filter { !isLongDetailField($0) }
+          let detailFields = resolvedFields.filter { isLongDetailField($0) }
           VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
               Text("Debug Detail")
@@ -1620,81 +1655,84 @@
           .padding(.vertical, 10)
           .background(.quaternary.opacity(0.35))
           .transition(.opacity)
-        }
-      }
-      .sheet(isPresented: $showFullDetailSheet) {
-        VStack(alignment: .leading, spacing: 12) {
-          HStack {
-            Text("Debug Detail")
-              .font(.headline)
-            Spacer()
-            Button(copyLabel, action: copyAction)
-              .buttonStyle(NativeSecondaryButtonStyle())
-            Button("关闭") {
-              showFullDetailSheet = false
-            }
-            .buttonStyle(NativePrimaryButtonStyle())
-            .keyboardShortcut(.cancelAction)
-          }
-
-          if !metaFields.isEmpty {
-            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
-              ForEach(Array(metaFields.enumerated()), id: \.offset) { _, pair in
-                GridRow {
-                  Text(pair.0)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                  Text(pair.1)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-              }
-            }
-            .padding(10)
-            .background(
-              NativePalette.surface,
-              in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                .strokeBorder(NativePalette.border, lineWidth: 1)
-            )
-          }
-
-          ScrollView([.vertical, .horizontal]) {
+          .sheet(isPresented: $showFullDetailSheet) {
+            let resolvedFields = nonEmptyFields(from: fieldsProvider())
+            let metaFields = resolvedFields.filter { !isLongDetailField($0) }
+            let detailFields = resolvedFields.filter { isLongDetailField($0) }
             VStack(alignment: .leading, spacing: 12) {
-              ForEach(Array(detailFields.enumerated()), id: \.offset) { _, pair in
-                VStack(alignment: .leading, spacing: 4) {
-                  Text(pair.0)
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(.secondary)
-                  Text(pair.1)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(NativePalette.textPrimary)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+              HStack {
+                Text("Debug Detail")
+                  .font(.headline)
+                Spacer()
+                Button(copyLabel, action: copyAction)
+                  .buttonStyle(NativeSecondaryButtonStyle())
+                Button("关闭") {
+                  showFullDetailSheet = false
                 }
+                .buttonStyle(NativePrimaryButtonStyle())
+                .keyboardShortcut(.cancelAction)
               }
+
+              if !metaFields.isEmpty {
+                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
+                  ForEach(Array(metaFields.enumerated()), id: \.offset) { _, pair in
+                    GridRow {
+                      Text(pair.0)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                      Text(pair.1)
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                  }
+                }
+                .padding(10)
+                .background(
+                  NativePalette.surface,
+                  in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                    .strokeBorder(NativePalette.border, lineWidth: 1)
+                )
+              }
+
+              ScrollView([.vertical, .horizontal]) {
+                VStack(alignment: .leading, spacing: 12) {
+                  ForEach(Array(detailFields.enumerated()), id: \.offset) { _, pair in
+                    VStack(alignment: .leading, spacing: 4) {
+                      Text(pair.0)
+                        .font(.caption.monospaced().weight(.semibold))
+                        .foregroundStyle(.secondary)
+                      Text(pair.1)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(NativePalette.textPrimary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                  }
+                }
+                .padding(12)
+              }
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .background(
+                NativePalette.surface,
+                in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              )
+              .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                  .strokeBorder(NativePalette.border, lineWidth: 1)
+              )
             }
-            .padding(12)
+            .padding(18)
+            .frame(minWidth: 640, idealWidth: 720, minHeight: 420, idealHeight: 500)
+            .background(NativePalette.canvas)
           }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(
-            NativePalette.surface,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-          )
-          .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-              .strokeBorder(NativePalette.border, lineWidth: 1)
-          )
         }
-        .padding(18)
-        .frame(minWidth: 640, idealWidth: 720, minHeight: 420, idealHeight: 500)
-        .background(NativePalette.canvas)
       }
     }
   }
@@ -1741,8 +1779,12 @@
   @MainActor
   private func parseISODate(_ iso: String?) -> Date? {
     guard let iso, !iso.isEmpty else { return nil }
-    return MonitorDateFormatters.isoFractional.date(from: iso)
-      ?? MonitorDateFormatters.isoBasic.date(from: iso)
+    if iso.contains(".") {
+      return MonitorDateFormatters.isoFractional.date(from: iso)
+        ?? MonitorDateFormatters.isoBasic.date(from: iso)
+    }
+    return MonitorDateFormatters.isoBasic.date(from: iso)
+      ?? MonitorDateFormatters.isoFractional.date(from: iso)
   }
 
   @MainActor

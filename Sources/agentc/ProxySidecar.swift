@@ -1169,6 +1169,9 @@ final class ProxySidecar: Sendable {
             guard let line = String(data: lineData, encoding: .utf8) else { continue }
             let lower = line.lowercased()
             guard lower.contains("level=warning") || lower.contains("level=error") else { continue }
+            if lower.contains("shutting down") || lower.contains("graceful shutdown") {
+              continue
+            }
             let hint = Self.extractMihomoErrorHint(from: line) ?? line.trimmingCharacters(in: .whitespacesAndNewlines)
             let now = Date()
             if hint == lastErrorMsg && now.timeIntervalSince(lastErrorAt) < 5.0 {

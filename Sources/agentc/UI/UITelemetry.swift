@@ -537,6 +537,10 @@ enum UITelemetry {
         )
 
       case .error:
+        let errDetail = event.errorMessage ?? event.detail ?? ""
+        if isBenignMonitorNoise(errDetail) {
+          continue
+        }
         rawErrors.append(
           RawError(
             date: event.timestamp,
@@ -1058,12 +1062,14 @@ enum UITelemetry {
           }
         } else if blockType == "tool_result", (block["is_error"] as? Bool) == true {
           let errText = extractErrorText(block["content"]) ?? "Tool execution failed"
-          rawErrors.append(
-            RawError(date: ts, source: "Claude", workspace: wsLabel, title: "Tool Error", detail: errText)
-          )
-          rawFeed.append(
-            RawFeed(date: ts, kind: "error", title: "Tool error", detail: errText, workspace: wsLabel, ok: false)
-          )
+          if !isBenignMonitorNoise(errText) {
+            rawErrors.append(
+              RawError(date: ts, source: "Claude", workspace: wsLabel, title: "Tool Error", detail: errText)
+            )
+            rawFeed.append(
+              RawFeed(date: ts, kind: "error", title: "Tool error", detail: errText, workspace: wsLabel, ok: false)
+            )
+          }
         }
       }
       if turnThinkingChars > 0 {
@@ -1711,6 +1717,16 @@ enum UITelemetry {
     }
 
     return ("otel.\(signalKind)", "OTLP JSON payload", false)
+  }
+
+  private static func isBenignMonitorNoise(_ text: String) -> Bool {
+    let lower = text.lowercased()
+    return lower.contains("mihomo shutting down")
+      || lower.contains("pretooluse:")
+      || lower.contains("hook error: context-mode")
+      || lower.contains("over the one-read limit")
+      || lower.contains("<tool_use_error>blocked:")
+      || lower.contains("[tool call interrupted:")
   }
 
   private static func fnv1a64Hex(_ data: Data) -> String {
