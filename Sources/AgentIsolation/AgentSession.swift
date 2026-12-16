@@ -455,6 +455,7 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
     }
 
     // Additional host mounts (from CLI --additional-mount flags)
+    var hostMountPairs: [(canonical: URL, containerPath: String)] = []
     for hostMount in config.additionalHostMounts {
       let canonical = AgentIsolationPathUtils.resolveSymlinksWithPlatformConsiderations(hostMount)
       let containerPath = AgentIsolationPathUtils.containerMountPath(
@@ -464,6 +465,28 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
         .init(
           hostPath: canonical.path,
           containerPath: containerPath
+        ))
+      hostMountPairs.append((canonical: canonical, containerPath: containerPath))
+    }
+
+    // Linked git worktree / submodule support: if the workspace or any
+    // additional host mount has a `.git` pointer file referencing an external
+    // git directory, mount only that common `.git` directory (with `hooks`
+    // read-only) so git works without exposing the main repo's working tree.
+    mounts.append(
+      contentsOf: GitWorktreeResolver.resolveMounts(
+        canonicalRoot: canonicalWorkspace,
+        rootContainerPath: wsContainerPath,
+        excludedFolders: config.excludeFolders,
+        existingMounts: mounts
+      ))
+    for pair in hostMountPairs {
+      mounts.append(
+        contentsOf: GitWorktreeResolver.resolveMounts(
+          canonicalRoot: pair.canonical,
+          rootContainerPath: pair.containerPath,
+          excludedFolders: [],
+          existingMounts: mounts
         ))
     }
 

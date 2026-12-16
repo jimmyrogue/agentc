@@ -145,19 +145,36 @@
     private static func configureGitSafeDirectory() {
       let path = "/etc/gitconfig"
       let url = URL(fileURLWithPath: path)
-      let existing =
+      var content =
         (try? Data(contentsOf: url)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-      guard !existing.contains("directory = *") else { return }
-      let updated: String
-      if existing.isEmpty {
-        updated = "[safe]\n\tdirectory = *\n"
-      } else if existing.hasSuffix("\n") {
-        updated = existing + "\n[safe]\n\tdirectory = *\n"
-      } else {
-        updated = existing + "\n\n[safe]\n\tdirectory = *\n"
+      var modified = false
+
+      if !content.contains("directory = *") {
+        appendGitConfigSection(&content, "[safe]\n\tdirectory = *\n")
+        modified = true
       }
-      try? Data(updated.utf8).write(to: url)
+      if !content.contains("useRelativePaths") {
+        appendGitConfigSection(&content, "[worktree]\n\tuseRelativePaths = true\n")
+        modified = true
+      }
+      if !content.contains("worktreePruneExpire") {
+        appendGitConfigSection(&content, "[gc]\n\tworktreePruneExpire = never\n")
+        modified = true
+      }
+
+      guard modified else { return }
+      try? Data(content.utf8).write(to: url)
       chmod(path, 0o644)
+    }
+
+    private static func appendGitConfigSection(_ content: inout String, _ section: String) {
+      if content.isEmpty {
+        content = section
+      } else if content.hasSuffix("\n") {
+        content += "\n" + section
+      } else {
+        content += "\n\n" + section
+      }
     }
 
     /// Create the small, fixed set of container-owned directories.

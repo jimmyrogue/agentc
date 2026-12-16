@@ -77,7 +77,7 @@ public enum AgentIsolationPathUtils {
   ///
   /// `URL.standardizedFileURL` may resolve symlinks as part of standardization,
   /// which would change the caller-visible destination required by the host scheme.
-  private static func lexicallyStandardizedAbsolutePath(_ path: String) -> String {
+  static func lexicallyStandardizedAbsolutePath(_ path: String) -> String {
     var components: [Substring] = []
     for component in path.split(separator: "/", omittingEmptySubsequences: true) {
       switch component {
