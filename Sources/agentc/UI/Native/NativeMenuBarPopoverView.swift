@@ -180,15 +180,14 @@
           Task { await model.refreshAll(showFeedback: false) }
         } label: {
           Image(systemName: "arrow.clockwise")
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(NativePalette.textSecondary)
-            .frame(width: 26, height: 26)
-            .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(NativePalette.textTertiary)
+            .frame(width: 24, height: 24)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .help(model.L("刷新监控数据", "Refresh monitor data"))
+        .help(model.L("刷新", "Refresh"))
 
         Button {
           onOpenMainWindow(nil)
@@ -196,27 +195,12 @@
           Image(systemName: "arrow.up.forward.square")
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(NativePalette.textSecondary)
-            .frame(width: 26, height: 26)
-            .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .frame(width: 24, height: 24)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
         .help(model.L("打开主窗口", "Open main window"))
-
-        Button {
-          onOpenMainWindow(.projectSettings)
-        } label: {
-          Image(systemName: "gearshape")
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(NativePalette.textSecondary)
-            .frame(width: 26, height: 26)
-            .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .help(model.L("项目设置", "Project settings"))
       }
     }
 
@@ -224,51 +208,32 @@
 
     private var tabPicker: some View {
       HStack(spacing: 4) {
-        tabButton(
-          .monitor,
-          title: model.L("监控", "Monitor"),
-          badge: (totals?.runningSessions ?? 0) > 0 ? "\(totals!.runningSessions)" : nil
-        )
-        tabButton(
-          .workspaces,
-          title: model.L("工作区", "Workspaces"),
-          badge: orderedWorkspaces.isEmpty ? nil : "\(orderedWorkspaces.count)"
-        )
-        tabButton(
-          .network,
-          title: model.L("网络", "Network"),
-          badge: nil
-        )
+        tabButton(.monitor, title: model.L("监控", "Monitor"))
+        tabButton(.workspaces, title: model.L("工作区", "Workspaces"))
+        tabButton(.network, title: model.L("网络", "Network"))
       }
       .padding(3)
       .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
-    private func tabButton(_ target: MenuBarPopoverTab, title: String, badge: String?) -> some View {
+    private func tabButton(_ target: MenuBarPopoverTab, title: String) -> some View {
       let selected = tab == target
       return Button {
         withAnimation(.snappy(duration: 0.16)) {
           tab = target
         }
       } label: {
-        HStack(spacing: 4) {
-          Text(title)
-            .font(.system(size: 12, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
-          if let badge {
-            Text(badge)
-              .font(.system(size: 10.5, weight: .medium, design: .rounded).monospacedDigit())
-              .foregroundStyle(selected ? NativePalette.textSecondary : NativePalette.textTertiary)
-          }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 5)
-        .background(
-          selected ? NativePalette.surface : Color.clear,
-          in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-        )
-        .contentShape(Rectangle())
-        .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
+        Text(title)
+          .font(.system(size: 12, weight: selected ? .semibold : .medium))
+          .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 5)
+          .background(
+            selected ? NativePalette.surface : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+          )
+          .contentShape(Rectangle())
+          .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
       }
       .buttonStyle(.plain)
       .focusEffectDisabled()
@@ -279,43 +244,56 @@
     @ViewBuilder
     private var monitorTabContent: some View {
       let t = totals
-      // 2x2 KPI Grid
-      LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-        kpiCard(
-          title: model.L("运行中沙箱", "Running VMs"),
-          value: "\(t?.runningSessions ?? 0)",
-          subtitle: model.L("24h 共 \(t?.totalSessions ?? 0) 次会话", "\(t?.totalSessions ?? 0) sessions (24h)"),
-          accent: (t?.runningSessions ?? 0) > 0 ? NativePalette.success : NativePalette.textPrimary
-        )
-        kpiCard(
-          title: model.L("24h Token 用量", "24h Tokens"),
-          value: formatTokens(t?.totalTokens ?? 0),
-          subtitle: formatCost(t?.estimatedCostUSD ?? 0),
-          accent: NativePalette.textPrimary
-        )
-        kpiCard(
-          title: model.L("工具 / 网络", "Tools / Net"),
-          value: "\(t?.toolCalls ?? 0)",
-          subtitle: model.L("网络 \(t?.networkRequests ?? 0) 次请求", "\(t?.networkRequests ?? 0) net reqs"),
-          accent: NativePalette.textPrimary
-        )
-        let errCount = t?.errorCount ?? 0
-        let cachePct = Int(((model.monitorData?.modelHealth.cacheHitRatio ?? 0) * 100).rounded())
-        kpiCard(
-          title: model.L("异常 / 缓存命中", "Errors / Cache"),
-          value: "\(errCount)",
-          subtitle: model.L("缓存命中 \(cachePct)%", "Cache hit \(cachePct)%"),
-          accent: errCount > 0 ? NativePalette.danger : NativePalette.success
-        )
+      let errCount = max(t?.errorCount ?? 0, model.monitorData?.errors.count ?? 0)
+      let cachePct = Int(((model.monitorData?.modelHealth.cacheHitRatio ?? 0) * 100).rounded())
+
+      // Card 1: Single unified 3-column metrics strip
+      popoverCard {
+        HStack(spacing: 0) {
+          metricCell(
+            title: "24h Token",
+            value: formatTokens(t?.totalTokens ?? 0),
+            subtitle: formatCost(t?.estimatedCostUSD ?? 0),
+            accent: NativePalette.textPrimary
+          ) {
+            model.monitorSection = .overview
+            onOpenMainWindow(.monitor)
+          }
+
+          Divider().frame(height: 32)
+
+          metricCell(
+            title: model.L("缓存命中", "Cache"),
+            value: "\(cachePct)%",
+            subtitle: model.L("\(t?.toolCalls ?? 0) 工具", "\(t?.toolCalls ?? 0) tools"),
+            accent: NativePalette.textPrimary
+          ) {
+            model.monitorSection = .overview
+            onOpenMainWindow(.monitor)
+          }
+
+          Divider().frame(height: 32)
+
+          metricCell(
+            title: model.L("异常", "Errors"),
+            value: "\(errCount)",
+            subtitle: errCount > 0 ? model.L("查看详情 ›", "Inspect ›") : model.L("正常", "Clean"),
+            accent: errCount > 0 ? NativePalette.danger : NativePalette.success
+          ) {
+            model.monitorSection = errCount > 0 ? .errors : .overview
+            onOpenMainWindow(.monitor)
+          }
+        }
+        .padding(.vertical, 10)
       }
 
-      // Running VMs list
+      // Card 2: Running sandboxes
       popoverCard {
         if runningSessions.isEmpty {
           HStack(spacing: 8) {
-            Image(systemName: "moon.zzz")
-              .font(.caption)
-              .foregroundStyle(NativePalette.textTertiary)
+            Circle()
+              .fill(NativePalette.textTertiary.opacity(0.4))
+              .frame(width: 6, height: 6)
             Text(model.L("当前没有运行中的沙箱", "No running sandboxes"))
               .font(.caption)
               .foregroundStyle(NativePalette.textSecondary)
@@ -328,12 +306,13 @@
             ForEach(Array(runningSessions.prefix(4).enumerated()), id: \.element.sessionId) { idx, session in
               if idx > 0 { Divider().padding(.leading, 12) }
               let agentDesc = KnownAgentDescriptor.descriptor(for: session.primaryAgent)
+              let displayName = workspaceDisplayName(for: session.workspacePath)
               HStack(spacing: 8) {
                 Circle()
                   .fill(NativePalette.success)
                   .frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
-                  Text(session.workspaceName)
+                  Text(displayName)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -347,78 +326,19 @@
                 } label: {
                   Image(systemName: "stop.circle.fill")
                     .font(.system(size: 15))
-                    .foregroundStyle(NativePalette.danger.opacity(0.85))
+                    .foregroundStyle(NativePalette.danger.opacity(0.8))
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .help(model.L("停止此沙箱", "Stop sandbox"))
               }
               .padding(.horizontal, 12)
-              .padding(.vertical, 8)
+              .padding(.vertical, 9)
             }
           }
         }
       }
-
-      // Compact error count summary (click to inspect in main Monitor -> Errors)
-      let totalErrors = max(t?.errorCount ?? 0, model.monitorData?.errors.count ?? 0)
-      if totalErrors > 0 {
-        Button {
-          model.monitorSection = .errors
-          onOpenMainWindow(.monitor)
-        } label: {
-          HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-              .font(.caption)
-              .foregroundStyle(NativePalette.danger)
-            Text(model.L("最近有 \(totalErrors) 条异常", "\(totalErrors) recent errors"))
-              .font(.caption.weight(.medium))
-              .foregroundStyle(NativePalette.textPrimary)
-            Spacer()
-            Text(model.L("查看详情", "Details"))
-              .font(.caption2)
-              .foregroundStyle(NativePalette.textSecondary)
-            Image(systemName: "chevron.right")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(NativePalette.textTertiary)
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 9)
-          .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-              .strokeBorder(NativePalette.border, lineWidth: 0.5)
-          )
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-      }
-
-      // Open full monitor shortcut
-      Button {
-        model.monitorSection = .overview
-        onOpenMainWindow(.monitor)
-      } label: {
-        HStack {
-          Text(model.L("查看完整运行监控", "Open Full Activity Monitor"))
-            .font(.caption.weight(.medium))
-            .foregroundStyle(NativePalette.accent)
-          Spacer()
-          Image(systemName: "chevron.right")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(NativePalette.accent)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 0.5)
-        )
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .focusEffectDisabled()
     }
 
     // MARK: - Workspaces Tab
@@ -607,10 +527,12 @@
     private var footerBar: some View {
       HStack(spacing: 12) {
         if let ver = model.overview?.version, !ver.isEmpty {
-          Text(ver.hasPrefix("v") ? ver : "v\(ver)")
+          let shortVer = ver.split(separator: "+").first.map(String.init) ?? ver
+          Text(shortVer.hasPrefix("v") ? shortVer : "v\(shortVer)")
             .font(.caption2.monospaced())
             .foregroundStyle(NativePalette.textTertiary)
             .lineLimit(1)
+            .help(ver)
         }
 
         Spacer()
@@ -646,29 +568,34 @@
 
     // MARK: - Helpers
 
-    private func kpiCard(title: String, value: String, subtitle: String, accent: Color) -> some View {
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title)
-          .font(.caption2)
-          .foregroundStyle(NativePalette.textSecondary)
-          .lineLimit(1)
-        Text(value)
-          .font(.system(size: 18, weight: .semibold, design: .rounded).monospacedDigit())
-          .foregroundStyle(accent)
-          .lineLimit(1)
-        Text(subtitle)
-          .font(.caption2)
-          .foregroundStyle(NativePalette.textTertiary)
-          .lineLimit(1)
+    private func metricCell(
+      title: String,
+      value: String,
+      subtitle: String,
+      accent: Color,
+      action: @escaping () -> Void
+    ) -> some View {
+      Button(action: action) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title)
+            .font(.caption2)
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+          Text(value)
+            .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(accent)
+            .lineLimit(1)
+          Text(subtitle)
+            .font(.caption2)
+            .foregroundStyle(NativePalette.textTertiary)
+            .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 11)
+        .contentShape(Rectangle())
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 11)
-      .padding(.vertical, 9)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .strokeBorder(NativePalette.border, lineWidth: 0.5)
-      )
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
     }
 
     private func popoverCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
