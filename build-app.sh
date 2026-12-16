@@ -98,8 +98,19 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+VERSION="${BUILD_VERSION:-$(git -C "${SCRIPT_DIR}" describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo "0.1.0")}"
+VERSION="${VERSION#v}"
+SHORT_VERSION="${BUILD_SHORT_VERSION:-${VERSION%%+*}}"
+GIT_SHA="${BUILD_GIT_SHA:-$(git -C "${SCRIPT_DIR}" rev-parse --short HEAD 2>/dev/null || echo "dev")}"
+GIT_SHA="${GIT_SHA:0:7}"
+BUILD_NUM="${BUILD_NUMBER:-$(git -C "${SCRIPT_DIR}" rev-list --count HEAD 2>/dev/null || echo "0")}"
+if ! [[ "${BUILD_NUM}" =~ ^[0-9]+$ ]]; then
+    BUILD_NUM="0"
+fi
+
 if [[ "${SKIP_BUILD}" == false ]]; then
-    "${SCRIPT_DIR}/build.sh" ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}
+    BUILD_VERSION="${VERSION}" BUILD_GIT_SHA="${GIT_SHA}" BUILD_NUMBER="${BUILD_NUM}" \
+        "${SCRIPT_DIR}/build.sh" ${BUILD_FLAGS[@]+"${BUILD_FLAGS[@]}"}
 fi
 
 BINARY_SRC="${SCRIPT_DIR}/agentc"
@@ -114,10 +125,6 @@ APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
-
-VERSION="${BUILD_VERSION:-0.1.0}"
-VERSION="${VERSION#v}"
-GIT_SHA="$(git -C "${SCRIPT_DIR}" rev-parse --short HEAD 2>/dev/null || echo "dev")"
 
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
@@ -280,9 +287,9 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>${VERSION}</string>
+  <string>${SHORT_VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>${GIT_SHA}</string>
+  <string>${BUILD_NUM}</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>

@@ -113,6 +113,10 @@ BUILD_VERSION="${BUILD_VERSION:-dev}"
 BUILD_VERSION="${BUILD_VERSION#v}"  # strip leading 'v' from git tags
 BUILD_GIT_SHA="${BUILD_GIT_SHA:-$(git -C "${SCRIPT_DIR}" rev-parse --short HEAD 2>/dev/null || echo "unknown")}"
 BUILD_GIT_SHA="${BUILD_GIT_SHA:0:7}"  # use short SHA
+BUILD_NUMBER="${BUILD_NUMBER:-$(git -C "${SCRIPT_DIR}" rev-list --count HEAD 2>/dev/null || echo "0")}"
+if ! [[ "${BUILD_NUMBER}" =~ ^[0-9]+$ ]]; then
+    BUILD_NUMBER="0"
+fi
 restore_buildinfo() {
     [[ -n "${BUILDINFO_ORIGINAL}" ]] || return 0
     printf '%s\n' "${BUILDINFO_ORIGINAL}" > "${BUILDINFO_FILE}"
@@ -128,6 +132,7 @@ if [[ "${BUILD_VERSION}" != "dev" || "${BUILD_GIT_SHA}" != "unknown" ]]; then
 enum BuildInfo {
   static let version = "${BUILD_VERSION}"
   static let gitSHA = "${BUILD_GIT_SHA}"
+  static let buildNumber = ${BUILD_NUMBER}
 }
 SWIFT
 fi

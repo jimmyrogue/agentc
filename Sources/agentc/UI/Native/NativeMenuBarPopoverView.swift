@@ -57,6 +57,12 @@
           .padding(.top, 12)
           .padding(.bottom, 10)
 
+        if model.shouldShowUpdateBanner {
+          popoverUpdateStrip
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+        }
+
         tabPicker
           .padding(.horizontal, 14)
           .padding(.bottom, 10)
@@ -94,6 +100,43 @@
     }
 
     // MARK: - Header
+
+    @ViewBuilder
+    private var popoverUpdateStrip: some View {
+      HStack(spacing: 8) {
+        if model.isInstallingUpdate {
+          ProgressView()
+            .controlSize(.mini)
+          Text(model.updateStageLabel())
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+          Spacer()
+        } else if let update = model.availableUpdate {
+          Image(systemName: "arrow.down.circle.fill")
+            .font(.system(size: 12))
+            .foregroundStyle(NativePalette.accent)
+          Text(model.L("新版本 \(update.displayVersion)", "Update \(update.displayVersion)"))
+            .font(.caption.weight(.medium))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Spacer(minLength: 4)
+          Button(model.L("更新", "Update")) {
+            Task { await model.installAvailableUpdate() }
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .controlSize(.small)
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .background(NativePalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+          .strokeBorder(NativePalette.accent.opacity(0.24), lineWidth: 1)
+      )
+    }
 
     private var headerBar: some View {
       HStack(spacing: 8) {

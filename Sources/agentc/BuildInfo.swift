@@ -6,4 +6,5 @@
 enum BuildInfo {
   static let version = "dev"
   static let gitSHA = "unknown"
+  static let buildNumber = 0
 }

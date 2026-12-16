@@ -73,6 +73,12 @@
 
             Spacer(minLength: 8)
 
+            if model.shouldShowUpdateBanner {
+              sidebarUpdateBanner
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+            }
+
             Divider()
 
             HStack(spacing: 4) {
@@ -276,6 +282,64 @@
         model.monitorData?.totals.runningSessions ?? 0
       )
     }
+
+    @ViewBuilder
+    private var sidebarUpdateBanner: some View {
+      VStack(alignment: .leading, spacing: 6) {
+        if model.isInstallingUpdate {
+          HStack(spacing: 6) {
+            ProgressView()
+              .controlSize(.mini)
+            Text(model.updateStageLabel())
+              .font(.caption2.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(1)
+          }
+          ProgressView(value: model.updateProgress, total: 1.0)
+            .progressViewStyle(.linear)
+            .tint(NativePalette.accent)
+        } else if let update = model.availableUpdate {
+          HStack(spacing: 6) {
+            Image(systemName: "arrow.down.circle.fill")
+              .font(.system(size: 12))
+              .foregroundStyle(NativePalette.accent)
+            Text(model.L("有新版本", "Update"))
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(NativePalette.textPrimary)
+            Spacer(minLength: 2)
+            Button {
+              model.dismissAvailableUpdate()
+            } label: {
+              Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .help(model.L("暂不提醒", "Dismiss"))
+          }
+          Text(update.displayVersion)
+            .font(.caption2.monospaced())
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Button {
+            Task { await model.installAvailableUpdate() }
+          } label: {
+            Text(model.L("下载并更新", "Download & Update"))
+              .font(.caption.weight(.medium))
+              .frame(maxWidth: .infinity)
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .focusEffectDisabled()
+        }
+      }
+      .padding(9)
+      .background(NativePalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .strokeBorder(NativePalette.accent.opacity(0.24), lineWidth: 1)
+      )
+    }
   }
 
   private struct NativeAboutSheet: View {
@@ -346,11 +410,62 @@
 
         Divider()
 
+        VStack(alignment: .leading, spacing: 8) {
+          if model.isInstallingUpdate {
+            HStack(spacing: 8) {
+              ProgressView()
+                .controlSize(.small)
+              Text(model.updateStageLabel())
+                .font(.caption.weight(.medium))
+                .foregroundStyle(NativePalette.textPrimary)
+            }
+            ProgressView(value: model.updateProgress, total: 1.0)
+              .progressViewStyle(.linear)
+              .tint(NativePalette.accent)
+          } else if let update = model.availableUpdate {
+            HStack(spacing: 8) {
+              Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(NativePalette.accent)
+              Text(model.L("发现新版本 \(update.displayVersion)", "Update available: \(update.displayVersion)"))
+                .font(.callout.weight(.medium))
+              Spacer()
+              Button(model.L("立即更新", "Update Now")) {
+                Task { await model.installAvailableUpdate() }
+              }
+              .buttonStyle(NativePrimaryButtonStyle())
+            }
+            if let notes = update.notes, !notes.isEmpty {
+              Text(notes)
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .lineLimit(4)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+          }
+        }
+
         HStack {
+          Button {
+            Task { await model.checkForUpdates(manual: true) }
+          } label: {
+            if model.isCheckingUpdate {
+              HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text(model.L("检查中...", "Checking..."))
+              }
+            } else {
+              Label(model.L("检查更新", "Check Updates"), systemImage: "arrow.triangle.2.circlepath")
+            }
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+          .disabled(model.isCheckingUpdate || model.isInstallingUpdate)
+
           Button {
             model.copyText(repoURL, toastMessage: model.L("已复制 GitHub 仓库地址", "Copied GitHub URL"))
           } label: {
-            Label(model.L("复制仓库地址", "Copy Repo URL"), systemImage: "doc.on.doc")
+            Label(model.L("复制地址", "Copy URL"), systemImage: "doc.on.doc")
           }
           .buttonStyle(NativeSecondaryButtonStyle())
 

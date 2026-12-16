@@ -126,12 +126,26 @@
     var pendingHostBridgeRequest: HostBridgeApprovalRequest?
     var bridgeApprovalHistory: [HostBridgeApprovalHistoryEntry] = []
 
+    // Online updater state (notify-only until user clicks Update)
+    var availableUpdate: UpdateManifest?
+    var dismissedUpdateVersion: String?
+    var isCheckingUpdate = false
+    var isInstallingUpdate = false
+    var updateProgress: Double = 0
+    var updateStage: String = ""
+    var updateError: String?
+
+    var shouldShowUpdateBanner: Bool {
+      isInstallingUpdate || (availableUpdate != nil && dismissedUpdateVersion != availableUpdate?.version)
+    }
+
     private var monitorTask: Task<Void, Never>?
     private var monitorRefreshTask: Task<Void, Never>?
     private var resourcesRefreshTask: Task<Void, Never>?
     private var lastResourcesRefreshAt: Date?
     private var setupPollTask: Task<Void, Never>?
     private var bridgeApprovalTask: Task<Void, Never>?
+    private var updatePollTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var didAutoStartSetup = false
 
@@ -165,7 +179,9 @@
     }
 
     func initialLoad() async {
+      AppUpdater.cleanupPreviousAppBackup()
       startHostBridgeApprovalPolling()
+      startPeriodicUpdateCheck()
       refreshBridgeApprovalHistory()
       cliStatus = service.ensureCLILinked()
       launchAtLogin = service.getLaunchAtLoginStatus()
@@ -193,6 +209,96 @@
         } else {
           showOnboardingSheet = true
         }
+      }
+    }
+
+    func startPeriodicUpdateCheck() {
+      guard updatePollTask == nil else { return }
+      updatePollTask = Task { [weak self] in
+        // Delay slightly after startup so initial UI stays snappy.
+        try? await Task.sleep(for: .seconds(4))
+        while !Task.isCancelled {
+          await self?.checkForUpdates(manual: false)
+          try? await Task.sleep(for: .seconds(2 * 3600))
+        }
+      }
+    }
+
+    func checkForUpdates(manual: Bool = false) async {
+      guard !isCheckingUpdate, !isInstallingUpdate else { return }
+      isCheckingUpdate = true
+      updateError = nil
+      defer { isCheckingUpdate = false }
+
+      do {
+        if let manifest = try await AppUpdater.checkForUpdate() {
+          availableUpdate = manifest
+          if manual {
+            dismissedUpdateVersion = nil
+          }
+        } else {
+          availableUpdate = nil
+          if manual {
+            showToast(L("当前已是最新版本", "You're up to date"))
+          }
+        }
+      } catch {
+        if manual {
+          updateError = error.localizedDescription
+          showToast(
+            L("检查更新失败：\(error.localizedDescription)", "Update check failed: \(error.localizedDescription)"),
+            isError: true
+          )
+        }
+      }
+    }
+
+    func dismissAvailableUpdate() {
+      dismissedUpdateVersion = availableUpdate?.version
+    }
+
+    func updateStageLabel() -> String {
+      let pct = Int((updateProgress * 100).rounded())
+      switch updateStage {
+      case "downloading":
+        return L("下载中 \(pct)%...", "Downloading \(pct)%...")
+      case "verifying":
+        return L("校验签名与哈希...", "Verifying checksum...")
+      case "extracting":
+        return L("正在解压...", "Extracting...")
+      case "installing":
+        return L("正在安装并重启...", "Installing & relaunching...")
+      case "done":
+        return L("正在重启...", "Relaunching...")
+      default:
+        return L("准备更新...", "Preparing update...")
+      }
+    }
+
+    func installAvailableUpdate() async {
+      guard let manifest = availableUpdate, !isInstallingUpdate else { return }
+      isInstallingUpdate = true
+      updateProgress = 0
+      updateStage = "downloading"
+      updateError = nil
+
+      do {
+        let installedURL = try await AppUpdater.downloadAndInstall(manifest) { [weak self] progress, stage in
+          Task { @MainActor [weak self] in
+            self?.updateProgress = progress
+            self?.updateStage = stage
+          }
+        }
+        AppUpdater.relaunchGUIApp(at: installedURL)
+      } catch {
+        isInstallingUpdate = false
+        updateProgress = 0
+        updateStage = ""
+        updateError = error.localizedDescription
+        showToast(
+          L("更新失败：\(error.localizedDescription)", "Update failed: \(error.localizedDescription)"),
+          isError: true
+        )
       }
     }
 

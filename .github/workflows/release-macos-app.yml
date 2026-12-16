@@ -2,12 +2,18 @@ name: Release macOS App (DMG)
 
 on:
   push:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.0); defaults to v0.0.0-<short-sha>"
+        description: "Release tag (e.g. v0.2.0); defaults to main-latest"
         required: false
         default: ""
       draft:
@@ -21,7 +27,7 @@ permissions:
 
 concurrency:
   group: release-macos-app-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   bootstrap-linux-arm64:
@@ -31,12 +37,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Restore cached Linux ARM64 bootstrap
+        id: bootstrap-cache
+        uses: actions/cache@v4
+        with:
+          path: agentc-bootstrap
+          key: bootstrap-linux-arm64-${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/agentc-bootstrap/**', 'Sources/AgentIsolation/**') }}
+
       - name: Setup Swift Static Linux SDK
+        if: steps.bootstrap-cache.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-swift
         with:
           static-sdk: true
 
       - name: Build static Linux ARM64 bootstrap
+        if: steps.bootstrap-cache.outputs.cache-hit != 'true'
         run: |
           args=(--product agentc-bootstrap -c release --disable-default-traits --traits ContainerRuntimeDocker --swift-sdk aarch64-swift-linux-musl)
           swift build "${args[@]}"
@@ -59,6 +74,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Swift
         uses: ./.github/actions/setup-swift
@@ -85,14 +102,38 @@ jobs:
       - name: Resolve version tag
         id: meta
         run: |
-          if [[ "${{ github.event_name }}" == "push" ]]; then
+          BUILD_NUMBER="$(git rev-list --count HEAD)"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          BASE_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo 'v0.1.0')"
+          BASE_VER="${BASE_TAG#v}"
+
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
+            SHORT_VERSION="${TAG#v}"
+            FULL_VERSION="${SHORT_VERSION}"
+            RELEASE_NAME="agentc ${TAG}"
+            IS_ROLLING="false"
           elif [[ -n "${{ inputs.tag }}" ]]; then
             TAG="${{ inputs.tag }}"
+            SHORT_VERSION="${TAG#v}"
+            FULL_VERSION="${SHORT_VERSION}"
+            RELEASE_NAME="agentc ${TAG}"
+            IS_ROLLING="false"
           else
-            TAG="v0.0.0-$(git rev-parse --short HEAD)"
+            TAG="main-latest"
+            SHORT_VERSION="${BASE_VER}"
+            FULL_VERSION="${BASE_VER}+${BUILD_NUMBER}.${SHORT_SHA}"
+            RELEASE_NAME="agentc ${FULL_VERSION}"
+            IS_ROLLING="true"
           fi
+
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "short_version=${SHORT_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "full_version=${FULL_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "release_name=${RELEASE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "is_rolling=${IS_ROLLING}" >> "$GITHUB_OUTPUT"
 
       - name: Import Developer ID certificate and setup notarization
         id: signing
@@ -141,7 +182,9 @@ jobs:
 
       - name: Build macOS app and DMG
         env:
-          BUILD_VERSION: ${{ steps.meta.outputs.tag }}
+          BUILD_VERSION: ${{ steps.meta.outputs.full_version }}
+          BUILD_SHORT_VERSION: ${{ steps.meta.outputs.short_version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
           BUILD_GIT_SHA: ${{ github.sha }}
           BOOTSTRAP_BINARY: ${{ github.workspace }}/.release-assets/agentc-bootstrap
           MIHOMO_BINARY: ${{ github.workspace }}/.release-assets/mihomo
@@ -167,7 +210,49 @@ jobs:
           fi
           cp dist/agentc.dmg "dist/agentc-${{ steps.meta.outputs.tag }}-macos-arm64.dmg"
           tar czf "dist/agentc-${{ steps.meta.outputs.tag }}-arm64-macos.tar.gz" -C dist/agentc.app/Contents/MacOS agentc
-          (cd dist && shasum -a 256 "agentc-${{ steps.meta.outputs.tag }}-macos-arm64.dmg" "agentc-${{ steps.meta.outputs.tag }}-arm64-macos.tar.gz" > SHA256SUMS.txt)
+          ditto -c -k --keepParent dist/agentc.app "dist/agentc-macos-arm64-app.zip"
+          (cd dist && shasum -a 256 "agentc-${{ steps.meta.outputs.tag }}-macos-arm64.dmg" "agentc-${{ steps.meta.outputs.tag }}-arm64-macos.tar.gz" "agentc-macos-arm64-app.zip" > SHA256SUMS.txt)
+
+          ZIP_SHA256="$(shasum -a 256 dist/agentc-macos-arm64-app.zip | awk '{print $1}')"
+          ZIP_SIZE="$(stat -f%z dist/agentc-macos-arm64-app.zip)"
+          COMMIT_NOTES="$(git log -n 5 --pretty=format:'- %s (%h)' 2>/dev/null || true)"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/agentc-macos-arm64-app.zip"
+
+          MANIFEST_VERSION="${{ steps.meta.outputs.full_version }}" \
+          MANIFEST_SHORT_VERSION="${{ steps.meta.outputs.short_version }}" \
+          MANIFEST_BUILD="${{ steps.meta.outputs.build_number }}" \
+          MANIFEST_SHA="${{ steps.meta.outputs.short_sha }}" \
+          MANIFEST_TAG="${{ steps.meta.outputs.tag }}" \
+          MANIFEST_PUBLISHED_AT="${PUBLISHED_AT}" \
+          MANIFEST_URL="${DOWNLOAD_URL}" \
+          MANIFEST_ZIP_SHA256="${ZIP_SHA256}" \
+          MANIFEST_ZIP_SIZE="${ZIP_SIZE}" \
+          MANIFEST_NOTES="${COMMIT_NOTES}" \
+          python3 - <<'PY'
+          import json, os
+          manifest = {
+            "version": os.environ["MANIFEST_VERSION"],
+            "shortVersion": os.environ["MANIFEST_SHORT_VERSION"],
+            "build": int(os.environ["MANIFEST_BUILD"]),
+            "gitSHA": os.environ["MANIFEST_SHA"],
+            "tag": os.environ["MANIFEST_TAG"],
+            "publishedAt": os.environ["MANIFEST_PUBLISHED_AT"],
+            "url": os.environ["MANIFEST_URL"],
+            "sha256": os.environ["MANIFEST_ZIP_SHA256"],
+            "sizeBytes": int(os.environ["MANIFEST_ZIP_SIZE"]),
+            "notes": os.environ.get("MANIFEST_NOTES", "").strip(),
+          }
+          with open("dist/update.json", "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+          PY
+
+      - name: Update rolling tag for main builds
+        if: steps.meta.outputs.is_rolling == 'true'
+        run: |
+          git tag -f "${{ steps.meta.outputs.tag }}" "${{ github.sha }}"
+          git push -f origin "refs/tags/${{ steps.meta.outputs.tag }}"
 
       - name: Clean up signing keychain and credentials
         if: always()
@@ -179,9 +264,10 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: agentc ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.release_name }}
           draft: ${{ inputs.draft || false }}
-          generate_release_notes: true
+          make_latest: ${{ inputs.draft && 'false' || 'true' }}
+          generate_release_notes: ${{ steps.meta.outputs.is_rolling != 'true' }}
           body: |
             ### One-line install (macOS Apple Silicon)
 
@@ -193,4 +279,6 @@ jobs:
           files: |
             dist/agentc-${{ steps.meta.outputs.tag }}-macos-arm64.dmg
             dist/agentc-${{ steps.meta.outputs.tag }}-arm64-macos.tar.gz
+            dist/agentc-macos-arm64-app.zip
+            dist/update.json
             dist/SHA256SUMS.txt
