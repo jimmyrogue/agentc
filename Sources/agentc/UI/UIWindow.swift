@@ -403,11 +403,22 @@
     }
 
     @objc private func toggleStatusPopover(_ sender: Any?) {
+      guard let button = statusItem?.button else { return }
+
+      if let event = NSApp.currentEvent,
+        event.type == .rightMouseUp || event.modifierFlags.contains(.control)
+      {
+        closeStatusPopover()
+        let menu = NSMenu()
+        rebuildStatusMenu(menu)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        return
+      }
+
       if let popover = statusPopover, popover.isShown {
         popover.performClose(sender)
         return
       }
-      guard let button = statusItem?.button else { return }
       let popover = statusPopover ?? makeStatusPopover()
       self.statusPopover = popover
       model.refreshMonitor()
@@ -415,7 +426,10 @@
       model.proxyStatus = service.getProxyStatus()
       NSApp.activate(ignoringOtherApps: true)
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-      popover.contentViewController?.view.window?.makeKey()
+      if let popWindow = popover.contentViewController?.view.window {
+        popWindow.makeKey()
+        popWindow.makeFirstResponder(nil)
+      }
     }
 
     private func closeStatusPopover() {
@@ -446,9 +460,6 @@
           guard let self else { return }
           self.closeStatusPopover()
           self.launchWorkspaceFromPopover(workspacePath: wsPath, mode: mode)
-        },
-        onToggleDockIcon: { [weak self] in
-          self?.menuToggleDockIcon(nil)
         },
         onRestart: { [weak self] in
           self?.restartApp()
@@ -660,12 +671,24 @@
 
       menu.addItem(.separator())
 
+      let restartItem = NSMenuItem(
+        title: label(zh: "重启 agentc", en: "Restart agentc"),
+        action: #selector(menuRestartApp(_:)),
+        keyEquivalent: ""
+      )
+      restartItem.target = self
+      menu.addItem(restartItem)
+
       let quitItem = NSMenuItem(
         title: label(zh: "退出 agentc", en: "Quit agentc"),
         action: #selector(NSApplication.terminate(_:)),
         keyEquivalent: "q"
       )
       menu.addItem(quitItem)
+    }
+
+    @objc private func menuRestartApp(_ sender: Any?) {
+      restartApp()
     }
 
     private func showMainWindow() {

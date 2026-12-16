@@ -14,12 +14,10 @@
     let onOpenMainWindow: (NativeRoute?) -> Void
     let onPickWorkspace: () -> Void
     let onLaunchWorkspace: (String, String) -> Void
-    let onToggleDockIcon: () -> Void
     let onRestart: () -> Void
     let onQuit: () -> Void
 
     @State private var tab: MenuBarPopoverTab = .monitor
-    @State private var showsDockIcon: Bool = UIWindow.showsDockIcon
 
     private var totals: MonitorTotals? {
       model.monitorData?.totals
@@ -92,7 +90,6 @@
       .frame(width: 344)
       .background(NativePalette.canvas)
       .onAppear {
-        showsDockIcon = UIWindow.showsDockIcon
         model.refreshMonitor()
         model.workspaces = model.service.listWorkspaces()
         model.proxyStatus = model.service.getProxyStatus()
@@ -187,8 +184,10 @@
             .foregroundStyle(NativePalette.textSecondary)
             .frame(width: 26, height: 26)
             .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .help(model.L("刷新监控数据", "Refresh monitor data"))
 
         Button {
@@ -199,8 +198,10 @@
             .foregroundStyle(NativePalette.textSecondary)
             .frame(width: 26, height: 26)
             .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .help(model.L("打开主窗口", "Open main window"))
 
         Button {
@@ -211,8 +212,10 @@
             .foregroundStyle(NativePalette.textSecondary)
             .frame(width: 26, height: 26)
             .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .help(model.L("项目设置", "Project settings"))
       }
     }
@@ -264,9 +267,11 @@
           selected ? NativePalette.surface : Color.clear,
           in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
         )
+        .contentShape(Rectangle())
         .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
       }
       .buttonStyle(.plain)
+      .focusEffectDisabled()
     }
 
     // MARK: - Monitor Tab
@@ -354,61 +359,44 @@
         }
       }
 
-      // Errors or Top Models
-      if let errors = model.monitorData?.errors, !errors.isEmpty {
-        popoverCard {
-          VStack(spacing: 0) {
-            ForEach(Array(errors.prefix(3).enumerated()), id: \.offset) { idx, err in
-              if idx > 0 { Divider().padding(.leading, 12) }
-              HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                  .font(.caption)
-                  .foregroundStyle(NativePalette.danger)
-                VStack(alignment: .leading, spacing: 1) {
-                  Text(err.title)
-                    .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                  if let detail = err.detail, !detail.isEmpty {
-                    Text(detail)
-                      .font(.caption2)
-                      .foregroundStyle(NativePalette.textSecondary)
-                      .lineLimit(1)
-                  }
-                }
-                Spacer()
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 7)
-            }
+      // Compact error count summary (click to inspect in main Monitor -> Errors)
+      let totalErrors = max(t?.errorCount ?? 0, model.monitorData?.errors.count ?? 0)
+      if totalErrors > 0 {
+        Button {
+          model.monitorSection = .errors
+          onOpenMainWindow(.monitor)
+        } label: {
+          HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+              .font(.caption)
+              .foregroundStyle(NativePalette.danger)
+            Text(model.L("最近有 \(totalErrors) 条异常", "\(totalErrors) recent errors"))
+              .font(.caption.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+            Spacer()
+            Text(model.L("查看详情", "Details"))
+              .font(.caption2)
+              .foregroundStyle(NativePalette.textSecondary)
+            Image(systemName: "chevron.right")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(NativePalette.textTertiary)
           }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 9)
+          .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+              .strokeBorder(NativePalette.border, lineWidth: 0.5)
+          )
+          .contentShape(Rectangle())
         }
-      } else if let models = model.monitorData?.modelHealth.models, !models.isEmpty {
-        popoverCard {
-          VStack(spacing: 0) {
-            ForEach(Array(models.prefix(3).enumerated()), id: \.offset) { idx, item in
-              if idx > 0 { Divider().padding(.leading, 12) }
-              HStack(spacing: 8) {
-                Image(systemName: "cpu")
-                  .font(.caption)
-                  .foregroundStyle(NativePalette.textTertiary)
-                Text(item.name)
-                  .font(.caption.monospaced())
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                Spacer()
-                Text("\(item.count)")
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(NativePalette.textSecondary)
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 7)
-            }
-          }
-        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
       }
 
       // Open full monitor shortcut
       Button {
+        model.monitorSection = .overview
         onOpenMainWindow(.monitor)
       } label: {
         HStack {
@@ -427,11 +415,22 @@
           RoundedRectangle(cornerRadius: 9, style: .continuous)
             .strokeBorder(NativePalette.border, lineWidth: 0.5)
         )
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .focusEffectDisabled()
     }
 
     // MARK: - Workspaces Tab
+
+    private func workspaceDisplayName(for wsPath: String) -> String {
+      if let item = model.workspaces?.workspaces.first(where: { $0.path == wsPath }),
+        !item.name.isEmpty
+      {
+        return item.name
+      }
+      return URL(fileURLWithPath: wsPath).lastPathComponent
+    }
 
     @ViewBuilder
     private var workspacesTabContent: some View {
@@ -449,62 +448,57 @@
           } else {
             ForEach(Array(orderedWorkspaces.enumerated()), id: \.element) { idx, wsPath in
               if idx > 0 { Divider().padding(.leading, 12) }
-              let name = URL(fileURLWithPath: wsPath).lastPathComponent
+              let name = workspaceDisplayName(for: wsPath)
               let isRunning = model.runningWorkspaceSet.contains(
                 URL(fileURLWithPath: wsPath).standardizedFileURL.path)
               HStack(spacing: 8) {
-                ZStack(alignment: .bottomTrailing) {
-                  Image(systemName: "folder.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(isRunning ? NativePalette.success : NativePalette.accent)
-                    .frame(width: 22, height: 22)
-                  if isRunning {
-                    Circle()
-                      .fill(NativePalette.success)
-                      .frame(width: 6, height: 6)
-                  }
-                }
+                Circle()
+                  .fill(isRunning ? NativePalette.success : NativePalette.textTertiary.opacity(0.45))
+                  .frame(width: 7, height: 7)
 
-                VStack(alignment: .leading, spacing: 1) {
-                  Text(name)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                  Text(abbreviatedPath(wsPath))
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(NativePalette.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                }
+                Text(name)
+                  .font(.callout.weight(.medium))
+                  .foregroundStyle(NativePalette.textPrimary)
+                  .lineLimit(1)
+                  .truncationMode(.middle)
 
-                Spacer(minLength: 4)
-
-                Button {
-                  onLaunchWorkspace(wsPath, "run")
-                } label: {
-                  Image(systemName: "play.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(NativePalette.accent)
-                    .frame(width: 24, height: 24)
-                    .background(NativePalette.accent.opacity(0.1), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help(model.L("启动默认 Agent", "Launch default agent"))
+                Spacer(minLength: 6)
 
                 Button {
                   onLaunchWorkspace(wsPath, "sh")
                 } label: {
                   Image(systemName: "terminal")
-                    .font(.system(size: 11))
+                    .font(.system(size: 11.5))
                     .foregroundStyle(NativePalette.textSecondary)
                     .frame(width: 24, height: 24)
-                    .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .focusEffectDisabled()
                 .help(model.L("进入 Shell", "Open shell"))
+
+                Button {
+                  onLaunchWorkspace(wsPath, "run")
+                } label: {
+                  HStack(spacing: 4) {
+                    Image(systemName: "play.fill")
+                      .font(.system(size: 9))
+                    Text(model.L("启动", "Run"))
+                      .font(.caption.weight(.medium))
+                  }
+                  .foregroundStyle(NativePalette.accent)
+                  .padding(.horizontal, 9)
+                  .padding(.vertical, 4)
+                  .background(NativePalette.accent.opacity(0.1), in: Capsule())
+                  .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help(model.L("启动默认 Agent", "Launch default agent"))
               }
               .padding(.horizontal, 12)
-              .padding(.vertical, 8)
+              .padding(.vertical, 9)
+              .help(wsPath)
             }
           }
 
@@ -513,19 +507,21 @@
           Button {
             onPickWorkspace()
           } label: {
-            HStack(spacing: 8) {
-              Image(systemName: "folder.badge.plus")
-                .font(.caption)
-                .foregroundStyle(NativePalette.accent)
-              Text(model.L("选择其他目录…", "Choose Another Folder…"))
+            HStack(spacing: 6) {
+              Image(systemName: "plus")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NativePalette.textSecondary)
+              Text(model.L("选择其他目录…", "Choose Folder…"))
                 .font(.caption.weight(.medium))
-                .foregroundStyle(NativePalette.accent)
+                .foregroundStyle(NativePalette.textSecondary)
               Spacer()
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
+            .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .focusEffectDisabled()
         }
       }
     }
@@ -600,27 +596,22 @@
           RoundedRectangle(cornerRadius: 9, style: .continuous)
             .strokeBorder(NativePalette.border, lineWidth: 0.5)
         )
+        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+      .focusEffectDisabled()
     }
 
     // MARK: - Footer
 
     private var footerBar: some View {
       HStack(spacing: 12) {
-        Button {
-          onToggleDockIcon()
-          showsDockIcon = UIWindow.showsDockIcon
-        } label: {
-          HStack(spacing: 4) {
-            Image(systemName: showsDockIcon ? "dock.rectangle" : "menubar.dock.rectangle")
-              .font(.caption)
-            Text(showsDockIcon ? model.L("隐藏程序坞图标", "Hide Dock Icon") : model.L("显示程序坞图标", "Show Dock Icon"))
-              .font(.caption)
-          }
-          .foregroundStyle(NativePalette.textSecondary)
+        if let ver = model.overview?.version, !ver.isEmpty {
+          Text(ver.hasPrefix("v") ? ver : "v\(ver)")
+            .font(.caption2.monospaced())
+            .foregroundStyle(NativePalette.textTertiary)
+            .lineLimit(1)
         }
-        .buttonStyle(.plain)
 
         Spacer()
 
@@ -634,8 +625,10 @@
               .font(.caption.weight(.medium))
           }
           .foregroundStyle(NativePalette.textSecondary)
+          .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
         .help(model.L("重新启动 agentc", "Restart agentc"))
 
         Button {
@@ -644,8 +637,10 @@
           Text(model.L("退出", "Quit"))
             .font(.caption.weight(.medium))
             .foregroundStyle(NativePalette.textSecondary)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focusEffectDisabled()
       }
     }
 
