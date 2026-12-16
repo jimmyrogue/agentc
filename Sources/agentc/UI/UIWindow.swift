@@ -297,10 +297,19 @@
       self.window = window
       NSApp.activate(ignoringOtherApps: true)
       DispatchQueue.main.async { [weak window] in
+        window?.contentMinSize = NSSize(width: 960, height: 620)
+        window?.minSize = NSSize(width: 960, height: 620)
         if let root = window?.contentView {
           Self.applyOverlayScrollers(in: root)
         }
       }
+    }
+
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+      NSSize(
+        width: max(frameSize.width, 960),
+        height: max(frameSize.height, 620)
+      )
     }
 
     func windowDidUpdate(_ notification: Notification) {
