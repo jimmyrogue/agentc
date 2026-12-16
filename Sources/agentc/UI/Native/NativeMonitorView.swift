@@ -1,4 +1,7 @@
 #if os(macOS) && canImport(SwiftUI) && canImport(AppKit)
+  #if canImport(Charts)
+    import Charts
+  #endif
   import SwiftUI
 
   struct NativeMonitorView: View {
@@ -18,21 +21,37 @@
           }
           .buttonStyle(NativeSecondaryButtonStyle())
 
-          Button {
-            if let dir = model.monitorData?.telemetryDir {
-              model.revealPath(dir)
+          Menu {
+            Button {
+              if let dir = model.monitorData?.telemetryDir {
+                model.revealPath(dir)
+              }
+            } label: {
+              Label(model.L("打开日志目录", "Reveal Logs Folder"), systemImage: "folder")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+              model.clearMonitorLogs()
+            } label: {
+              Label(model.L("清空监控日志", "Clear Monitor Logs"), systemImage: "trash")
             }
           } label: {
-            Label(model.L("日志目录", "Logs"), systemImage: "folder")
+            Image(systemName: "ellipsis")
+              .font(.system(size: 12, weight: .semibold))
+              .foregroundStyle(NativePalette.textSecondary)
+              .frame(width: 28, height: NativeMetrics.controlHeight)
+              .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                  .strokeBorder(NativePalette.border, lineWidth: 1)
+              )
           }
-          .buttonStyle(NativeSecondaryButtonStyle())
-
-          Button(role: .destructive) {
-            model.clearMonitorLogs()
-          } label: {
-            Label(model.L("清空", "Clear"), systemImage: "trash")
-          }
-          .buttonStyle(NativeDestructiveButtonStyle())
+          .menuStyle(.borderlessButton)
+          .menuIndicator(.hidden)
+          .focusEffectDisabled()
+          .fixedSize()
         }
       } content: {
         // Unified Filter & Sub-tab Control Bar (Geist/Radix 28pt height spec)
@@ -74,33 +93,62 @@
         }
 
         if let data = model.monitorData {
-          // Keep KPI cards consistently anchored at top so switching sub-tabs never shifts content layout
-          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-            KPICard(
-              title: model.L("运行中", "Running"),
-              value: "\(data.totals.runningSessions)",
-              sub: model.L("\(data.totals.totalSessions) 次会话", "\(data.totals.totalSessions) sessions"),
-              accent: data.totals.runningSessions > 0 ? NativePalette.success : NativePalette.textPrimary
-            )
-            KPICard(
+          // Unified 4-column Magpie-style KPI strip (clean single surface, clickable to jump to sections)
+          let cachePct = Int((data.modelHealth.cacheHitRatio * 100).rounded())
+          let totalNetBytes = data.hourlyUsage.reduce(0) { $0 + $1.networkBytes }
+          HStack(spacing: 0) {
+            monitorMetricCell(
               title: model.L("Token 用量", "Tokens"),
               value: compactNumber(data.totals.totalTokens),
-              sub: String(format: "$%.2f", data.totals.estimatedCostUSD),
+              sub: String(format: "$%.2f · %@", data.totals.estimatedCostUSD, model.L("\(data.totals.totalSessions) 次会话", "\(data.totals.totalSessions) sessions")),
               accent: NativePalette.textPrimary
-            )
-            KPICard(
-              title: "Skill · MCP",
-              value: "\(data.totals.skillCalls + data.totals.mcpCalls)",
-              sub: model.L("\(data.totals.toolCalls) 次调用", "\(data.totals.toolCalls) tools"),
+            ) {
+              model.monitorSection = .overview
+            }
+
+            Divider().frame(height: 36)
+
+            monitorMetricCell(
+              title: model.L("缓存命中", "Cache Hit"),
+              value: "\(cachePct)%",
+              sub: model.L("\(data.totals.toolCalls) 工具 · \(data.totals.skillCalls + data.totals.mcpCalls) Skill/MCP", "\(data.totals.toolCalls) tools · \(data.totals.skillCalls + data.totals.mcpCalls) ext"),
+              accent: cachePct >= 50 ? NativePalette.success : NativePalette.textPrimary
+            ) {
+              model.monitorSection = .overview
+            }
+
+            Divider().frame(height: 36)
+
+            monitorMetricCell(
+              title: model.L("网络请求", "Network"),
+              value: "\(data.totals.networkRequests)",
+              sub: totalNetBytes > 0 ? formatByteCount(totalNetBytes) : model.L("\(data.domains.count) 个目标", "\(data.domains.count) hosts"),
               accent: NativePalette.textPrimary
-            )
-            KPICard(
-              title: model.L("报错 / 请求", "Errors / Net"),
+            ) {
+              model.monitorSection = .network
+            }
+
+            Divider().frame(height: 36)
+
+            monitorMetricCell(
+              title: model.L("异常", "Errors"),
               value: "\(data.totals.errorCount)",
-              sub: model.L("\(data.totals.networkRequests) 次访问", "\(data.totals.networkRequests) reqs"),
-              accent: data.totals.errorCount > 0 ? NativePalette.danger : NativePalette.textPrimary
-            )
+              sub: data.totals.runningSessions > 0
+                ? model.L("\(data.totals.runningSessions) 个沙箱运行中", "\(data.totals.runningSessions) VM running")
+                : model.L("当前无运行中沙箱", "No running VMs"),
+              accent: data.totals.errorCount > 0 ? NativePalette.danger : NativePalette.success
+            ) {
+              if data.totals.errorCount > 0 {
+                model.monitorSection = .errors
+              }
+            }
           }
+          .padding(.vertical, 12)
+          .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+              .strokeBorder(NativePalette.border, lineWidth: 1)
+          )
 
           ZStack(alignment: .topLeading) {
             Group {
@@ -144,66 +192,90 @@
       default: return model.L("24 小时", "24h")
       }
     }
+
+    private func monitorMetricCell(
+      title: String,
+      value: String,
+      sub: String,
+      accent: Color,
+      action: @escaping () -> Void
+    ) -> some View {
+      Button(action: action) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(title)
+            .font(.caption)
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+          Text(value)
+            .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundStyle(accent)
+            .lineLimit(1)
+          Text(sub)
+            .font(.caption2)
+            .foregroundStyle(NativePalette.textTertiary)
+            .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+    }
   }
 
   // MARK: - Overview
 
+  private enum MainUsageChartMetric: String, CaseIterable, Identifiable {
+    case tokens
+    case cost
+    case requests
+    var id: String { rawValue }
+  }
+
   private struct MonitorOverviewPane: View {
     @Bindable var model: NativeAppModel
     let data: MonitorResponse
+    @State private var chartMetric: MainUsageChartMetric = .tokens
+    @State private var hoveredHour: Int? = nil
+
+    private var barTint: Color {
+      switch chartMetric {
+      case .tokens: return Color(red: 0.86, green: 0.45, blue: 0.06)
+      case .cost: return Color(red: 0.14, green: 0.62, blue: 0.36)
+      case .requests: return NativePalette.accent
+      }
+    }
+
+    private func metricValue(for bucket: MonitorHourlyBucket) -> Double {
+      switch chartMetric {
+      case .tokens: return Double(bucket.tokens)
+      case .cost: return bucket.costUSD
+      case .requests: return Double(bucket.requests)
+      }
+    }
+
+    private func formatAxisValue(_ raw: Double) -> String {
+      switch chartMetric {
+      case .tokens:
+        if raw <= 0 { return "0" }
+        if raw >= 1_000_000 { return String(format: "%.0fM", raw / 1_000_000) }
+        if raw >= 1_000 { return String(format: "%.0fK", raw / 1_000) }
+        return String(format: "%.0f", raw)
+      case .cost:
+        if raw <= 0 { return "$0" }
+        if raw >= 10 { return String(format: "$%.0f", raw) }
+        return String(format: "$%.1f", raw)
+      case .requests:
+        return String(format: "%.0f", raw)
+      }
+    }
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        if data.modelHealth.assistantTurns > 0 {
-          let mh = data.modelHealth
-          let cachePct = Int((mh.cacheHitRatio * 100).rounded())
-          let thinkPct = Int((Double(mh.thinkingTurns) / Double(max(1, mh.assistantTurns)) * 100).rounded())
-          NativeSection(model.L("模型与推理健康度", "Model & Reasoning Health")) {
-            VStack(alignment: .leading, spacing: 10) {
-              HStack(spacing: 18) {
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(model.L("Cache 命中率", "Cache Hit"))
-                    .font(.caption)
-                    .foregroundStyle(NativePalette.textSecondary)
-                  Text("\(cachePct)%")
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(cachePct >= 50 ? NativePalette.success : NativePalette.warning)
-                }
-                Divider().frame(height: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(model.L("Thinking 占比", "Thinking Rate"))
-                    .font(.caption)
-                    .foregroundStyle(NativePalette.textSecondary)
-                  Text("\(thinkPct)% · \(mh.medianThinkingChars) " + model.L("字", "ch"))
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(NativePalette.textPrimary)
-                }
-                Divider().frame(height: 28)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(model.L("429 / 529 限流", "429 / 529 Limits"))
-                    .font(.caption)
-                    .foregroundStyle(NativePalette.textSecondary)
-                  Text("\(mh.rateLimitErrors)")
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(mh.rateLimitErrors > 0 ? NativePalette.danger : NativePalette.textPrimary)
-                }
-                Spacer()
-              }
-
-              if !mh.models.isEmpty {
-                Divider()
-                HStack(spacing: 6) {
-                  ForEach(mh.models.prefix(5), id: \.name) { m in
-                    NativeBadge(text: "\(m.name) × \(m.count)", color: .secondary)
-                  }
-                  Spacer()
-                }
-              }
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 11)
-          }
-        }
+        #if canImport(Charts)
+          usageChartSection
+        #endif
 
         NativeSection(model.L("运行记录", "Sessions")) {
           if data.sessions.isEmpty {
@@ -287,16 +359,266 @@
         }
       }
     }
+
+    #if canImport(Charts)
+      private var usageChartSection: some View {
+        let buckets = data.hourlyUsage
+        let maxVal = buckets.map(metricValue).max() ?? 0
+        let mh = data.modelHealth
+        let thinkPct = Int((Double(mh.thinkingTurns) / Double(max(1, mh.assistantTurns)) * 100).rounded())
+        let maxModelCount = Double(mh.models.map(\.count).max() ?? 1)
+
+        return NativeSection(model.L("用量趋势", "Usage Activity")) {
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+              chartPill(.tokens, label: "Token")
+              chartPill(.cost, label: model.L("费用", "Cost"))
+              chartPill(.requests, label: model.L("请求", "Requests"))
+
+              Spacer()
+
+              if mh.assistantTurns > 0 {
+                HStack(spacing: 8) {
+                  Text(model.L("Thinking \(thinkPct)%", "Thinking \(thinkPct)%"))
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(NativePalette.textSecondary)
+                  if mh.rateLimitErrors > 0 {
+                    NativeBadge(text: "429 ×\(mh.rateLimitErrors)", color: NativePalette.danger)
+                  }
+                }
+              }
+            }
+
+            Chart {
+              ForEach(buckets, id: \.hour) { bucket in
+                let isHovered = hoveredHour == bucket.hour
+                BarMark(
+                  x: .value("Hour", bucket.hour),
+                  y: .value("Value", metricValue(for: bucket)),
+                  width: .fixed(13)
+                )
+                .foregroundStyle(
+                  hoveredHour == nil || isHovered
+                    ? barTint
+                    : barTint.opacity(0.32)
+                )
+                .cornerRadius(3)
+              }
+
+              if let h = hoveredHour,
+                let bucket = buckets.first(where: { $0.hour == h })
+              {
+                RuleMark(x: .value("Hovered", h))
+                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                  .annotation(
+                    position: .top,
+                    spacing: 6,
+                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                  ) {
+                    usageTooltip(for: bucket)
+                  }
+              }
+            }
+            .chartXScale(domain: -0.5...23.5)
+            .chartYScale(domain: 0...(maxVal > 0 ? maxVal * 1.18 : 1))
+            .chartXAxis {
+              AxisMarks(values: [0, 4, 8, 12, 16, 20]) { value in
+                AxisValueLabel {
+                  if let h = value.as(Int.self) {
+                    Text(String(format: "%02d:00", h))
+                      .font(.caption2.monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartYAxis {
+              AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+                  .foregroundStyle(NativePalette.border.opacity(0.75))
+                AxisValueLabel {
+                  if let v = value.as(Double.self) {
+                    Text(formatAxisValue(v))
+                      .font(.caption2.monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartOverlay { proxy in
+              GeometryReader { geo in
+                Rectangle()
+                  .fill(.clear)
+                  .contentShape(Rectangle())
+                  .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                      guard let plotFrame = proxy.plotFrame else { return }
+                      let plotRect = geo[plotFrame]
+                      let relX = location.x - plotRect.origin.x
+                      if relX >= 0, relX <= plotRect.width,
+                        let rawHour: Double = proxy.value(atX: relX)
+                      {
+                        let idx = Int(rawHour.rounded())
+                        hoveredHour = (0..<24).contains(idx) ? idx : nil
+                      } else {
+                        hoveredHour = nil
+                      }
+                    case .ended:
+                      hoveredHour = nil
+                    }
+                  }
+              }
+            }
+            .frame(height: 152)
+
+            if !mh.models.isEmpty {
+              Divider()
+              VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(mh.models.prefix(4)), id: \.name) { m in
+                  let ratio = max(0.03, min(1.0, maxModelCount > 0 ? Double(m.count) / maxModelCount : 0))
+                  VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                      RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(barTint)
+                        .frame(width: 7, height: 7)
+                      Text(m.name)
+                        .font(.caption.monospaced().weight(.medium))
+                        .foregroundStyle(NativePalette.textPrimary)
+                        .lineLimit(1)
+                      Spacer()
+                      Text(model.L("\(m.count) 次请求", "\(m.count) turns"))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(NativePalette.textSecondary)
+                    }
+                    GeometryReader { barGeo in
+                      ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(NativePalette.surfaceSubtle)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(barTint.opacity(0.85))
+                          .frame(width: max(4, barGeo.size.width * ratio))
+                      }
+                    }
+                    .frame(height: 4)
+                  }
+                }
+              }
+            }
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 12)
+        }
+      }
+
+      private func usageTooltip(for bucket: MonitorHourlyBucket) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(NativePalette.textPrimary)
+          HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+              .fill(barTint)
+              .frame(width: 6, height: 6)
+            Text(chartMetric == .cost ? model.L("费用", "Cost") : (chartMetric == .requests ? model.L("请求", "Reqs") : "Token"))
+              .font(.caption2)
+              .foregroundStyle(NativePalette.textSecondary)
+            Spacer(minLength: 10)
+            Text(
+              chartMetric == .cost
+                ? String(format: "$%.2f", bucket.costUSD)
+                : (chartMetric == .requests ? "\(bucket.requests)" : compactNumber(bucket.tokens))
+            )
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(NativePalette.textPrimary)
+          }
+          Divider()
+          Text(
+            model.L(
+              "Token \(compactNumber(bucket.tokens)) · \(String(format: "$%.2f", bucket.costUSD)) · \(bucket.requests) 次",
+              "\(compactNumber(bucket.tokens)) · \(String(format: "$%.2f", bucket.costUSD)) · \(bucket.requests) reqs"
+            )
+          )
+          .font(.system(size: 10).monospacedDigit())
+          .foregroundStyle(NativePalette.textSecondary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minWidth: 168)
+        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(NativePalette.border, lineWidth: 0.6)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+      }
+
+      private func chartPill(_ metric: MainUsageChartMetric, label: String) -> some View {
+        let selected = chartMetric == metric
+        return Button {
+          withAnimation(.snappy(duration: 0.14)) {
+            chartMetric = metric
+          }
+        } label: {
+          Text(label)
+            .font(.caption.weight(selected ? .semibold : .medium))
+            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+              selected ? NativePalette.surfaceSubtle : Color.clear,
+              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+      }
+    #endif
   }
 
   // MARK: - Network & MCP
 
+  private enum MainNetworkChartMetric: String, CaseIterable, Identifiable {
+    case requests
+    case bytes
+    var id: String { rawValue }
+  }
+
   private struct MonitorNetworkPane: View {
     @Bindable var model: NativeAppModel
     let data: MonitorResponse
+    @State private var chartMetric: MainNetworkChartMetric = .requests
+    @State private var hoveredHour: Int? = nil
+
+    private var barTint: Color {
+      chartMetric == .bytes ? Color(red: 0.08, green: 0.56, blue: 0.68) : NativePalette.accent
+    }
+
+    private func metricValue(for bucket: MonitorHourlyBucket) -> Double {
+      chartMetric == .bytes ? Double(bucket.networkBytes) : Double(bucket.networkRequests)
+    }
+
+    private func formatAxisValue(_ raw: Double) -> String {
+      if chartMetric == .requests {
+        return String(format: "%.0f", raw)
+      }
+      if raw <= 0 { return "0" }
+      if raw >= 1_048_576 { return String(format: "%.0fM", raw / 1_048_576) }
+      if raw >= 1_024 { return String(format: "%.0fK", raw / 1_024) }
+      return String(format: "%.0fB", raw)
+    }
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        #if canImport(Charts)
+          networkChartSection
+        #endif
         NativeSection(model.L("访问的网站与连接", "Outbound Connections")) {
           if data.domains.isEmpty {
             NativeEmptyCardRow(text: model.L("还没有联网记录（开代理后自动记录）", "No connections yet (recorded when proxy is on)"))
@@ -390,6 +712,206 @@
         }
       }
     }
+
+    #if canImport(Charts)
+      private var networkChartSection: some View {
+        let buckets = data.hourlyUsage
+        let maxVal = buckets.map(metricValue).max() ?? 0
+        var byHost: [String: (count: Int, bytes: Int)] = [:]
+        for d in data.domains {
+          var acc = byHost[d.host] ?? (0, 0)
+          acc.count += d.count
+          acc.bytes += d.totalBytes
+          byHost[d.host] = acc
+        }
+        let topHosts = byHost.map { (host: $0.key, count: $0.value.count, bytes: $0.value.bytes) }
+          .sorted {
+            chartMetric == .bytes && $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.count > $1.count
+          }
+          .prefix(4)
+        let maxHostVal = Double(topHosts.map { chartMetric == .bytes ? $0.bytes : $0.count }.max() ?? 1)
+
+        return NativeSection(model.L("网络趋势", "Network Activity")) {
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+              netPill(.requests, label: model.L("请求", "Requests"))
+              netPill(.bytes, label: model.L("流量", "Traffic"))
+              Spacer()
+            }
+
+            Chart {
+              ForEach(buckets, id: \.hour) { bucket in
+                let isHovered = hoveredHour == bucket.hour
+                BarMark(
+                  x: .value("Hour", bucket.hour),
+                  y: .value("Value", metricValue(for: bucket)),
+                  width: .fixed(13)
+                )
+                .foregroundStyle(
+                  hoveredHour == nil || isHovered
+                    ? barTint
+                    : barTint.opacity(0.32)
+                )
+                .cornerRadius(3)
+              }
+
+              if let h = hoveredHour,
+                let bucket = buckets.first(where: { $0.hour == h })
+              {
+                RuleMark(x: .value("Hovered", h))
+                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                  .annotation(
+                    position: .top,
+                    spacing: 6,
+                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                  ) {
+                    VStack(alignment: .leading, spacing: 4) {
+                      Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                      Text(
+                        model.L(
+                          "\(bucket.networkRequests) 次请求 · \(formatByteCount(bucket.networkBytes))",
+                          "\(bucket.networkRequests) reqs · \(formatByteCount(bucket.networkBytes))"
+                        )
+                      )
+                      .font(.caption2.monospacedDigit())
+                      .foregroundStyle(NativePalette.textSecondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                      RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.6)
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                  }
+              }
+            }
+            .chartXScale(domain: -0.5...23.5)
+            .chartYScale(domain: 0...(maxVal > 0 ? maxVal * 1.18 : 1))
+            .chartXAxis {
+              AxisMarks(values: [0, 4, 8, 12, 16, 20]) { value in
+                AxisValueLabel {
+                  if let h = value.as(Int.self) {
+                    Text(String(format: "%02d:00", h))
+                      .font(.caption2.monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartYAxis {
+              AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+                  .foregroundStyle(NativePalette.border.opacity(0.75))
+                AxisValueLabel {
+                  if let v = value.as(Double.self) {
+                    Text(formatAxisValue(v))
+                      .font(.caption2.monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartOverlay { proxy in
+              GeometryReader { geo in
+                Rectangle()
+                  .fill(.clear)
+                  .contentShape(Rectangle())
+                  .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                      guard let plotFrame = proxy.plotFrame else { return }
+                      let plotRect = geo[plotFrame]
+                      let relX = location.x - plotRect.origin.x
+                      if relX >= 0, relX <= plotRect.width,
+                        let rawHour: Double = proxy.value(atX: relX)
+                      {
+                        let idx = Int(rawHour.rounded())
+                        hoveredHour = (0..<24).contains(idx) ? idx : nil
+                      } else {
+                        hoveredHour = nil
+                      }
+                    case .ended:
+                      hoveredHour = nil
+                    }
+                  }
+              }
+            }
+            .frame(height: 140)
+
+            if !topHosts.isEmpty {
+              Divider()
+              VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(topHosts), id: \.host) { item in
+                  let val = Double(chartMetric == .bytes ? item.bytes : item.count)
+                  let ratio = max(0.03, min(1.0, maxHostVal > 0 ? val / maxHostVal : 0))
+                  VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                      RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(barTint)
+                        .frame(width: 7, height: 7)
+                      Text(item.host)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(NativePalette.textPrimary)
+                        .lineLimit(1)
+                      Spacer()
+                      Text(
+                        chartMetric == .bytes && item.bytes > 0
+                          ? formatByteCount(item.bytes)
+                          : model.L("\(item.count) 次", "\(item.count) reqs")
+                      )
+                      .font(.caption.monospacedDigit())
+                      .foregroundStyle(NativePalette.textSecondary)
+                    }
+                    GeometryReader { barGeo in
+                      ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(NativePalette.surfaceSubtle)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(barTint.opacity(0.85))
+                          .frame(width: max(4, barGeo.size.width * ratio))
+                      }
+                    }
+                    .frame(height: 4)
+                  }
+                }
+              }
+            }
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 12)
+        }
+      }
+
+      private func netPill(_ metric: MainNetworkChartMetric, label: String) -> some View {
+        let selected = chartMetric == metric
+        return Button {
+          withAnimation(.snappy(duration: 0.14)) {
+            chartMetric = metric
+          }
+        } label: {
+          Text(label)
+            .font(.caption.weight(selected ? .semibold : .medium))
+            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+              selected ? NativePalette.surfaceSubtle : Color.clear,
+              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+      }
+    #endif
   }
 
   // MARK: - Errors
