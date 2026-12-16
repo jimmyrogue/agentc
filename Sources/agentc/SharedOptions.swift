@@ -49,9 +49,11 @@ struct SharedOptions: ParsableArguments {
   @Option(name: .long, help: "Custom profile directory path (overrides --profile).")
   var profileDir: String?
 
+  static let defaultImage = "ghcr.io/jimmyrogue/agentc:latest"
+
   @Option(
     name: .shortAndLong,
-    help: "Container image reference (default: ghcr.io/laosb/claudec:latest).")
+    help: "Container image reference (default: ghcr.io/jimmyrogue/agentc:latest).")
   var image: String?
 
   @Option(
@@ -484,7 +486,7 @@ extension SharedOptions {
 
   /// Resolve image reference. CLI flag → project settings → default.
   func resolveImage(projectSettings: ProjectSettings? = nil) -> String {
-    image ?? projectSettings?.agent?.image ?? "ghcr.io/laosb/claudec:latest"
+    image ?? projectSettings?.agent?.image ?? Self.defaultImage
   }
 
   /// Resolve container hostname. CLI flag → project settings → default ("dev").

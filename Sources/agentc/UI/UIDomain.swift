@@ -1122,7 +1122,7 @@ final class UIService: Sendable {
           if !hasUserImage {
             setupState.withLock { $0.currentStep = "image" }
             try await runtime.prepare()
-            _ = try await runtime.pullImage(ref: "ghcr.io/laosb/claudec:latest")
+            _ = try await runtime.pullImage(ref: SharedOptions.defaultImage)
           }
         }
       #endif
@@ -1877,7 +1877,7 @@ final class UIService: Sendable {
       let wsName = wsURL.lastPathComponent
       let settings = try? ProjectSettings.findLocatedValidated(from: wsURL)?.settings
       let rawImage = settings?.agent?.image?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let ref = (rawImage?.isEmpty == false) ? rawImage! : "ghcr.io/laosb/claudec:latest"
+      let ref = (rawImage?.isEmpty == false) ? rawImage! : SharedOptions.defaultImage
       map[ref, default: []].append(wsName)
     }
     return map
@@ -2622,7 +2622,7 @@ final class UIService: Sendable {
         parts.append("-p")
         parts.append(shellQuoteIfNeeded(profile))
       }
-      if let image = agent.image, !image.isEmpty, image != "ghcr.io/laosb/claudec:latest" {
+      if let image = agent.image, !image.isEmpty, image != SharedOptions.defaultImage {
         parts.append("-i")
         parts.append(shellQuoteIfNeeded(image))
       }

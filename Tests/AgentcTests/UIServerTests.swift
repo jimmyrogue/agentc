@@ -177,7 +177,7 @@ struct UIServerTests {
 
     let newSettings = ProjectSettings(
       agent: .init(
-        image: "ghcr.io/laosb/claudec:latest",
+        image: "ghcr.io/jimmyrogue/agentc:latest",
         hostname: "dev-box",
         timezone: "America/Los_Angeles",
         locale: "en_US.UTF-8",
@@ -540,7 +540,7 @@ struct UIServerTests {
         profile: "default",
         configurations: ["claude"],
         primaryAgent: "claude",
-        image: "ghcr.io/laosb/claudec:latest",
+        image: "ghcr.io/jimmyrogue/agentc:latest",
         runtime: "apple-container"
       )
     )

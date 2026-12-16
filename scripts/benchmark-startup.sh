@@ -71,7 +71,7 @@ done
 
 if [[ ${#IMAGES[@]} -eq 0 ]]; then
   # A small image and a larger development image, so unpack cost is visible.
-  IMAGES=("docker.io/library/alpine:latest" "ghcr.io/laosb/claudec:latest")
+  IMAGES=("docker.io/library/alpine:latest" "ghcr.io/jimmyrogue/agentc:latest")
 fi
 if [[ ${#PROFILE_FILE_COUNTS[@]} -eq 0 ]]; then
   PROFILE_FILE_COUNTS=(0)

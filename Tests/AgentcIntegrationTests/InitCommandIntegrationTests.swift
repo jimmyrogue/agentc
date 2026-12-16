@@ -30,7 +30,7 @@ struct InitCommandIntegrationTests {
     let data = try Data(contentsOf: settingsPath)
     let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
     let agent = json["agent"] as! [String: Any]
-    #expect(agent["image"] as? String == "ghcr.io/laosb/claudec:latest")
+    #expect(agent["image"] as? String == "ghcr.io/jimmyrogue/agentc:latest")
     #expect(agent["configurations"] as? [String] == ["claude"])
     #expect(agent["mountPathScheme"] as? String == "workspace")
     #expect(agent["cpus"] as? Int == 4)

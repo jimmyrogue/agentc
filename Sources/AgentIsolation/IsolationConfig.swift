@@ -240,7 +240,7 @@ public enum OverseasPersona {
 
 /// Configuration for running an isolated agent container session.
 public struct IsolationConfig: Sendable {
-  /// Container image reference (e.g. "ghcr.io/laosb/claudec:latest").
+  /// Container image reference (e.g. "ghcr.io/jimmyrogue/agentc:latest").
   public var image: String
 
   /// Hostname assigned to the container (default: "dev").

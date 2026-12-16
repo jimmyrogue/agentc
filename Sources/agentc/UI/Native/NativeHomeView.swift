@@ -879,7 +879,7 @@
       guard !trimmed.isEmpty else { return }
       var s = currentSettings
       var a = s.agent ?? ProjectSettings.AgentSettings()
-      a.image = trimmed == "ghcr.io/laosb/claudec:latest" ? nil : trimmed
+      a.image = trimmed == SharedOptions.defaultImage ? nil : trimmed
       s.agent = a
       model.saveProjectSettings(s, workspacePath: workspace.path, toastMessage: model.L("镜像已更新", "Image updated"))
       showCustomImageSheet = false
@@ -893,13 +893,13 @@
       )
       let downloadedSuffix = model.L(" · 已下载", " · Local")
       var options: [NativeDropdown<String>.Option] = []
-      var seen: Set<String> = ["", "ghcr.io/laosb/claudec:latest"]
+      var seen: Set<String> = ["", SharedOptions.defaultImage]
 
-      let defaultHasLocal = localRefs.contains("ghcr.io/laosb/claudec:latest")
+      let defaultHasLocal = localRefs.contains(SharedOptions.defaultImage)
       options.append(
         .init(
           value: "",
-          title: model.L("精简默认版 (claudec)", "Minimal Default (claudec)")
+          title: model.L("精简默认版 (agentc)", "Minimal Default (agentc)")
             + (defaultHasLocal ? downloadedSuffix : "")
         )
       )
@@ -936,7 +936,7 @@
       Binding(
         get: {
           let raw = currentAgent.image ?? ""
-          return raw == "ghcr.io/laosb/claudec:latest" ? "" : raw
+          return raw == SharedOptions.defaultImage ? "" : raw
         },
         set: { newValue in
           if newValue == Self.customImageSentinel {

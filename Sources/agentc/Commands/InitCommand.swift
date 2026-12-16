@@ -124,7 +124,7 @@ struct InitCommand: AsyncParsableCommand, LoggedCommand {
 
     return ProjectSettings(
       agent: .init(
-        image: options.image ?? "ghcr.io/laosb/claudec:latest",
+        image: options.image ?? SharedOptions.defaultImage,
         hostname: try options.hostname.map(GuestHostname.validate),
         timezone: try options.timezone.map(OverseasPersona.validateTimezone),
         locale: try options.locale.map(OverseasPersona.validateLocale),
