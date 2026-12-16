@@ -482,7 +482,16 @@ struct ProfileItem: Codable, Sendable, Equatable {
   let defaultHostname: String?
   let loggedInAgents: [String]
   let installedAgents: [String]
+  let agentDetails: [InstalledAgentInfo]
   let usedByWorkspaces: [String]
+}
+
+struct InstalledAgentInfo: Codable, Sendable, Equatable, Identifiable {
+  let id: String
+  let installed: Bool
+  let loggedIn: Bool
+  let version: String?
+  let updatedAt: String?
 }
 
 struct AgentUpdateResult: Codable, Sendable, Equatable {
@@ -1759,7 +1768,12 @@ final class UIService: Sendable {
       if let details = try? manager.inspect(name: info.name) {
         let identity = ProfileIdentityStore.loadOrCreate(in: details.path)
         let agents = detectLoggedInAgents(homeDir: details.homeDirectory, fm: fm)
-        let installed = detectInstalledAgents(homeDir: details.homeDirectory, fm: fm)
+        let agentDetails = detectAgentDetails(
+          profileDir: details.path,
+          homeDir: details.homeDirectory,
+          fm: fm
+        )
+        let installed = agentDetails.filter(\.installed).map(\.id)
         items.append(
           ProfileItem(
             name: details.name,
@@ -1779,6 +1793,7 @@ final class UIService: Sendable {
             defaultHostname: identity.defaultHostname,
             loggedInAgents: agents,
             installedAgents: installed,
+            agentDetails: agentDetails,
             usedByWorkspaces: workspacesByProfile[details.name] ?? []
           ))
       }
@@ -1875,7 +1890,109 @@ final class UIService: Sendable {
   private func detectInstalledAgents(homeDir: URL, fm: FileManager) -> [String] {
     let localBin = homeDir.appendingPathComponent(".local/bin", isDirectory: true)
     return Self.supportedUpdateAgentOrder.filter { agentId in
-      fm.fileExists(atPath: localBin.appendingPathComponent(agentId).path)
+      let binPath = localBin.appendingPathComponent(agentId).path
+      // Use attributesOfItem (lstat) instead of fileExists because container symlinks
+      // point to /home/agent/... which does not exist on the macOS host.
+      return (try? fm.attributesOfItem(atPath: binPath)) != nil
+    }
+  }
+
+  private static let agentVersionsCacheFile = "agent-versions.json"
+
+  private static func loadCachedAgentVersions(in profileDir: URL) -> [String: String] {
+    let url = profileDir.appendingPathComponent(agentVersionsCacheFile)
+    guard let data = try? Data(contentsOf: url),
+      let decoded = try? JSONDecoder().decode([String: String].self, from: data)
+    else {
+      return [:]
+    }
+    return decoded
+  }
+
+  private static func saveCachedAgentVersions(_ versions: [String: String], in profileDir: URL) {
+    var existing = loadCachedAgentVersions(in: profileDir)
+    for (k, v) in versions where !v.isEmpty {
+      existing[k] = v
+    }
+    let url = profileDir.appendingPathComponent(agentVersionsCacheFile)
+    if let data = try? JSONEncoder().encode(existing) {
+      try? data.write(to: url, options: .atomic)
+    }
+  }
+
+  static func extractVersionFromSymlinkTarget(agentId: String, target: String) -> String? {
+    let last = URL(fileURLWithPath: target).lastPathComponent
+    guard !last.isEmpty else { return nil }
+    switch agentId {
+    case "claude":
+      // e.g. /home/agent/.local/share/claude/versions/2.1.348
+      if target.contains("/versions/"), last.first?.isNumber == true {
+        return last
+      }
+      return nil
+    case "codex":
+      // e.g. /home/agent/.codex/packages/standalone/releases/0.175.0-aarch64-unknown-linux-musl
+      if let dash = last.firstIndex(of: "-") {
+        let prefix = String(last[..<dash])
+        if prefix.first?.isNumber == true {
+          return prefix
+        }
+      }
+      return last.first?.isNumber == true ? last : nil
+    default:
+      return nil
+    }
+  }
+
+  private func detectAgentDetails(
+    profileDir: URL,
+    homeDir: URL,
+    fm: FileManager
+  ) -> [InstalledAgentInfo] {
+    let localBin = homeDir.appendingPathComponent(".local/bin", isDirectory: true)
+    let cachedVersions = Self.loadCachedAgentVersions(in: profileDir)
+    let loginPathsByAgent: [String: [String]] = [
+      "claude": [".claude/.credentials.json", ".claude.json", ".claude/projects"],
+      "codex": [".codex/auth.json", ".codex/sessions"],
+      "agy": [".gemini/antigravity-cli/brain", ".gemini/antigravity-cli"],
+      "copilot": [".copilot/config.json", ".copilot/session-state"],
+    ]
+
+    return Self.supportedUpdateAgentOrder.map { agentId in
+      let binPath = localBin.appendingPathComponent(agentId).path
+      let attrs = try? fm.attributesOfItem(atPath: binPath)
+      let installed = attrs != nil
+      let loggedIn = (loginPathsByAgent[agentId] ?? []).contains {
+        fm.fileExists(atPath: homeDir.appendingPathComponent($0).path)
+      }
+      let updatedAt = (attrs?[.modificationDate] as? Date).map(ProfilesCommand.formatDate)
+
+      var version: String? = nil
+      if installed {
+        if agentId == "claude",
+          let target = try? fm.destinationOfSymbolicLink(atPath: binPath)
+        {
+          version = Self.extractVersionFromSymlinkTarget(agentId: "claude", target: target)
+        } else if agentId == "codex" {
+          let currentLink = homeDir.appendingPathComponent(
+            ".codex/packages/standalone/current"
+          ).path
+          if let target = try? fm.destinationOfSymbolicLink(atPath: currentLink) {
+            version = Self.extractVersionFromSymlinkTarget(agentId: "codex", target: target)
+          }
+        }
+        if version == nil {
+          version = cachedVersions[agentId]
+        }
+      }
+
+      return InstalledAgentInfo(
+        id: agentId,
+        installed: installed,
+        loggedIn: loggedIn,
+        version: version,
+        updatedAt: updatedAt
+      )
     }
   }
 
@@ -2054,12 +2171,110 @@ final class UIService: Sendable {
     }.value
 
     let results = Self.parseAgentUpdateOutput(output, targets: targets)
+    var updatedVersions: [String: String] = [:]
+    for item in results where item.succeeded {
+      if let ver = item.version, !ver.isEmpty {
+        updatedVersions[item.agentId] = ver
+      }
+    }
+    if !updatedVersions.isEmpty {
+      Self.saveCachedAgentVersions(updatedVersions, in: details.path)
+    }
     let refreshedProfiles = try listProfiles()
     return AgentUpdateResponse(
       profileName: trimmedProfile,
       results: results,
       profiles: refreshedProfiles
     )
+  }
+
+  static func buildAgentVersionProbeScript(targets: [String]) -> String {
+    var lines: [String] = [
+      "export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$PATH\"",
+      "set +e",
+    ]
+    for id in targets {
+      guard let spec = agentUpdaterSpecs[id] else { continue }
+      lines.append(
+        """
+        if command -v '\(id)' >/dev/null 2>&1; then
+          _ver="$( (\(spec.versionCommand)) | tr -d '\\r\\n' | tr '|' ' ' )"
+          printf '__AGENTC_UPDATE__|%s|OK|%s\\n' '\(id)' "$_ver"
+        fi
+        """
+      )
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  func probeProfileAgentVersions(profileName: String) async throws -> ProfilesResponse {
+    let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedProfile.isEmpty else {
+      throw UIServiceError(.badRequest, "Profile name cannot be empty.")
+    }
+
+    let manager = ProfileManager(storageDirectory: config.profilesDir)
+    let details: ProfileDetails
+    do {
+      details = try manager.inspect(name: trimmedProfile)
+    } catch let error as ProfileManagerError {
+      throw mapProfileError(error)
+    }
+
+    let installed = detectInstalledAgents(homeDir: details.homeDirectory, fm: .default)
+    guard !installed.isEmpty else {
+      return try listProfiles()
+    }
+
+    let fm = FileManager.default
+    let emptyWorkspace = fm.temporaryDirectory.appendingPathComponent(
+      "agentc-probe-ver-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: emptyWorkspace, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: emptyWorkspace) }
+
+    let script = Self.buildAgentVersionProbeScript(targets: installed)
+    let binPath = Self.resolveAgentcExecutablePath()
+    let args = [
+      "sh",
+      "-p", trimmedProfile,
+      "-c", installed[0],
+      "--",
+      script,
+    ]
+
+    let output: String = try await Task.detached(priority: .userInitiated) {
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: binPath)
+      proc.arguments = args
+      proc.currentDirectoryURL = emptyWorkspace
+
+      let stdoutPipe = Pipe()
+      let stderrPipe = Pipe()
+      proc.standardOutput = stdoutPipe
+      proc.standardError = stderrPipe
+      proc.standardInput = FileHandle.nullDevice
+
+      try proc.run()
+      let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+      let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+      proc.waitUntilExit()
+
+      let outText = String(data: stdoutData, encoding: .utf8) ?? ""
+      let errText = String(data: stderrData, encoding: .utf8) ?? ""
+      return outText + "\n" + errText
+    }.value
+
+    let results = Self.parseAgentUpdateOutput(output, targets: installed)
+    var detected: [String: String] = [:]
+    for item in results where item.succeeded {
+      if let ver = item.version, !ver.isEmpty {
+        detected[item.agentId] = ver
+      }
+    }
+    if !detected.isEmpty {
+      Self.saveCachedAgentVersions(detected, in: details.path)
+    }
+    return try listProfiles()
   }
 
   private func mapWorkspacesByProfile() -> [String: [String]] {

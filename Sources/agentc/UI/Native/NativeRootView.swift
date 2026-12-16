@@ -32,6 +32,16 @@
 
               NativeSidebarSectionHeader(title: model.L("全局", "Global"))
 
+              let anyAgentUpdating = !model.updatingAgentProfiles.isEmpty
+              NativeSidebarRow(
+                title: model.L("Agent 管理", "Agents"),
+                systemName: "sparkles",
+                isSelected: model.route == .agents,
+                iconTint: anyAgentUpdating ? NativePalette.accent : nil,
+                iconEffect: anyAgentUpdating ? .pulse : .none,
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .agents } }
+              )
+
               let proxyActive = model.proxyStatus?.enabled == true
               NativeSidebarRow(
                 title: model.L("网络代理", "Network Proxy"),
@@ -148,6 +158,7 @@
           ZStack {
             NativePalette.canvas.ignoresSafeArea()
             persistentRoutePage(.workspaces) { NativeHomeView(model: model) }
+            persistentRoutePage(.agents) { NativeAgentsView(model: model) }
             persistentRoutePage(.monitor) { NativeMonitorView(model: model) }
             persistentRoutePage(.projectSettings) { ProjectSettingsHubView(model: model) }
             persistentRoutePage(.proxy) { GlobalProxySettingsPane(model: model) }

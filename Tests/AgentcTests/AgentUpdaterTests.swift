@@ -38,4 +38,26 @@ struct AgentUpdaterTests {
     #expect(!results[2].succeeded)
     #expect(results[2].error == "No update status reported")
   }
+
+  @Test("Extracts claude and codex versions from container symlink targets")
+  func extractsSymlinkVersions() {
+    #expect(
+      UIService.extractVersionFromSymlinkTarget(
+        agentId: "claude",
+        target: "/home/agent/.local/share/claude/versions/2.1.348"
+      ) == "2.1.348"
+    )
+    #expect(
+      UIService.extractVersionFromSymlinkTarget(
+        agentId: "codex",
+        target: "/home/agent/.codex/packages/standalone/releases/0.175.0-aarch64-unknown-linux-musl"
+      ) == "0.175.0"
+    )
+    #expect(
+      UIService.extractVersionFromSymlinkTarget(
+        agentId: "agy",
+        target: "/home/agent/.local/bin/agy"
+      ) == nil
+    )
+  }
 }

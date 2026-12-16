@@ -7,6 +7,7 @@
 
   enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
+    case agents
     case monitor
     case projectSettings
     case proxy
@@ -119,6 +120,8 @@
     var isDetectingPersona = false
     var isUpdatingConfigs = false
     var updatingAgentProfiles: Set<String> = []
+    var updatingAgentKeys: Set<String> = []
+    var probingAgentProfiles: Set<String> = []
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
     var monitorEventKindFilter: String = "all"
@@ -1045,8 +1048,13 @@
 
     func updateProfileAgents(profileName: String, agentId: String? = nil) async {
       guard !updatingAgentProfiles.contains(profileName) else { return }
+      let key = "\(profileName):\(agentId ?? "*")"
       updatingAgentProfiles.insert(profileName)
-      defer { updatingAgentProfiles.remove(profileName) }
+      updatingAgentKeys.insert(key)
+      defer {
+        updatingAgentProfiles.remove(profileName)
+        updatingAgentKeys.remove(key)
+      }
 
       let targetLabel = agentId ?? L("全部已装 Agent", "installed agents")
       showToast(L("正在更新「\(profileName)」的 \(targetLabel)…", "Updating \(targetLabel) in '\(profileName)'…"))
@@ -1078,6 +1086,20 @@
             isError: true
           )
         }
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func probeProfileAgentVersions(profileName: String) async {
+      guard !probingAgentProfiles.contains(profileName) else { return }
+      probingAgentProfiles.insert(profileName)
+      defer { probingAgentProfiles.remove(profileName) }
+      do {
+        self.profiles = try await service.probeProfileAgentVersions(profileName: profileName)
+        showToast(L("已刷新「\(profileName)」的 Agent 版本", "Refreshed agent versions for '\(profileName)'"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {
