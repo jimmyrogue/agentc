@@ -348,7 +348,7 @@
 
       private var usageChartCard: some View {
         let buckets = model.monitorData?.hourlyUsage ?? (0..<24).map {
-          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0)
+          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0, skillCalls: 0, mcpCalls: 0)
         }
         let maxVal = buckets.map(chartMetricValue).max() ?? 0
         let topModel = model.monitorData?.modelHealth.models.first
@@ -839,7 +839,7 @@
 
       private var networkChartCard: some View {
         let buckets = model.monitorData?.hourlyUsage ?? (0..<24).map {
-          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0)
+          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0, skillCalls: 0, mcpCalls: 0)
         }
         let maxVal = buckets.map(networkMetricValue).max() ?? 0
         let totalReqs = buckets.reduce(0) { $0 + $1.networkRequests }

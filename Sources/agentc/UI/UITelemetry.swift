@@ -115,6 +115,8 @@ struct MonitorHourlyBucket: Codable, Sendable, Equatable {
   let requests: Int
   let networkRequests: Int
   let networkBytes: Int
+  let skillCalls: Int
+  let mcpCalls: Int
 }
 
 struct MonitorResponse: Codable, Sendable, Equatable {
@@ -136,7 +138,7 @@ struct MonitorResponse: Codable, Sendable, Equatable {
 
 enum UITelemetry {
   private static let maxLogFilesPerAgent = 40
-  private static let maxTailBytesPerFile = 4 * 1024 * 1024
+  private static let maxTailBytesPerFile = 16 * 1024 * 1024
 
   private struct SnapshotCacheKey: Hashable, Sendable {
     let telemetryDir: String
@@ -355,7 +357,18 @@ enum UITelemetry {
     var telemetryHits = 0
     var hourlyNetRequests = Array(repeating: 0, count: 24)
     var hourlyNetBytes = Array(repeating: 0, count: 24)
+    var hourlySkillCalls = Array(repeating: 0, count: 24)
+    var hourlyMCPCalls = Array(repeating: 0, count: 24)
     let calendar = Calendar.current
+    let recordHourlyExt: (Date, Bool) -> Void = { date, isSkill in
+      let h = calendar.component(.hour, from: date)
+      guard (0..<24).contains(h) else { return }
+      if isSkill {
+        hourlySkillCalls[h] += 1
+      } else {
+        hourlyMCPCalls[h] += 1
+      }
+    }
     let oneHourAgo = now.addingTimeInterval(-3600)
 
     var skillMap: [String: CounterAcc] = [:]
@@ -425,6 +438,7 @@ enum UITelemetry {
       switch event.kind {
       case .mcp:
         mcpCalls += 1
+        recordHourlyExt(event.timestamp, false)
         let key = event.toolName ?? event.method ?? event.title
         var acc = mcpMap[key] ?? CounterAcc()
         acc.count += 1
@@ -604,7 +618,8 @@ enum UITelemetry {
         rateLimitErrors: &rateLimitErrors,
         rawErrors: &rawErrors,
         rawFeed: &rawFeed,
-        recordHourly: recordHourly
+        recordHourly: recordHourly,
+        recordHourlyExt: recordHourlyExt
       )
     }
 
@@ -626,7 +641,8 @@ enum UITelemetry {
         toolMap: &toolMap,
         rawErrors: &rawErrors,
         rawFeed: &rawFeed,
-        recordHourly: recordHourly
+        recordHourly: recordHourly,
+        recordHourlyExt: recordHourlyExt
       )
     }
 
@@ -648,7 +664,8 @@ enum UITelemetry {
         toolMap: &toolMap,
         rawErrors: &rawErrors,
         rawFeed: &rawFeed,
-        recordHourly: recordHourly
+        recordHourly: recordHourly,
+        recordHourlyExt: recordHourlyExt
       )
     }
 
@@ -668,7 +685,8 @@ enum UITelemetry {
         toolMap: &toolMap,
         rawErrors: &rawErrors,
         rawFeed: &rawFeed,
-        recordHourly: recordHourly
+        recordHourly: recordHourly,
+        recordHourlyExt: recordHourlyExt
       )
     }
 
@@ -805,7 +823,9 @@ enum UITelemetry {
         costUSD: (hourlyCost[h] * 10000).rounded() / 10000,
         requests: hourlyRequests[h],
         networkRequests: hourlyNetRequests[h],
-        networkBytes: hourlyNetBytes[h]
+        networkBytes: hourlyNetBytes[h],
+        skillCalls: hourlySkillCalls[h],
+        mcpCalls: hourlyMCPCalls[h]
       )
     }
 
@@ -953,7 +973,8 @@ enum UITelemetry {
     rateLimitErrors: inout Int,
     rawErrors: inout [RawError],
     rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void
+    recordHourly: (Date, Int, Double) -> Void,
+    recordHourlyExt: (Date, Bool) -> Void
   ) {
     let fallbackDate =
       (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
@@ -990,6 +1011,33 @@ enum UITelemetry {
 
       guard let message = obj["message"] as? [String: Any] else { continue }
       let model = (message["model"] as? String) ?? "claude-sonnet"
+
+      // Detect user-invoked slash skills (<command-name>/skill-name</command-name>)
+      if let contentStr = message["content"] as? String,
+        let startRange = contentStr.range(of: "<command-name>"),
+        let endRange = contentStr.range(of: "</command-name>", range: startRange.upperBound..<contentStr.endIndex)
+      {
+        var cmdName = String(contentStr[startRange.upperBound..<endRange.lowerBound])
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        if cmdName.hasPrefix("/") { cmdName.removeFirst() }
+        let builtinCommands: Set<String> = [
+          "clear", "help", "compact", "exit", "quit", "doctor", "theme", "statusline",
+          "plugin", "reload-plugins", "config", "model", "cost", "login", "logout",
+          "mcp", "memory", "permissions", "resume", "review", "vim", "init", "bug", "rename",
+        ]
+        if !cmdName.isEmpty, !builtinCommands.contains(cmdName.lowercased()) {
+          skillCalls += 1
+          recordHourlyExt(ts, true)
+          var acc = skillMap[cmdName] ?? CounterAcc()
+          acc.count += 1
+          if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
+          acc.subtitle = "Slash"
+          skillMap[cmdName] = acc
+          rawFeed.append(
+            RawFeed(date: ts, kind: "skill", title: "/\(cmdName)", detail: "Skill", workspace: wsLabel, ok: true)
+          )
+        }
+      }
 
       if let usage = message["usage"] as? [String: Any] {
         let msgId = message["id"] as? String
@@ -1028,6 +1076,7 @@ enum UITelemetry {
           let inputObj = block["input"] as? [String: Any]
           if name == "Skill", let skillName = inputObj?["skill"] as? String, !skillName.isEmpty {
             skillCalls += 1
+            recordHourlyExt(ts, true)
             var acc = skillMap[skillName] ?? CounterAcc()
             acc.count += 1
             if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
@@ -1036,8 +1085,25 @@ enum UITelemetry {
             rawFeed.append(
               RawFeed(date: ts, kind: "skill", title: skillName, detail: "Skill", workspace: wsLabel, ok: true)
             )
+          } else if name == "Read",
+            let fp = (inputObj?["file_path"] as? String) ?? (inputObj?["path"] as? String),
+            fp.contains("/skills/") && fp.contains("SKILL.md")
+          {
+            let parts = fp.split(separator: "/")
+            let skillName = (parts.firstIndex(of: "skills").flatMap { parts.indices.contains($0 + 1) ? String(parts[$0 + 1]) : nil }) ?? "skill"
+            skillCalls += 1
+            recordHourlyExt(ts, true)
+            var acc = skillMap[skillName] ?? CounterAcc()
+            acc.count += 1
+            if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
+            acc.subtitle = "SKILL.md"
+            skillMap[skillName] = acc
+            rawFeed.append(
+              RawFeed(date: ts, kind: "skill", title: skillName, detail: "Skill", workspace: wsLabel, ok: true)
+            )
           } else if name.hasPrefix("mcp__") {
             mcpCalls += 1
+            recordHourlyExt(ts, false)
             let formatted = formatMCPToolName(name)
             var acc = mcpMap[formatted.display] ?? CounterAcc()
             acc.count += 1
@@ -1096,7 +1162,8 @@ enum UITelemetry {
     toolMap: inout [String: CounterAcc],
     rawErrors: inout [RawError],
     rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void
+    recordHourly: (Date, Int, Double) -> Void,
+    recordHourlyExt: (Date, Bool) -> Void
   ) {
     let fallbackDate =
       (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
@@ -1161,6 +1228,7 @@ enum UITelemetry {
           toolCalls += 1
           if name.hasPrefix("mcp__") {
             mcpCalls += 1
+            recordHourlyExt(ts, false)
             let formatted = formatMCPToolName(name)
             var acc = mcpMap[formatted.display] ?? CounterAcc()
             acc.count += 1
@@ -1198,7 +1266,8 @@ enum UITelemetry {
     toolMap: inout [String: CounterAcc],
     rawErrors: inout [RawError],
     rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void
+    recordHourly: (Date, Int, Double) -> Void,
+    recordHourlyExt: (Date, Bool) -> Void
   ) {
     let lines = readTailLines(from: file)
     var sessionCwd: String? = nil
@@ -1258,6 +1327,7 @@ enum UITelemetry {
                 skillName = "skill"
               }
               skillCalls += 1
+              recordHourlyExt(ts, true)
               var acc = skillMap[skillName] ?? CounterAcc(subtitle: "Antigravity")
               acc.count += 1
               if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
@@ -1267,6 +1337,7 @@ enum UITelemetry {
               )
             } else if name.hasPrefix("mcp_") || name == "call_mcp_tool" {
               mcpCalls += 1
+              recordHourlyExt(ts, false)
               let formatted: (server: String, display: String)
               if name == "call_mcp_tool",
                 let server = (args?["ServerName"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")),
@@ -1331,7 +1402,8 @@ enum UITelemetry {
     toolMap: inout [String: CounterAcc],
     rawErrors: inout [RawError],
     rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void
+    recordHourly: (Date, Int, Double) -> Void,
+    recordHourlyExt: (Date, Bool) -> Void
   ) {
     let lines = readTailLines(from: file)
     var sessionCwd: String? = nil
@@ -1375,6 +1447,7 @@ enum UITelemetry {
         toolCalls += 1
         if name.hasPrefix("mcp__") || name.hasPrefix("mcp_") {
           mcpCalls += 1
+          recordHourlyExt(ts, false)
           let formatted = formatMCPToolName(name)
           var acc = mcpMap[formatted.display] ?? CounterAcc(subtitle: formatted.server)
           acc.count += 1

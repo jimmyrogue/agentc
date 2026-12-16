@@ -60,6 +60,7 @@
             selection: $model.monitorSection,
             options: [
               .init(value: .overview, title: model.L("总览", "Overview")),
+              .init(value: .extensions, title: "Skill · MCP"),
               .init(value: .network, title: model.L("网络", "Network")),
               .init(value: .otel, title: model.L("遥测", "OTel")),
               .init(value: .errors, title: model.L("报错", "Errors")),
@@ -114,7 +115,7 @@
               sub: model.L("\(data.totals.toolCalls) 工具 · \(data.totals.skillCalls + data.totals.mcpCalls) Skill/MCP", "\(data.totals.toolCalls) tools · \(data.totals.skillCalls + data.totals.mcpCalls) ext"),
               accent: cachePct >= 50 ? NativePalette.success : NativePalette.textPrimary
             ) {
-              model.monitorSection = .overview
+              model.monitorSection = .extensions
             }
 
             Divider().frame(height: 36)
@@ -155,6 +156,8 @@
               switch model.monitorSection {
               case .overview:
                 MonitorOverviewPane(model: model, data: data)
+              case .extensions:
+                MonitorExtensionsPane(model: model, data: data)
               case .network:
                 MonitorNetworkPane(model: model, data: data)
               case .otel:
@@ -330,30 +333,6 @@
                     .foregroundStyle(.secondary)
                 }
               }
-            }
-          }
-        }
-
-        NativeSection(model.L("Skill 使用", "Skills Used")) {
-          if data.skills.isEmpty {
-            NativeEmptyCardRow(text: model.L("还没有用过 Skill", "No skills used yet"))
-          } else {
-            ForEach(Array(data.skills.prefix(12).enumerated()), id: \.element.name) { idx, sk in
-              if idx > 0 { Divider() }
-              HStack {
-                Text(sk.name).font(.callout.monospaced())
-                if let sub = sk.subtitle {
-                  NativeBadge(text: sub, color: .secondary)
-                }
-                Spacer()
-                NativeBadge(text: "\(sk.count)×", color: .accentColor)
-                Text(formatRelISO(sk.lastUsedAt))
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
-                  .frame(width: 44, alignment: .trailing)
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 9)
             }
           }
         }
@@ -582,7 +561,294 @@
     #endif
   }
 
-  // MARK: - Network & MCP
+  // MARK: - Skill & MCP
+
+  private enum MainExtChartMetric: String, CaseIterable, Identifiable {
+    case all
+    case mcp
+    case skill
+    var id: String { rawValue }
+  }
+
+  private struct MonitorExtensionsPane: View {
+    @Bindable var model: NativeAppModel
+    let data: MonitorResponse
+    @State private var chartMetric: MainExtChartMetric = .all
+    @State private var hoveredHour: Int? = nil
+
+    private var barTint: Color {
+      switch chartMetric {
+      case .skill: return Color(red: 0.56, green: 0.34, blue: 0.88)
+      case .mcp: return NativePalette.accent
+      case .all: return Color(red: 0.38, green: 0.44, blue: 0.92)
+      }
+    }
+
+    private func metricValue(for bucket: MonitorHourlyBucket) -> Int {
+      switch chartMetric {
+      case .skill: return bucket.skillCalls
+      case .mcp: return bucket.mcpCalls
+      case .all: return bucket.skillCalls + bucket.mcpCalls
+      }
+    }
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        #if canImport(Charts)
+          extChartSection
+        #endif
+
+        NativeSection(model.L("Skill 使用", "Skills Used")) {
+          if data.skills.isEmpty {
+            NativeEmptyCardRow(text: model.L("当前时间段还没有用过 Skill", "No skills used in this window"))
+          } else {
+            ForEach(Array(data.skills.prefix(20).enumerated()), id: \.offset) { idx, sk in
+              if idx > 0 { Divider() }
+              HStack {
+                Text(sk.name).font(.callout.monospaced())
+                if let sub = sk.subtitle {
+                  NativeBadge(text: sub, color: .secondary)
+                }
+                Spacer()
+                NativeBadge(text: "\(sk.count)×", color: Color(red: 0.56, green: 0.34, blue: 0.88))
+                Text(formatRelISO(sk.lastUsedAt))
+                  .font(.caption.monospacedDigit())
+                  .foregroundStyle(.secondary)
+                  .frame(width: 44, alignment: .trailing)
+              }
+              .padding(.horizontal, NativeMetrics.rowPadH)
+              .padding(.vertical, 9)
+            }
+          }
+        }
+
+        NativeSection(model.L("MCP 工具调用", "MCP Tool Calls")) {
+          if data.mcpTools.isEmpty {
+            NativeEmptyCardRow(text: model.L("暂无 MCP 调用记录", "No MCP calls yet"))
+          } else {
+            ForEach(Array(data.mcpTools.prefix(30).enumerated()), id: \.offset) { idx, m in
+              if idx > 0 { Divider() }
+              HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 6) {
+                    Text(m.name).font(.callout.monospaced())
+                    if m.errorCount > 0 {
+                      NativeBadge(text: "\(m.errorCount) err", color: .red)
+                    }
+                  }
+                  if let sub = m.subtitle {
+                    Text(sub).font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+                Spacer()
+                NativeBadge(text: "\(m.count)×", color: .secondary)
+                Text(formatRelISO(m.lastUsedAt))
+                  .font(.caption.monospacedDigit())
+                  .foregroundStyle(.secondary)
+                  .frame(width: 44, alignment: .trailing)
+              }
+              .padding(.horizontal, NativeMetrics.rowPadH)
+              .padding(.vertical, 9)
+            }
+          }
+        }
+      }
+    }
+
+    #if canImport(Charts)
+      private var extChartSection: some View {
+        let buckets = data.hourlyUsage
+        let maxVal = buckets.map(metricValue).max() ?? 0
+        let topItems: [(name: String, count: Int, tag: String)] = {
+          switch chartMetric {
+          case .skill:
+            return data.skills.prefix(4).map { ($0.name, $0.count, "Skill") }
+          case .mcp:
+            return data.mcpTools.prefix(4).map { ($0.name, $0.count, $0.subtitle ?? "MCP") }
+          case .all:
+            let merged = data.skills.map { ($0.name, $0.count, "Skill") }
+              + data.mcpTools.map { ($0.name, $0.count, $0.subtitle ?? "MCP") }
+            return Array(merged.sorted { $0.1 > $1.1 }.prefix(4))
+          }
+        }()
+        let maxItemCount = Double(topItems.map(\.count).max() ?? 1)
+
+        return NativeSection(model.L("Skill · MCP 调用趋势", "Skill & MCP Activity")) {
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+              extPill(.all, label: model.L("全部", "All"))
+              extPill(.mcp, label: "MCP (\(data.totals.mcpCalls))")
+              extPill(.skill, label: "Skill (\(data.totals.skillCalls))")
+              Spacer()
+            }
+
+            Chart {
+              ForEach(buckets, id: \.hour) { bucket in
+                let isHovered = hoveredHour == bucket.hour
+                BarMark(
+                  x: .value("Hour", bucket.hour),
+                  y: .value("Calls", metricValue(for: bucket)),
+                  width: .fixed(13)
+                )
+                .foregroundStyle(
+                  hoveredHour == nil || isHovered
+                    ? barTint
+                    : barTint.opacity(0.32)
+                )
+                .cornerRadius(3)
+              }
+
+              if let h = hoveredHour,
+                let bucket = buckets.first(where: { $0.hour == h })
+              {
+                RuleMark(x: .value("Hovered", h))
+                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                  .annotation(
+                    position: .top,
+                    spacing: 6,
+                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                  ) {
+                    VStack(alignment: .leading, spacing: 4) {
+                      Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+                        .font(.caption2.weight(.semibold).monospacedDigit())
+                      Text("Skill \(bucket.skillCalls) · MCP \(bucket.mcpCalls)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(NativePalette.textSecondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                      RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.6)
+                    )
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                  }
+              }
+            }
+            .chartXScale(domain: -0.5...23.5)
+            .chartYScale(domain: 0...(maxVal > 0 ? Double(maxVal) * 1.18 : 1))
+            .chartXAxis {
+              AxisMarks(values: [0, 4, 8, 12, 16, 20]) { value in
+                AxisValueLabel {
+                  if let h = value.as(Int.self) {
+                    Text(String(format: "%02d:00", h))
+                      .font(.caption2.monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartYAxis {
+              AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+                  .foregroundStyle(NativePalette.border.opacity(0.75))
+                AxisValueLabel {
+                  if let v = value.as(Int.self) {
+                    Text("\(v)")
+                      .font(.caption2.monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartOverlay { proxy in
+              GeometryReader { geo in
+                Rectangle()
+                  .fill(.clear)
+                  .contentShape(Rectangle())
+                  .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                      guard let plotFrame = proxy.plotFrame else { return }
+                      let plotRect = geo[plotFrame]
+                      let relX = location.x - plotRect.origin.x
+                      if relX >= 0, relX <= plotRect.width,
+                        let rawHour: Double = proxy.value(atX: relX)
+                      {
+                        let idx = Int(rawHour.rounded())
+                        hoveredHour = (0..<24).contains(idx) ? idx : nil
+                      } else {
+                        hoveredHour = nil
+                      }
+                    case .ended:
+                      hoveredHour = nil
+                    }
+                  }
+              }
+            }
+            .frame(height: 140)
+
+            if !topItems.isEmpty {
+              Divider()
+              VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(topItems.enumerated()), id: \.offset) { _, item in
+                  let ratio = max(0.03, min(1.0, maxItemCount > 0 ? Double(item.count) / maxItemCount : 0))
+                  VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                      RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(barTint)
+                        .frame(width: 7, height: 7)
+                      Text(item.name)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(NativePalette.textPrimary)
+                        .lineLimit(1)
+                      NativeBadge(text: item.tag, color: .secondary)
+                      Spacer()
+                      Text("\(item.count)×")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(NativePalette.textSecondary)
+                    }
+                    GeometryReader { barGeo in
+                      ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(NativePalette.surfaceSubtle)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(barTint.opacity(0.85))
+                          .frame(width: max(4, barGeo.size.width * ratio))
+                      }
+                    }
+                    .frame(height: 4)
+                  }
+                }
+              }
+            }
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 12)
+        }
+      }
+
+      private func extPill(_ metric: MainExtChartMetric, label: String) -> some View {
+        let selected = chartMetric == metric
+        return Button {
+          withAnimation(.snappy(duration: 0.14)) {
+            chartMetric = metric
+          }
+        } label: {
+          Text(label)
+            .font(.caption.weight(selected ? .semibold : .medium))
+            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(
+              selected ? NativePalette.surfaceSubtle : Color.clear,
+              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+      }
+    #endif
+  }
+
+  // MARK: - Network
 
   private enum MainNetworkChartMetric: String, CaseIterable, Identifiable {
     case requests
@@ -676,37 +942,6 @@
                     .frame(width: 44, alignment: .trailing)
                 }
               }
-            }
-          }
-        }
-
-        NativeSection(model.L("MCP 工具调用", "MCP Tool Calls")) {
-          if data.mcpTools.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无 MCP 调用记录", "No MCP calls yet"))
-          } else {
-            ForEach(Array(data.mcpTools.prefix(30).enumerated()), id: \.element.name) { idx, m in
-              if idx > 0 { Divider() }
-              HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(spacing: 6) {
-                    Text(m.name).font(.callout.monospaced())
-                    if m.errorCount > 0 {
-                      NativeBadge(text: "\(m.errorCount) err", color: .red)
-                    }
-                  }
-                  if let sub = m.subtitle {
-                    Text(sub).font(.caption).foregroundStyle(.secondary)
-                  }
-                }
-                Spacer()
-                NativeBadge(text: "\(m.count)×", color: .secondary)
-                Text(formatRelISO(m.lastUsedAt))
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
-                  .frame(width: 44, alignment: .trailing)
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 9)
             }
           }
         }

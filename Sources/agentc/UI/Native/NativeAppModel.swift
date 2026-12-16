@@ -24,6 +24,7 @@
 
   enum NativeMonitorSection: String, CaseIterable, Identifiable, Hashable {
     case overview
+    case extensions
     case network
     case otel
     case errors
