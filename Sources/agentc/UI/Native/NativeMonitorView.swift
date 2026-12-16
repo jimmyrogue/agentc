@@ -54,43 +54,57 @@
           .fixedSize()
         }
       } content: {
-        // Unified Filter & Sub-tab Control Bar (Geist/Radix 28pt height spec)
-        HStack(spacing: 8) {
-          NativeSegmentedControl(
-            selection: $model.monitorSection,
-            options: [
-              .init(value: .overview, title: model.L("总览", "Overview")),
-              .init(value: .extensions, title: "Skill · MCP"),
-              .init(value: .network, title: model.L("网络", "Network")),
-              .init(value: .otel, title: model.L("遥测", "OTel")),
-              .init(value: .errors, title: model.L("报错", "Errors")),
-              .init(value: .events, title: model.L("日志", "Logs")),
-            ]
-          )
+        // Adaptive Filter & Sub-tab Control Bar (single row when wide, clean 2-row wrap when compact)
+        let sectionTabs = NativeSegmentedControl(
+          selection: $model.monitorSection,
+          options: [
+            .init(value: .overview, title: model.L("总览", "Overview")),
+            .init(value: .extensions, title: "Skill · MCP"),
+            .init(value: .network, title: model.L("网络", "Network")),
+            .init(value: .otel, title: model.L("遥测", "OTel")),
+            .init(value: .errors, title: model.L("报错", "Errors")),
+            .init(value: .events, title: model.L("日志", "Logs")),
+          ]
+        )
 
-          Spacer(minLength: 8)
+        let workspacePicker = NativeDropdown(
+          selection: $model.monitorWorkspaceFilter,
+          options: [
+            .init(value: "", title: model.L("全部项目", "All Projects"))
+          ] + (model.workspaces?.workspaces ?? []).map {
+            .init(value: $0.path, title: $0.name)
+          },
+          leadingIcon: "folder"
+        )
+        .frame(width: 140)
+        .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
 
-          NativeDropdown(
-            selection: $model.monitorWorkspaceFilter,
-            options: [
-              .init(value: "", title: model.L("全部项目", "All Projects"))
-            ] + (model.workspaces?.workspaces ?? []).map {
-              .init(value: $0.path, title: $0.name)
-            },
-            leadingIcon: "folder"
-          )
-          .frame(width: 152)
-          .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
+        let windowPicker = NativeSegmentedControl(
+          selection: $model.monitorWindow,
+          options: [
+            .init(value: "24h", title: "24h"),
+            .init(value: "7d", title: model.L("7天", "7d")),
+            .init(value: "all", title: model.L("全部", "All")),
+          ]
+        )
+        .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
 
-          NativeSegmentedControl(
-            selection: $model.monitorWindow,
-            options: [
-              .init(value: "24h", title: "24h"),
-              .init(value: "7d", title: model.L("7天", "7d")),
-              .init(value: "all", title: model.L("全部", "All")),
-            ]
-          )
-          .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) {
+            sectionTabs
+            Spacer(minLength: 8)
+            workspacePicker
+            windowPicker
+          }
+
+          VStack(alignment: .leading, spacing: 8) {
+            sectionTabs
+            HStack(spacing: 8) {
+              workspacePicker
+              Spacer(minLength: 8)
+              windowPicker
+            }
+          }
         }
 
         if let data = model.monitorData {
@@ -101,7 +115,7 @@
             monitorMetricCell(
               title: model.L("Token 用量", "Tokens"),
               value: compactNumber(data.totals.totalTokens),
-              sub: String(format: "$%.2f · %@", data.totals.estimatedCostUSD, model.L("\(data.totals.totalSessions) 次会话", "\(data.totals.totalSessions) sessions")),
+              sub: String(format: "$%.2f · %@", data.totals.estimatedCostUSD, model.L("\(data.totals.totalSessions) 会话", "\(data.totals.totalSessions) sess")),
               accent: NativePalette.textPrimary
             ) {
               model.monitorSection = .overview
@@ -112,7 +126,7 @@
             monitorMetricCell(
               title: model.L("缓存命中", "Cache Hit"),
               value: "\(cachePct)%",
-              sub: model.L("\(data.totals.toolCalls) 工具 · \(data.totals.skillCalls + data.totals.mcpCalls) Skill/MCP", "\(data.totals.toolCalls) tools · \(data.totals.skillCalls + data.totals.mcpCalls) ext"),
+              sub: model.L("\(data.totals.toolCalls) 工具 · \(data.totals.skillCalls + data.totals.mcpCalls) 扩展", "\(data.totals.toolCalls) tools · \(data.totals.skillCalls + data.totals.mcpCalls) ext"),
               accent: cachePct >= 50 ? NativePalette.success : NativePalette.textPrimary
             ) {
               model.monitorSection = .extensions
@@ -206,17 +220,19 @@
       Button(action: action) {
         VStack(alignment: .leading, spacing: 3) {
           Text(title)
-            .font(.caption)
+            .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(NativePalette.textSecondary)
             .lineLimit(1)
           Text(value)
-            .font(.system(size: 20, weight: .semibold, design: .rounded).monospacedDigit())
+            .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
             .foregroundStyle(accent)
             .lineLimit(1)
+            .minimumScaleFactor(0.8)
           Text(sub)
-            .font(.caption2)
+            .font(.system(size: 11))
             .foregroundStyle(NativePalette.textTertiary)
             .lineLimit(1)
+            .truncationMode(.tail)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)

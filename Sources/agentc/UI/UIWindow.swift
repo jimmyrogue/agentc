@@ -280,9 +280,13 @@
       window.toolbarStyle = .unified
       window.titlebarAppearsTransparent = true
       window.titlebarSeparatorStyle = .none
-      window.minSize = NSSize(width: 640, height: 440)
+      window.minSize = NSSize(width: 960, height: 620)
       window.contentViewController = hostingController
-      window.setContentSize(contentRect.size)
+      let initialSize = NSSize(
+        width: max(contentRect.size.width, 1040),
+        height: max(contentRect.size.height, 680)
+      )
+      window.setContentSize(initialSize)
       window.delegate = self
       window.center()
       window.makeKeyAndOrderFront(nil)

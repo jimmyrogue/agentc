@@ -142,7 +142,7 @@
             .padding(.vertical, 9)
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-          .navigationSplitViewColumnWidth(min: 204, ideal: 220, max: 248)
+          .navigationSplitViewColumnWidth(min: 196, ideal: 212, max: 236)
           .toolbar(removing: .sidebarToggle)
         } detail: {
           ZStack {

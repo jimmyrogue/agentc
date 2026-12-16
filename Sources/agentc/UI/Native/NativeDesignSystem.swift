@@ -514,9 +514,11 @@
             }
           } label: {
             Text(opt.title)
-              .font(.callout.weight(active ? .medium : .regular))
+              .font(.system(size: 12, weight: active ? .semibold : .medium))
               .foregroundStyle(active ? NativePalette.textPrimary : NativePalette.textSecondary)
-              .padding(.horizontal, 10)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
+              .padding(.horizontal, 9)
               .frame(height: NativeMetrics.controlHeight - 4)
               .background(
                 RoundedRectangle(cornerRadius: NativeMetrics.controlRadius - 1.5, style: .continuous)
@@ -753,7 +755,7 @@
             content()
           }
           .padding(NativeMetrics.pagePadding)
-          .frame(maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
+          .frame(minWidth: 0, maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
           .frame(maxWidth: .infinity, alignment: .top)
         }
         .scrollContentBackground(.hidden)
