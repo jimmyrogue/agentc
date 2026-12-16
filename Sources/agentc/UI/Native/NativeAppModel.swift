@@ -118,6 +118,7 @@
     var isTestingProxy = false
     var isDetectingPersona = false
     var isUpdatingConfigs = false
+    var updatingAgentProfiles: Set<String> = []
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
     var monitorEventKindFilter: String = "all"
@@ -1035,6 +1036,48 @@
       do {
         let info = try await service.launchOAuthBrowser(profileName: profileName)
         showToast(L("已用同出口线路打开浏览器：\(info)", "Opened OAuth browser via \(info)"))
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func updateProfileAgents(profileName: String, agentId: String? = nil) async {
+      guard !updatingAgentProfiles.contains(profileName) else { return }
+      updatingAgentProfiles.insert(profileName)
+      defer { updatingAgentProfiles.remove(profileName) }
+
+      let targetLabel = agentId ?? L("全部已装 Agent", "installed agents")
+      showToast(L("正在更新「\(profileName)」的 \(targetLabel)…", "Updating \(targetLabel) in '\(profileName)'…"))
+
+      do {
+        let response = try await service.updateProfileAgents(
+          profileName: profileName,
+          agentId: agentId
+        )
+        self.profiles = response.profiles
+        let succeeded = response.results.filter(\.succeeded)
+        let failed = response.results.filter { !$0.succeeded }
+
+        if failed.isEmpty {
+          let details = succeeded.map { item -> String in
+            if let ver = item.version, !ver.isEmpty {
+              return "\(item.agentId) (\(ver))"
+            }
+            return item.agentId
+          }.joined(separator: "、")
+          showToast(L("已更新「\(profileName)」：\(details)", "Updated '\(profileName)': \(details)"))
+        } else {
+          let failSummary = failed.map { item -> String in
+            let reason = item.error ?? "failed"
+            return "\(item.agentId): \(reason)"
+          }.joined(separator: "; ")
+          showToast(
+            L("「\(profileName)」更新失败：\(failSummary)", "Update failed in '\(profileName)': \(failSummary)"),
+            isError: true
+          )
+        }
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {

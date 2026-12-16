@@ -481,7 +481,21 @@ struct ProfileItem: Codable, Sendable, Equatable {
   let guestMAC: String?
   let defaultHostname: String?
   let loggedInAgents: [String]
+  let installedAgents: [String]
   let usedByWorkspaces: [String]
+}
+
+struct AgentUpdateResult: Codable, Sendable, Equatable {
+  let agentId: String
+  let succeeded: Bool
+  let version: String?
+  let error: String?
+}
+
+struct AgentUpdateResponse: Codable, Sendable, Equatable {
+  let profileName: String
+  let results: [AgentUpdateResult]
+  let profiles: ProfilesResponse
 }
 
 struct ProfilesResponse: Codable, Sendable, Equatable {
@@ -1745,6 +1759,7 @@ final class UIService: Sendable {
       if let details = try? manager.inspect(name: info.name) {
         let identity = ProfileIdentityStore.loadOrCreate(in: details.path)
         let agents = detectLoggedInAgents(homeDir: details.homeDirectory, fm: fm)
+        let installed = detectInstalledAgents(homeDir: details.homeDirectory, fm: fm)
         items.append(
           ProfileItem(
             name: details.name,
@@ -1763,6 +1778,7 @@ final class UIService: Sendable {
             guestMAC: identity.guestMACString,
             defaultHostname: identity.defaultHostname,
             loggedInAgents: agents,
+            installedAgents: installed,
             usedByWorkspaces: workspacesByProfile[details.name] ?? []
           ))
       }
@@ -1854,6 +1870,196 @@ final class UIService: Sendable {
       }
     }
     return result
+  }
+
+  private func detectInstalledAgents(homeDir: URL, fm: FileManager) -> [String] {
+    let localBin = homeDir.appendingPathComponent(".local/bin", isDirectory: true)
+    return Self.supportedUpdateAgentOrder.filter { agentId in
+      fm.fileExists(atPath: localBin.appendingPathComponent(agentId).path)
+    }
+  }
+
+  struct AgentUpdaterSpec: Sendable {
+    let id: String
+    let updateCommand: String
+    let versionCommand: String
+  }
+
+  static let supportedUpdateAgentOrder = ["claude", "codex", "agy", "copilot"]
+
+  static let agentUpdaterSpecs: [String: AgentUpdaterSpec] = [
+    "claude": AgentUpdaterSpec(
+      id: "claude",
+      updateCommand: "(command -v claude >/dev/null 2>&1 && claude update) || (curl -fsSL https://claude.ai/install.sh | bash)",
+      versionCommand: "claude --version 2>/dev/null | head -n 1"
+    ),
+    "codex": AgentUpdaterSpec(
+      id: "codex",
+      updateCommand: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+      versionCommand: "codex --version 2>/dev/null | head -n 1"
+    ),
+    "agy": AgentUpdaterSpec(
+      id: "agy",
+      updateCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      versionCommand: "agy --version 2>/dev/null | head -n 1"
+    ),
+    "copilot": AgentUpdaterSpec(
+      id: "copilot",
+      updateCommand: "curl -fsSL https://gh.io/copilot-install | bash",
+      versionCommand: "copilot --version 2>/dev/null | head -n 1"
+    ),
+  ]
+
+  static func buildAgentUpdateScript(targets: [String]) -> String {
+    var lines: [String] = [
+      "export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$PATH\"",
+      "set +e",
+    ]
+    for id in targets {
+      guard let spec = agentUpdaterSpecs[id] else { continue }
+      lines.append(
+        """
+        _err_file="$(mktemp)"
+        if ( \(spec.updateCommand) ) >"$_err_file" 2>&1; then
+          _ver="$( (\(spec.versionCommand)) | tr -d '\\r\\n' | tr '|' ' ' )"
+          printf '__AGENTC_UPDATE__|%s|OK|%s\\n' '\(id)' "$_ver"
+        else
+          _msg="$(tail -n 3 "$_err_file" | tr '\\r\\n' ' ' | tr '|' ' ' | cut -c1-200)"
+          printf '__AGENTC_UPDATE__|%s|FAIL|%s\\n' '\(id)' "$_msg"
+        fi
+        rm -f "$_err_file"
+        """
+      )
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  static func parseAgentUpdateOutput(_ output: String, targets: [String]) -> [AgentUpdateResult] {
+    var byId: [String: AgentUpdateResult] = [:]
+    for rawLine in output.split(whereSeparator: \.isNewline) {
+      let line = String(rawLine)
+      guard line.hasPrefix("__AGENTC_UPDATE__|") else { continue }
+      let parts = line.split(separator: "|", maxSplits: 3, omittingEmptySubsequences: false)
+      guard parts.count >= 3 else { continue }
+      let id = String(parts[1])
+      let status = String(parts[2])
+      let detail = parts.count >= 4 ? String(parts[3]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+      if status == "OK" {
+        byId[id] = AgentUpdateResult(
+          agentId: id,
+          succeeded: true,
+          version: detail.isEmpty ? nil : detail,
+          error: nil
+        )
+      } else {
+        byId[id] = AgentUpdateResult(
+          agentId: id,
+          succeeded: false,
+          version: nil,
+          error: detail.isEmpty ? "Update command failed" : detail
+        )
+      }
+    }
+
+    return targets.map { id in
+      byId[id]
+        ?? AgentUpdateResult(
+          agentId: id,
+          succeeded: false,
+          version: nil,
+          error: "No update status reported"
+        )
+    }
+  }
+
+  func updateProfileAgents(
+    profileName: String,
+    agentId: String? = nil
+  ) async throws -> AgentUpdateResponse {
+    let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedProfile.isEmpty else {
+      throw UIServiceError(.badRequest, "Profile name cannot be empty.")
+    }
+
+    let manager = ProfileManager(storageDirectory: config.profilesDir)
+    let details: ProfileDetails
+    do {
+      details = try manager.inspect(name: trimmedProfile)
+    } catch let error as ProfileManagerError {
+      throw mapProfileError(error)
+    }
+
+    let targets: [String]
+    if let rawAgent = agentId?.trimmingCharacters(in: .whitespacesAndNewlines), !rawAgent.isEmpty {
+      guard Self.agentUpdaterSpecs[rawAgent] != nil else {
+        throw UIServiceError(.badRequest, "Unsupported agent '\(rawAgent)' for update.")
+      }
+      targets = [rawAgent]
+    } else {
+      let installed = detectInstalledAgents(homeDir: details.homeDirectory, fm: .default)
+      guard !installed.isEmpty else {
+        throw UIServiceError(
+          .badRequest,
+          "No agents are installed in profile '\(trimmedProfile)' yet. Choose a specific agent to install."
+        )
+      }
+      targets = installed
+    }
+
+    let fm = FileManager.default
+    let emptyWorkspace = fm.temporaryDirectory.appendingPathComponent(
+      "agentc-update-agent-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: emptyWorkspace, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: emptyWorkspace) }
+
+    let script = Self.buildAgentUpdateScript(targets: targets)
+    let binPath = Self.resolveAgentcExecutablePath()
+    let args = [
+      "sh",
+      "-p", trimmedProfile,
+      "-c", targets[0],
+      "--",
+      script,
+    ]
+
+    let output: String = try await Task.detached(priority: .userInitiated) {
+      let proc = Process()
+      proc.executableURL = URL(fileURLWithPath: binPath)
+      proc.arguments = args
+      proc.currentDirectoryURL = emptyWorkspace
+
+      let stdoutPipe = Pipe()
+      let stderrPipe = Pipe()
+      proc.standardOutput = stdoutPipe
+      proc.standardError = stderrPipe
+      proc.standardInput = FileHandle.nullDevice
+
+      try proc.run()
+      let stdoutData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+      let stderrData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+      proc.waitUntilExit()
+
+      let outText = String(data: stdoutData, encoding: .utf8) ?? ""
+      let errText = String(data: stderrData, encoding: .utf8) ?? ""
+      if !outText.contains("__AGENTC_UPDATE__|") && proc.terminationStatus != 0 {
+        let detail = errText.trimmingCharacters(in: .whitespacesAndNewlines)
+        throw UIServiceError(
+          .internalServerError,
+          detail.isEmpty
+            ? "Container exited with status \(proc.terminationStatus)."
+            : String(detail.suffix(240))
+        )
+      }
+      return outText + "\n" + errText
+    }.value
+
+    let results = Self.parseAgentUpdateOutput(output, targets: targets)
+    let refreshedProfiles = try listProfiles()
+    return AgentUpdateResponse(
+      profileName: trimmedProfile,
+      results: results,
+      profiles: refreshedProfiles
+    )
   }
 
   private func mapWorkspacesByProfile() -> [String: [String]] {

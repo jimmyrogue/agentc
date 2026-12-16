@@ -718,6 +718,12 @@
                 value: item.lastExitIP ?? "-"
               )
               detailRow(
+                label: model.L("已装 Agent", "Installed"),
+                value: item.installedAgents.isEmpty
+                  ? model.L("尚未安装（首次启动自动安装）", "Not installed yet (auto-installed on first run)")
+                  : item.installedAgents.joined(separator: ", ")
+              )
+              detailRow(
                 label: model.L("关联项目", "Used By"),
                 value: item.usedByWorkspaces.isEmpty
                   ? model.L("暂无项目绑定", "None")
@@ -763,6 +769,63 @@
             Divider()
 
             HStack(spacing: 8) {
+              let isUpdatingAgents = model.updatingAgentProfiles.contains(item.name)
+              Menu {
+                if !item.installedAgents.isEmpty {
+                  Button {
+                    Task { await model.updateProfileAgents(profileName: item.name, agentId: nil) }
+                  } label: {
+                    Label(
+                      model.L(
+                        "更新全部已装 (\(item.installedAgents.joined(separator: ", ")))",
+                        "Update All Installed (\(item.installedAgents.joined(separator: ", ")))"
+                      ),
+                      systemImage: "arrow.triangle.2.circlepath"
+                    )
+                  }
+                  Divider()
+                }
+                ForEach(UIService.supportedUpdateAgentOrder, id: \.self) { agentId in
+                  let desc = KnownAgentDescriptor.descriptor(for: agentId)
+                  let installed = item.installedAgents.contains(agentId)
+                  Button {
+                    Task { await model.updateProfileAgents(profileName: item.name, agentId: agentId) }
+                  } label: {
+                    Text(
+                      installed
+                        ? model.L("更新 \(desc.name)", "Update \(desc.name)")
+                        : model.L("安装 \(desc.name)", "Install \(desc.name)")
+                    )
+                  }
+                }
+              } label: {
+                HStack(spacing: 5) {
+                  if isUpdatingAgents {
+                    ProgressView()
+                      .controlSize(.mini)
+                  } else {
+                    Image(systemName: "arrow.down.circle")
+                      .font(.system(size: 11, weight: .medium))
+                  }
+                  Text(isUpdatingAgents ? model.L("更新中…", "Updating…") : model.L("更新 Agent", "Update Agent"))
+                    .font(.system(size: 12, weight: .medium))
+                }
+                .foregroundStyle(NativePalette.textPrimary)
+                .padding(.horizontal, 10)
+                .frame(height: NativeMetrics.controlHeight)
+                .background(
+                  NativePalette.surface,
+                  in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                    .strokeBorder(NativePalette.border, lineWidth: 1)
+                )
+              }
+              .menuStyle(.borderlessButton)
+              .fixedSize()
+              .disabled(isUpdatingAgents)
+
               Button {
                 Task { await model.launchOAuthBrowser(profileName: item.name) }
               } label: {

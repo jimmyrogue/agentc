@@ -369,6 +369,27 @@
           } label: {
             Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
           }
+          if UIService.agentUpdaterSpecs[selectedAgentId] != nil {
+            let wsProfile = {
+              let raw = model.projectCache[workspace.path]?.settings.agent?.profile?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+              return raw.isEmpty ? "default" : raw
+            }()
+            Button {
+              Task {
+                await model.updateProfileAgents(
+                  profileName: wsProfile,
+                  agentId: selectedAgentId
+                )
+              }
+            } label: {
+              Label(
+                model.L("更新 \(effectiveAgent.name)", "Update \(effectiveAgent.name)"),
+                systemImage: "arrow.down.circle"
+              )
+            }
+            .disabled(model.updatingAgentProfiles.contains(wsProfile))
+          }
           Button {
             model.selectWorkspace(path: workspace.path)
             model.openProjectSettings(.files)
