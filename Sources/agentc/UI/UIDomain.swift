@@ -2277,6 +2277,134 @@ final class UIService: Sendable {
     return try listProfiles()
   }
 
+  /// Extract the leading `major.minor.patch` numeric components from version strings
+  /// like `"2.1.348 (Claude Code)"`, `"v1.0.127"`, or `"codex-cli 0.175.0"`.
+  static func normalizeVersionString(_ raw: String) -> String? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    guard
+      let regex = try? NSRegularExpression(pattern: #"\bv?(\d+\.\d+(?:\.\d+)?)\b"#),
+      let match = regex.firstMatch(
+        in: trimmed,
+        range: NSRange(trimmed.startIndex..., in: trimmed)
+      ),
+      let range = Range(match.range(at: 1), in: trimmed)
+    else {
+      return nil
+    }
+    return String(trimmed[range])
+  }
+
+  /// Returns `true` when `latest` is strictly newer than `current`.
+  static func isAgentUpdateAvailable(current: String?, latest: String?) -> Bool {
+    guard
+      let rawCur = current, let curNorm = normalizeVersionString(rawCur),
+      let rawLat = latest, let latNorm = normalizeVersionString(rawLat)
+    else {
+      return false
+    }
+    let curParts = curNorm.split(separator: ".").compactMap { Int($0) }
+    let latParts = latNorm.split(separator: ".").compactMap { Int($0) }
+    let count = max(curParts.count, latParts.count)
+    for i in 0..<count {
+      let c = i < curParts.count ? curParts[i] : 0
+      let l = i < latParts.count ? latParts[i] : 0
+      if l != c { return l > c }
+    }
+    return false
+  }
+
+  /// Fetch latest upstream versions for all supported coding agents in parallel.
+  func fetchLatestAgentVersions() async -> [String: String] {
+    await withTaskGroup(of: (String, String?).self) { group in
+      for agentId in Self.supportedUpdateAgentOrder {
+        group.addTask {
+          let ver = await Self.fetchLatestAgentVersion(for: agentId)
+          return (agentId, ver)
+        }
+      }
+      var result: [String: String] = [:]
+      for await (id, ver) in group {
+        if let ver, !ver.isEmpty {
+          result[id] = ver
+        }
+      }
+      return result
+    }
+  }
+
+  private static func fetchLatestAgentVersion(for agentId: String) async -> String? {
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 8
+    config.timeoutIntervalForResource = 10
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+
+    switch agentId {
+    case "claude":
+      if let gcsURL = URL(
+        string:
+          "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/latest"
+      ),
+        let (data, resp) = try? await session.data(from: gcsURL),
+        (resp as? HTTPURLResponse)?.statusCode == 200,
+        let text = String(data: data, encoding: .utf8),
+        let ver = normalizeVersionString(text)
+      {
+        return ver
+      }
+      return await fetchNPMVersion(package: "@anthropic-ai/claude-code", session: session)
+
+    case "codex":
+      return await fetchNPMVersion(package: "@openai/codex", session: session)
+
+    case "agy":
+      guard
+        let url = URL(
+          string:
+            "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json"
+        ),
+        let (data, resp) = try? await session.data(from: url),
+        (resp as? HTTPURLResponse)?.statusCode == 200,
+        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let raw = obj["version"] as? String
+      else {
+        return nil
+      }
+      return normalizeVersionString(raw) ?? raw
+
+    case "copilot":
+      guard let url = URL(string: "https://github.com/github/copilot-cli/releases/latest") else {
+        return nil
+      }
+      var req = URLRequest(url: url)
+      req.httpMethod = "HEAD"
+      guard let (_, resp) = try? await session.data(for: req),
+        let finalURL = resp.url?.absoluteString,
+        let tagRange = finalURL.range(of: "/releases/tag/")
+      else {
+        return nil
+      }
+      let tag = String(finalURL[tagRange.upperBound...])
+      return normalizeVersionString(tag) ?? tag
+
+    default:
+      return nil
+    }
+  }
+
+  private static func fetchNPMVersion(package: String, session: URLSession) async -> String? {
+    guard let url = URL(string: "https://registry.npmjs.org/\(package)/latest"),
+      let (data, resp) = try? await session.data(from: url),
+      (resp as? HTTPURLResponse)?.statusCode == 200,
+      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let raw = obj["version"] as? String
+    else {
+      return nil
+    }
+    return normalizeVersionString(raw) ?? raw
+  }
+
   private func mapWorkspacesByProfile() -> [String: [String]] {
     let persisted = loadPersistedState()
     var map: [String: [String]] = [:]

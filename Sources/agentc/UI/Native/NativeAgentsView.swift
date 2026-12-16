@@ -63,20 +63,26 @@
           }
 
           Button {
-            Task { await model.probeProfileAgentVersions(profileName: effectiveProfileName) }
+            Task {
+              if installedCount > 0 {
+                await model.probeProfileAgentVersions(profileName: effectiveProfileName)
+              } else {
+                await model.fetchLatestAgentVersions(force: true)
+              }
+            }
           } label: {
-            if isProbingVersions {
+            if isProbingVersions || model.isFetchingLatestAgentVersions {
               HStack(spacing: 5) {
                 ProgressView()
                   .controlSize(.mini)
                 Text(model.L("检测中…", "Checking…"))
               }
             } else {
-              Label(model.L("检测版本", "Check Versions"), systemImage: "arrow.clockwise")
+              Label(model.L("检查版本", "Check Versions"), systemImage: "arrow.clockwise")
             }
           }
           .buttonStyle(NativeSecondaryButtonStyle())
-          .disabled(isProbingVersions || isProfileUpdating || installedCount == 0)
+          .disabled(isProbingVersions || isProfileUpdating || model.isFetchingLatestAgentVersions)
 
           if installedCount > 0 {
             Button {
@@ -168,6 +174,7 @@
         } else if let def = availableProfiles.first(where: { $0.name == "default" }) ?? availableProfiles.first {
           selectedProfileName = def.name
         }
+        Task { await model.fetchLatestAgentVersions() }
       }
     }
   }
@@ -185,6 +192,25 @@
     private var isThisUpdating: Bool {
       model.updatingAgentKeys.contains("\(profileName):\(info.id)")
         || model.updatingAgentKeys.contains("\(profileName):*")
+    }
+
+    private var latestVersion: String? {
+      model.latestAgentVersions[info.id]
+    }
+
+    private var hasUpdate: Bool {
+      info.installed
+        && UIService.isAgentUpdateAvailable(current: info.version, latest: latestVersion)
+    }
+
+    private var isUpToDate: Bool {
+      guard info.installed,
+        let cur = info.version.flatMap(UIService.normalizeVersionString),
+        let lat = latestVersion.flatMap(UIService.normalizeVersionString)
+      else {
+        return false
+      }
+      return !UIService.isAgentUpdateAvailable(current: cur, latest: lat)
     }
 
     var body: some View {
@@ -205,10 +231,22 @@
               .foregroundStyle(NativePalette.textPrimary)
 
             if info.installed {
-              NativeBadge(
-                text: model.L("已安装", "Installed"),
-                color: NativePalette.success
-              )
+              if hasUpdate, let lat = latestVersion {
+                NativeBadge(
+                  text: model.L("可更新 \(lat)", "Update \(lat)"),
+                  color: NativePalette.warning
+                )
+              } else if isUpToDate {
+                NativeBadge(
+                  text: model.L("已是最新", "Up to Date"),
+                  color: NativePalette.success
+                )
+              } else {
+                NativeBadge(
+                  text: model.L("已安装", "Installed"),
+                  color: NativePalette.success
+                )
+              }
             } else {
               NativeBadge(
                 text: model.L("未安装", "Not Installed"),
@@ -227,11 +265,28 @@
           HStack(spacing: 8) {
             if info.installed {
               if let ver = info.version, !ver.isEmpty {
-                Text(model.L("当前版本 \(ver)", "Version \(ver)"))
+                let displayCur = UIService.normalizeVersionString(ver) ?? ver
+                Text(model.L("当前 \(displayCur)", "Current \(displayCur)"))
                   .font(.caption.monospaced())
                   .foregroundStyle(NativePalette.textPrimary)
               } else {
-                Text(model.L("当前版本未知（点击右上角「检测版本」）", "Version unknown (click Check Versions)"))
+                Text(model.L("当前版本未知（点击「检查版本」）", "Current unknown (click Check Versions)"))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
+
+              if let lat = latestVersion, !lat.isEmpty {
+                Text("·")
+                  .font(.caption)
+                  .foregroundStyle(.tertiary)
+                Text(model.L("最新 \(lat)", "Latest \(lat)"))
+                  .font(.caption.monospaced())
+                  .foregroundStyle(hasUpdate ? NativePalette.warning : .secondary)
+              } else if model.isFetchingLatestAgentVersions {
+                Text("·")
+                  .font(.caption)
+                  .foregroundStyle(.tertiary)
+                Text(model.L("正在查询最新版本…", "Fetching latest…"))
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
@@ -245,9 +300,15 @@
                   .foregroundStyle(.secondary)
               }
             } else {
-              Text(model.L("未在此方案中安装，点击右侧可立即安装到容器环境", "Not installed in this profile yet. Click Install to set it up."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+              if let lat = latestVersion, !lat.isEmpty {
+                Text(model.L("最新版本 \(lat) · 点击右侧可安装到当前方案", "Latest \(lat) · Click Install to set up in this profile"))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              } else {
+                Text(model.L("未在此方案中安装，点击右侧可立即安装到容器环境", "Not installed in this profile yet. Click Install to set it up."))
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              }
             }
           }
           .lineLimit(1)
@@ -255,28 +316,51 @@
 
         Spacer(minLength: 8)
 
-        Button {
-          Task {
-            await model.updateProfileAgents(
-              profileName: profileName,
-              agentId: info.id
-            )
-          }
-        } label: {
-          if isThisUpdating {
-            HStack(spacing: 5) {
-              ProgressView()
-                .controlSize(.mini)
-              Text(model.L("更新中…", "Updating…"))
+        if hasUpdate {
+          Button {
+            Task {
+              await model.updateProfileAgents(
+                profileName: profileName,
+                agentId: info.id
+              )
             }
-          } else if info.installed {
-            Label(model.L("更新", "Update"), systemImage: "arrow.down.circle")
-          } else {
-            Label(model.L("安装", "Install"), systemImage: "plus.circle")
+          } label: {
+            if isThisUpdating {
+              HStack(spacing: 5) {
+                ProgressView()
+                  .controlSize(.mini)
+                Text(model.L("更新中…", "Updating…"))
+              }
+            } else {
+              Label(model.L("更新", "Update"), systemImage: "arrow.down.circle")
+            }
           }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .disabled(isProfileBusy)
+        } else {
+          Button {
+            Task {
+              await model.updateProfileAgents(
+                profileName: profileName,
+                agentId: info.id
+              )
+            }
+          } label: {
+            if isThisUpdating {
+              HStack(spacing: 5) {
+                ProgressView()
+                  .controlSize(.mini)
+                Text(model.L("更新中…", "Updating…"))
+              }
+            } else if info.installed {
+              Label(model.L("更新", "Update"), systemImage: "arrow.down.circle")
+            } else {
+              Label(model.L("安装", "Install"), systemImage: "plus.circle")
+            }
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+          .disabled(isProfileBusy)
         }
-        .buttonStyle(NativeSecondaryButtonStyle())
-        .disabled(isProfileBusy)
       }
       .padding(.horizontal, NativeMetrics.rowPadH)
       .padding(.vertical, 11)

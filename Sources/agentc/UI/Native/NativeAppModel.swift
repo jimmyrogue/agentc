@@ -122,6 +122,8 @@
     var updatingAgentProfiles: Set<String> = []
     var updatingAgentKeys: Set<String> = []
     var probingAgentProfiles: Set<String> = []
+    var latestAgentVersions: [String: String] = [:]
+    var isFetchingLatestAgentVersions = false
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
     var monitorEventKindFilter: String = "all"
@@ -1097,13 +1099,34 @@
       guard !probingAgentProfiles.contains(profileName) else { return }
       probingAgentProfiles.insert(profileName)
       defer { probingAgentProfiles.remove(profileName) }
+      async let latestFetch = service.fetchLatestAgentVersions()
       do {
         self.profiles = try await service.probeProfileAgentVersions(profileName: profileName)
-        showToast(L("已刷新「\(profileName)」的 Agent 版本", "Refreshed agent versions for '\(profileName)'"))
+        let latest = await latestFetch
+        if !latest.isEmpty {
+          self.latestAgentVersions.merge(latest) { _, new in new }
+        }
+        showToast(L("已刷新「\(profileName)」的当前与最新版本", "Refreshed current and latest agent versions for '\(profileName)'"))
       } catch let err as UIServiceError {
+        let latest = await latestFetch
+        if !latest.isEmpty {
+          self.latestAgentVersions.merge(latest) { _, new in new }
+        }
         showToast(err.message, isError: true)
       } catch {
+        _ = await latestFetch
         showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func fetchLatestAgentVersions(force: Bool = false) async {
+      guard !isFetchingLatestAgentVersions else { return }
+      if !force && !latestAgentVersions.isEmpty { return }
+      isFetchingLatestAgentVersions = true
+      defer { isFetchingLatestAgentVersions = false }
+      let fetched = await service.fetchLatestAgentVersions()
+      if !fetched.isEmpty {
+        self.latestAgentVersions.merge(fetched) { _, new in new }
       }
     }
 

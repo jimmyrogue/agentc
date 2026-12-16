@@ -60,4 +60,17 @@ struct AgentUpdaterTests {
       ) == nil
     )
   }
+
+  @Test("Normalizes and compares semantic agent versions accurately")
+  func comparesSemanticVersions() {
+    #expect(UIService.normalizeVersionString("2.1.348 (Claude Code)") == "2.1.348")
+    #expect(UIService.normalizeVersionString("v1.0.127") == "1.0.127")
+    #expect(UIService.normalizeVersionString("codex-cli 0.175.0") == "0.175.0")
+
+    #expect(UIService.isAgentUpdateAvailable(current: "0.175.0", latest: "0.178.0"))
+    #expect(UIService.isAgentUpdateAvailable(current: "2.1.9", latest: "2.1.10"))
+    #expect(!UIService.isAgentUpdateAvailable(current: "2.1.348 (Claude Code)", latest: "2.1.348"))
+    #expect(!UIService.isAgentUpdateAvailable(current: "1.5.32", latest: "1.5.31"))
+    #expect(!UIService.isAgentUpdateAvailable(current: nil, latest: "1.5.32"))
+  }
 }
