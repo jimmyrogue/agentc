@@ -503,14 +503,14 @@
       let svc = service
       Task {
         do {
-          var configs: [String]? = nil
+          var configs: String? = nil
           if mode == "run", let agentId, !agentId.isEmpty {
             let project = try? svc.getProject(workspacePath: workspacePath)
             let base = project?.settings.agent?.configurations ?? []
             let knownIds = Set(Self.knownAgentLabels.map(\.id))
             var merged = base.filter { !knownIds.contains($0) && $0 != agentId }
             merged.append(agentId)
-            configs = merged
+            configs = merged.joined(separator: ",")
           }
           let result = try await svc.launch(
             mode: mode,

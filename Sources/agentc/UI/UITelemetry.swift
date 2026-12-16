@@ -113,6 +113,8 @@ struct MonitorHourlyBucket: Codable, Sendable, Equatable {
   let tokens: Int
   let costUSD: Double
   let requests: Int
+  let networkRequests: Int
+  let networkBytes: Int
 }
 
 struct MonitorResponse: Codable, Sendable, Equatable {
@@ -351,6 +353,9 @@ enum UITelemetry {
     var networkRequests = 0
     var recentHourRequests = 0
     var telemetryHits = 0
+    var hourlyNetRequests = Array(repeating: 0, count: 24)
+    var hourlyNetBytes = Array(repeating: 0, count: 24)
+    let calendar = Calendar.current
     let oneHourAgo = now.addingTimeInterval(-3600)
 
     var skillMap: [String: CounterAcc] = [:]
@@ -456,6 +461,11 @@ enum UITelemetry {
       case .dns, .network:
         networkRequests += 1
         if event.timestamp >= oneHourAgo { recentHourRequests += 1 }
+        let netHour = calendar.component(.hour, from: event.timestamp)
+        if (0..<24).contains(netHour) {
+          hourlyNetRequests[netHour] += 1
+          if let bytes = event.bytes, bytes > 0 { hourlyNetBytes[netHour] += bytes }
+        }
         if event.method == "TELEMETRY" || (event.detail?.contains("[TELEMETRY]") == true) {
           telemetryHits += 1
         }
@@ -558,7 +568,6 @@ enum UITelemetry {
     var hourlyTokens = Array(repeating: 0, count: 24)
     var hourlyCost = Array(repeating: 0.0, count: 24)
     var hourlyRequests = Array(repeating: 0, count: 24)
-    let calendar = Calendar.current
     let recordHourly: (Date, Int, Double) -> Void = { date, tokens, cost in
       let h = calendar.component(.hour, from: date)
       guard (0..<24).contains(h) else { return }
@@ -790,7 +799,9 @@ enum UITelemetry {
         hour: h,
         tokens: hourlyTokens[h],
         costUSD: (hourlyCost[h] * 10000).rounded() / 10000,
-        requests: hourlyRequests[h]
+        requests: hourlyRequests[h],
+        networkRequests: hourlyNetRequests[h],
+        networkBytes: hourlyNetBytes[h]
       )
     }
 

@@ -19,6 +19,12 @@
     var id: String { rawValue }
   }
 
+  private enum PopoverNetworkMetric: String, CaseIterable, Identifiable {
+    case requests
+    case bytes
+    var id: String { rawValue }
+  }
+
   struct NativeMenuBarPopoverView: View {
     @Bindable var model: NativeAppModel
     let onOpenMainWindow: (NativeRoute?) -> Void
@@ -30,6 +36,8 @@
     @State private var tab: MenuBarPopoverTab = .monitor
     @State private var chartMetric: PopoverChartMetric = .tokens
     @State private var hoveredHour: Int? = nil
+    @State private var networkMetric: PopoverNetworkMetric = .requests
+    @State private var hoveredNetworkHour: Int? = nil
 
     private var totals: MonitorTotals? {
       model.monitorData?.totals
@@ -340,7 +348,7 @@
 
       private var usageChartCard: some View {
         let buckets = model.monitorData?.hourlyUsage ?? (0..<24).map {
-          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0)
+          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0)
         }
         let maxVal = buckets.map(chartMetricValue).max() ?? 0
         let topModel = model.monitorData?.modelHealth.models.first
@@ -716,11 +724,54 @@
 
     // MARK: - Network Tab
 
+    private struct MergedDomainStat: Identifiable {
+      let host: String
+      let count: Int
+      let bytes: Int
+      var id: String { host }
+    }
+
+    private var mergedTopDomains: [MergedDomainStat] {
+      var byHost: [String: (count: Int, bytes: Int)] = [:]
+      for d in model.monitorData?.domains ?? [] {
+        let key = d.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { continue }
+        var acc = byHost[key] ?? (0, 0)
+        acc.count += d.count
+        acc.bytes += d.totalBytes
+        byHost[key] = acc
+      }
+      return byHost.map { MergedDomainStat(host: $0.key, count: $0.value.count, bytes: $0.value.bytes) }
+        .sorted { lhs, rhs in
+          if networkMetric == .bytes && lhs.bytes != rhs.bytes {
+            return lhs.bytes > rhs.bytes
+          }
+          return lhs.count > rhs.count
+        }
+    }
+
+    private func formatCompactBytes(_ bytes: Int) -> String {
+      if bytes >= 1_073_741_824 {
+        return String(format: "%.1f GB", Double(bytes) / 1_073_741_824)
+      }
+      if bytes >= 1_048_576 {
+        return String(format: "%.1f MB", Double(bytes) / 1_048_576)
+      }
+      if bytes >= 1_024 {
+        return String(format: "%.0f KB", Double(bytes) / 1_024)
+      }
+      return "\(bytes) B"
+    }
+
     @ViewBuilder
     private var networkTabContent: some View {
-      popoverCard {
-        VStack(spacing: 0) {
-          let proxyOn = model.proxyStatus?.enabled == true
+      let proxyOn = model.proxyStatus?.enabled == true
+
+      // Card 1: Clickable proxy status card (opens Network Proxy settings)
+      Button {
+        onOpenMainWindow(.proxy)
+      } label: {
+        popoverCard {
           HStack(spacing: 10) {
             Circle()
               .fill(proxyOn ? NativePalette.success : NativePalette.textTertiary)
@@ -728,6 +779,7 @@
             VStack(alignment: .leading, spacing: 2) {
               Text(proxyOn ? model.L("全局网络代理已开启", "Global Proxy Enabled") : model.L("全局网络代理未开启", "Global Proxy Disabled"))
                 .font(.callout.weight(.medium))
+                .foregroundStyle(NativePalette.textPrimary)
               if proxyOn, let node = model.proxyStatus?.selectedNode, !node.isEmpty {
                 let landing = model.proxyStatus?.landingProxy ?? ""
                 Text(landing.isEmpty ? node : "\(node) → \(landing)")
@@ -740,55 +792,283 @@
             if let cc = proxyCountryCode {
               NativeBadge(text: cc, color: NativePalette.accent)
             }
+            Image(systemName: "chevron.right")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(NativePalette.textTertiary)
           }
           .padding(.horizontal, 12)
           .padding(.vertical, 10)
-
-          if let domains = model.monitorData?.domains, !domains.isEmpty {
-            Divider()
-            ForEach(Array(domains.prefix(5).enumerated()), id: \.offset) { idx, d in
-              if idx > 0 { Divider().padding(.leading, 12) }
-              HStack(spacing: 8) {
-                Text(d.host)
-                  .font(.caption.monospaced())
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                Spacer()
-                Text("\(d.count)")
-                  .font(.caption2.monospacedDigit())
-                  .foregroundStyle(NativePalette.textSecondary)
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 7)
-            }
-          }
+          .contentShape(Rectangle())
         }
-      }
-
-      Button {
-        onOpenMainWindow(.proxy)
-      } label: {
-        HStack {
-          Text(model.L("管理网络代理与节点", "Manage Network Proxy"))
-            .font(.caption.weight(.medium))
-            .foregroundStyle(NativePalette.accent)
-          Spacer()
-          Image(systemName: "chevron.right")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(NativePalette.accent)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 0.5)
-        )
-        .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .focusEffectDisabled()
+
+      // Card 2: 24h network activity chart + top 3 deduplicated domains
+      #if canImport(Charts)
+        networkChartCard
+      #endif
     }
+
+    #if canImport(Charts)
+      private var networkBarTint: Color {
+        switch networkMetric {
+        case .requests: return NativePalette.accent
+        case .bytes: return Color(red: 0.08, green: 0.56, blue: 0.68)
+        }
+      }
+
+      private func networkMetricValue(for bucket: MonitorHourlyBucket) -> Double {
+        switch networkMetric {
+        case .requests: return Double(bucket.networkRequests)
+        case .bytes: return Double(bucket.networkBytes)
+        }
+      }
+
+      private func formatNetworkAxisValue(_ raw: Double) -> String {
+        switch networkMetric {
+        case .requests:
+          return String(format: "%.0f", raw)
+        case .bytes:
+          if raw <= 0 { return "0" }
+          if raw >= 1_048_576 { return String(format: "%.0fM", raw / 1_048_576) }
+          if raw >= 1_024 { return String(format: "%.0fK", raw / 1_024) }
+          return String(format: "%.0fB", raw)
+        }
+      }
+
+      private var networkChartCard: some View {
+        let buckets = model.monitorData?.hourlyUsage ?? (0..<24).map {
+          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0)
+        }
+        let maxVal = buckets.map(networkMetricValue).max() ?? 0
+        let totalReqs = buckets.reduce(0) { $0 + $1.networkRequests }
+        let totalBytes = buckets.reduce(0) { $0 + $1.networkBytes }
+        let topDomains = Array(mergedTopDomains.prefix(3))
+        let maxDomainMetric = Double(
+          topDomains.map { networkMetric == .bytes ? $0.bytes : $0.count }.max() ?? 1
+        )
+
+        return popoverCard {
+          VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 4) {
+              networkMetricPill(.requests, label: model.L("请求", "Reqs"))
+              networkMetricPill(.bytes, label: model.L("流量", "Traffic"))
+              Spacer()
+              Text(
+                networkMetric == .bytes
+                  ? formatCompactBytes(totalBytes)
+                  : model.L("\(totalReqs) 次", "\(totalReqs) reqs")
+              )
+              .font(.caption2.monospacedDigit())
+              .foregroundStyle(NativePalette.textTertiary)
+            }
+
+            Chart {
+              ForEach(buckets, id: \.hour) { bucket in
+                let isHovered = hoveredNetworkHour == bucket.hour
+                BarMark(
+                  x: .value("Hour", bucket.hour),
+                  y: .value("Value", networkMetricValue(for: bucket)),
+                  width: .fixed(7)
+                )
+                .foregroundStyle(
+                  hoveredNetworkHour == nil || isHovered
+                    ? networkBarTint
+                    : networkBarTint.opacity(0.35)
+                )
+                .cornerRadius(2.5)
+              }
+
+              if let h = hoveredNetworkHour,
+                let bucket = buckets.first(where: { $0.hour == h })
+              {
+                RuleMark(x: .value("Hovered", h))
+                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                  .annotation(
+                    position: .top,
+                    spacing: 4,
+                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                  ) {
+                    networkTooltipCard(for: bucket)
+                  }
+              }
+            }
+            .chartXScale(domain: -0.5...23.5)
+            .chartYScale(domain: 0...(maxVal > 0 ? maxVal * 1.18 : 1))
+            .chartXAxis {
+              AxisMarks(values: [0, 4, 8, 12, 16, 20]) { value in
+                AxisValueLabel {
+                  if let h = value.as(Int.self) {
+                    Text(String(format: "%02d:00", h))
+                      .font(.system(size: 9.5).monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartYAxis {
+              AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+                  .foregroundStyle(NativePalette.border.opacity(0.7))
+                AxisValueLabel {
+                  if let v = value.as(Double.self) {
+                    Text(formatNetworkAxisValue(v))
+                      .font(.system(size: 9.5).monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+              }
+            }
+            .chartOverlay { proxy in
+              GeometryReader { geo in
+                Rectangle()
+                  .fill(.clear)
+                  .contentShape(Rectangle())
+                  .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                      guard let plotFrame = proxy.plotFrame else { return }
+                      let plotRect = geo[plotFrame]
+                      let relX = location.x - plotRect.origin.x
+                      if relX >= 0, relX <= plotRect.width,
+                        let rawHour: Double = proxy.value(atX: relX)
+                      {
+                        let idx = Int(rawHour.rounded())
+                        hoveredNetworkHour = (0..<24).contains(idx) ? idx : nil
+                      } else {
+                        hoveredNetworkHour = nil
+                      }
+                    case .ended:
+                      hoveredNetworkHour = nil
+                    }
+                  }
+              }
+            }
+            .frame(height: 98)
+
+            if !topDomains.isEmpty {
+              VStack(alignment: .leading, spacing: 6) {
+                ForEach(topDomains) { dom in
+                  let val = Double(networkMetric == .bytes ? dom.bytes : dom.count)
+                  let ratio = max(0.04, min(1.0, maxDomainMetric > 0 ? val / maxDomainMetric : 0))
+                  VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                      RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(networkBarTint)
+                        .frame(width: 6, height: 6)
+                      Text(dom.host)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(NativePalette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                      Spacer()
+                      Text(
+                        networkMetric == .bytes && dom.bytes > 0
+                          ? formatCompactBytes(dom.bytes)
+                          : "\(dom.count)"
+                      )
+                      .font(.caption2.monospacedDigit().weight(.medium))
+                      .foregroundStyle(NativePalette.textSecondary)
+                    }
+                    GeometryReader { barGeo in
+                      ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(NativePalette.surfaceSubtle)
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                          .fill(networkBarTint.opacity(0.85))
+                          .frame(width: max(4, barGeo.size.width * ratio))
+                      }
+                    }
+                    .frame(height: 3.5)
+                  }
+                }
+              }
+            }
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 10)
+        }
+      }
+
+      private func networkTooltipCard(for bucket: MonitorHourlyBucket) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(NativePalette.textPrimary)
+
+          HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+              .fill(networkBarTint)
+              .frame(width: 6, height: 6)
+            Text(networkMetric == .bytes ? model.L("流量", "Traffic") : model.L("请求", "Requests"))
+              .font(.caption2)
+              .foregroundStyle(NativePalette.textSecondary)
+            Spacer(minLength: 10)
+            Text(
+              networkMetric == .bytes
+                ? formatCompactBytes(bucket.networkBytes)
+                : "\(bucket.networkRequests)"
+            )
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(NativePalette.textPrimary)
+          }
+
+          Divider()
+
+          HStack(spacing: 6) {
+            Text(model.L("合计", "Total"))
+              .font(.system(size: 10))
+              .foregroundStyle(NativePalette.textTertiary)
+            Spacer(minLength: 8)
+            Text(
+              model.L(
+                "\(bucket.networkRequests) 次 · \(formatCompactBytes(bucket.networkBytes))",
+                "\(bucket.networkRequests) reqs · \(formatCompactBytes(bucket.networkBytes))"
+              )
+            )
+            .font(.system(size: 10).monospacedDigit())
+            .foregroundStyle(NativePalette.textSecondary)
+          }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(minWidth: 152)
+        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(NativePalette.border, lineWidth: 0.6)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+      }
+
+      private func networkMetricPill(_ metric: PopoverNetworkMetric, label: String) -> some View {
+        let selected = networkMetric == metric
+        return Button {
+          withAnimation(.snappy(duration: 0.14)) {
+            networkMetric = metric
+          }
+        } label: {
+          Text(label)
+            .font(.system(size: 11, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+              selected ? NativePalette.surfaceSubtle : Color.clear,
+              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+      }
+    #endif
 
     // MARK: - Footer
 
