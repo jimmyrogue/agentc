@@ -23,7 +23,7 @@
     @Bindable var model: NativeAppModel
     let onOpenMainWindow: (NativeRoute?) -> Void
     let onPickWorkspace: () -> Void
-    let onLaunchWorkspace: (String, String) -> Void
+    let onLaunchWorkspace: (String, String, String?) -> Void
     let onRestart: () -> Void
     let onQuit: () -> Void
 
@@ -303,59 +303,6 @@
       #if canImport(Charts)
         usageChartCard
       #endif
-
-      // Card 3: Running sandboxes
-      popoverCard {
-        if runningSessions.isEmpty {
-          HStack(spacing: 8) {
-            Circle()
-              .fill(NativePalette.textTertiary.opacity(0.4))
-              .frame(width: 6, height: 6)
-            Text(model.L("当前没有运行中的沙箱", "No running sandboxes"))
-              .font(.caption)
-              .foregroundStyle(NativePalette.textSecondary)
-            Spacer()
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 10)
-        } else {
-          VStack(spacing: 0) {
-            ForEach(Array(runningSessions.prefix(4).enumerated()), id: \.element.sessionId) { idx, session in
-              if idx > 0 { Divider().padding(.leading, 12) }
-              let agentDesc = KnownAgentDescriptor.descriptor(for: session.primaryAgent)
-              let displayName = workspaceDisplayName(for: session.workspacePath)
-              HStack(spacing: 8) {
-                Circle()
-                  .fill(NativePalette.success)
-                  .frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 1) {
-                  Text(displayName)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                  Text("\(agentDesc.name) · \(formatDuration(session.durationSeconds))")
-                    .font(.caption2)
-                    .foregroundStyle(NativePalette.textSecondary)
-                }
-                Spacer(minLength: 4)
-                Button {
-                  model.stopSession(sessionId: session.sessionId)
-                } label: {
-                  Image(systemName: "stop.circle.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(NativePalette.danger.opacity(0.8))
-                    .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help(model.L("停止此沙箱", "Stop sandbox"))
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 9)
-            }
-          }
-        }
-      }
     }
 
     #if canImport(Charts)
@@ -631,6 +578,14 @@
       return URL(fileURLWithPath: wsPath).lastPathComponent
     }
 
+    private func workspaceDefaultAgentId(for wsPath: String) -> String {
+      let cachedConfigs = model.projectCache[wsPath]?.settings.agent?.configurations
+      let activeConfigs = model.project?.workspacePath == wsPath ? model.project?.settings.agent?.configurations : nil
+      let configs = cachedConfigs ?? activeConfigs ?? []
+      let knownIds = Set(model.orderedAgents.map(\.id))
+      return configs.last(where: { knownIds.contains($0) }) ?? model.orderedAgents.first?.id ?? "claude"
+    }
+
     @ViewBuilder
     private var workspacesTabContent: some View {
       popoverCard {
@@ -650,6 +605,7 @@
               let name = workspaceDisplayName(for: wsPath)
               let isRunning = model.runningWorkspaceSet.contains(
                 URL(fileURLWithPath: wsPath).standardizedFileURL.path)
+              let defaultAgentId = workspaceDefaultAgentId(for: wsPath)
               HStack(spacing: 8) {
                 Circle()
                   .fill(isRunning ? NativePalette.success : NativePalette.textTertiary.opacity(0.45))
@@ -661,39 +617,72 @@
                   .lineLimit(1)
                   .truncationMode(.middle)
 
+                if isRunning {
+                  Text(model.L("运行中", "Running"))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(NativePalette.success)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(NativePalette.success.opacity(0.1), in: Capsule())
+                }
+
                 Spacer(minLength: 6)
 
-                Button {
-                  onLaunchWorkspace(wsPath, "sh")
-                } label: {
-                  Image(systemName: "terminal")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(NativePalette.textSecondary)
-                    .frame(width: 24, height: 24)
+                HStack(spacing: 0) {
+                  Button {
+                    onLaunchWorkspace(wsPath, "run", defaultAgentId)
+                  } label: {
+                    HStack(spacing: 5) {
+                      AgentBrandBadge(agentId: defaultAgentId, size: 15)
+                      Text(model.L("启动", "Launch"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(NativePalette.textPrimary)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
                     .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help(model.L("进入 Shell", "Open shell"))
-
-                Button {
-                  onLaunchWorkspace(wsPath, "run")
-                } label: {
-                  HStack(spacing: 4) {
-                    Image(systemName: "play.fill")
-                      .font(.system(size: 9))
-                    Text(model.L("启动", "Run"))
-                      .font(.caption.weight(.medium))
                   }
-                  .foregroundStyle(NativePalette.accent)
-                  .padding(.horizontal, 9)
-                  .padding(.vertical, 4)
-                  .background(NativePalette.accent.opacity(0.1), in: Capsule())
-                  .contentShape(Capsule())
+                  .buttonStyle(.plain)
+                  .focusEffectDisabled()
+
+                  Divider().frame(height: 14)
+
+                  Menu {
+                    ForEach(model.orderedAgents) { agent in
+                      Button {
+                        onLaunchWorkspace(wsPath, "run", agent.id)
+                      } label: {
+                        Label {
+                          Text(agent.name)
+                        } icon: {
+                          Image(nsImage: AgentBrandIcon.nsImage(for: agent.id, size: 15))
+                            .renderingMode(.original)
+                        }
+                      }
+                    }
+                    Divider()
+                    Button {
+                      onLaunchWorkspace(wsPath, "sh", nil)
+                    } label: {
+                      Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
+                    }
+                  } label: {
+                    Image(systemName: "chevron.down")
+                      .font(.system(size: 9, weight: .semibold))
+                      .foregroundStyle(NativePalette.textSecondary)
+                      .frame(width: 22, height: 26)
+                      .contentShape(Rectangle())
+                  }
+                  .menuStyle(.borderlessButton)
+                  .menuIndicator(.hidden)
+                  .focusEffectDisabled()
+                  .fixedSize()
                 }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-                .help(model.L("启动默认 Agent", "Launch default agent"))
+                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(NativePalette.border, lineWidth: 0.8)
+                )
               }
               .padding(.horizontal, 12)
               .padding(.vertical, 9)

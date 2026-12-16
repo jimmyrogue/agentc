@@ -456,10 +456,10 @@
           self.closeStatusPopover()
           self.menuPickWorkspace(nil)
         },
-        onLaunchWorkspace: { [weak self] wsPath, mode in
+        onLaunchWorkspace: { [weak self] wsPath, mode, agentId in
           guard let self else { return }
           self.closeStatusPopover()
-          self.launchWorkspaceFromPopover(workspacePath: wsPath, mode: mode)
+          self.launchWorkspaceFromPopover(workspacePath: wsPath, mode: mode, agentId: agentId)
         },
         onRestart: { [weak self] in
           self?.restartApp()
@@ -495,13 +495,26 @@
       NSApp.terminate(nil)
     }
 
-    private func launchWorkspaceFromPopover(workspacePath: String, mode: String) {
+    private func launchWorkspaceFromPopover(
+      workspacePath: String,
+      mode: String,
+      agentId: String? = nil
+    ) {
       let svc = service
       Task {
         do {
+          var configs: [String]? = nil
+          if mode == "run", let agentId, !agentId.isEmpty {
+            let project = try? svc.getProject(workspacePath: workspacePath)
+            let base = project?.settings.agent?.configurations ?? []
+            let knownIds = Set(Self.knownAgentLabels.map(\.id))
+            var merged = base.filter { !knownIds.contains($0) && $0 != agentId }
+            merged.append(agentId)
+            configs = merged
+          }
           let result = try await svc.launch(
             mode: mode,
-            configurations: nil,
+            configurations: configs,
             workspacePath: workspacePath
           )
           if result.copyOnly {
