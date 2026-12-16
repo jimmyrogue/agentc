@@ -29,6 +29,7 @@
 
     @State private var tab: MenuBarPopoverTab = .monitor
     @State private var chartMetric: PopoverChartMetric = .tokens
+    @State private var hoveredHour: Int? = nil
 
     private var totals: MonitorTotals? {
       model.monitorData?.totals
@@ -409,14 +410,36 @@
                 .foregroundStyle(NativePalette.textTertiary)
             }
 
-            Chart(buckets, id: \.hour) { bucket in
-              BarMark(
-                x: .value("Hour", bucket.hour),
-                y: .value("Value", chartMetricValue(for: bucket)),
-                width: .fixed(7)
-              )
-              .foregroundStyle(chartBarTint)
-              .cornerRadius(2.5)
+            Chart {
+              ForEach(buckets, id: \.hour) { bucket in
+                let isHovered = hoveredHour == bucket.hour
+                BarMark(
+                  x: .value("Hour", bucket.hour),
+                  y: .value("Value", chartMetricValue(for: bucket)),
+                  width: .fixed(7)
+                )
+                .foregroundStyle(
+                  hoveredHour == nil || isHovered
+                    ? chartBarTint
+                    : chartBarTint.opacity(0.35)
+                )
+                .cornerRadius(2.5)
+              }
+
+              if let h = hoveredHour,
+                let bucket = buckets.first(where: { $0.hour == h })
+              {
+                RuleMark(x: .value("Hovered", h))
+                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                  .annotation(
+                    position: .top,
+                    spacing: 4,
+                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                  ) {
+                    chartTooltipCard(for: bucket)
+                  }
+              }
             }
             .chartXScale(domain: -0.5...23.5)
             .chartYScale(domain: 0...(maxVal > 0 ? maxVal * 1.18 : 1))
@@ -444,7 +467,32 @@
                 }
               }
             }
-            .frame(height: 98)
+            .chartOverlay { proxy in
+              GeometryReader { geo in
+                Rectangle()
+                  .fill(.clear)
+                  .contentShape(Rectangle())
+                  .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                      guard let plotFrame = proxy.plotFrame else { return }
+                      let plotRect = geo[plotFrame]
+                      let relX = location.x - plotRect.origin.x
+                      if relX >= 0, relX <= plotRect.width,
+                        let rawHour: Double = proxy.value(atX: relX)
+                      {
+                        let idx = Int(rawHour.rounded())
+                        hoveredHour = (0..<24).contains(idx) ? idx : nil
+                      } else {
+                        hoveredHour = nil
+                      }
+                    case .ended:
+                      hoveredHour = nil
+                    }
+                  }
+              }
+            }
+            .frame(height: 108)
 
             if let topModel {
               VStack(alignment: .leading, spacing: 4) {
@@ -477,6 +525,72 @@
           .padding(.horizontal, 12)
           .padding(.vertical, 10)
         }
+      }
+
+      private func chartTooltipCard(for bucket: MonitorHourlyBucket) -> some View {
+        let primaryLabel: String
+        let primaryValue: String
+        let secondarySummary: String
+        switch chartMetric {
+        case .tokens:
+          primaryLabel = "Token"
+          primaryValue = formatTokens(bucket.tokens)
+          secondarySummary = model.L(
+            "\(formatCost(bucket.costUSD)) · \(bucket.requests) 次请求",
+            "\(formatCost(bucket.costUSD)) · \(bucket.requests) reqs"
+          )
+        case .cost:
+          primaryLabel = model.L("费用", "Cost")
+          primaryValue = formatCost(bucket.costUSD)
+          secondarySummary = model.L(
+            "\(formatTokens(bucket.tokens)) · \(bucket.requests) 次请求",
+            "\(formatTokens(bucket.tokens)) · \(bucket.requests) reqs"
+          )
+        case .requests:
+          primaryLabel = model.L("请求", "Requests")
+          primaryValue = "\(bucket.requests)"
+          secondarySummary = "\(formatTokens(bucket.tokens)) · \(formatCost(bucket.costUSD))"
+        }
+
+        return VStack(alignment: .leading, spacing: 5) {
+          Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+            .font(.caption2.weight(.semibold).monospacedDigit())
+            .foregroundStyle(NativePalette.textPrimary)
+
+          HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+              .fill(chartBarTint)
+              .frame(width: 6, height: 6)
+            Text(primaryLabel)
+              .font(.caption2)
+              .foregroundStyle(NativePalette.textSecondary)
+            Spacer(minLength: 10)
+            Text(primaryValue)
+              .font(.caption2.weight(.semibold).monospacedDigit())
+              .foregroundStyle(NativePalette.textPrimary)
+          }
+
+          Divider()
+
+          HStack(spacing: 6) {
+            Text(model.L("合计", "Total"))
+              .font(.system(size: 10))
+              .foregroundStyle(NativePalette.textTertiary)
+            Spacer(minLength: 8)
+            Text(secondarySummary)
+              .font(.system(size: 10).monospacedDigit())
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(minWidth: 158)
+        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(NativePalette.border, lineWidth: 0.6)
+        )
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
       }
 
       private func chartMetricPill(_ metric: PopoverChartMetric, label: String) -> some View {
