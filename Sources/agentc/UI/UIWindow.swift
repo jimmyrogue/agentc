@@ -280,8 +280,10 @@
       window.toolbarStyle = .unified
       window.titlebarAppearsTransparent = true
       window.titlebarSeparatorStyle = .none
-      window.minSize = NSSize(width: 960, height: 620)
+      hostingController.sizingOptions = []
       window.contentViewController = hostingController
+      window.contentMinSize = NSSize(width: 960, height: 620)
+      window.minSize = NSSize(width: 960, height: 620)
       let initialSize = NSSize(
         width: max(contentRect.size.width, 1040),
         height: max(contentRect.size.height, 680)

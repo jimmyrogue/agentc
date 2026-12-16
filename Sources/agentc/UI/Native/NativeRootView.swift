@@ -153,7 +153,7 @@
             persistentRoutePage(.proxy) { GlobalProxySettingsPane(model: model) }
             persistentRoutePage(.resources) { GlobalResourcesSettingsPane(model: model) }
           }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .frame(minWidth: 720, maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -176,6 +176,7 @@
         }
       }
       .animation(.easeInOut(duration: 0.16), value: model.toast)
+      .frame(minWidth: 960, minHeight: 620)
       .toolbar {
         ToolbarItem(placement: .navigation) {
           HStack(spacing: 10) {
