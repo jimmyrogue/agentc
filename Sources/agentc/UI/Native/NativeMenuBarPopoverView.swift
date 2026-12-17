@@ -68,6 +68,37 @@
       return nil
     }
 
+    private var activeQuotaProfileName: String {
+      if let currentWs = model.workspaces?.currentWorkspace,
+        let prof = model.projectCache[currentWs]?.settings.agent?.profile,
+        !prof.isEmpty
+      {
+        return prof
+      }
+      if let prof = model.project?.settings.agent?.profile, !prof.isEmpty {
+        return prof
+      }
+      return "default"
+    }
+
+    private var activeProfileQuotas: [String: AgentQuotaSnapshot] {
+      model.agentQuotasByProfile[activeQuotaProfileName] ?? [:]
+    }
+
+    private var visibleQuotaSnapshots: [AgentQuotaSnapshot] {
+      AgentQuotaService.supportedQuotaAgentIds.compactMap { id -> AgentQuotaSnapshot? in
+        guard let snap = activeProfileQuotas[id] else { return nil }
+        if snap.status == .notSignedIn { return nil }
+        return snap
+      }
+    }
+
+    private func quotaTint(for remainingPercent: Double) -> Color {
+      if remainingPercent >= 50 { return NativePalette.success }
+      if remainingPercent >= 20 { return NativePalette.warning }
+      return NativePalette.danger
+    }
+
     var body: some View {
       VStack(spacing: 0) {
         headerBar
@@ -113,6 +144,7 @@
         model.refreshMonitor()
         model.workspaces = model.service.listWorkspaces()
         model.proxyStatus = model.service.getProxyStatus()
+        Task { await model.refreshAgentQuotas(profileName: activeQuotaProfileName) }
       }
     }
 
@@ -197,7 +229,10 @@
 
         Button {
           model.refreshMonitor()
-          Task { await model.refreshAll(showFeedback: false) }
+          Task {
+            await model.refreshAll(showFeedback: false)
+            await model.refreshAgentQuotas(profileName: activeQuotaProfileName, force: true)
+          }
         } label: {
           Image(systemName: "arrow.clockwise")
             .font(.system(size: 12, weight: .medium))
@@ -307,10 +342,161 @@
         .padding(.vertical, 10)
       }
 
-      // Card 2: Magpie-style 24h usage bar chart
+      // Card 2: Agent 5h / 7d remaining quotas
+      agentQuotasCard
+
+      // Card 3: Magpie-style 24h usage bar chart
       #if canImport(Charts)
         usageChartCard
       #endif
+    }
+
+    @ViewBuilder
+    private var agentQuotasCard: some View {
+      let isLoading = model.loadingQuotaProfiles.contains(activeQuotaProfileName)
+      if !visibleQuotaSnapshots.isEmpty || isLoading {
+        popoverCard {
+          VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+              Text(model.L("Agent 剩余额度", "Agent Quotas"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NativePalette.textPrimary)
+
+              if activeQuotaProfileName != "default" {
+                Text(activeQuotaProfileName)
+                  .font(.system(size: 9.5, weight: .medium))
+                  .foregroundStyle(NativePalette.textSecondary)
+                  .padding(.horizontal, 5)
+                  .padding(.vertical, 1)
+                  .background(NativePalette.surfaceSubtle, in: Capsule())
+              }
+
+              Spacer()
+
+              Button {
+                Task { await model.refreshAgentQuotas(profileName: activeQuotaProfileName, force: true) }
+              } label: {
+                if isLoading {
+                  ProgressView()
+                    .controlSize(.mini)
+                } else {
+                  Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(NativePalette.textTertiary)
+                }
+              }
+              .buttonStyle(.plain)
+              .focusEffectDisabled()
+              .disabled(isLoading)
+              .help(model.L("刷新额度", "Refresh quotas"))
+            }
+
+            if visibleQuotaSnapshots.isEmpty {
+              HStack(spacing: 6) {
+                ProgressView()
+                  .controlSize(.mini)
+                Text(model.L("正在查询剩余额度…", "Fetching quotas…"))
+                  .font(.caption2)
+                  .foregroundStyle(NativePalette.textSecondary)
+              }
+              .padding(.vertical, 2)
+            } else {
+              VStack(spacing: 8) {
+                ForEach(Array(visibleQuotaSnapshots.enumerated()), id: \.element.agentId) { idx, snap in
+                  if idx > 0 { Divider() }
+                  popoverQuotaAgentRow(snap)
+                }
+              }
+            }
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 10)
+        }
+      }
+    }
+
+    private func popoverQuotaAgentRow(_ snap: AgentQuotaSnapshot) -> some View {
+      let desc = KnownAgentDescriptor.descriptor(for: snap.agentId)
+      return Button {
+        onOpenMainWindow(.agents)
+      } label: {
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 6) {
+            AgentBrandBadge(agentId: snap.agentId, size: 15)
+            Text(desc.name)
+              .font(.caption.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+            if let plan = snap.planLabel, !plan.isEmpty {
+              Text(plan)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(desc.tint)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(desc.tint.opacity(0.12), in: Capsule())
+            }
+            Spacer()
+            if snap.status == .tokenExpired {
+              Text(model.L("凭证已过期", "Expired"))
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.warning)
+            } else if snap.status == .rateLimited {
+              Text(model.L("查询受限", "Rate limited"))
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.warning)
+            } else if snap.status == .error {
+              Text(model.L("暂不可用", "Unavailable"))
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+          }
+
+          if snap.status == .ok, !snap.windows.isEmpty {
+            HStack(spacing: 8) {
+              ForEach(snap.windows) { win in
+                let tint = quotaTint(for: win.remainingPercent)
+                let pctInt = Int(win.remainingPercent.rounded())
+                VStack(alignment: .leading, spacing: 3) {
+                  HStack(spacing: 4) {
+                    Text(win.label)
+                      .font(.system(size: 10, weight: .semibold))
+                      .foregroundStyle(NativePalette.textSecondary)
+                    Text("\(pctInt)%")
+                      .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                      .foregroundStyle(tint)
+                    Spacer(minLength: 2)
+                    if let resetsAt = win.resetsAt {
+                      Text(
+                        AgentQuotaFormatter.formatResetCountdown(
+                          until: resetsAt,
+                          isChinese: model.isChinese
+                        )
+                      )
+                      .font(.system(size: 9.5).monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                      .lineLimit(1)
+                    }
+                  }
+
+                  GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                      Capsule()
+                        .fill(NativePalette.surfaceSubtle)
+                      Capsule()
+                        .fill(tint)
+                        .frame(width: max(3, geo.size.width * CGFloat(win.remainingPercent / 100.0)))
+                    }
+                  }
+                  .frame(height: 3.5)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
+          }
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
     }
 
     #if canImport(Charts)

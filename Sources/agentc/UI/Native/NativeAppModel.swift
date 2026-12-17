@@ -125,6 +125,8 @@
     var latestAgentVersions: [String: String] = [:]
     var isFetchingLatestAgentVersions = false
     var agentUpdateErrors: [String: String] = [:]
+    var agentQuotasByProfile: [String: [String: AgentQuotaSnapshot]] = [:]
+    var loadingQuotaProfiles: Set<String> = []
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
     var monitorEventKindFilter: String = "all"
@@ -1154,6 +1156,24 @@
       let fetched = await service.fetchLatestAgentVersions()
       if !fetched.isEmpty {
         self.latestAgentVersions.merge(fetched) { _, new in new }
+      }
+    }
+
+    func refreshAgentQuotas(profileName: String, force: Bool = false) async {
+      let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      guard !loadingQuotaProfiles.contains(trimmed) else { return }
+      if !force, let existing = agentQuotasByProfile[trimmed], !existing.isEmpty {
+        let newest = existing.values.map(\.fetchedAt).max() ?? .distantPast
+        if Date().timeIntervalSince(newest) < 60 {
+          return
+        }
+      }
+      loadingQuotaProfiles.insert(trimmed)
+      defer { loadingQuotaProfiles.remove(trimmed) }
+      let fetched = await service.fetchProfileAgentQuotas(profileName: trimmed, force: force)
+      if !fetched.isEmpty {
+        self.agentQuotasByProfile[trimmed] = fetched
       }
     }
 

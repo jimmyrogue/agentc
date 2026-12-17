@@ -41,6 +41,10 @@
       model.probingAgentProfiles.contains(effectiveProfileName)
     }
 
+    private var isLoadingQuotas: Bool {
+      model.loadingQuotaProfiles.contains(effectiveProfileName)
+    }
+
     var body: some View {
       NativePageScaffold(
         title: model.L("Agent 管理", "Agents"),
@@ -61,6 +65,24 @@
             )
             .frame(width: 150)
           }
+
+          Button {
+            Task {
+              await model.refreshAgentQuotas(profileName: effectiveProfileName, force: true)
+            }
+          } label: {
+            if isLoadingQuotas {
+              HStack(spacing: 5) {
+                ProgressView()
+                  .controlSize(.mini)
+                Text(model.L("查询额度…", "Checking Quotas…"))
+              }
+            } else {
+              Label(model.L("刷新额度", "Refresh Quotas"), systemImage: "gauge.with.dots.needle.67percent")
+            }
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+          .disabled(isLoadingQuotas)
 
           Button {
             Task {
@@ -174,7 +196,14 @@
         } else if let def = availableProfiles.first(where: { $0.name == "default" }) ?? availableProfiles.first {
           selectedProfileName = def.name
         }
-        Task { await model.fetchLatestAgentVersions() }
+        Task {
+          async let versionsTask: Void = model.fetchLatestAgentVersions()
+          async let quotasTask: Void = model.refreshAgentQuotas(profileName: effectiveProfileName)
+          _ = await (versionsTask, quotasTask)
+        }
+      }
+      .onChange(of: effectiveProfileName) { _, newProfile in
+        Task { await model.refreshAgentQuotas(profileName: newProfile) }
       }
     }
   }
@@ -215,6 +244,24 @@
 
     private var lastError: String? {
       model.agentUpdateErrors["\(profileName):\(info.id)"]
+    }
+
+    private var supportsQuota: Bool {
+      AgentQuotaService.supportedQuotaAgentIds.contains(info.id)
+    }
+
+    private var quotaSnapshot: AgentQuotaSnapshot? {
+      model.agentQuotasByProfile[profileName]?[info.id]
+    }
+
+    private var isLoadingQuota: Bool {
+      model.loadingQuotaProfiles.contains(profileName)
+    }
+
+    private func quotaTint(for remainingPercent: Double) -> Color {
+      if remainingPercent >= 50 { return NativePalette.success }
+      if remainingPercent >= 20 { return NativePalette.warning }
+      return NativePalette.danger
     }
 
     var body: some View {
@@ -263,6 +310,13 @@
               NativeBadge(
                 text: model.L("已登录", "Signed In"),
                 color: NativePalette.accent
+              )
+            }
+
+            if let plan = quotaSnapshot?.planLabel, !plan.isEmpty {
+              NativeBadge(
+                text: plan,
+                color: descriptor.tint
               )
             }
           }
@@ -368,6 +422,10 @@
         }
       }
 
+        if supportsQuota {
+          agentQuotaStrip
+        }
+
         if let err = lastError, !err.isEmpty {
           HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -400,6 +458,138 @@
       }
       .padding(.horizontal, NativeMetrics.rowPadH)
       .padding(.vertical, 11)
+    }
+
+    @ViewBuilder
+    private var agentQuotaStrip: some View {
+      if let snap = quotaSnapshot {
+        switch snap.status {
+        case .ok where !snap.windows.isEmpty:
+          HStack(spacing: 10) {
+            ForEach(snap.windows) { win in
+              let tint = quotaTint(for: win.remainingPercent)
+              let pctInt = Int(win.remainingPercent.rounded())
+              VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                  Text(model.L("\(win.label) 剩余", "\(win.label) Left"))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(NativePalette.textSecondary)
+                  Spacer(minLength: 4)
+                  Text("\(pctInt)%")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(tint)
+                }
+
+                GeometryReader { geo in
+                  ZStack(alignment: .leading) {
+                    Capsule()
+                      .fill(NativePalette.surfaceSubtle)
+                    Capsule()
+                      .fill(tint)
+                      .frame(width: max(3, geo.size.width * CGFloat(win.remainingPercent / 100.0)))
+                  }
+                }
+                .frame(height: 4.5)
+
+                HStack(spacing: 4) {
+                  Image(systemName: "clock")
+                    .font(.system(size: 9))
+                    .foregroundStyle(NativePalette.textTertiary)
+                  if let resetsAt = win.resetsAt {
+                    let countdown = AgentQuotaFormatter.formatResetCountdown(
+                      until: resetsAt,
+                      isChinese: model.isChinese
+                    )
+                    Text(
+                      model.L(
+                        "\(countdown)后刷新",
+                        "Resets in \(countdown)"
+                      )
+                    )
+                    .font(.system(size: 10).monospacedDigit())
+                    .foregroundStyle(NativePalette.textSecondary)
+                  } else {
+                    Text(model.L("刷新时间未知", "Reset time unknown"))
+                      .font(.system(size: 10))
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                  if snap.source == "local" {
+                    Text("·")
+                      .font(.system(size: 10))
+                      .foregroundStyle(.tertiary)
+                    Text(model.L("本地日志", "Local log"))
+                      .font(.system(size: 10))
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                  Spacer(minLength: 0)
+                }
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 7)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(NativePalette.surfaceSubtle.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                  .strokeBorder(NativePalette.border.opacity(0.75), lineWidth: 0.7)
+              )
+            }
+          }
+          .padding(.leading, 46)
+
+        case .tokenExpired:
+          HStack(spacing: 6) {
+            Image(systemName: "key.slash")
+              .font(.caption2)
+              .foregroundStyle(NativePalette.warning)
+            Text(
+              model.L(
+                "登录凭证已过期 · 在容器中运行一次 \(info.id) 后点击「刷新额度」",
+                "Token expired · run \(info.id) once in container, then refresh quotas"
+              )
+            )
+            .font(.caption)
+            .foregroundStyle(NativePalette.textSecondary)
+          }
+          .padding(.leading, 46)
+
+        case .rateLimited:
+          HStack(spacing: 6) {
+            Image(systemName: "hourglass")
+              .font(.caption2)
+              .foregroundStyle(NativePalette.warning)
+            Text(model.L("额度查询过于频繁，请稍后再试", "Quota query rate-limited, try again shortly"))
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+          .padding(.leading, 46)
+
+        case .error:
+          if info.loggedIn {
+            HStack(spacing: 6) {
+              Image(systemName: "exclamationmark.circle")
+                .font(.caption2)
+                .foregroundStyle(NativePalette.textTertiary)
+              Text(model.L("暂时无法获取剩余额度", "Unable to fetch remaining quota"))
+                .font(.caption)
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+            .help(snap.detail ?? "")
+            .padding(.leading, 46)
+          }
+
+        case .notSignedIn, .ok:
+          EmptyView()
+        }
+      } else if isLoadingQuota && info.loggedIn {
+        HStack(spacing: 6) {
+          ProgressView()
+            .controlSize(.mini)
+          Text(model.L("正在查询 5h / 7d 剩余额度…", "Fetching remaining quotas…"))
+            .font(.caption)
+            .foregroundStyle(NativePalette.textSecondary)
+        }
+        .padding(.leading, 46)
+      }
     }
   }
 #endif

@@ -2350,6 +2350,23 @@ final class UIService: Sendable {
     }
   }
 
+  /// Fetch remaining quota windows (5h / 7d / model pools) and reset times for a profile.
+  func fetchProfileAgentQuotas(
+    profileName: String,
+    force: Bool = false
+  ) async -> [String: AgentQuotaSnapshot] {
+    let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedProfile.isEmpty else { return [:] }
+    let manager = ProfileManager(storageDirectory: config.profilesDir)
+    guard let details = try? manager.inspect(name: trimmedProfile) else {
+      return [:]
+    }
+    return await AgentQuotaService.fetchQuotas(
+      profileHome: details.homeDirectory,
+      force: force
+    )
+  }
+
   private static func fetchLatestAgentVersion(for agentId: String) async -> String? {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 8
