@@ -2017,7 +2017,9 @@ final class UIService: Sendable {
     ),
     "agy": AgentUpdaterSpec(
       id: "agy",
-      updateCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      updateCommand: """
+        _agy_tmp="$(mktemp -d)" && curl -fsSL https://antigravity.google/cli/install.sh | bash -s -- --dir "$_agy_tmp" && mkdir -p "$HOME/.local/bin" && mv -f "$_agy_tmp/agy" "$HOME/.local/bin/agy" && rm -rf "$_agy_tmp"
+        """,
       versionCommand: "agy --version 2>/dev/null | head -n 1"
     ),
     "copilot": AgentUpdaterSpec(
@@ -2031,17 +2033,23 @@ final class UIService: Sendable {
     var lines: [String] = [
       "export PATH=\"$HOME/.local/bin:$HOME/.bun/bin:$PATH\"",
       "set +e",
+      "set -o pipefail 2>/dev/null || true",
     ]
     for id in targets {
       guard let spec = agentUpdaterSpecs[id] else { continue }
       lines.append(
         """
         _err_file="$(mktemp)"
-        if ( \(spec.updateCommand) ) >"$_err_file" 2>&1; then
+        ( set -o pipefail 2>/dev/null || true; \(spec.updateCommand) ) >"$_err_file" 2>&1
+        _rc=$?
+        if [ "$_rc" -eq 0 ]; then
           _ver="$( (\(spec.versionCommand)) | tr -d '\\r\\n' | tr '|' ' ' )"
           printf '__AGENTC_UPDATE__|%s|OK|%s\\n' '\(id)' "$_ver"
         else
-          _msg="$(tail -n 3 "$_err_file" | tr '\\r\\n' ' ' | tr '|' ' ' | cut -c1-200)"
+          _msg="$(sed -E 's/\\x1b\\[[0-9;]*[a-zA-Z]//g' "$_err_file" | grep -v '^[[:space:]]*$' | tail -n 5 | tr '\\r\\n' ' ' | tr '|' ' ' | cut -c1-360)"
+          if [ -z "$_msg" ]; then
+            _msg="exit code $_rc"
+          fi
           printf '__AGENTC_UPDATE__|%s|FAIL|%s\\n' '\(id)' "$_msg"
         fi
         rm -f "$_err_file"
@@ -2078,13 +2086,22 @@ final class UIService: Sendable {
       }
     }
 
+    let fallbackTail = output
+      .split(whereSeparator: \.isNewline)
+      .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && !$0.hasPrefix("__AGENTC_UPDATE__|") }
+      .suffix(4)
+      .joined(separator: " ")
+
     return targets.map { id in
       byId[id]
         ?? AgentUpdateResult(
           agentId: id,
           succeeded: false,
           version: nil,
-          error: "No update status reported"
+          error: fallbackTail.isEmpty
+            ? "No update status reported"
+            : String(fallbackTail.prefix(360))
         )
     }
   }

@@ -124,6 +124,7 @@
     var probingAgentProfiles: Set<String> = []
     var latestAgentVersions: [String: String] = [:]
     var isFetchingLatestAgentVersions = false
+    var agentUpdateErrors: [String: String] = [:]
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
     var monitorEventKindFilter: String = "all"
@@ -1059,6 +1060,13 @@
       }
 
       let targetLabel = agentId ?? L("全部已装 Agent", "installed agents")
+      if let agentId {
+        agentUpdateErrors.removeValue(forKey: "\(profileName):\(agentId)")
+      } else {
+        for id in UIService.supportedUpdateAgentOrder {
+          agentUpdateErrors.removeValue(forKey: "\(profileName):\(id)")
+        }
+      }
       showToast(L("正在更新「\(profileName)」的 \(targetLabel)…", "Updating \(targetLabel) in '\(profileName)'…"))
 
       do {
@@ -1069,6 +1077,14 @@
         self.profiles = response.profiles
         let succeeded = response.results.filter(\.succeeded)
         let failed = response.results.filter { !$0.succeeded }
+
+        for item in succeeded {
+          agentUpdateErrors.removeValue(forKey: "\(profileName):\(item.agentId)")
+        }
+        for item in failed {
+          agentUpdateErrors["\(profileName):\(item.agentId)"] =
+            item.error ?? L("更新失败（未返回错误详情）", "Update failed (no error details)")
+        }
 
         if failed.isEmpty {
           let details = succeeded.map { item -> String in
@@ -1089,9 +1105,20 @@
           )
         }
       } catch let err as UIServiceError {
+        if let agentId {
+          agentUpdateErrors["\(profileName):\(agentId)"] = err.message
+        } else {
+          for id in UIService.supportedUpdateAgentOrder {
+            agentUpdateErrors["\(profileName):\(id)"] = err.message
+          }
+        }
         showToast(err.message, isError: true)
       } catch {
-        showToast(error.localizedDescription, isError: true)
+        let msg = error.localizedDescription
+        if let agentId {
+          agentUpdateErrors["\(profileName):\(agentId)"] = msg
+        }
+        showToast(msg, isError: true)
       }
     }
 

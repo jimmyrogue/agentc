@@ -5,16 +5,17 @@ import Testing
 @Suite("UIService Agent Updater")
 struct AgentUpdaterTests {
 
-  @Test("Builds update script containing requested supported agents only")
+  @Test("Builds update script with pipefail and requested supported agents only")
   func buildsUpdateScript() {
     let script = UIService.buildAgentUpdateScript(targets: ["claude", "codex", "unknown"])
+    #expect(script.contains("set -o pipefail"))
     #expect(script.contains("claude update"))
     #expect(script.contains("https://chatgpt.com/codex/install.sh"))
     #expect(script.contains("__AGENTC_UPDATE__"))
     #expect(!script.contains("unknown"))
   }
 
-  @Test("Parses mixed OK, FAIL, and missing agent update output lines")
+  @Test("Parses mixed OK, FAIL, and missing agent update output lines with fallback tail")
   func parsesUpdateOutput() {
     let output = """
       some installer log
@@ -36,7 +37,7 @@ struct AgentUpdaterTests {
 
     #expect(results[2].agentId == "agy")
     #expect(!results[2].succeeded)
-    #expect(results[2].error == "No update status reported")
+    #expect(results[2].error == "some installer log")
   }
 
   @Test("Extracts claude and codex versions from container symlink targets")

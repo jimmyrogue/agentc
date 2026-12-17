@@ -213,7 +213,12 @@
       return !UIService.isAgentUpdateAvailable(current: cur, latest: lat)
     }
 
+    private var lastError: String? {
+      model.agentUpdateErrors["\(profileName):\(info.id)"]
+    }
+
     var body: some View {
+      VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 12) {
         ZStack {
           RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -360,6 +365,37 @@
           }
           .buttonStyle(NativeSecondaryButtonStyle())
           .disabled(isProfileBusy)
+        }
+      }
+
+        if let err = lastError, !err.isEmpty {
+          HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+              .font(.caption)
+              .foregroundStyle(NativePalette.danger)
+              .padding(.top, 1)
+            Text(err)
+              .font(.caption.monospaced())
+              .foregroundStyle(NativePalette.danger)
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+              model.agentUpdateErrors.removeValue(forKey: "\(profileName):\(info.id)")
+            } label: {
+              Image(systemName: "xmark")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help(model.L("关闭错误提示", "Dismiss error"))
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 7)
+          .background(NativePalette.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+          .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+              .strokeBorder(NativePalette.danger.opacity(0.25), lineWidth: 1)
+          )
         }
       }
       .padding(.horizontal, NativeMetrics.rowPadH)
