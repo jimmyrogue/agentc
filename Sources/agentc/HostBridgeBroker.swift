@@ -67,7 +67,10 @@ final class HostBridgeBroker: Sendable {
     root = URL(fileURLWithPath: "/tmp/agentc-bridge-\(UUID().uuidString)")
     let directory = root.appendingPathComponent("guest")
     let socket = root.appendingPathComponent("socket").path
-    attachment = .init(directory: directory.path, socket: socket)
+    let readOnlyHostMounts = Self.implicitReadOnlyHostMounts(
+      for: declarations, allowRequests: allowRequests)
+    attachment = .init(
+      directory: directory.path, socket: socket, readOnlyHostMounts: readOnlyHostMounts)
     try FileManager.default.createDirectory(
       at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     do {
@@ -356,5 +359,48 @@ final class HostBridgeBroker: Sendable {
       return workspace
     }
     return candidate
+  }
+
+  /// Host directories that bridged tools reference by absolute host path in their output
+  /// (for example, `xcrun agent plugin path --plugin-format claude` prints a path under
+  /// `~/Library/Developer/Xcode/CodingAssistant/ExportedPlugins`). Mounting them read-only
+  /// at the exact same path inside the container lets guest agents resolve and link them.
+  static func implicitReadOnlyHostMounts(
+    for declarations: [HostBinaryMapping],
+    allowRequests: Bool,
+    homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+    fileManager: FileManager = .default
+  ) -> [String] {
+    #if os(macOS)
+      let hasExplicitXcrun = declarations.contains { mapping in
+        URL(fileURLWithPath: mapping.hostCommand).lastPathComponent == "xcrun"
+      }
+      let codingAssistantDir =
+        homeDirectory
+        .appendingPathComponent("Library/Developer/Xcode/CodingAssistant", isDirectory: true)
+      let exportedPluginsDir =
+        codingAssistantDir
+        .appendingPathComponent("ExportedPlugins", isDirectory: true)
+
+      guard
+        hasExplicitXcrun
+          || (allowRequests && fileManager.fileExists(atPath: codingAssistantDir.path))
+      else {
+        return []
+      }
+
+      try? fileManager.createDirectory(
+        at: exportedPluginsDir, withIntermediateDirectories: true)
+      var isDirectory: ObjCBool = false
+      guard
+        fileManager.fileExists(atPath: exportedPluginsDir.path, isDirectory: &isDirectory),
+        isDirectory.boolValue
+      else {
+        return []
+      }
+      return [exportedPluginsDir.standardizedFileURL.path]
+    #else
+      return []
+    #endif
   }
 }

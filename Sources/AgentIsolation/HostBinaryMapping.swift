@@ -29,8 +29,12 @@ public struct HostBinaryMapping: Codable, Sendable, Equatable {
 public struct HostBridgeAttachment: Sendable {
   public var directory: String
   public var socket: String
-  public init(directory: String, socket: String) {
+  /// Host directories mounted read-only at their exact host paths inside the container
+  /// (e.g. Xcode's ExportedPlugins directory referenced by `xcrun agent plugin path`).
+  public var readOnlyHostMounts: [String]
+  public init(directory: String, socket: String, readOnlyHostMounts: [String] = []) {
     self.directory = directory
     self.socket = socket
+    self.readOnlyHostMounts = readOnlyHostMounts
   }
 }

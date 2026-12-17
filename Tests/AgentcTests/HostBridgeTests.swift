@@ -309,6 +309,63 @@ struct HostBridgeTests {
     #expect(kill(child, 0) == -1 && errno == ESRCH)
     #expect(!FileManager.default.fileExists(atPath: broker.attachment.directory))
   }
+
+  #if os(macOS)
+    @Test("Implicit read-only host mounts include Xcode ExportedPlugins when xcrun is bridged")
+    func implicitXcodePluginMountWithExplicitXcrun() throws {
+      let fakeHome = try temporaryLogDirectory()
+      defer { try? FileManager.default.removeItem(at: fakeHome) }
+      let mounts = HostBridgeBroker.implicitReadOnlyHostMounts(
+        for: [
+          .init(containerPath: "/usr/local/bin/xcrun", hostCommand: "/usr/bin/xcrun")
+        ],
+        allowRequests: false,
+        homeDirectory: fakeHome
+      )
+      let expected =
+        fakeHome
+        .appendingPathComponent("Library/Developer/Xcode/CodingAssistant/ExportedPlugins")
+        .standardizedFileURL.path
+      #expect(mounts == [expected])
+      var isDir: ObjCBool = false
+      #expect(FileManager.default.fileExists(atPath: expected, isDirectory: &isDir))
+      #expect(isDir.boolValue)
+    }
+
+    @Test("Implicit read-only host mounts skip Xcode ExportedPlugins when xcrun is not bridged")
+    func implicitXcodePluginMountSkippedWithoutXcrunOrCodingAssistant() throws {
+      let fakeHome = try temporaryLogDirectory()
+      defer { try? FileManager.default.removeItem(at: fakeHome) }
+      let mounts = HostBridgeBroker.implicitReadOnlyHostMounts(
+        for: [
+          .init(containerPath: "/usr/local/bin/adb", hostCommand: "/opt/homebrew/bin/adb")
+        ],
+        allowRequests: true,
+        homeDirectory: fakeHome
+      )
+      #expect(mounts.isEmpty)
+    }
+
+    @Test(
+      "Implicit read-only host mounts include Xcode ExportedPlugins for on-demand requests when CodingAssistant exists"
+    )
+    func implicitXcodePluginMountWithAllowRequestsAndCodingAssistant() throws {
+      let fakeHome = try temporaryLogDirectory()
+      defer { try? FileManager.default.removeItem(at: fakeHome) }
+      let codingAssistant = fakeHome.appendingPathComponent(
+        "Library/Developer/Xcode/CodingAssistant")
+      try FileManager.default.createDirectory(
+        at: codingAssistant, withIntermediateDirectories: true)
+      let mounts = HostBridgeBroker.implicitReadOnlyHostMounts(
+        for: [],
+        allowRequests: true,
+        homeDirectory: fakeHome
+      )
+      let expected = codingAssistant.appendingPathComponent("ExportedPlugins").standardizedFileURL
+        .path
+      #expect(mounts == [expected])
+    }
+  #endif
 }
 
 private func flush(_ connection: BridgeConnection) throws {

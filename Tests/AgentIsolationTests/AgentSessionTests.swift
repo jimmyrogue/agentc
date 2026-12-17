@@ -34,6 +34,33 @@ struct AgentSessionTests {
     _ = try await session.wait()
   }
 
+  @Test("Host bridge mounts readOnlyHostMounts at their exact host paths read-only")
+  func hostBridgeReadOnlyHostMounts() async throws {
+    let runtime = MockRuntime(config: .init(storagePath: "/tmp"))
+    runtime.supportsHostBridge = true
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "agentc-bridge-ro-\(UUID())")
+    let pluginDir = directory.appendingPathComponent("ExportedPlugins")
+    try FileManager.default.createDirectory(at: pluginDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var config = IsolationConfig(
+      image: "test", profileHomeDir: directory.appendingPathComponent("home"),
+      workspace: directory, configurationsDir: directory, configurations: [])
+    config.hostBridge = .init(
+      directory: "/private/manifest",
+      socket: "/private/socket",
+      readOnlyHostMounts: [pluginDir.path, "/"])
+    let session = AgentSession(config: config, runtime: runtime)
+    try await session.start()
+    let container = try #require(runtime.lastContainerConfiguration)
+    #expect(
+      container.mounts.contains {
+        $0.containerPath == pluginDir.standardizedFileURL.path && $0.isReadOnly
+      })
+    #expect(!container.mounts.contains { $0.containerPath == "/" })
+    _ = try await session.wait()
+  }
+
   @Test("Host bridge fails closed on unsupported runtimes")
   func unsupportedHostBridge() async throws {
     let runtime = MockRuntime(config: .init(storagePath: "/tmp"))

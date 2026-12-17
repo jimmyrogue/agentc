@@ -509,6 +509,19 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
           hostPath: bridge.directory,
           containerPath: "/agent-isolation/host-bridge",
           isReadOnly: true))
+      for path in bridge.readOnlyHostMounts {
+        let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard !AgentIsolationPathUtils.isReservedHostMountDestination(normalized) else { continue }
+        guard !mounts.contains(where: { $0.containerPath == normalized }) else { continue }
+        let canonical = AgentIsolationPathUtils.resolveSymlinksWithPlatformConsiderations(
+          URL(fileURLWithPath: normalized)
+        ).path
+        mounts.append(
+          .init(
+            hostPath: canonical,
+            containerPath: normalized,
+            isReadOnly: true))
+      }
     }
 
     // Bootstrap file: copy to a temp dir and mount so it can be shared as a virtiofs volume.
