@@ -27,7 +27,12 @@ struct AgentQuotaSnapshot: Codable, Sendable, Equatable {
 }
 
 enum AgentQuotaFormatter {
-  static func formatResetCountdown(until date: Date, now: Date = Date(), isChinese: Bool) -> String {
+  static func formatResetCountdown(
+    until date: Date,
+    now: Date = Date(),
+    isChinese: Bool,
+    compact: Bool = false
+  ) -> String {
     let interval = date.timeIntervalSince(now)
     if interval <= 0 {
       return isChinese ? "即将刷新" : "Resetting"
@@ -39,15 +44,21 @@ enum AgentQuotaFormatter {
 
     if days > 0 {
       if hours > 0 {
+        if compact {
+          return isChinese ? "\(days)天\(hours)时" : "\(days)d\(hours)h"
+        }
         return isChinese ? "\(days)天\(hours)小时" : "\(days)d \(hours)h"
       }
       return isChinese ? "\(days)天" : "\(days)d"
     }
     if hours > 0 {
       if minutes > 0 {
+        if compact {
+          return isChinese ? "\(hours)时\(minutes)分" : "\(hours)h\(minutes)m"
+        }
         return isChinese ? "\(hours)小时\(minutes)分" : "\(hours)h \(minutes)m"
       }
-      return isChinese ? "\(hours)小时" : "\(hours)h"
+      return isChinese ? (compact ? "\(hours)时" : "\(hours)小时") : "\(hours)h"
     }
     return isChinese ? "\(minutes)分" : "\(minutes)m"
   }

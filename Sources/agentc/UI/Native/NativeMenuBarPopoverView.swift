@@ -356,19 +356,16 @@
       let isLoading = model.loadingQuotaProfiles.contains(activeQuotaProfileName)
       if !visibleQuotaSnapshots.isEmpty || isLoading {
         popoverCard {
-          VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-              Text(model.L("Agent 剩余额度", "Agent Quotas"))
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(NativePalette.textPrimary)
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+              Text(model.L("剩余额度", "Quotas"))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(NativePalette.textSecondary)
 
               if activeQuotaProfileName != "default" {
-                Text(activeQuotaProfileName)
-                  .font(.system(size: 9.5, weight: .medium))
-                  .foregroundStyle(NativePalette.textSecondary)
-                  .padding(.horizontal, 5)
-                  .padding(.vertical, 1)
-                  .background(NativePalette.surfaceSubtle, in: Capsule())
+                Text("· \(activeQuotaProfileName)")
+                  .font(.system(size: 10))
+                  .foregroundStyle(NativePalette.textTertiary)
               }
 
               Spacer()
@@ -381,7 +378,7 @@
                     .controlSize(.mini)
                 } else {
                   Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(NativePalette.textTertiary)
                 }
               }
@@ -392,25 +389,24 @@
             }
 
             if visibleQuotaSnapshots.isEmpty {
-              HStack(spacing: 6) {
+              HStack(spacing: 5) {
                 ProgressView()
                   .controlSize(.mini)
-                Text(model.L("正在查询剩余额度…", "Fetching quotas…"))
-                  .font(.caption2)
-                  .foregroundStyle(NativePalette.textSecondary)
+                Text(model.L("查询中…", "Fetching…"))
+                  .font(.system(size: 10.5))
+                  .foregroundStyle(NativePalette.textTertiary)
               }
-              .padding(.vertical, 2)
             } else {
-              VStack(spacing: 8) {
+              VStack(spacing: 6) {
                 ForEach(Array(visibleQuotaSnapshots.enumerated()), id: \.element.agentId) { idx, snap in
-                  if idx > 0 { Divider() }
+                  if idx > 0 { Divider().opacity(0.6) }
                   popoverQuotaAgentRow(snap)
                 }
               }
             }
           }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 10)
+          .padding(.horizontal, 11)
+          .padding(.vertical, 8)
         }
       }
     }
@@ -420,29 +416,26 @@
       return Button {
         onOpenMainWindow(.agents)
       } label: {
-        VStack(alignment: .leading, spacing: 5) {
-          HStack(spacing: 6) {
-            AgentBrandBadge(agentId: snap.agentId, size: 15)
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 5) {
+            AgentBrandBadge(agentId: snap.agentId, size: 13)
             Text(desc.name)
-              .font(.caption.weight(.medium))
+              .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(NativePalette.textPrimary)
             if let plan = snap.planLabel, !plan.isEmpty {
               Text(plan)
-                .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(desc.tint)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(desc.tint.opacity(0.12), in: Capsule())
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.textTertiary)
             }
             Spacer()
             if snap.status == .tokenExpired {
               Text(model.L("凭证已过期", "Expired"))
                 .font(.system(size: 10))
-                .foregroundStyle(NativePalette.warning)
+                .foregroundStyle(NativePalette.textTertiary)
             } else if snap.status == .rateLimited {
               Text(model.L("查询受限", "Rate limited"))
                 .font(.system(size: 10))
-                .foregroundStyle(NativePalette.warning)
+                .foregroundStyle(NativePalette.textTertiary)
             } else if snap.status == .error {
               Text(model.L("暂不可用", "Unavailable"))
                 .font(.system(size: 10))
@@ -451,24 +444,25 @@
           }
 
           if snap.status == .ok, !snap.windows.isEmpty {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
               ForEach(snap.windows) { win in
                 let tint = quotaTint(for: win.remainingPercent)
                 let pctInt = Int(win.remainingPercent.rounded())
-                VStack(alignment: .leading, spacing: 3) {
-                  HStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                  HStack(spacing: 3.5) {
                     Text(win.label)
-                      .font(.system(size: 10, weight: .semibold))
+                      .font(.system(size: 10, weight: .medium))
                       .foregroundStyle(NativePalette.textSecondary)
                     Text("\(pctInt)%")
-                      .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                      .font(.system(size: 10, weight: .semibold).monospacedDigit())
                       .foregroundStyle(tint)
                     Spacer(minLength: 2)
                     if let resetsAt = win.resetsAt {
                       Text(
                         AgentQuotaFormatter.formatResetCountdown(
                           until: resetsAt,
-                          isChinese: model.isChinese
+                          isChinese: model.isChinese,
+                          compact: true
                         )
                       )
                       .font(.system(size: 9.5).monospacedDigit())
@@ -480,13 +474,13 @@
                   GeometryReader { geo in
                     ZStack(alignment: .leading) {
                       Capsule()
-                        .fill(NativePalette.surfaceSubtle)
+                        .fill(NativePalette.border.opacity(0.65))
                       Capsule()
                         .fill(tint)
-                        .frame(width: max(3, geo.size.width * CGFloat(win.remainingPercent / 100.0)))
+                        .frame(width: max(2.5, geo.size.width * CGFloat(win.remainingPercent / 100.0)))
                     }
                   }
-                  .frame(height: 3.5)
+                  .frame(height: 2.5)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
               }

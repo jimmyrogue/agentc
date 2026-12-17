@@ -68,43 +68,35 @@
 
           Button {
             Task {
-              await model.refreshAgentQuotas(profileName: effectiveProfileName, force: true)
-            }
-          } label: {
-            if isLoadingQuotas {
-              HStack(spacing: 5) {
-                ProgressView()
-                  .controlSize(.mini)
-                Text(model.L("查询额度…", "Checking Quotas…"))
-              }
-            } else {
-              Label(model.L("刷新额度", "Refresh Quotas"), systemImage: "gauge.with.dots.needle.67percent")
-            }
-          }
-          .buttonStyle(NativeSecondaryButtonStyle())
-          .disabled(isLoadingQuotas)
-
-          Button {
-            Task {
+              async let quotasTask: Void = model.refreshAgentQuotas(
+                profileName: effectiveProfileName,
+                force: true
+              )
               if installedCount > 0 {
-                await model.probeProfileAgentVersions(profileName: effectiveProfileName)
+                async let versionsTask: Void = model.probeProfileAgentVersions(
+                  profileName: effectiveProfileName
+                )
+                _ = await (quotasTask, versionsTask)
               } else {
-                await model.fetchLatestAgentVersions(force: true)
+                async let latestTask: Void = model.fetchLatestAgentVersions(force: true)
+                _ = await (quotasTask, latestTask)
               }
             }
           } label: {
-            if isProbingVersions || model.isFetchingLatestAgentVersions {
+            if isProbingVersions || model.isFetchingLatestAgentVersions || isLoadingQuotas {
               HStack(spacing: 5) {
                 ProgressView()
                   .controlSize(.mini)
-                Text(model.L("检测中…", "Checking…"))
+                Text(model.L("刷新中…", "Refreshing…"))
               }
             } else {
-              Label(model.L("检查版本", "Check Versions"), systemImage: "arrow.clockwise")
+              Label(model.L("刷新", "Refresh"), systemImage: "arrow.clockwise")
             }
           }
           .buttonStyle(NativeSecondaryButtonStyle())
-          .disabled(isProbingVersions || isProfileUpdating || model.isFetchingLatestAgentVersions)
+          .disabled(
+            isProbingVersions || isProfileUpdating || model.isFetchingLatestAgentVersions || isLoadingQuotas
+          )
 
           if installedCount > 0 {
             Button {
@@ -306,65 +298,43 @@
               )
             }
 
-            if info.loggedIn {
-              NativeBadge(
-                text: model.L("已登录", "Signed In"),
-                color: NativePalette.accent
-              )
-            }
-
             if let plan = quotaSnapshot?.planLabel, !plan.isEmpty {
               NativeBadge(
                 text: plan,
                 color: descriptor.tint
               )
+            } else if info.loggedIn {
+              NativeBadge(
+                text: model.L("已登录", "Signed In"),
+                color: NativePalette.accent
+              )
             }
           }
 
-          HStack(spacing: 8) {
+          HStack(spacing: 6) {
             if info.installed {
               if let ver = info.version, !ver.isEmpty {
                 let displayCur = UIService.normalizeVersionString(ver) ?? ver
-                Text(model.L("当前 \(displayCur)", "Current \(displayCur)"))
+                Text("v\(displayCur)")
                   .font(.caption.monospaced())
-                  .foregroundStyle(NativePalette.textPrimary)
+                  .foregroundStyle(NativePalette.textSecondary)
+                if hasUpdate, let lat = latestVersion, !lat.isEmpty {
+                  Text("→ v\(lat)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(NativePalette.warning)
+                }
               } else {
-                Text(model.L("当前版本未知（点击「检查版本」）", "Current unknown (click Check Versions)"))
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-              }
-
-              if let lat = latestVersion, !lat.isEmpty {
-                Text("·")
-                  .font(.caption)
-                  .foregroundStyle(.tertiary)
-                Text(model.L("最新 \(lat)", "Latest \(lat)"))
-                  .font(.caption.monospaced())
-                  .foregroundStyle(hasUpdate ? NativePalette.warning : .secondary)
-              } else if model.isFetchingLatestAgentVersions {
-                Text("·")
-                  .font(.caption)
-                  .foregroundStyle(.tertiary)
-                Text(model.L("正在查询最新版本…", "Fetching latest…"))
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-              }
-
-              if let updatedAt = info.updatedAt, !updatedAt.isEmpty {
-                Text("·")
-                  .font(.caption)
-                  .foregroundStyle(.tertiary)
-                Text(model.L("更新于 \(updatedAt)", "Updated \(updatedAt)"))
+                Text(model.L("版本未知（点击「刷新」检测）", "Version unknown (click Refresh)"))
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
             } else {
               if let lat = latestVersion, !lat.isEmpty {
-                Text(model.L("最新版本 \(lat) · 点击右侧可安装到当前方案", "Latest \(lat) · Click Install to set up in this profile"))
+                Text(model.L("最新 v\(lat) · 点击右侧安装", "Latest v\(lat) · Click Install"))
                   .font(.caption)
                   .foregroundStyle(.secondary)
               } else {
-                Text(model.L("未在此方案中安装，点击右侧可立即安装到容器环境", "Not installed in this profile yet. Click Install to set it up."))
+                Text(model.L("未安装 · 点击右侧可安装到当前方案", "Not installed · Click Install to set up"))
                   .font(.caption)
                   .foregroundStyle(.secondary)
               }
@@ -465,128 +435,100 @@
       if let snap = quotaSnapshot {
         switch snap.status {
         case .ok where !snap.windows.isEmpty:
-          HStack(spacing: 10) {
-            ForEach(snap.windows) { win in
+          HStack(spacing: 14) {
+            ForEach(Array(snap.windows.enumerated()), id: \.element.id) { idx, win in
+              if idx > 0 {
+                Divider()
+                  .frame(height: 11)
+              }
               let tint = quotaTint(for: win.remainingPercent)
               let pctInt = Int(win.remainingPercent.rounded())
-              VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                  Text(model.L("\(win.label) 剩余", "\(win.label) Left"))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(NativePalette.textSecondary)
-                  Spacer(minLength: 4)
-                  Text("\(pctInt)%")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(tint)
-                }
+              HStack(spacing: 6) {
+                Text(win.label)
+                  .font(.system(size: 11, weight: .medium))
+                  .foregroundStyle(NativePalette.textSecondary)
 
-                GeometryReader { geo in
-                  ZStack(alignment: .leading) {
-                    Capsule()
-                      .fill(NativePalette.surfaceSubtle)
-                    Capsule()
-                      .fill(tint)
-                      .frame(width: max(3, geo.size.width * CGFloat(win.remainingPercent / 100.0)))
-                  }
+                ZStack(alignment: .leading) {
+                  Capsule()
+                    .fill(NativePalette.border.opacity(0.65))
+                  Capsule()
+                    .fill(tint)
+                    .frame(width: max(3, 56 * CGFloat(win.remainingPercent / 100.0)))
                 }
-                .frame(height: 4.5)
+                .frame(width: 56, height: 3.5)
 
-                HStack(spacing: 4) {
-                  Image(systemName: "clock")
-                    .font(.system(size: 9))
+                Text("\(pctInt)%")
+                  .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                  .foregroundStyle(tint)
+
+                if let resetsAt = win.resetsAt {
+                  let countdown = AgentQuotaFormatter.formatResetCountdown(
+                    until: resetsAt,
+                    isChinese: model.isChinese,
+                    compact: true
+                  )
+                  Text(model.L("\(countdown)后刷新", "in \(countdown)"))
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(NativePalette.textTertiary)
-                  if let resetsAt = win.resetsAt {
-                    let countdown = AgentQuotaFormatter.formatResetCountdown(
-                      until: resetsAt,
-                      isChinese: model.isChinese
-                    )
-                    Text(
-                      model.L(
-                        "\(countdown)后刷新",
-                        "Resets in \(countdown)"
-                      )
-                    )
-                    .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(NativePalette.textSecondary)
-                  } else {
-                    Text(model.L("刷新时间未知", "Reset time unknown"))
-                      .font(.system(size: 10))
-                      .foregroundStyle(NativePalette.textTertiary)
-                  }
-                  if snap.source == "local" {
-                    Text("·")
-                      .font(.system(size: 10))
-                      .foregroundStyle(.tertiary)
-                    Text(model.L("本地日志", "Local log"))
-                      .font(.system(size: 10))
-                      .foregroundStyle(NativePalette.textTertiary)
-                  }
-                  Spacer(minLength: 0)
                 }
               }
-              .padding(.horizontal, 10)
-              .padding(.vertical, 7)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .background(NativePalette.surfaceSubtle.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  .strokeBorder(NativePalette.border.opacity(0.75), lineWidth: 0.7)
-              )
             }
+            if snap.source == "local" {
+              Text(model.L("· 本地日志", "· Local"))
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+            Spacer(minLength: 0)
           }
           .padding(.leading, 46)
+          .padding(.top, 1)
 
         case .tokenExpired:
-          HStack(spacing: 6) {
+          HStack(spacing: 5) {
             Image(systemName: "key.slash")
-              .font(.caption2)
-              .foregroundStyle(NativePalette.warning)
+              .font(.system(size: 10))
+              .foregroundStyle(NativePalette.textTertiary)
             Text(
               model.L(
-                "登录凭证已过期 · 在容器中运行一次 \(info.id) 后点击「刷新额度」",
-                "Token expired · run \(info.id) once in container, then refresh quotas"
+                "凭证已过期 · 运行一次 \(info.id) 后点击刷新",
+                "Token expired · run \(info.id) once then refresh"
               )
             )
-            .font(.caption)
-            .foregroundStyle(NativePalette.textSecondary)
+            .font(.system(size: 11))
+            .foregroundStyle(NativePalette.textTertiary)
           }
           .padding(.leading, 46)
 
         case .rateLimited:
-          HStack(spacing: 6) {
+          HStack(spacing: 5) {
             Image(systemName: "hourglass")
-              .font(.caption2)
-              .foregroundStyle(NativePalette.warning)
-            Text(model.L("额度查询过于频繁，请稍后再试", "Quota query rate-limited, try again shortly"))
-              .font(.caption)
-              .foregroundStyle(NativePalette.textSecondary)
+              .font(.system(size: 10))
+              .foregroundStyle(NativePalette.textTertiary)
+            Text(model.L("额度查询受限，请稍后再试", "Quota query rate-limited"))
+              .font(.system(size: 11))
+              .foregroundStyle(NativePalette.textTertiary)
           }
           .padding(.leading, 46)
 
         case .error:
           if info.loggedIn {
-            HStack(spacing: 6) {
-              Image(systemName: "exclamationmark.circle")
-                .font(.caption2)
-                .foregroundStyle(NativePalette.textTertiary)
-              Text(model.L("暂时无法获取剩余额度", "Unable to fetch remaining quota"))
-                .font(.caption)
-                .foregroundStyle(NativePalette.textTertiary)
-            }
-            .help(snap.detail ?? "")
-            .padding(.leading, 46)
+            Text(model.L("暂时无法获取剩余额度", "Quota unavailable"))
+              .font(.system(size: 11))
+              .foregroundStyle(NativePalette.textTertiary)
+              .help(snap.detail ?? "")
+              .padding(.leading, 46)
           }
 
         case .notSignedIn, .ok:
           EmptyView()
         }
       } else if isLoadingQuota && info.loggedIn {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
           ProgressView()
             .controlSize(.mini)
-          Text(model.L("正在查询 5h / 7d 剩余额度…", "Fetching remaining quotas…"))
-            .font(.caption)
-            .foregroundStyle(NativePalette.textSecondary)
+          Text(model.L("查询额度中…", "Checking quotas…"))
+            .font(.system(size: 11))
+            .foregroundStyle(NativePalette.textTertiary)
         }
         .padding(.leading, 46)
       }
