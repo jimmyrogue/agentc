@@ -9,9 +9,16 @@
     case workspaces
     case agents
     case monitor
+    case routing
     case projectSettings
     case proxy
     case resources
+    var id: String { rawValue }
+  }
+
+  enum NativeRoutingSection: String, CaseIterable, Identifiable, Hashable {
+    case network
+    case pathNAT
     var id: String { rawValue }
   }
 
@@ -80,10 +87,16 @@
         if route == .resources {
           refreshResourcesIfStale()
         }
+        if route == .routing {
+          refreshRoutingIfNeeded()
+        }
       }
     }
 
     var monitorSection: NativeMonitorSection = .overview
+    var routingSection: NativeRoutingSection = .network
+    var selectedRoutingProfile: String = ""
+    var routingWorkspacePath: String = ""
     var projectSettingsTab: NativeProjectSettingsTab = .files
 
     func openProjectSettings(_ tab: NativeProjectSettingsTab = .files) {
@@ -463,6 +476,145 @@
         self.images = i
         self.lastResourcesRefreshAt = Date()
       }
+    }
+
+    func refreshRoutingIfNeeded() {
+      self.proxyStatus = service.getProxyStatus()
+      if profiles == nil {
+        refreshResourcesIfStale()
+      }
+      if monitorData == nil {
+        refreshMonitor()
+      }
+    }
+
+    func currentRoutingSnapshot() -> RoutingSnapshot {
+      let allWorkspaces = workspaces?.workspaces ?? []
+      let effectiveWsPath: String = {
+        if !routingWorkspacePath.isEmpty,
+          allWorkspaces.isEmpty || allWorkspaces.contains(where: { $0.path == routingWorkspacePath })
+        {
+          return routingWorkspacePath
+        }
+        return activeWorkspacePath
+      }()
+
+      let effectiveProject: ProjectSettingsResponse? = {
+        if !effectiveWsPath.isEmpty {
+          return loadProject(for: effectiveWsPath) ?? project
+        }
+        return project
+      }()
+
+      let effectiveWsName: String = {
+        if let match = allWorkspaces.first(where: { $0.path == effectiveWsPath }) {
+          if let custom = match.customName?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+            return custom
+          }
+          return match.name
+        }
+        if !effectiveWsPath.isEmpty {
+          return URL(fileURLWithPath: effectiveWsPath).lastPathComponent
+        }
+        return activeWorkspaceName
+      }()
+
+      let effectiveProfileName: String = {
+        let p = effectiveProject?.settings.agent?.profile?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return p.isEmpty ? activeProfileName : p
+      }()
+
+      let proxyConfig = VMProxyStore.load(from: service.config.proxyConfigFile)
+      let customSocks5 = effectiveProject?.settings.agent?.socks5Proxy
+
+      var runningByProfile: [String: Int] = [:]
+      for session in monitorData?.sessions ?? [] where session.status == "running" {
+        let name = session.profile.isEmpty ? "default" : session.profile
+        runningByProfile[name, default: 0] += 1
+      }
+
+      var profileInputs: [(name: String, identity: ProfileIdentity, loggedInAgents: [String], runningSessions: Int)] = []
+      var seenProfiles = Set<String>()
+
+      for item in profiles?.profiles ?? [] {
+        guard seenProfiles.insert(item.name).inserted else { continue }
+        let identity = service.getProfileIdentity(profileName: item.name)
+        profileInputs.append((
+          name: item.name,
+          identity: identity,
+          loggedInAgents: item.loggedInAgents,
+          runningSessions: runningByProfile[item.name] ?? 0
+        ))
+      }
+
+      if seenProfiles.insert(effectiveProfileName).inserted {
+        let identity = service.getProfileIdentity(profileName: effectiveProfileName)
+        profileInputs.insert((
+          name: effectiveProfileName,
+          identity: identity,
+          loggedInAgents: [],
+          runningSessions: runningByProfile[effectiveProfileName] ?? 0
+        ), at: 0)
+      }
+
+      let networkRoutes = RoutingTopologyBuilder.buildNetworkRoutes(
+        proxyConfig: proxyConfig,
+        customSocks5: customSocks5,
+        activeProfileName: effectiveProfileName,
+        profiles: profileInputs
+      )
+
+      let workspaceURL = URL(
+        fileURLWithPath: effectiveWsPath.isEmpty
+          ? FileManager.default.currentDirectoryPath
+          : effectiveWsPath
+      )
+      let profileHomeDir = service.config.profilesDir
+        .appendingPathComponent(effectiveProfileName)
+        .appendingPathComponent("home")
+      let mountScheme = effectiveProject?.settings.agent?.mountPathScheme ?? .workspace
+      let additionalMounts = RoutingTopologyBuilder.resolveAdditionalMountURLs(
+        rawMounts: effectiveProject?.settings.agent?.additionalMounts ?? [],
+        workspaceURL: workspaceURL
+      )
+      let hostBinaries = effectiveProject?.settings.agent?.hostBinaries ?? []
+      let activeIdentity = service.getProfileIdentity(profileName: effectiveProfileName)
+      let explicitHostname = effectiveProject?.settings.agent?.hostname?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let aliasHostname = (explicitHostname?.isEmpty == false)
+        ? explicitHostname!
+        : activeIdentity.defaultHostname
+
+      let builtNAT = PathNATRouterBuilder.buildHostBridgeRouter(
+        workspace: workspaceURL,
+        profileHomeDir: profileHomeDir,
+        mountPathScheme: mountScheme,
+        additionalHostMounts: additionalMounts,
+        hostBinaries: hostBinaries,
+        aliasHostname: aliasHostname
+      )
+
+      let hasAbsoluteWorktree = !effectiveWsPath.isEmpty
+        && GitWorktreeResolver.hasAbsoluteHostGitPointer(at: workspaceURL.resolvingSymlinksInPath())
+      let hostBridgeEnabled = !hostBinaries.isEmpty
+        || ((effectiveProject?.settings.agent?.allowHostCommandRequests != false)
+          && (effectiveProject?.settings.agent?.respectImageEntrypoint != true))
+      let globalProxyActive = proxyConfig.enabled && !proxyConfig.nodes.isEmpty
+      let hasCustomSocks = !(customSocks5?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
+
+      return RoutingSnapshot(
+        workspacePath: effectiveWsPath,
+        workspaceName: effectiveWsName,
+        activeProfileName: effectiveProfileName,
+        mountPathScheme: mountScheme,
+        hasAbsoluteWorktreePointer: hasAbsoluteWorktree,
+        hostBridgeEnabled: hostBridgeEnabled,
+        socks5Active: globalProxyActive || hasCustomSocks,
+        globalProxyEnabled: globalProxyActive,
+        networkRoutes: networkRoutes,
+        pathEntries: builtNAT.entries,
+        pathRouter: builtNAT.router
+      )
     }
 
     func reloadActiveProject() {

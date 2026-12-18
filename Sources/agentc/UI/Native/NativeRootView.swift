@@ -77,6 +77,14 @@
                 iconEffect: monitorIconEffect,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .monitor } }
               )
+
+              NativeSidebarRow(
+                title: model.L("路由图", "Routing"),
+                systemName: "point.3.connected.trianglepath.dotted",
+                isSelected: model.route == .routing,
+                iconTint: proxyActive ? NativePalette.accent : nil,
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .routing } }
+              )
             }
             .padding(.horizontal, 12)
             .padding(.top, 4)
@@ -160,6 +168,7 @@
             persistentRoutePage(.workspaces) { NativeHomeView(model: model) }
             persistentRoutePage(.agents) { NativeAgentsView(model: model) }
             persistentRoutePage(.monitor) { NativeMonitorView(model: model) }
+            persistentRoutePage(.routing) { NativeRoutingView(model: model) }
             persistentRoutePage(.projectSettings) { ProjectSettingsHubView(model: model) }
             persistentRoutePage(.proxy) { GlobalProxySettingsPane(model: model) }
             persistentRoutePage(.resources) { GlobalResourcesSettingsPane(model: model) }

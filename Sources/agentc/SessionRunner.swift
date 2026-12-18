@@ -326,40 +326,14 @@ enum SessionRunner {
         for: workspace, scheme: isolationConfig.mountPathScheme)
       let hostBridgeRouter: PathNATRouter?
       if socks5Proxy != nil {
-        let canonicalWorkspace = workspace.resolvingSymlinksInPath()
-        var routes: [PathNATRouter.PathRoute] = [
-          .init(hostPrefix: workspace.path, guestPrefix: containerWsPath),
-          .init(hostPrefix: canonicalWorkspace.path, guestPrefix: containerWsPath),
-          .init(hostPrefix: profileHomeDir.path, guestPrefix: "/home/agent"),
-          .init(
-            hostPrefix: profileHomeDir.resolvingSymlinksInPath().path,
-            guestPrefix: "/home/agent"
-          ),
-        ]
-        for hostMount in isolationConfig.additionalHostMounts {
-          let containerPath = AgentIsolationPathUtils.containerMountPath(
-            for: hostMount, scheme: isolationConfig.mountPathScheme)
-          routes.append(.init(hostPrefix: hostMount.path, guestPrefix: containerPath))
-          routes.append(
-            .init(hostPrefix: hostMount.resolvingSymlinksInPath().path, guestPrefix: containerPath)
-          )
-        }
-        for roMount in HostBridgeBroker.implicitReadOnlyMounts(for: hostBinaries) {
-          routes.append(.init(hostPrefix: roMount.hostPath, guestPrefix: roMount.containerPath))
-        }
-        hostBridgeRouter = PathNATRouter(
-          configuration: .init(
-            routes: routes,
-            hostHomePrefix: MigrationCheck.homeDir.path,
-            guestHomeFallbackPrefix: "/var/local/host-home",
-            hostHomeBidirectional: true,
-            homebrewGuestPrefix: "/var/local/host-brew",
-            homebrewBidirectional: true,
-            redactMacOSTempFolders: true,
-            hostnamesToRedact: MCPProxyServer.detectHostnames(),
-            aliasHostname: resolvedHostname
-          )
-        )
+        hostBridgeRouter = PathNATRouterBuilder.buildHostBridgeRouter(
+          workspace: workspace,
+          profileHomeDir: profileHomeDir,
+          mountPathScheme: isolationConfig.mountPathScheme,
+          additionalHostMounts: isolationConfig.additionalHostMounts,
+          hostBinaries: hostBinaries,
+          aliasHostname: resolvedHostname
+        ).router
       } else {
         hostBridgeRouter = nil
       }
