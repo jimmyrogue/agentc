@@ -120,9 +120,10 @@ public struct ContainerRuntimeConfiguration: Sendable {
   /// Whether the runtime may reuse an unpacked image rootfs between sessions.
   ///
   /// Only ``AgentIsolationAppleContainerRuntime`` acts on this; Docker manages its
-  /// own image storage. Disabled by default so unpacked multi-gigabyte ext4 copies
-  /// are not kept on disk alongside OCI image blobs. Every session gets a fresh,
-  /// independent writable rootfs either way.
+  /// own image storage. Enabled by default with a bounded LRU cache (`defaultMaxEntries = 2`)
+  /// so macOS APFS `clonefile(2)` produces instant copy-on-write session disks without
+  /// unpacking multi-gigabyte OCI images on every launch. Every session still gets a
+  /// fresh, independent writable rootfs that is deleted on exit.
   public var rootfsCacheEnabled: Bool
 
   /// Enforced outside the guest; unsupported runtimes must reject it.
@@ -140,7 +141,7 @@ public struct ContainerRuntimeConfiguration: Sendable {
     ociRuntime: String? = nil,
     warningHandler: (@Sendable (String) -> Void)? = nil,
     diagnostics: StartupDiagnostics? = nil,
-    rootfsCacheEnabled: Bool = false,
+    rootfsCacheEnabled: Bool = true,
     socks5Proxy: SOCKS5Proxy? = nil,
     hostMCPPort: UInt16? = nil,
     guestMCPPort: UInt16? = nil,

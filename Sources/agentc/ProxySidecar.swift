@@ -928,6 +928,7 @@ final class ProxySidecar: Sendable {
   private let workDir: URL
   private let logFile: URL?
   private let logTask: Task<Void, Never>?
+  private let warmupTask: Task<Void, Never>?
   private let stopped = Mutex(false)
 
   private init(
@@ -937,7 +938,8 @@ final class ProxySidecar: Sendable {
     process: Process,
     workDir: URL,
     logFile: URL? = nil,
-    logTask: Task<Void, Never>? = nil
+    logTask: Task<Void, Never>? = nil,
+    warmupTask: Task<Void, Never>? = nil
   ) {
     self.socks5Proxy = socks5Proxy
     self.selectedNodeName = selectedNodeName
@@ -946,6 +948,7 @@ final class ProxySidecar: Sendable {
     self.workDir = workDir
     self.logFile = logFile
     self.logTask = logTask
+    self.warmupTask = warmupTask
   }
 
   deinit {
@@ -970,6 +973,7 @@ final class ProxySidecar: Sendable {
       return true
     }
     guard shouldStop else { return }
+    warmupTask?.cancel()
     logTask?.cancel()
     if process.isRunning {
       process.terminate()
@@ -1059,6 +1063,7 @@ final class ProxySidecar: Sendable {
         "listen": "127.0.0.1:\(dnsPort)",
         "ipv6": false,
         "enhanced-mode": "normal",
+        "cache-algorithm": "arc",
         "proxy-server-nameserver": ["system"],
         "direct-nameserver": ["system"],
         "nameserver": [
@@ -1296,10 +1301,17 @@ final class ProxySidecar: Sendable {
     }
 
     let effectiveDNS: SOCKS5DNS
+    let warmupTask: Task<Void, Never>?
     if let dnsPort {
       effectiveDNS = try SOCKS5DNS(url: "tcp://127.0.0.1:\(dnsPort)")
+      // Pre-warm Mihomo's upstream DoH HTTP/2 connection in the background while
+      // the VM boots so the first guest DNS query avoids the ~2s cold handshake.
+      warmupTask = Task.detached(priority: .utility) {
+        Self.warmDoHListener(dnsPort: dnsPort)
+      }
     } else {
       effectiveDNS = dns
+      warmupTask = nil
     }
     let socks = try SOCKS5Proxy(
       url: "socks5://127.0.0.1:\(port)",
@@ -1313,7 +1325,8 @@ final class ProxySidecar: Sendable {
       process: proc,
       workDir: workDir,
       logFile: logFileURL,
-      logTask: telemetryTask
+      logTask: telemetryTask,
+      warmupTask: warmupTask
     )
 
     // For non-DoH chained proxies whose port-53 support hasn't been probed yet, verify DNS
@@ -1495,6 +1508,57 @@ final class ProxySidecar: Sendable {
       }
     }
     return nil
+  }
+
+  /// Sends a single lightweight DNS-over-TCP query directly to the local Mihomo
+  /// DNS listener so the upstream DoH HTTPS/2 connection through the exit proxy
+  /// is established during VM boot rather than stalling the guest's first lookup.
+  static func warmDoHListener(dnsPort: UInt16) {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return }
+    defer { close(fd) }
+
+    var noSigPipe: Int32 = 1
+    _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    var tv = timeval(tv_sec: 5, tv_usec: 0)
+    _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = dnsPort.bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+
+    let connected = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard connected == 0 else { return }
+
+    // DNS A query for one.one.one.one (TCP 2-byte length prefix).
+    let query: [UInt8] = [
+      0x13, 0x37, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      3, 0x6f, 0x6e, 0x65,
+      3, 0x6f, 0x6e, 0x65,
+      3, 0x6f, 0x6e, 0x65,
+      3, 0x6f, 0x6e, 0x65,
+      0x00, 0x00, 0x01, 0x00, 0x01,
+    ]
+    let framed: [UInt8] = [UInt8((query.count >> 8) & 0xFF), UInt8(query.count & 0xFF)] + query
+    let sent = framed.withUnsafeBytes { buf -> Int in
+      guard let base = buf.baseAddress else { return -1 }
+      return Darwin.send(fd, base, buf.count, 0)
+    }
+    guard sent == framed.count else { return }
+
+    var header = [UInt8](repeating: 0, count: 2)
+    guard Darwin.recv(fd, &header, 2, MSG_WAITALL) == 2 else { return }
+    let respLen = (Int(header[0]) << 8) | Int(header[1])
+    guard respLen >= 12, respLen <= 4096 else { return }
+    var discard = [UInt8](repeating: 0, count: respLen)
+    _ = Darwin.recv(fd, &discard, respLen, MSG_WAITALL)
   }
 
   private static func probeDNSOverSOCKS5(

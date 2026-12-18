@@ -19,7 +19,6 @@
                 systemName: "square.stack",
                 isSelected: model.route == .workspaces,
                 iconTint: hasRunningVMs ? NativePalette.success : nil,
-                iconEffect: hasRunningVMs ? .pulse : .none,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .workspaces } }
               )
 
@@ -48,7 +47,6 @@
                 systemName: "network",
                 isSelected: model.route == .proxy,
                 iconTint: proxyActive ? NativePalette.success : nil,
-                iconEffect: proxyActive ? .pulse : .none,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .proxy } }
               )
 
@@ -67,7 +65,6 @@
                 systemName: "desktopcomputer",
                 isSelected: model.route == .vms,
                 iconTint: vmsRunning ? NativePalette.success : nil,
-                iconEffect: vmsRunning ? .pulse : .none,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .vms } }
               ) {
                 if runningVMCount > 0 {
@@ -85,15 +82,12 @@
               let monitorIconTint: Color? = monitorErrors
                 ? NativePalette.danger
                 : (monitorRunning ? NativePalette.success : nil)
-              let monitorIconEffect: NativeSidebarIconEffect = monitorErrors
-                ? .pulse
-                : (monitorRunning ? .variableColor : .none)
               NativeSidebarRow(
                 title: model.L("运行监控", "Monitor"),
                 systemName: "waveform.path.ecg",
                 isSelected: model.route == .monitor,
                 iconTint: monitorIconTint,
-                iconEffect: monitorIconEffect,
+                iconEffect: monitorErrors ? .pulse : .none,
                 action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .monitor } }
               )
 

@@ -65,9 +65,10 @@ struct IngestDirectoryStoreTests {
     #expect(store.sweep() == 0)
   }
 
-  @Test("rootfsCacheEnabled defaults to false")
-  func rootfsCacheDefaultsOff() {
+  @Test("rootfsCacheEnabled defaults to true with bounded LRU cache")
+  func rootfsCacheDefaultsOnWithBoundedLRU() {
     let config = ContainerRuntimeConfiguration(storagePath: "/unused")
-    #expect(config.rootfsCacheEnabled == false)
+    #expect(config.rootfsCacheEnabled == true)
+    #expect(RootFSCache.defaultMaxEntries == 2)
   }
 }

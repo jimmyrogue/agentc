@@ -99,6 +99,7 @@ struct PersonaAndProxyRoutingTests {
     #expect(dns?["listen"] as? String == "127.0.0.1:15353")
     #expect(dns?["ipv6"] as? Bool == false)
     #expect(dns?["enhanced-mode"] as? String == "normal")
+    #expect(dns?["cache-algorithm"] as? String == "arc")
     #expect(
       dns?["proxy-server-nameserver"] as? [String] == ["system"]
     )

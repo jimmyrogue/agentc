@@ -73,6 +73,7 @@
     var effect: NativeSidebarIconEffect = .none
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var bounceTrigger = 0
+    @State private var transitionPulseTrigger = 0
 
     var body: some View {
       Image(systemName: systemName)
@@ -81,19 +82,15 @@
         .foregroundStyle(tint ?? (isSelected ? NativePalette.textPrimary : NativePalette.textSecondary))
         .frame(width: 18, height: 18)
         .symbolEffect(.bounce.up.byLayer, options: .speed(1.2), value: bounceTrigger)
-        .symbolEffect(
-          .pulse.byLayer,
-          options: .repeating.speed(0.45),
-          isActive: !reduceMotion && effect == .pulse
-        )
-        .symbolEffect(
-          .variableColor.iterative.dimInactiveLayers,
-          options: .repeating.speed(0.6),
-          isActive: !reduceMotion && effect == .variableColor
-        )
+        .symbolEffect(.pulse.byLayer, options: .nonRepeating, value: transitionPulseTrigger)
         .onChange(of: isSelected) { _, selected in
           if selected && !reduceMotion {
             bounceTrigger &+= 1
+          }
+        }
+        .onChange(of: effect) { oldValue, newValue in
+          if !reduceMotion && oldValue == .none && newValue != .none {
+            transitionPulseTrigger &+= 1
           }
         }
     }

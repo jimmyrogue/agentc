@@ -93,6 +93,7 @@
     private var flows: [UInt32: Flow] = [:]
     private var tuples: [Packet.Tuple: UInt32] = [:]
     private var dns: [UInt64: DNSJob] = [:]
+    private var dnsCache = DNSResponseCache()
     private var ipToDomain: [String: String] = [:]
     private var udpFlows: [Packet.Tuple: UDPFlow] = [:]
     private var udpUnavailableUntil: ContinuousClock.Instant?
@@ -239,6 +240,18 @@
         LWIPOutput.input(
           Packet.translatedInbound(frame, localPort: localPort(slot), identity: identity))
       case .dns(let query):
+        if let cachedAnswer = dnsCache.lookup(query, now: clock.now),
+          let frame = query.response(cachedAnswer, identity: identity)
+        {
+          output.append(frame)
+          wakeups?.signal()
+          if let qname = TelemetryStore.parseDNSQuestionName(query.message) {
+            for ip in TelemetryStore.parseDNSAnswerIPv4s(cachedAnswer) {
+              ipToDomain[ip] = qname
+            }
+          }
+          return
+        }
         guard dns.count < 32 else { return }
         serial &+= 1
         let id = serial
@@ -749,6 +762,7 @@
     }
 
     private func resolve(_ query: Packet.DNSQuery, id: UInt64) async {
+      let started = clock.now
       let qname = TelemetryStore.parseDNSQuestionName(query.message)
       var connection: SOCKS5Connection?
       do {
@@ -768,9 +782,14 @@
         let count = Int(Packet.u16(prefix, 0))
         guard count >= 12 else { throw PacketEngineError.invalidDNS }
         let answer = try await Self.readExactly(count, from: socket)
+        let now = clock.now
+        let elapsed = started.duration(to: now)
+        let durationMs = max(
+          0, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
         if !stopped, dns[id] != nil, !Task.isCancelled,
           let frame = query.response(answer, identity: identity)
         {
+          dnsCache.store(query: query, answer: answer, now: now)
           output.append(frame)
           wakeups?.signal()
           if let qname {
@@ -787,12 +806,16 @@
                 detail: route,
                 host: qname,
                 port: 53,
+                durationMs: durationMs,
                 ok: true
               )
             )
           }
         }
       } catch {
+        let elapsed = started.duration(to: clock.now)
+        let durationMs = max(
+          0, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
         if let qname {
           let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
           TelemetryStore.shared.recordEvent(
@@ -804,6 +827,7 @@
               detail: route,
               host: qname,
               port: 53,
+              durationMs: durationMs,
               ok: false,
               errorMessage: "\(error)"
             )

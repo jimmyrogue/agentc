@@ -141,8 +141,9 @@ public struct RootFSCache: Sendable {
   /// that invalidates previously written entries.
   public static let unpackerCompatibilityVersion = 1
 
-  /// Default number of complete entries to keep.
-  public static let defaultMaxEntries = 4
+  /// Default number of complete entries to keep (bounded to limit disk usage while
+  /// keeping instant APFS CoW clones for active images).
+  public static let defaultMaxEntries = 2
 
   /// The cache root, e.g. `<imagestore>/rootfs-cache/v1`.
   public let root: URL
