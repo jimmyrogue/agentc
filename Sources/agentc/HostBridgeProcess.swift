@@ -106,18 +106,34 @@ final class HostBridgeProcess {
     }
   }
 
-  func relay(_ connection: BridgeConnection) throws {
-    try relay(connection, stdoutFilter: nil, stderrFilter: nil)
+  struct RelayStats: Sendable {
+    let bytesUp: Int64
+    let bytesDown: Int64
+    let rewritesOut: Int
+    let ttftMs: Int?
+    let exitCode: Int32
   }
 
+  func relay(_ connection: BridgeConnection) throws {
+    _ = try relay(connection, stdoutFilter: nil, stderrFilter: nil)
+  }
+
+  @discardableResult
   func relay(
     _ connection: BridgeConnection,
     stdoutFilter: PathNATStreamFilter?,
-    stderrFilter: PathNATStreamFilter?
-  ) throws {
+    stderrFilter: PathNATStreamFilter?,
+    onProgress: ((_ bytesUp: Int64, _ bytesDown: Int64, _ rewritesOut: Int, _ ttftMs: Int?) -> Void)? = nil
+  ) throws -> RelayStats {
     var pendingInput = Data()
     var credit = true
     var inputEOF = false
+    let startedAt = Date()
+    var bytesUp: Int64 = 0
+    var bytesDown: Int64 = 0
+    var rewritesOut = 0
+    var ttftMs: Int? = nil
+    var lastProgressAt = Date.distantPast
     var status: Int32?
     try connection.enqueue(.init(.stdinReady))
     while true {
@@ -152,8 +168,9 @@ final class HostBridgeProcess {
       }
       if let status, output < 0, errorOutput < 0 {
         let signalNumber = status & 0x7f
+        let exitCode = signalNumber == 0 ? (status >> 8) & 0xff : 128 + signalNumber
         let result = BridgeTermination(
-          code: signalNumber == 0 ? (status >> 8) & 0xff : 128 + signalNumber,
+          code: exitCode,
           signal: signalNumber == 0
             ? nil : BridgePOSIX.signals.first(where: { $0.1 == signalNumber })?.0)
         try connection.enqueue(.init(.exit, JSONEncoder().encode(result)))
@@ -163,7 +180,13 @@ final class HostBridgeProcess {
           try BridgePOSIX.poll(&fds)
           if fds[0].revents != 0 { try connection.flush() }
         }
-        return
+        return RelayStats(
+          bytesUp: bytesUp,
+          bytesDown: bytesDown,
+          rewritesOut: rewritesOut,
+          ttftMs: ttftMs,
+          exitCode: exitCode
+        )
       }
       let canReadOutput = connection.output.count < 64 * 1024
       var fds = [
@@ -193,6 +216,7 @@ final class HostBridgeProcess {
                 input = -1
               }
             } else if input >= 0 {
+              bytesUp += Int64(frame.data.count)
               pendingInput = frame.data
             }
           case .signal:
@@ -227,13 +251,29 @@ final class HostBridgeProcess {
           if data.isEmpty {
             if let filter {
               let tail = filter.finish()
+              bytesDown += Int64(tail.count)
               try enqueueChunked(tail, kind: kind, to: connection)
             }
             close(fd)
             if isStdout { output = -1 } else { errorOutput = -1 }
           } else {
             let payload = filter?.process(data) ?? data
+            if filter != nil && payload != data {
+              rewritesOut += 1
+            }
+            let wasFirst = ttftMs == nil
+            if wasFirst {
+              ttftMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000))
+            }
+            bytesDown += Int64(payload.count)
             try enqueueChunked(payload, kind: kind, to: connection)
+            if let onProgress {
+              let now = Date()
+              if wasFirst || now.timeIntervalSince(lastProgressAt) >= 0.5 {
+                lastProgressAt = now
+                onProgress(bytesUp, bytesDown, rewritesOut, ttftMs)
+              }
+            }
           }
         }
       }

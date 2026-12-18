@@ -58,7 +58,8 @@ final class MCPProxyServer: Sendable {
     upstream: Upstream,
     sanitizer: MCPSanitizer,
     sessionId: String? = nil,
-    workspacePath: String? = nil
+    workspacePath: String? = nil,
+    profile: String? = nil
   ) throws -> MCPProxyServer {
     guard listenPort != 53 else {
       throw MCPProxyError("Invalid mcpProxy.port 53: port 53 is reserved for gateway DNS.")
@@ -75,7 +76,8 @@ final class MCPProxyServer: Sendable {
                 upstream: upstream,
                 sanitizer: sanitizer,
                 sessionId: sessionId,
-                workspacePath: workspacePath
+                workspacePath: workspacePath,
+                profile: profile
               ))
           }
         }
@@ -137,6 +139,7 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
   private let sanitizer: MCPSanitizer
   private let sessionId: String?
   private let workspacePath: String?
+  private let profile: String?
 
   private var requestHead: HTTPRequestHead?
   private var requestBody = ByteBuffer()
@@ -146,12 +149,14 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
     upstream: MCPProxyServer.Upstream,
     sanitizer: MCPSanitizer,
     sessionId: String? = nil,
-    workspacePath: String? = nil
+    workspacePath: String? = nil,
+    profile: String? = nil
   ) {
     self.upstream = upstream
     self.sanitizer = sanitizer
     self.sessionId = sessionId
     self.workspacePath = workspacePath
+    self.profile = profile
   }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -190,6 +195,7 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
     var rewrittenBody = body
     var rpcMethod: String?
     var rpcToolName: String?
+    var pathRewritesIn = 0
     if body.readableBytes > 0,
       let text = body.getString(at: body.readerIndex, length: body.readableBytes)
     {
@@ -197,6 +203,9 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
       rpcMethod = parsed.method
       rpcToolName = parsed.toolName
       let restored = sanitizer.restoreRequestText(text)
+      if restored != text {
+        pathRewritesIn = 1
+      }
       var newBuf = clientChannel.allocator.buffer(capacity: restored.utf8.count)
       newBuf.writeString(restored)
       rewrittenBody = newBuf
@@ -204,12 +213,18 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
     let finalBody = rewrittenBody
     let startedAt = Date()
     let telemetryMeta = MCPTelemetryContext(
+      flowId: "mcp-\(UUID().uuidString.prefix(10))",
       sessionId: sessionId,
       workspacePath: workspacePath,
+      profile: profile,
+      upstreamLabel: "\(upstream.host):\(upstream.port)",
       method: rpcMethod ?? "\(head.method.rawValue) \(head.uri)",
       toolName: rpcToolName,
+      bytesUp: Int64(finalBody.readableBytes),
+      pathRewritesIn: pathRewritesIn,
       startedAt: startedAt
     )
+    telemetryMeta.emitLive(phase: .forwarding)
 
     var outHeaders = HTTPHeaders()
     for (name, value) in head.headers {
@@ -259,6 +274,7 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
         channel.writeAndFlush(HTTPClientRequestPart.end(nil), promise: nil)
       case .failure(let error):
         telemetryMeta.record(ok: false, errorMessage: error.localizedDescription)
+        telemetryMeta.emitLive(phase: .failed, errorMessage: error.localizedDescription)
         Self.sendBadGateway(to: clientChannel, message: "Bad Gateway")
       }
     }
@@ -292,10 +308,15 @@ private final class MCPProxyFrontendHandler: ChannelInboundHandler, @unchecked S
 }
 
 private struct MCPTelemetryContext: Sendable {
+  let flowId: String
   let sessionId: String?
   let workspacePath: String?
+  let profile: String?
+  let upstreamLabel: String
   let method: String
   let toolName: String?
+  let bytesUp: Int64
+  let pathRewritesIn: Int
   let startedAt: Date
 
   func record(ok: Bool, errorMessage: String? = nil) {
@@ -313,6 +334,52 @@ private struct MCPTelemetryContext: Sendable {
         durationMs: durationMs,
         ok: ok,
         errorMessage: errorMessage
+      )
+    )
+  }
+
+  func emitLive(
+    phase: LiveFlowPhase,
+    bytesDown: Int64 = 0,
+    ttftMs: Int? = nil,
+    pathRewritesOut: Int = 0,
+    statusCode: Int? = nil,
+    errorMessage: String? = nil
+  ) {
+    let durationMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000))
+    let title = toolName ?? method
+    let wsName = workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
+    let targetKey = "mcp:\(upstreamLabel)"
+    var subParts: [String] = ["MCP → \(upstreamLabel)"]
+    if pathRewritesIn > 0 || pathRewritesOut > 0 {
+      subParts.append("PathNAT ↑\(pathRewritesIn) ↓\(pathRewritesOut)")
+    }
+    LiveFlowClient.shared.emit(
+      LiveFlowEvent(
+        id: flowId,
+        sessionId: sessionId,
+        workspacePath: workspacePath,
+        workspaceName: wsName,
+        profile: profile,
+        channel: .mcp,
+        phase: phase,
+        title: title,
+        subtitle: subParts.joined(separator: " · "),
+        targetKey: targetKey,
+        targetLabel: "MCP \(upstreamLabel)",
+        hops: [
+          .init(id: "mcp-sanitizer", label: "MCP PathNAT", role: "transit"),
+          .init(id: targetKey, label: "Host MCP (\(upstreamLabel))", role: "host"),
+        ],
+        bytesUp: bytesUp,
+        bytesDown: bytesDown,
+        ttftMs: ttftMs,
+        durationMs: phase.isTerminal ? durationMs : nil,
+        pathRewritesIn: pathRewritesIn,
+        pathRewritesOut: pathRewritesOut,
+        statusCode: statusCode,
+        errorMessage: errorMessage,
+        detail: method
       )
     )
   }
@@ -339,6 +406,10 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
   private var sseLineBuffer = ""
   private var headSent = false
   private var finished = false
+  private var ttftMs: Int?
+  private var responseBytes: Int64 = 0
+  private var responseRewrites = 0
+  private var responseStatusCode: Int?
 
   init(clientChannel: any Channel, sanitizer: MCPSanitizer, telemetry: MCPTelemetryContext) {
     self.clientChannel = clientChannel
@@ -354,8 +425,17 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
       if !didRecordTelemetry {
         didRecordTelemetry = true
         let ok = head.status.code < 400
+        let firstMs = max(0, Int(Date().timeIntervalSince(telemetry.startedAt) * 1000))
+        ttftMs = firstMs
+        responseStatusCode = Int(head.status.code)
         telemetry.record(
           ok: ok,
+          errorMessage: ok ? nil : "HTTP \(head.status.code) \(head.status.reasonPhrase)"
+        )
+        telemetry.emitLive(
+          phase: .responding,
+          ttftMs: firstMs,
+          statusCode: Int(head.status.code),
           errorMessage: ok ? nil : "HTTP \(head.status.code) \(head.status.reasonPhrase)"
         )
       }
@@ -383,6 +463,7 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
           flushCompleteSSELines()
         }
       case .passthroughBinary:
+        responseBytes += Int64(buffer.readableBytes)
         clientChannel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(buffer)), promise: nil)
       }
 
@@ -393,7 +474,10 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
         sendBufferedResponse()
       case .streamingSSE:
         if !sseLineBuffer.isEmpty {
-          let sanitized = sanitizer.sanitizeResponseText(sseLineBuffer)
+          let rawLine = sseLineBuffer
+          let sanitized = sanitizer.sanitizeResponseText(rawLine)
+          if sanitized != rawLine { responseRewrites += 1 }
+          responseBytes += Int64(sanitized.utf8.count)
           sseLineBuffer = ""
           writeChunk(sanitized)
         }
@@ -401,6 +485,15 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
       case .passthroughBinary:
         clientChannel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
       }
+      let ok = (responseStatusCode ?? 200) < 400
+      telemetry.emitLive(
+        phase: ok ? .done : .failed,
+        bytesDown: responseBytes,
+        ttftMs: ttftMs,
+        pathRewritesOut: responseRewrites,
+        statusCode: responseStatusCode,
+        errorMessage: ok ? nil : "HTTP \(responseStatusCode ?? 500)"
+      )
       context.close(promise: nil)
     }
   }
@@ -468,11 +561,13 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
         at: bufferedBody.readerIndex, length: bufferedBody.readableBytes)
     {
       let sanitized = sanitizer.sanitizeResponseText(text)
+      if sanitized != text { responseRewrites += 1 }
       outBuf = clientChannel.allocator.buffer(capacity: sanitized.utf8.count)
       outBuf.writeString(sanitized)
     } else {
       outBuf = bufferedBody
     }
+    responseBytes += Int64(outBuf.readableBytes)
     var headers = filteredHeaders(from: head.headers, stripLengthAndEncoding: true)
     headers.replaceOrAdd(name: "Content-Length", value: "\(outBuf.readableBytes)")
     let outHead = HTTPResponseHead(version: .http1_1, status: head.status, headers: headers)
@@ -489,7 +584,10 @@ private final class MCPProxyBackendHandler: ChannelInboundHandler, @unchecked Se
       let endIdx = sseLineBuffer.index(after: newlineIdx)
       let line = String(sseLineBuffer[..<endIdx])
       sseLineBuffer.removeSubrange(..<endIdx)
-      writeChunk(sanitizer.sanitizeResponseText(line))
+      let sanitized = sanitizer.sanitizeResponseText(line)
+      if sanitized != line { responseRewrites += 1 }
+      responseBytes += Int64(sanitized.utf8.count)
+      writeChunk(sanitized)
     }
   }
 

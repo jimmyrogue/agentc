@@ -121,6 +121,7 @@
         let sectionTabs = NativeSegmentedControl(
           selection: $model.routingSection,
           options: [
+            .init(value: .live, title: model.L("实时路由", "Live")),
             .init(value: .network, title: model.L("网络与账号", "Network")),
             .init(value: .pathNAT, title: model.L("路径 NAT", "Path NAT")),
           ]
@@ -156,6 +157,8 @@
 
         Group {
           switch model.routingSection {
+          case .live:
+            LiveRoutingMapPane(model: model)
           case .network:
             NetworkRoutingMapPane(model: model, snapshot: snapshot)
           case .pathNAT:
@@ -167,6 +170,7 @@
       }
       .onAppear {
         model.refreshRoutingIfNeeded()
+        model.syncLiveFlowSnapshot()
       }
     }
 

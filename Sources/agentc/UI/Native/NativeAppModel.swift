@@ -4,6 +4,7 @@
   import Foundation
   import Observation
   import SwiftUI
+  import Synchronization
 
   enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
@@ -18,6 +19,7 @@
   }
 
   enum NativeRoutingSection: String, CaseIterable, Identifiable, Hashable {
+    case live
     case network
     case pathNAT
     var id: String { rawValue }
@@ -95,15 +97,56 @@
         }
         if route == .routing {
           refreshRoutingIfNeeded()
+          syncLiveFlowSnapshot()
+        } else {
+          stopLiveReplay()
         }
       }
     }
 
     var monitorSection: NativeMonitorSection = .overview
-    var routingSection: NativeRoutingSection = .network
+    var routingSection: NativeRoutingSection = .live {
+      didSet {
+        if routingSection == .live {
+          syncLiveFlowSnapshot()
+        } else {
+          stopLiveReplay()
+        }
+      }
+    }
     var selectedRoutingProfile: String = ""
-    var routingWorkspacePath: String = ""
+    var routingWorkspacePath: String = "" {
+      didSet {
+        if route == .routing && routingSection == .live {
+          syncLiveFlowSnapshot()
+        }
+      }
+    }
     var projectSettingsTab: NativeProjectSettingsTab = .files
+
+    // Live Request Routing (Magpie-style Unix Domain Socket in-memory stream)
+    var liveFlowSocketReady = false
+    var liveFlowPaused = false
+    var liveFlowPrivacyMask = false
+    var liveFlowChannelFilter: LiveFlowChannelFilter = .all
+    var pinnedLiveFlowID: String? = nil
+    var liveFlowSnapshot = LiveFlowStageSnapshot(
+      sources: [],
+      targets: [],
+      records: [],
+      focusedRecord: nil,
+      animatingRecords: [],
+      totalRequests: 0,
+      activeCount: 0,
+      natAndCacheCount: 0,
+      issueCount: 0,
+      caption: "",
+      generatedAt: Date()
+    )
+    var isLiveReplaying = false
+    var liveReplayPlan: LiveFlowReplayPlan? = nil
+    var liveReplayVirtualTime: TimeInterval = 0
+    var liveReplaySpeed: Double = 1.0
 
     func openProjectSettings(_ tab: NativeProjectSettingsTab = .files) {
       self.projectSettingsTab = tab
@@ -182,6 +225,11 @@
     private var updatePollTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var didAutoStartSetup = false
+    private let liveFlowBuffer = Mutex<LiveFlowStore>(LiveFlowStore())
+    private let liveFlowSyncScheduled = Mutex<Bool>(false)
+    private var liveFlowServer: LiveFlowServer?
+    private var liveFlowReturnCleanupTask: Task<Void, Never>?
+    private var liveReplayTask: Task<Void, Never>?
 
     init(service: UIService) {
       self.service = service
@@ -214,6 +262,7 @@
 
     func initialLoad() async {
       AppUpdater.cleanupPreviousAppBackup()
+      startLiveFlowServer()
       startHostBridgeApprovalPolling()
       startPeriodicUpdateCheck()
       refreshBridgeApprovalHistory()
@@ -1598,10 +1647,177 @@
     func inspectVMRouting(_ vm: VMInstanceSnapshot) {
       routingWorkspacePath = vm.workspacePath
       selectedRoutingProfile = vm.profile
-      routingSection = .network
+      routingSection = .live
       withAnimation(.easeOut(duration: 0.14)) {
         route = .routing
       }
+      syncLiveFlowSnapshot()
+    }
+
+    // MARK: - Live Routing Stream (Unix Domain Socket, In-Memory)
+
+    func startLiveFlowServer() {
+      guard liveFlowServer == nil else { return }
+      let server = LiveFlowServer { [weak self] event in
+        guard let self else { return }
+        self.liveFlowBuffer.withLock { store in
+          store.ingest(event)
+        }
+        let shouldSchedule = self.liveFlowSyncScheduled.withLock { scheduled -> Bool in
+          if scheduled { return false }
+          scheduled = true
+          return true
+        }
+        guard shouldSchedule else { return }
+        Task { @MainActor [weak self] in
+          try? await Task.sleep(for: .milliseconds(65))
+          guard let self else { return }
+          self.liveFlowSyncScheduled.withLock { $0 = false }
+          guard !self.liveFlowPaused, !self.isLiveReplaying,
+            self.route == .routing, self.routingSection == .live
+          else { return }
+          self.syncLiveFlowSnapshot()
+        }
+      }
+      do {
+        try server.start()
+        liveFlowServer = server
+        liveFlowSocketReady = true
+      } catch {
+        liveFlowSocketReady = false
+      }
+    }
+
+    func syncLiveFlowSnapshot() {
+      let runningVMs = vmSnapshot?.running ?? []
+      let filter = liveFlowChannelFilter
+      let wsFilter = routingWorkspacePath
+      let pinned = pinnedLiveFlowID
+      let now = Date()
+      let snap = liveFlowBuffer.withLock { store -> LiveFlowStageSnapshot in
+        store.expireStaleActiveFlows(now: now)
+        return store.buildSnapshot(
+          channelFilter: filter,
+          workspaceFilter: wsFilter,
+          pinnedID: pinned,
+          runningVMs: runningVMs,
+          now: now
+        )
+      }
+      liveFlowSnapshot = snap
+
+      // If no flows are active anymore but return-trip particles are still flying,
+      // schedule one final cleanup sync after the return animation window so TimelineView unmounts (0% idle CPU).
+      liveFlowReturnCleanupTask?.cancel()
+      if snap.activeCount == 0 && !snap.animatingRecords.isEmpty && !isLiveReplaying {
+        liveFlowReturnCleanupTask = Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(1550))
+          guard let self, !Task.isCancelled, !self.isLiveReplaying else { return }
+          self.syncLiveFlowSnapshot()
+        }
+      }
+    }
+
+    func setLiveFlowChannelFilter(_ filter: LiveFlowChannelFilter) {
+      liveFlowChannelFilter = filter
+      if !isLiveReplaying {
+        syncLiveFlowSnapshot()
+      }
+    }
+
+    func toggleLiveFlowPause() {
+      liveFlowPaused.toggle()
+      if !liveFlowPaused {
+        syncLiveFlowSnapshot()
+      }
+    }
+
+    func clearLiveFlows() {
+      stopLiveReplay()
+      pinnedLiveFlowID = nil
+      liveFlowBuffer.withLock { $0.clear() }
+      syncLiveFlowSnapshot()
+    }
+
+    func startLiveReplay(from singleRecord: LiveFlowRecord?) {
+      stopLiveReplay()
+      let sourceRecords: [LiveFlowRecord]
+      if let singleRecord {
+        sourceRecords = [singleRecord]
+      } else {
+        sourceRecords = Array(liveFlowSnapshot.records.filter { !$0.isActive }.prefix(20))
+      }
+      guard let plan = LiveFlowReplayPlan.build(from: sourceRecords) else { return }
+      liveReplayPlan = plan
+      liveReplayVirtualTime = 0
+      isLiveReplaying = true
+      pinnedLiveFlowID = nil
+      applyReplayFrame(at: 0)
+
+      liveReplayTask = Task { [weak self] in
+        var lastTick = Date()
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(66))  // 15fps
+          guard let self, !Task.isCancelled, self.isLiveReplaying, let plan = self.liveReplayPlan else {
+            return
+          }
+          let now = Date()
+          let dt = min(0.25, now.timeIntervalSince(lastTick)) * self.liveReplaySpeed
+          lastTick = now
+          let nextV = self.liveReplayVirtualTime + dt
+          if nextV >= plan.totalVirtualDuration {
+            self.stopLiveReplay()
+            return
+          }
+          self.liveReplayVirtualTime = nextV
+          self.applyReplayFrame(at: nextV)
+        }
+      }
+    }
+
+    func seekLiveReplay(fraction: Double) {
+      guard isLiveReplaying, let plan = liveReplayPlan else { return }
+      let v = max(0, min(1, fraction)) * plan.totalVirtualDuration
+      liveReplayVirtualTime = v
+      applyReplayFrame(at: v)
+    }
+
+    func cycleLiveReplaySpeed() {
+      if liveReplaySpeed < 1.5 {
+        liveReplaySpeed = 2.0
+      } else if liveReplaySpeed < 3.0 {
+        liveReplaySpeed = 4.0
+      } else {
+        liveReplaySpeed = 1.0
+      }
+    }
+
+    func stopLiveReplay() {
+      liveReplayTask?.cancel()
+      liveReplayTask = nil
+      guard isLiveReplaying || liveReplayPlan != nil else { return }
+      isLiveReplaying = false
+      liveReplayPlan = nil
+      liveReplayVirtualTime = 0
+      syncLiveFlowSnapshot()
+    }
+
+    private func applyReplayFrame(at v: TimeInterval) {
+      guard let plan = liveReplayPlan else { return }
+      let now = Date()
+      let ghosts = plan.ghostRecords(at: v, now: now)
+      let runningVMs = vmSnapshot?.running ?? []
+      let snap = liveFlowBuffer.withLock { store in
+        store.buildSnapshot(
+          channelFilter: .all,
+          workspaceFilter: "",
+          pinnedID: nil,
+          runningVMs: runningVMs,
+          overrideRecords: ghosts,
+          now: now
+        )
+      }
+      liveFlowSnapshot = snap
     }
 
     private func startVMPolling() {

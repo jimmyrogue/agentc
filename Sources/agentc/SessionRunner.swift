@@ -344,7 +344,9 @@ enum SessionRunner {
         allowRequests: allowHostRequests,
         personaTimezone: guestEnv["TZ"],
         personaLocale: guestEnv["LANG"],
-        pathRouter: hostBridgeRouter
+        pathRouter: hostBridgeRouter,
+        sessionId: sessionId,
+        profile: profileName
       )
       isolationConfig.hostBridge = bridge?.attachment
     }
@@ -419,7 +421,8 @@ enum SessionRunner {
         upstream: upstream,
         sanitizer: sanitizer,
         sessionId: sessionId,
-        workspacePath: workspace.path
+        workspacePath: workspace.path,
+        profile: profileName
       )
       effectiveGuestMCPPort = guestPort
     }

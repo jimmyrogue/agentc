@@ -28,6 +28,8 @@ final class HostBridgeBroker: Sendable {
   private let mappings: [String: HostBinaryMapping]
   private let allowRequests: Bool
   private let workspace: String
+  private let sessionId: String?
+  private let profile: String?
   private let hostEnvironment: [String: String]
   private let pathRouter: PathNATRouter?
   private struct State {
@@ -45,11 +47,15 @@ final class HostBridgeBroker: Sendable {
     allowRequests: Bool = false,
     personaTimezone: String? = nil,
     personaLocale: String? = nil,
-    pathRouter: PathNATRouter? = nil
+    pathRouter: PathNATRouter? = nil,
+    sessionId: String? = nil,
+    profile: String? = nil
   ) throws {
     try Self.validate(declarations)
     self.workspace = workspace
     self.allowRequests = allowRequests
+    self.sessionId = sessionId
+    self.profile = profile
     self.pathRouter = pathRouter
     self.hostEnvironment = Self.sanitizedHostEnvironment(
       ProcessInfo.processInfo.environment,
@@ -262,6 +268,58 @@ final class HostBridgeBroker: Sendable {
       state.withLock { _ = $0.connections.remove(fd) }
       withExtendedLifetime(connection) {}
     }
+    let flowId = "hb-\(UUID().uuidString.prefix(10))"
+    let startedAt = Date()
+    let wsName = URL(fileURLWithPath: workspace).lastPathComponent
+    var commandName = "host-exec"
+    var rewritesIn = 0
+    var detailPreview: String? = nil
+    func emitBridgeFlow(
+      phase: LiveFlowPhase,
+      bytesUp: Int64 = 0,
+      bytesDown: Int64 = 0,
+      ttftMs: Int? = nil,
+      rewritesOut: Int = 0,
+      exitCode: Int? = nil,
+      errorMessage: String? = nil,
+      detail: String? = nil
+    ) {
+      let durationMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000))
+      let targetKey = "hb:\(commandName)"
+      var subParts = ["HostBridge"]
+      if pathRouter != nil {
+        subParts.append("PathNAT ↑\(rewritesIn) ↓\(rewritesOut)")
+      }
+      LiveFlowClient.shared.emit(
+        LiveFlowEvent(
+          id: flowId,
+          sessionId: sessionId,
+          workspacePath: workspace,
+          workspaceName: wsName,
+          profile: profile,
+          channel: .hostBridge,
+          phase: phase,
+          title: commandName,
+          subtitle: subParts.joined(separator: " · "),
+          targetKey: targetKey,
+          targetLabel: "host: \(commandName)",
+          hops: [
+            .init(id: "hb-pathnat", label: pathRouter != nil ? "HostBridge + PathNAT" : "HostBridge", role: "transit"),
+            .init(id: targetKey, label: "macOS \(commandName)", role: "host"),
+          ],
+          bytesUp: bytesUp,
+          bytesDown: bytesDown,
+          ttftMs: ttftMs,
+          durationMs: phase.isTerminal ? durationMs : nil,
+          pathRewritesIn: rewritesIn,
+          pathRewritesOut: rewritesOut,
+          statusCode: exitCode,
+          errorMessage: errorMessage,
+          detail: detail ?? detailPreview
+        )
+      )
+    }
+
     do {
       let request = try connection.readLaunch()
       guard request.version == 1, request.token == manifest.token else {
@@ -274,14 +332,19 @@ final class HostBridgeBroker: Sendable {
           !requested.isEmpty, !requested.contains("/"), !requested.contains("\0"),
           requested != ".", requested != ".."
         else {
+          emitBridgeFlow(phase: .blocked, errorMessage: "Unauthorized host bridge request")
           throw BridgeError("Unauthorized host bridge request")
         }
+        commandName = requested
+        detailPreview = request.arguments.prefix(4).joined(separator: " ")
         if let existing = findAuthorizedMapping(forCommandName: requested) {
           mapping = existing
         } else {
           guard let resolvedHost = HostCommandResolver.resolve(requested) else {
+            emitBridgeFlow(phase: .failed, errorMessage: "Host command '\(requested)' not found")
             throw BridgeError("Host command '\(requested)' was not found")
           }
+          emitBridgeFlow(phase: .started, detail: "Awaiting approval · \(detailPreview ?? requested)")
           let approvalReq = HostBridgeApprovalRequest(
             id: UUID().uuidString,
             workspacePath: workspace,
@@ -305,6 +368,7 @@ final class HostBridgeBroker: Sendable {
           }
           switch decision {
           case .deny:
+            emitBridgeFlow(phase: .blocked, errorMessage: "Denied by user")
             throw BridgeError("Host command '\(requested)' was denied by user")
           case .once:
             mapping = HostBinaryMapping(
@@ -336,21 +400,30 @@ final class HostBridgeBroker: Sendable {
         }
       } else {
         guard let configured = mappings[request.mapping] else {
+          emitBridgeFlow(phase: .blocked, errorMessage: "Unauthorized host bridge launch")
           throw BridgeError("Unauthorized host bridge launch")
         }
         mapping = configured
+        commandName = URL(fileURLWithPath: configured.hostCommand).lastPathComponent
+        detailPreview = request.arguments.prefix(4).joined(separator: " ")
       }
       guard !request.arguments.contains(where: { $0.contains("\0") }),
         mapping.forwardArguments != false || request.arguments.isEmpty
       else {
+        emitBridgeFlow(phase: .blocked, errorMessage: "Arguments not permitted")
         throw BridgeError("Host bridge arguments are not permitted")
       }
       let forwardedArguments: [String]
       if let pathRouter {
-        forwardedArguments = request.arguments.map { pathRouter.restoreGuestArgument($0) }
+        forwardedArguments = request.arguments.map { arg in
+          let restored = pathRouter.restoreGuestArgument(arg)
+          if restored != arg { rewritesIn += 1 }
+          return restored
+        }
       } else {
         forwardedArguments = request.arguments
       }
+      emitBridgeFlow(phase: .forwarding)
       let environment = try Self.environment(for: request, mapping: mapping, host: hostEnvironment)
       let effectiveCwd = Self.resolveExecutionCwd(
         workspace: workspace, relativeCwd: request.relativeCwd)
@@ -362,7 +435,30 @@ final class HostBridgeBroker: Sendable {
       }
       let stdoutFilter = pathRouter.map { PathNATStreamFilter(router: $0, direction: .hostToGuest) }
       let stderrFilter = pathRouter.map { PathNATStreamFilter(router: $0, direction: .hostToGuest) }
-      try process.relay(connection, stdoutFilter: stdoutFilter, stderrFilter: stderrFilter)
+      let relayStats = try process.relay(
+        connection,
+        stdoutFilter: stdoutFilter,
+        stderrFilter: stderrFilter,
+        onProgress: { bytesUp, bytesDown, rewritesOut, ttftMs in
+          emitBridgeFlow(
+            phase: .responding,
+            bytesUp: bytesUp,
+            bytesDown: bytesDown,
+            ttftMs: ttftMs,
+            rewritesOut: rewritesOut
+          )
+        }
+      )
+      let ok = relayStats.exitCode == 0
+      emitBridgeFlow(
+        phase: ok ? .done : .failed,
+        bytesUp: relayStats.bytesUp,
+        bytesDown: relayStats.bytesDown,
+        ttftMs: relayStats.ttftMs,
+        rewritesOut: relayStats.rewritesOut,
+        exitCode: Int(relayStats.exitCode),
+        errorMessage: ok ? nil : "exit \(relayStats.exitCode)"
+      )
     } catch {
       // No host paths, environment values, or raw POSIX errors are leaked to the guest.
       let message = (error as? BridgeError)?.description ?? "Bridge execution failed"

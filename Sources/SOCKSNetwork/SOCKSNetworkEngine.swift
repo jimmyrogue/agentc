@@ -46,6 +46,8 @@
       let generation: UInt64
       let created: ContinuousClock.Instant
       var activity: ContinuousClock.Instant
+      var firstDownAt: ContinuousClock.Instant?
+      var lastLiveEmitAt: ContinuousClock.Instant?
       var retired: ContinuousClock.Instant?
       var started = false
       var connected = false
@@ -246,9 +248,20 @@
           output.append(frame)
           wakeups?.signal()
           if let qname = TelemetryStore.parseDNSQuestionName(query.message) {
-            for ip in TelemetryStore.parseDNSAnswerIPv4s(cachedAnswer) {
+            let ips = TelemetryStore.parseDNSAnswerIPv4s(cachedAnswer)
+            for ip in ips {
               ipToDomain[ip] = qname
             }
+            emitDNSLiveFlow(
+              id: "dns-hit-\(proxy.sessionId ?? "s")-\(serial &+ 1)",
+              qname: qname,
+              phase: .done,
+              cacheHit: true,
+              durationMs: 0,
+              detail: ips.isEmpty ? "Cache Hit" : "Cache Hit · \(ips.joined(separator: ", "))",
+              errorMessage: nil
+            )
+            serial &+= 1
           }
           return
         }
@@ -445,6 +458,9 @@
         }
         flows[slot]?.connected = true
         flows[slot]?.connection = connection
+        if !isHostMCP && !isHostOTel && !isGatewayDNS {
+          emitNetworkLiveFlow(slot: slot, phase: .forwarding)
+        }
         let up = Task { await self.upload(slot, generation, connection) }
         let down = Task { await self.download(slot, generation, connection) }
         flows[slot]?.tasks.append(contentsOf: [up, down])
@@ -467,6 +483,7 @@
         } else if !isGatewayDNS {
           let resolvedHost = ipToDomain[targetHost] ?? targetHost
           let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
+          emitNetworkLiveFlow(slot: slot, phase: .failed, errorMessage: "\(error)")
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
               sessionId: proxy.sessionId,
@@ -497,12 +514,17 @@
               if let dst = flows[slot]?.tuple.address {
                 ipToDomain[dst] = sni
               }
+              if flows[slot]?.isHostMCP == false && flows[slot]?.isGatewayDNS == false {
+                emitNetworkLiveFlow(slot: slot, phase: .forwarding)
+              }
             }
             try await connection.send(data)
             guard active(slot, generation) else { return }
             flows[slot]?.bytesUp += data.count
             agentc_lwip_consume(slot, data.count)
-            flows[slot]?.activity = clock.now
+            let now = clock.now
+            flows[slot]?.activity = now
+            emitThrottledNetworkProgress(slot: slot, now: now)
             // tcp_recved may generate a window update; freeing receive pbufs
             // also permits a previously ERR_MEM-blocked writer to retry.
             resumeWaiters(retry: true)
@@ -548,8 +570,21 @@
             await wait(slot, generation, for: .retry, since: progress)
           }
           guard active(slot, generation) else { return }
+          let now = clock.now
+          let isFirstDown = flows[slot]?.firstDownAt == nil
+          if isFirstDown {
+            flows[slot]?.firstDownAt = now
+          }
           flows[slot]?.bytesDown += data.count
-          flows[slot]?.activity = clock.now
+          flows[slot]?.activity = now
+          if isFirstDown {
+            if flows[slot]?.isHostMCP == false && flows[slot]?.isGatewayDNS == false {
+              flows[slot]?.lastLiveEmitAt = now
+              emitNetworkLiveFlow(slot: slot, phase: .responding)
+            }
+          } else {
+            emitThrottledNetworkProgress(slot: slot, now: now)
+          }
           wakeups?.signal()
         }
       } catch {
@@ -565,6 +600,7 @@
         !flow.isGatewayDNS
       else { return }
       flows[slot]?.telemetryEmitted = true
+      emitNetworkLiveFlow(slot: slot, phase: .done)
       let targetHost = flow.tuple.address
       let targetPort = Int(flow.tuple.destinationPort)
       let resolvedHost = flow.sniHost ?? ipToDomain[targetHost] ?? targetHost
@@ -764,6 +800,18 @@
     private func resolve(_ query: Packet.DNSQuery, id: UInt64) async {
       let started = clock.now
       let qname = TelemetryStore.parseDNSQuestionName(query.message)
+      let flowID = "dns-\(proxy.sessionId ?? "s")-\(id)"
+      if let qname {
+        emitDNSLiveFlow(
+          id: flowID,
+          qname: qname,
+          phase: .forwarding,
+          cacheHit: false,
+          durationMs: nil,
+          detail: nil,
+          errorMessage: nil
+        )
+      }
       var connection: SOCKS5Connection?
       do {
         let socket = try await SOCKS5Connection.connect(
@@ -793,9 +841,19 @@
           output.append(frame)
           wakeups?.signal()
           if let qname {
-            for ip in TelemetryStore.parseDNSAnswerIPv4s(answer) {
+            let ips = TelemetryStore.parseDNSAnswerIPv4s(answer)
+            for ip in ips {
               ipToDomain[ip] = qname
             }
+            emitDNSLiveFlow(
+              id: flowID,
+              qname: qname,
+              phase: .done,
+              cacheHit: false,
+              durationMs: durationMs,
+              detail: ips.isEmpty ? "NOERROR" : ips.joined(separator: ", "),
+              errorMessage: nil
+            )
             let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
             TelemetryStore.shared.recordEvent(
               TelemetryEvent(
@@ -817,6 +875,15 @@
         let durationMs = max(
           0, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
         if let qname {
+          emitDNSLiveFlow(
+            id: flowID,
+            qname: qname,
+            phase: .failed,
+            cacheHit: false,
+            durationMs: durationMs,
+            detail: nil,
+            errorMessage: "\(error)"
+          )
           let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
           TelemetryStore.shared.recordEvent(
             TelemetryEvent(
@@ -837,6 +904,122 @@
       }
       if let connection { await connection.close() }
       dns.removeValue(forKey: id)
+    }
+
+    private func routeHops(targetID: String, targetLabel: String) -> [LiveFlowHop] {
+      let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
+      var hops: [LiveFlowHop] = []
+      if route.contains(" → ") {
+        let parts = route.components(separatedBy: " → ")
+        if let first = parts.first, !first.isEmpty {
+          hops.append(.init(id: "transit:\(first)", label: first, role: "transit"))
+        }
+        if parts.count > 1, !parts[1].isEmpty {
+          hops.append(.init(id: "landing:\(parts[1])", label: parts[1], role: "landing"))
+        }
+      } else if !route.isEmpty {
+        hops.append(.init(id: "transit:\(route)", label: route, role: "transit"))
+      }
+      hops.append(.init(id: targetID, label: targetLabel, role: "target"))
+      return hops
+    }
+
+    private func emitThrottledNetworkProgress(slot: UInt32, now: ContinuousClock.Instant) {
+      guard let flow = flows[slot],
+        flow.connected,
+        !flow.isHostMCP,
+        !flow.isGatewayDNS
+      else { return }
+      if let last = flow.lastLiveEmitAt, last.duration(to: now) < .milliseconds(500) {
+        return
+      }
+      flows[slot]?.lastLiveEmitAt = now
+      emitNetworkLiveFlow(slot: slot, phase: flow.firstDownAt != nil ? .responding : .forwarding)
+    }
+
+    private func emitNetworkLiveFlow(
+      slot: UInt32,
+      phase: LiveFlowPhase,
+      errorMessage: String? = nil
+    ) {
+      guard let flow = flows[slot] else { return }
+      let targetHost = flow.tuple.address
+      let targetPort = Int(flow.tuple.destinationPort)
+      let resolvedHost = flow.sniHost ?? ipToDomain[targetHost] ?? targetHost
+      let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
+      let now = clock.now
+      let elapsed = flow.created.duration(to: now)
+      let durationMs = max(
+        0, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
+      let ttftMs: Int? = flow.firstDownAt.map { first in
+        let d = flow.created.duration(to: first)
+        return max(0, Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000))
+      }
+      let wsName = proxy.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
+      let title = "\(resolvedHost):\(targetPort)"
+      let targetKey = "net:\(resolvedHost)"
+      let proto = flow.sniHost != nil ? "TLS" : "TCP"
+      LiveFlowClient.shared.emit(
+        LiveFlowEvent(
+          id: "net-\(proxy.sessionId ?? "s")-\(slot)-\(flow.generation)",
+          sessionId: proxy.sessionId,
+          workspacePath: proxy.workspacePath,
+          workspaceName: wsName,
+          channel: .network,
+          phase: phase,
+          title: title,
+          subtitle: "\(proto) · \(route)",
+          targetKey: targetKey,
+          targetLabel: resolvedHost,
+          hops: routeHops(targetID: targetKey, targetLabel: title),
+          bytesUp: Int64(flow.bytesUp),
+          bytesDown: Int64(flow.bytesDown),
+          ttftMs: ttftMs,
+          durationMs: phase.isTerminal ? durationMs : nil,
+          errorMessage: errorMessage,
+          detail: route
+        )
+      )
+    }
+
+    private func emitDNSLiveFlow(
+      id: String,
+      qname: String,
+      phase: LiveFlowPhase,
+      cacheHit: Bool,
+      durationMs: Int?,
+      detail: String?,
+      errorMessage: String?
+    ) {
+      let wsName = proxy.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
+      let route = proxy.routeLabel ?? "\(proxy.host):\(proxy.port)"
+      let isDoH = proxy.dns.host == "127.0.0.1"
+      let targetKey = cacheHit ? "dns:cache" : (isDoH ? "dns:doh" : "dns:upstream")
+      let targetLabel = cacheHit ? "DNS Cache" : (isDoH ? "DoH 443" : "\(proxy.dns.host):\(proxy.dns.port)")
+      let hops: [LiveFlowHop] =
+        cacheHit
+        ? [.init(id: "dns:cache", label: "DNS Cache", role: "cache")]
+        : routeHops(targetID: targetKey, targetLabel: targetLabel)
+      LiveFlowClient.shared.emit(
+        LiveFlowEvent(
+          id: id,
+          sessionId: proxy.sessionId,
+          workspacePath: proxy.workspacePath,
+          workspaceName: wsName,
+          channel: .dns,
+          phase: phase,
+          title: qname,
+          subtitle: cacheHit ? "In-Memory Cache" : "\(targetLabel) · \(route)",
+          targetKey: targetKey,
+          targetLabel: targetLabel,
+          hops: hops,
+          ttftMs: durationMs,
+          durationMs: phase.isTerminal ? durationMs : nil,
+          cacheHit: cacheHit,
+          errorMessage: errorMessage,
+          detail: detail ?? route
+        )
+      )
     }
 
     private nonisolated static func readExactly(_ count: Int, from socket: SOCKS5Connection)
