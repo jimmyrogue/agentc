@@ -130,6 +130,7 @@
     var liveFlowPrivacyMask = false
     var liveFlowChannelFilter: LiveFlowChannelFilter = .all
     var pinnedLiveFlowID: String? = nil
+    var isMenuBarLiveRoutingVisible = false
     var liveFlowSnapshot = LiveFlowStageSnapshot(
       sources: [],
       targets: [],
@@ -1656,6 +1657,21 @@
 
     // MARK: - Live Routing Stream (Unix Domain Socket, In-Memory)
 
+    private var isLiveFlowUIActive: Bool {
+      (route == .routing && routingSection == .live) || isMenuBarLiveRoutingVisible
+    }
+
+    func setMenuBarLiveRoutingVisible(_ visible: Bool) {
+      guard isMenuBarLiveRoutingVisible != visible else { return }
+      isMenuBarLiveRoutingVisible = visible
+      if visible {
+        syncLiveFlowSnapshot()
+      } else if !isLiveFlowUIActive {
+        liveFlowReturnCleanupTask?.cancel()
+        liveFlowReturnCleanupTask = nil
+      }
+    }
+
     func startLiveFlowServer() {
       guard liveFlowServer == nil else { return }
       let server = LiveFlowServer { [weak self] event in
@@ -1673,8 +1689,7 @@
           try? await Task.sleep(for: .milliseconds(65))
           guard let self else { return }
           self.liveFlowSyncScheduled.withLock { $0 = false }
-          guard !self.liveFlowPaused, !self.isLiveReplaying,
-            self.route == .routing, self.routingSection == .live
+          guard !self.liveFlowPaused, !self.isLiveReplaying, self.isLiveFlowUIActive
           else { return }
           self.syncLiveFlowSnapshot()
         }
@@ -1691,7 +1706,8 @@
     func syncLiveFlowSnapshot() {
       let runningVMs = vmSnapshot?.running ?? []
       let filter = liveFlowChannelFilter
-      let wsFilter = routingWorkspacePath
+      let mainRoutingActive = (route == .routing && routingSection == .live)
+      let wsFilter = mainRoutingActive ? routingWorkspacePath : ""
       let pinned = pinnedLiveFlowID
       let now = Date()
       let snap = liveFlowBuffer.withLock { store -> LiveFlowStageSnapshot in
@@ -1709,10 +1725,13 @@
       // If no flows are active anymore but return-trip particles are still flying,
       // schedule one final cleanup sync after the return animation window so TimelineView unmounts (0% idle CPU).
       liveFlowReturnCleanupTask?.cancel()
-      if snap.activeCount == 0 && !snap.animatingRecords.isEmpty && !isLiveReplaying {
+      if snap.activeCount == 0 && !snap.animatingRecords.isEmpty && !isLiveReplaying
+        && isLiveFlowUIActive
+      {
         liveFlowReturnCleanupTask = Task { [weak self] in
           try? await Task.sleep(for: .milliseconds(1550))
-          guard let self, !Task.isCancelled, !self.isLiveReplaying else { return }
+          guard let self, !Task.isCancelled, !self.isLiveReplaying, self.isLiveFlowUIActive
+          else { return }
           self.syncLiveFlowSnapshot()
         }
       }

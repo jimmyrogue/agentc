@@ -1,4 +1,5 @@
 #if os(macOS) && canImport(SwiftUI) && canImport(AppKit)
+  import AgentIsolation
   import AppKit
   #if canImport(Charts)
     import Charts
@@ -7,6 +8,7 @@
 
   enum MenuBarPopoverTab: String, CaseIterable, Identifiable {
     case monitor
+    case routing
     case workspaces
     case network
     var id: String { rawValue }
@@ -33,6 +35,7 @@
     let onRestart: () -> Void
     let onQuit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: MenuBarPopoverTab = .monitor
     @State private var chartMetric: PopoverChartMetric = .tokens
     @State private var hoveredHour: Int? = nil
@@ -121,6 +124,8 @@
             switch tab {
             case .monitor:
               monitorTabContent
+            case .routing:
+              routingTabContent
             case .workspaces:
               workspacesTabContent
             case .network:
@@ -144,7 +149,15 @@
         model.refreshMonitor()
         model.workspaces = model.service.listWorkspaces()
         model.proxyStatus = model.service.getProxyStatus()
+        model.syncLiveFlowSnapshot()
+        model.setMenuBarLiveRoutingVisible(tab == .routing)
         Task { await model.refreshAgentQuotas(profileName: activeQuotaProfileName) }
+      }
+      .onDisappear {
+        model.setMenuBarLiveRoutingVisible(false)
+      }
+      .onChange(of: tab) { _, newTab in
+        model.setMenuBarLiveRoutingVisible(newTab == .routing)
       }
     }
 
@@ -262,33 +275,51 @@
     // MARK: - Segmented Tabs
 
     private var tabPicker: some View {
-      HStack(spacing: 4) {
+      HStack(spacing: 3) {
         tabButton(.monitor, title: model.L("监控", "Monitor"))
-        tabButton(.workspaces, title: model.L("工作区", "Workspaces"))
+        tabButton(
+          .routing,
+          title: model.L("路由", "Routing"),
+          showLiveDot: model.liveFlowSnapshot.activeCount > 0
+        )
+        tabButton(.workspaces, title: model.L("工作区", "Spaces"))
         tabButton(.network, title: model.L("网络", "Network"))
       }
       .padding(3)
       .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 
-    private func tabButton(_ target: MenuBarPopoverTab, title: String) -> some View {
+    private func tabButton(
+      _ target: MenuBarPopoverTab,
+      title: String,
+      showLiveDot: Bool = false
+    ) -> some View {
       let selected = tab == target
       return Button {
         withAnimation(.snappy(duration: 0.16)) {
           tab = target
         }
       } label: {
-        Text(title)
-          .font(.system(size: 12, weight: selected ? .semibold : .medium))
-          .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 5)
-          .background(
-            selected ? NativePalette.surface : Color.clear,
-            in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-          )
-          .contentShape(Rectangle())
-          .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
+        HStack(spacing: 4) {
+          if showLiveDot {
+            Circle()
+              .fill(NativePalette.success)
+              .frame(width: 5, height: 5)
+          }
+          Text(title)
+            .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
+        .background(
+          selected ? NativePalette.surface : Color.clear,
+          in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+        )
+        .contentShape(Rectangle())
+        .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
       }
       .buttonStyle(.plain)
       .focusEffectDisabled()
@@ -758,6 +789,598 @@
         .focusEffectDisabled()
       }
     #endif
+
+    // MARK: - Live Routing Tab
+
+    @ViewBuilder
+    private var routingTabContent: some View {
+      popoverLiveRoutingStageCard
+      popoverLiveFlowListCard
+    }
+
+    private var popoverLiveRoutingStageCard: some View {
+      let snap = model.liveFlowSnapshot
+      let visibleSources = Array(snap.sources.prefix(3))
+      let visibleTargets = Array(snap.targets.prefix(4))
+      let focused = snap.focusedRecord
+
+      let statusColor: Color = {
+        if !model.liveFlowSocketReady { return NativePalette.textTertiary }
+        if model.liveFlowPaused { return NativePalette.warning }
+        if snap.activeCount > 0 { return NativePalette.success }
+        return NativePalette.accent
+      }()
+
+      let statusText: String = {
+        if !model.liveFlowSocketReady { return model.L("未就绪", "Offline") }
+        if model.liveFlowPaused { return model.L("已暂停", "Paused") }
+        if snap.activeCount > 0 { return model.L("实时 · \(snap.activeCount)", "Live · \(snap.activeCount)") }
+        return model.L("监听中", "Listening")
+      }()
+
+      return popoverCard {
+        VStack(alignment: .leading, spacing: 8) {
+          // Header controls
+          HStack(spacing: 6) {
+            HStack(spacing: 4) {
+              Circle()
+                .fill(statusColor)
+                .frame(width: 6, height: 6)
+              Text(statusText)
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(NativePalette.textPrimary)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(NativePalette.surfaceSubtle, in: Capsule())
+
+            Spacer(minLength: 4)
+
+            Button {
+              model.toggleLiveFlowPause()
+            } label: {
+              Image(systemName: model.liveFlowPaused ? "play.fill" : "pause.fill")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(model.liveFlowPaused ? NativePalette.accent : NativePalette.textSecondary)
+                .frame(width: 22, height: 22)
+                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help(model.liveFlowPaused ? model.L("恢复实时流", "Resume live stream") : model.L("暂停实时流", "Pause live stream"))
+
+            Button {
+              model.liveFlowPrivacyMask.toggle()
+            } label: {
+              Image(systemName: model.liveFlowPrivacyMask ? "eye.slash.fill" : "eye")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(model.liveFlowPrivacyMask ? NativePalette.accent : NativePalette.textSecondary)
+                .frame(width: 22, height: 22)
+                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help(model.L("隐私脱敏", "Privacy mask"))
+
+            Button {
+              model.routingSection = .live
+              onOpenMainWindow(.routing)
+            } label: {
+              Image(systemName: "arrow.up.forward.square")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(NativePalette.textSecondary)
+                .frame(width: 22, height: 22)
+                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help(model.L("在主窗口展开实时路由", "Open full live routing"))
+          }
+
+          // Compact channel filter strip
+          HStack(spacing: 4) {
+            popoverLiveChannelPill(.all, label: model.L("全部", "All"))
+            popoverLiveChannelPill(.networkAndDNS, label: model.L("网络·DNS", "Net·DNS"))
+            popoverLiveChannelPill(.mcp, label: "MCP")
+            popoverLiveChannelPill(.hostBridge, label: model.L("宿主机", "Host"))
+            Spacer()
+          }
+
+          // Mini 3-column particle stage
+          HStack(alignment: .center, spacing: 14) {
+            // Left: Sources
+            VStack(spacing: 5) {
+              if visibleSources.isEmpty {
+                popoverMiniEmptyNode(model.L("等待会话", "No VM"))
+              } else {
+                ForEach(visibleSources) { src in
+                  popoverMiniSourceNode(
+                    src,
+                    isFocused: focused?.sourceKey == src.id
+                  )
+                }
+              }
+            }
+            .frame(width: 86)
+
+            Spacer(minLength: 4)
+
+            // Center: Hub
+            VStack(spacing: 2) {
+              ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  .fill(snap.activeCount > 0 ? NativePalette.accent.opacity(0.14) : NativePalette.surfaceSubtle)
+                  .frame(width: 24, height: 24)
+                Image(systemName: "arrow.left.arrow.right")
+                  .font(.system(size: 10.5, weight: .semibold))
+                  .foregroundStyle(snap.activeCount > 0 ? NativePalette.accent : NativePalette.textSecondary)
+              }
+              Text("Hub")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(NativePalette.textPrimary)
+              if snap.activeCount > 0 {
+                Text("\(snap.activeCount)")
+                  .font(.system(size: 9, weight: .bold).monospacedDigit())
+                  .foregroundStyle(NativePalette.accent)
+              }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 7)
+            .frame(width: 52)
+            .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                  snap.activeCount > 0 ? NativePalette.accent.opacity(0.45) : NativePalette.border,
+                  lineWidth: snap.activeCount > 0 ? 1.1 : 0.7
+                )
+            )
+            .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { ["live-hub": $0] }
+
+            Spacer(minLength: 4)
+
+            // Right: Targets
+            VStack(spacing: 5) {
+              if visibleTargets.isEmpty {
+                popoverMiniEmptyNode(model.L("等待目标", "No target"))
+              } else {
+                ForEach(visibleTargets) { target in
+                  popoverMiniTargetNode(
+                    target,
+                    isFocused: focused?.targetKey == target.id
+                  )
+                }
+              }
+            }
+            .frame(width: 102)
+          }
+          .padding(.vertical, 8)
+          .padding(.horizontal, 4)
+          .frame(minHeight: 112)
+          .background(NativePalette.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .overlayPreferenceValue(LiveRoutingAnchorKey.self) { anchors in
+            LiveRoutingParticleCanvas(
+              anchors: anchors,
+              snapshot: snap,
+              pinnedID: model.pinnedLiveFlowID,
+              reduceMotion: reduceMotion,
+              isPaused: model.liveFlowPaused,
+              isReplaying: model.isLiveReplaying,
+              compact: true
+            )
+          }
+
+          // Live narration + 3 compact counters
+          VStack(alignment: .leading, spacing: 5) {
+            let rawCaption = snap.caption.isEmpty
+              ? model.L("等待新请求流进入实时舞台…", "Waiting for live requests…")
+              : snap.caption
+            let displayCaption = model.liveFlowPrivacyMask
+              ? LiveFlowPrivacyMask.maskText(rawCaption)
+              : rawCaption
+
+            Text(displayCaption)
+              .font(.system(size: 10.5))
+              .foregroundStyle(NativePalette.textSecondary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+
+            HStack(spacing: 10) {
+              popoverLiveMiniStat(
+                value: "\(snap.totalRequests)",
+                label: model.L("总请求", "Total"),
+                tint: NativePalette.textPrimary
+              )
+              popoverLiveMiniStat(
+                value: "\(snap.natAndCacheCount)",
+                label: model.L("NAT/缓存", "NAT/Cache"),
+                tint: Color(nsColor: .systemTeal)
+              )
+              popoverLiveMiniStat(
+                value: "\(snap.issueCount)",
+                label: model.L("拦截/失败", "Issues"),
+                tint: snap.issueCount > 0 ? NativePalette.danger : NativePalette.textTertiary
+              )
+              Spacer()
+            }
+          }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 10)
+      }
+    }
+
+    private var popoverLiveFlowListCard: some View {
+      let recent = Array(model.liveFlowSnapshot.records.prefix(8))
+
+      return popoverCard {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(spacing: 6) {
+            Text(model.L("最近请求", "Recent Flows"))
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(NativePalette.textPrimary)
+            if !recent.isEmpty {
+              Text("\(model.liveFlowSnapshot.records.count)")
+                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+            Spacer()
+            if !recent.isEmpty {
+              Button {
+                model.clearLiveFlows()
+              } label: {
+                Text(model.L("清空", "Clear"))
+                  .font(.system(size: 10, weight: .medium))
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+              .buttonStyle(.plain)
+              .focusEffectDisabled()
+            }
+            Button {
+              model.routingSection = .live
+              onOpenMainWindow(.routing)
+            } label: {
+              Text(model.L("完整视图 ›", "Full View ›"))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(NativePalette.accent)
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+          }
+          .padding(.horizontal, 11)
+          .padding(.vertical, 8)
+
+          Divider()
+
+          if recent.isEmpty {
+            HStack(spacing: 6) {
+              Image(systemName: "waveform.path.ecg")
+                .font(.system(size: 11))
+                .foregroundStyle(NativePalette.textTertiary)
+              Text(model.L("新启动的沙箱请求会实时出现在这里", "Requests from new sandboxes will stream here live"))
+                .font(.system(size: 11))
+                .foregroundStyle(NativePalette.textTertiary)
+              Spacer()
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 12)
+          } else {
+            ForEach(Array(recent.enumerated()), id: \.element.id) { idx, rec in
+              if idx > 0 { Divider().padding(.leading, 11) }
+              popoverLiveFlowRow(rec)
+            }
+          }
+        }
+      }
+    }
+
+    private func popoverLiveFlowRow(_ rec: LiveFlowRecord) -> some View {
+      let isPinned = model.pinnedLiveFlowID == rec.id
+      let chanColor = popoverChannelColor(rec.channel)
+      let pColor = popoverPhaseColor(rec.phase)
+      let rawTarget = rec.title.isEmpty ? rec.targetLabel : rec.title
+      let displayTarget = model.liveFlowPrivacyMask
+        ? LiveFlowPrivacyMask.maskText(LiveFlowPrivacyMask.maskDomain(rawTarget))
+        : rawTarget
+
+      let trailingMetric: String = {
+        if let err = rec.errorMessage, !err.isEmpty, rec.isFailedOrBlocked {
+          return rec.phase == .blocked ? model.L("拦截", "Blocked") : model.L("失败", "Err")
+        }
+        if rec.cacheHit { return "0ms" }
+        if let dur = rec.durationMs { return "\(dur)ms" }
+        if let ttft = rec.ttftMs { return "\(ttft)ms" }
+        if rec.bytesDown > 0 { return "↓\(formatCompactBytes(Int(rec.bytesDown)))" }
+        return rec.phase == .responding ? model.L("回传", "Recv") : model.L("去程", "Out")
+      }()
+
+      return VStack(alignment: .leading, spacing: 5) {
+        Button {
+          withAnimation(.snappy(duration: 0.14)) {
+            model.pinnedLiveFlowID = isPinned ? nil : rec.id
+            model.syncLiveFlowSnapshot()
+          }
+        } label: {
+          HStack(spacing: 6) {
+            Circle()
+              .fill(pColor)
+              .frame(width: 6, height: 6)
+
+            Text(popoverChannelShortLabel(rec.channel))
+              .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+              .foregroundStyle(chanColor)
+              .padding(.horizontal, 4)
+              .padding(.vertical, 1.5)
+              .background(chanColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+              .frame(width: 32)
+
+            VStack(alignment: .leading, spacing: 1) {
+              Text(displayTarget)
+                .font(.system(size: 11, weight: .medium).monospaced())
+                .foregroundStyle(NativePalette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+              HStack(spacing: 4) {
+                Text(rec.sourceLabel)
+                  .font(.system(size: 9.5))
+                  .foregroundStyle(NativePalette.textTertiary)
+                  .lineLimit(1)
+                if rec.cacheHit {
+                  Text("Cache")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: .systemTeal))
+                } else if rec.totalRewrites > 0 {
+                  Text("NAT ×\(rec.totalRewrites)")
+                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(nsColor: .systemOrange))
+                } else if let hop = rec.hops.last, !hop.label.isEmpty {
+                  Text("→ \(hop.label)")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(NativePalette.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                }
+              }
+            }
+
+            Spacer(minLength: 4)
+
+            Text(trailingMetric)
+              .font(.system(size: 10, weight: .semibold).monospacedDigit())
+              .foregroundStyle(rec.isFailedOrBlocked ? NativePalette.danger : NativePalette.textSecondary)
+              .lineLimit(1)
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+
+        if isPinned {
+          VStack(alignment: .leading, spacing: 5) {
+            // Hop-by-hop mini path
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 4) {
+                popoverMiniHopChip(rec.sourceLabel, tint: NativePalette.accent)
+                Image(systemName: "arrow.right")
+                  .font(.system(size: 8))
+                  .foregroundStyle(NativePalette.textTertiary)
+                popoverMiniHopChip("Hub", tint: NativePalette.textSecondary)
+                ForEach(rec.hops, id: \.id) { hop in
+                  Image(systemName: "arrow.right")
+                    .font(.system(size: 8))
+                    .foregroundStyle(NativePalette.textTertiary)
+                  popoverMiniHopChip(
+                    model.liveFlowPrivacyMask ? LiveFlowPrivacyMask.maskText(hop.label) : hop.label,
+                    tint: chanColor
+                  )
+                }
+                if rec.phase == .responding || rec.phase == .done {
+                  Image(systemName: "arrow.left")
+                    .font(.system(size: 8))
+                    .foregroundStyle(NativePalette.success)
+                  popoverMiniHopChip(model.L("返回", "Return"), tint: NativePalette.success)
+                }
+              }
+            }
+
+            HStack(spacing: 8) {
+              if rec.bytesUp > 0 || rec.bytesDown > 0 {
+                Text("↑\(formatCompactBytes(Int(rec.bytesUp)))  ↓\(formatCompactBytes(Int(rec.bytesDown)))")
+                  .font(.system(size: 9.5).monospacedDigit())
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+              if let code = rec.statusCode {
+                Text(rec.channel == .hostBridge ? "Exit \(code)" : "HTTP \(code)")
+                  .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                  .foregroundStyle(rec.isFailedOrBlocked ? NativePalette.danger : NativePalette.textSecondary)
+              }
+              Spacer()
+              if !rec.isActive {
+                Button {
+                  model.routingSection = .live
+                  onOpenMainWindow(.routing)
+                  model.startLiveReplay(from: rec)
+                } label: {
+                  HStack(spacing: 3) {
+                    Image(systemName: "arrow.counterclockwise")
+                      .font(.system(size: 9, weight: .semibold))
+                    Text(model.L("回放", "Replay"))
+                      .font(.system(size: 10, weight: .semibold))
+                  }
+                  .foregroundStyle(NativePalette.accent)
+                  .padding(.horizontal, 7)
+                  .padding(.vertical, 2.5)
+                  .background(NativePalette.accent.opacity(0.11), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+              }
+            }
+          }
+          .padding(.leading, 12)
+          .padding(.top, 2)
+        }
+      }
+      .padding(.horizontal, 11)
+      .padding(.vertical, 7)
+      .background(isPinned ? NativePalette.accent.opacity(0.05) : Color.clear)
+    }
+
+    private func popoverLiveChannelPill(_ filter: LiveFlowChannelFilter, label: String) -> some View {
+      let selected = model.liveFlowChannelFilter == filter
+      return Button {
+        model.setLiveFlowChannelFilter(filter)
+      } label: {
+        Text(label)
+          .font(.system(size: 10, weight: selected ? .semibold : .medium))
+          .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+          .padding(.horizontal, 7)
+          .padding(.vertical, 2.5)
+          .background(
+            selected ? NativePalette.surfaceSubtle : Color.clear,
+            in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+              .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+          )
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+    }
+
+    private func popoverMiniSourceNode(_ src: LiveFlowSourceNode, isFocused: Bool) -> some View {
+      let tint = popoverSourceAccent(src.accentIndex)
+      return HStack(spacing: 5) {
+        Circle()
+          .fill(src.activeCount > 0 ? tint : NativePalette.textTertiary.opacity(0.5))
+          .frame(width: 5.5, height: 5.5)
+        Text(src.label)
+          .font(.system(size: 10, weight: .medium))
+          .foregroundStyle(NativePalette.textPrimary)
+          .lineLimit(1)
+          .truncationMode(.tail)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 6)
+      .padding(.vertical, 5)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        isFocused ? tint.opacity(0.10) : NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+          .strokeBorder(isFocused ? tint.opacity(0.5) : NativePalette.border, lineWidth: isFocused ? 1 : 0.6)
+      )
+      .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [src.id: $0] }
+    }
+
+    private func popoverMiniTargetNode(_ target: LiveFlowTargetNode, isFocused: Bool) -> some View {
+      let tint = popoverChannelColor(target.channel)
+      let displayLabel = model.liveFlowPrivacyMask
+        ? LiveFlowPrivacyMask.maskDomain(target.label)
+        : target.label
+      return HStack(spacing: 4) {
+        Circle()
+          .fill(target.activeCount > 0 ? tint : NativePalette.textTertiary.opacity(0.45))
+          .frame(width: 5, height: 5)
+        Text(displayLabel)
+          .font(.system(size: 9.5, weight: .medium).monospaced())
+          .foregroundStyle(NativePalette.textPrimary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 6)
+      .padding(.vertical, 4.5)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        isFocused ? tint.opacity(0.10) : NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+          .strokeBorder(isFocused ? tint.opacity(0.5) : NativePalette.border, lineWidth: isFocused ? 1 : 0.6)
+      )
+      .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [target.id: $0] }
+    }
+
+    private func popoverMiniEmptyNode(_ label: String) -> some View {
+      Text(label)
+        .font(.system(size: 9.5))
+        .foregroundStyle(NativePalette.textTertiary)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(NativePalette.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+            .strokeBorder(NativePalette.border, style: StrokeStyle(lineWidth: 0.6, dash: [3, 2]))
+        )
+    }
+
+    private func popoverLiveMiniStat(value: String, label: String, tint: Color) -> some View {
+      HStack(spacing: 3) {
+        Text(value)
+          .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+          .foregroundStyle(tint)
+        Text(label)
+          .font(.system(size: 9.5))
+          .foregroundStyle(NativePalette.textTertiary)
+      }
+    }
+
+    private func popoverMiniHopChip(_ text: String, tint: Color) -> some View {
+      Text(text)
+        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+        .foregroundStyle(tint)
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+
+    private func popoverChannelShortLabel(_ channel: LiveFlowChannel) -> String {
+      switch channel {
+      case .network: return "NET"
+      case .dns: return "DNS"
+      case .mcp: return "MCP"
+      case .hostBridge: return "HOST"
+      }
+    }
+
+    private func popoverChannelColor(_ channel: LiveFlowChannel) -> Color {
+      switch channel {
+      case .network: return NativePalette.accent
+      case .dns: return Color(nsColor: .systemTeal)
+      case .mcp: return Color(nsColor: .systemIndigo)
+      case .hostBridge: return Color(nsColor: .systemOrange)
+      }
+    }
+
+    private func popoverPhaseColor(_ phase: LiveFlowPhase) -> Color {
+      switch phase {
+      case .started, .forwarding: return NativePalette.accent
+      case .responding, .done: return NativePalette.success
+      case .blocked, .failed: return NativePalette.danger
+      }
+    }
+
+    private func popoverSourceAccent(_ idx: Int) -> Color {
+      let palette: [Color] = [
+        NativePalette.accent,
+        Color(nsColor: .systemIndigo),
+        Color(nsColor: .systemTeal),
+        Color(nsColor: .systemOrange),
+        Color(nsColor: .systemPurple),
+        Color(nsColor: .systemPink),
+      ]
+      return palette[idx % palette.count]
+    }
 
     // MARK: - Workspaces Tab
 

@@ -225,7 +225,7 @@
 
   @MainActor
   private final class UIWindowDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
-    NSMenuDelegate
+    NSMenuDelegate, NSPopoverDelegate
   {
     private let title: String
     private let service: UIService
@@ -439,6 +439,7 @@
       model.refreshMonitor()
       model.workspaces = service.listWorkspaces()
       model.proxyStatus = service.getProxyStatus()
+      model.syncLiveFlowSnapshot()
       NSApp.activate(ignoringOtherApps: true)
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       if let popWindow = popover.contentViewController?.view.window {
@@ -455,6 +456,7 @@
       let popover = NSPopover()
       popover.behavior = .transient
       popover.animates = true
+      popover.delegate = self
       let rootView = NativeMenuBarPopoverView(
         model: model,
         onOpenMainWindow: { [weak self] route in
@@ -487,6 +489,10 @@
       hosting.sizingOptions = .preferredContentSize
       popover.contentViewController = hosting
       return popover
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+      model.setMenuBarLiveRoutingVisible(false)
     }
 
     private func restartApp() {
@@ -680,6 +686,14 @@
     }
 
     private func addWindowAndQuitItems(to menu: NSMenu) {
+      let liveRoutingItem = NSMenuItem(
+        title: label(zh: "实时路由", en: "Live Routing"),
+        action: #selector(menuOpenLiveRouting(_:)),
+        keyEquivalent: ""
+      )
+      liveRoutingItem.target = self
+      menu.addItem(liveRoutingItem)
+
       let showItem = NSMenuItem(
         title: label(zh: "打开主窗口", en: "Open Window"),
         action: #selector(menuShowWindow(_:)),
@@ -728,6 +742,14 @@
       Task { @MainActor in
         await model.refreshAll(showFeedback: false)
       }
+    }
+
+    @objc private func menuOpenLiveRouting(_ sender: Any?) {
+      model.routingSection = .live
+      model.route = .routing
+      model.syncLiveFlowSnapshot()
+      showMainWindow()
+      syncNativeState()
     }
 
     @objc private func menuShowWindow(_ sender: Any?) {

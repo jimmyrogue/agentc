@@ -4,7 +4,7 @@
 
   // MARK: - Anchor Preference for Live Routing Stage
 
-  private struct LiveRoutingAnchorKey: PreferenceKey {
+  struct LiveRoutingAnchorKey: PreferenceKey {
     static var defaultValue: [String: Anchor<CGRect>] { [:] }
 
     static func reduce(
@@ -60,13 +60,14 @@
 
   // MARK: - Geometric Light Particle & Wire Overlay Canvas
 
-  private struct LiveRoutingParticleCanvas: View {
+  struct LiveRoutingParticleCanvas: View {
     let anchors: [String: Anchor<CGRect>]
     let snapshot: LiveFlowStageSnapshot
     let pinnedID: String?
     let reduceMotion: Bool
     let isPaused: Bool
     let isReplaying: Bool
+    var compact: Bool = false
 
     private var needsAnimation: Bool {
       !reduceMotion && !isPaused && (!snapshot.animatingRecords.isEmpty || isReplaying)
@@ -301,7 +302,7 @@
     private func makeWire(from: CGRect, to: CGRect) -> CubicCurve {
       let start = CGPoint(x: from.maxX + 1, y: from.midY)
       let end = CGPoint(x: to.minX - 1, y: to.midY)
-      let span = max(18, abs(end.x - start.x) * 0.52)
+      let span = max(compact ? 10 : 18, abs(end.x - start.x) * (compact ? 0.45 : 0.52))
       return CubicCurve(
         p0: start,
         p1: CGPoint(x: start.x + span, y: start.y),
@@ -312,7 +313,7 @@
 
     /// Magpie-inspired top-edge arc clearing the Hub center text.
     private func makeHubTopArc(inEnd: CGPoint, outStart: CGPoint, hubRect: CGRect) -> CubicCurve {
-      let clearanceY = hubRect.minY - 7
+      let clearanceY = hubRect.minY - (compact ? 5 : 7)
       let cy = (8 * clearanceY - inEnd.y - outStart.y) / 6
       return CubicCurve(
         p0: inEnd,
@@ -378,8 +379,9 @@
       color: Color,
       haloOpacity: Double,
       showChevron: Bool,
-      radius: CGFloat = 4.2
+      radius rawRadius: CGFloat = 4.2
     ) {
+      let radius = compact ? rawRadius * 0.8 : rawRadius
       // Soft geometric halo
       let haloR = radius * 2.35
       let haloRect = CGRect(x: point.x - haloR, y: point.y - haloR, width: haloR * 2, height: haloR * 2)
@@ -396,10 +398,12 @@
         // Tiny trailing directional chevron (geometric, zero icon clutter)
         let cosA = cos(angle)
         let sinA = sin(angle)
-        let tip = CGPoint(x: point.x + cosA * (radius + 4.2), y: point.y + sinA * (radius + 4.2))
-        let back = CGPoint(x: point.x + cosA * (radius + 0.6), y: point.y + sinA * (radius + 0.6))
-        let perpX = -sinA * 3.1
-        let perpY = cosA * 3.1
+        let tipOffset: CGFloat = compact ? 3.2 : 4.2
+        let wing: CGFloat = compact ? 2.4 : 3.1
+        let tip = CGPoint(x: point.x + cosA * (radius + tipOffset), y: point.y + sinA * (radius + tipOffset))
+        let back = CGPoint(x: point.x + cosA * (radius + 0.5), y: point.y + sinA * (radius + 0.5))
+        let perpX = -sinA * wing
+        let perpY = cosA * wing
         var chev = Path()
         chev.move(to: CGPoint(x: back.x + perpX, y: back.y + perpY))
         chev.addLine(to: tip)
@@ -407,7 +411,7 @@
         context.stroke(
           chev,
           with: .color(color.opacity(0.92)),
-          style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+          style: StrokeStyle(lineWidth: compact ? 1.2 : 1.4, lineCap: .round, lineJoin: .round)
         )
       }
     }
