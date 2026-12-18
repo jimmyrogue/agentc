@@ -58,7 +58,7 @@
     }
   }
 
-  // MARK: - Geometric Light Particle & Wire Overlay Canvas
+  // MARK: - 60fps Minimalist Hairline & Luminous Comet Canvas
 
   struct LiveRoutingParticleCanvas: View {
     let anchors: [String: Anchor<CGRect>]
@@ -76,7 +76,7 @@
     var body: some View {
       GeometryReader { proxy in
         if needsAnimation {
-          TimelineView(.periodic(from: .now, by: 1.0 / 15.0)) { timeline in
+          TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
             canvasView(proxy: proxy, now: timeline.date)
           }
         } else {
@@ -93,205 +93,259 @@
         guard hubRect.width > 0 else { return }
 
         let focused = snapshot.focusedRecord
-        let activeSourceIDs = Set(snapshot.animatingRecords.map(\.sourceKey))
 
-        // 1. Base static hairline wires (Sources -> Hub)
+        // Precompute per-wire semantic state from currently animating records
+        var activeSourceTone: [String: Color] = [:]
+        var activeTargetTone: [String: Color] = [:]
+        for rec in snapshot.animatingRecords {
+          let tone = wireTone(for: rec, now: now)
+          if activeSourceTone[rec.sourceKey] == nil || rec.isFailedOrBlocked {
+            activeSourceTone[rec.sourceKey] = tone
+          }
+          if activeTargetTone[rec.targetKey] == nil || rec.isFailedOrBlocked {
+            activeTargetTone[rec.targetKey] = tone
+          }
+        }
+
+        var hubLeftLit: Color? = nil
+        var hubRightLit: Color? = nil
+
+        // 1. Clean hairline S-curves (Sources -> Hub)
         for src in snapshot.sources {
           guard let a = anchors[src.id] else { continue }
           let rect = proxy[a]
           guard rect.width > 0 else { continue }
           let curve = makeWire(from: rect, to: hubRect)
           let isFocused = focused?.sourceKey == src.id
-          let isActive = activeSourceIDs.contains(src.id)
-          if isActive && !reduceMotion {
-            drawFlowingWire(
-              context: &context,
-              curve: curve,
-              color: sourceAccent(src.accentIndex),
-              now: now,
-              reverse: false,
-              lineWidth: 1.55
-            )
-          } else if isFocused {
+          let activeTone = activeSourceTone[src.id]
+
+          if let tone = activeTone {
             context.stroke(
               curve.path(),
-              with: .color(sourceAccent(src.accentIndex).opacity(0.85)),
-              style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+              with: .color(tone.opacity(0.38)),
+              style: StrokeStyle(lineWidth: compact ? 1.15 : 1.35, lineCap: .round)
             )
+            drawPortDot(context: &context, at: curve.p0, color: tone.opacity(0.85))
+            hubLeftLit = tone
+          } else if isFocused {
+            let tone = (focused?.isFailedOrBlocked == true) ? NativePalette.danger : NativePalette.accent
+            context.stroke(
+              curve.path(),
+              with: .color(tone.opacity(0.45)),
+              style: StrokeStyle(lineWidth: compact ? 1.1 : 1.25, lineCap: .round)
+            )
+            drawPortDot(context: &context, at: curve.p0, color: tone.opacity(0.75))
+            if hubLeftLit == nil { hubLeftLit = tone.opacity(0.75) }
           } else {
             context.stroke(
               curve.path(),
-              with: .color(NativePalette.borderStrong.opacity(0.42)),
-              style: StrokeStyle(lineWidth: 1.0, lineCap: .round)
+              with: .color(NativePalette.borderStrong.opacity(0.32)),
+              style: StrokeStyle(lineWidth: compact ? 0.85 : 1.0, lineCap: .round)
             )
+            drawPortDot(context: &context, at: curve.p0, color: NativePalette.borderStrong.opacity(0.5))
           }
         }
 
-        // 2. Base static hairline wires (Hub -> Targets)
+        // 2. Clean hairline S-curves (Hub -> Targets)
         for target in snapshot.targets {
           guard let a = anchors[target.id] else { continue }
           let rect = proxy[a]
           guard rect.width > 0 else { continue }
           let curve = makeWire(from: hubRect, to: rect)
           let isFocused = focused?.targetKey == target.id
-          let matchingAnimating = snapshot.animatingRecords.first(where: { $0.targetKey == target.id })
-          let color = channelColor(target.channel, failed: target.lastError != nil && target.activeCount == 0 && isFocused && (focused?.isFailedOrBlocked == true))
+          let activeTone = activeTargetTone[target.id]
 
-          if let anim = matchingAnimating, !reduceMotion {
-            let isReturning = anim.phase == .responding || anim.phase == .done || anim.isFailedOrBlocked
-            let wireColor: Color =
-              anim.isFailedOrBlocked
-              ? NativePalette.danger
-              : (anim.phase == .done || anim.phase == .responding ? NativePalette.success : color)
-            drawFlowingWire(
-              context: &context,
-              curve: curve,
-              color: wireColor,
-              now: now,
-              reverse: isReturning,
-              lineWidth: 1.6
-            )
-          } else if isFocused {
-            let focusColor: Color = (focused?.isFailedOrBlocked == true) ? NativePalette.danger : color
+          if let tone = activeTone {
             context.stroke(
               curve.path(),
-              with: .color(focusColor.opacity(0.85)),
-              style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+              with: .color(tone.opacity(0.38)),
+              style: StrokeStyle(lineWidth: compact ? 1.15 : 1.35, lineCap: .round)
             )
+            drawPortDot(context: &context, at: curve.p3, color: tone.opacity(0.85))
+            hubRightLit = tone
+          } else if isFocused {
+            let tone = (focused?.isFailedOrBlocked == true) ? NativePalette.danger : NativePalette.accent
+            context.stroke(
+              curve.path(),
+              with: .color(tone.opacity(0.45)),
+              style: StrokeStyle(lineWidth: compact ? 1.1 : 1.25, lineCap: .round)
+            )
+            drawPortDot(context: &context, at: curve.p3, color: tone.opacity(0.75))
+            if hubRightLit == nil { hubRightLit = tone.opacity(0.75) }
           } else {
             context.stroke(
               curve.path(),
-              with: .color(NativePalette.borderStrong.opacity(0.42)),
-              style: StrokeStyle(lineWidth: 1.0, lineCap: .round)
+              with: .color(NativePalette.borderStrong.opacity(0.32)),
+              style: StrokeStyle(lineWidth: compact ? 0.85 : 1.0, lineCap: .round)
             )
+            drawPortDot(context: &context, at: curve.p3, color: NativePalette.borderStrong.opacity(0.5))
           }
         }
 
-        // 3. Geometric light particles flying outbound, held/breathing at target, or returning home
-        let sourceIndexMap = Dictionary(uniqueKeysWithValues: snapshot.sources.map { ($0.id, $0.accentIndex) })
+        // Hub entry & exit port terminals
+        if !snapshot.sources.isEmpty {
+          drawPortDot(
+            context: &context,
+            at: CGPoint(x: hubRect.minX, y: hubRect.midY),
+            color: hubLeftLit ?? NativePalette.borderStrong.opacity(0.5)
+          )
+        }
+        if !snapshot.targets.isEmpty {
+          drawPortDot(
+            context: &context,
+            at: CGPoint(x: hubRect.maxX, y: hubRect.midY),
+            color: hubRightLit ?? NativePalette.borderStrong.opacity(0.5)
+          )
+        }
+
+        // 3. Minimalist luminous comets gliding cleanly through Hub (no roof-jump, no chevron clutter)
         for rec in snapshot.animatingRecords {
-          guard let srcAnchor = anchors[rec.sourceKey],
-            let dstAnchor = anchors[rec.targetKey]
-          else { continue }
+          guard let srcAnchor = anchors[rec.sourceKey] else { continue }
           let srcRect = proxy[srcAnchor]
-          let dstRect = proxy[dstAnchor]
-          guard srcRect.width > 0, dstRect.width > 0 else { continue }
+          guard srcRect.width > 0 else { continue }
 
           let legIn = makeWire(from: srcRect, to: hubRect)
-          let legOut = makeWire(from: hubRect, to: dstRect)
-          let hubArc = makeHubTopArc(inEnd: legIn.p3, outStart: legOut.p0, hubRect: hubRect)
-
-          let srcColor = sourceAccent(sourceIndexMap[rec.sourceKey] ?? 0)
-          let chanColor = channelColor(rec.channel, failed: rec.isFailedOrBlocked)
+          let dstRect: CGRect? = anchors[rec.targetKey].map { proxy[$0] }.flatMap { $0.width > 0 ? $0 : nil }
+          let legOut: CubicCurve? = dstRect.map { makeWire(from: hubRect, to: $0) }
 
           switch rec.phase {
           case .started, .forwarding:
-            // Outbound flight: Source -> Hub top arc -> Target (0.85s), then dock at target
+            guard let legOut else { continue }
             let elapsed = max(0, now.timeIntervalSince(rec.startedAt))
-            let flightDuration: TimeInterval = 0.85
+            let outboundDuration: TimeInterval = 0.58
             if reduceMotion {
-              drawGeometricParticle(
+              drawBreathingNode(context: &context, at: legOut.p3, color: NativePalette.accent, intensity: 0.75)
+            } else if elapsed < outboundDuration {
+              let p = CGFloat(elapsed / outboundDuration)
+              drawThroughHubJourney(
                 context: &context,
-                at: legOut.p3,
-                angle: 0,
-                color: srcColor,
-                haloOpacity: 0.25,
-                showChevron: false
-              )
-            } else if elapsed < flightDuration {
-              let p = CGFloat(elapsed / flightDuration)
-              let (pt, angle) = sampleThreeLegPath(
-                leg1: legIn, arc: hubArc, leg2: legOut, progress: p, reversed: false
-              )
-              drawGeometricParticle(
-                context: &context,
-                at: pt,
-                angle: angle,
-                color: srcColor,
-                haloOpacity: 0.28,
-                showChevron: true
+                legIn: legIn,
+                legOut: legOut,
+                hubRect: hubRect,
+                progress: p,
+                reversed: false,
+                color: NativePalette.accent
               )
             } else {
-              // Docked at target waiting for first byte (gentle 1.2s pulse)
-              let phase = sin(now.timeIntervalSinceReferenceDate * (.pi * 2 / 1.2))
-              let alpha = 0.55 + 0.45 * ((phase + 1) / 2)
-              drawGeometricParticle(
+              // Calm breathing beacon at target port while waiting for upstream response
+              let wave = (sin(now.timeIntervalSinceReferenceDate * (.pi * 2 / 1.4)) + 1) * 0.5
+              drawBreathingNode(
                 context: &context,
                 at: legOut.p3,
-                angle: 0,
-                color: chanColor.opacity(alpha),
-                haloOpacity: 0.28 * alpha,
-                showChevron: false
+                color: NativePalette.accent,
+                intensity: 0.45 + 0.55 * wave
               )
             }
 
           case .responding:
-            // Breathing emerald/channel glow at target + gentle return pulse traveling home
+            guard let legOut else { continue }
             let t = now.timeIntervalSinceReferenceDate
-            let pulse = 0.52 + 0.48 * ((sin(t * (.pi * 2 / 1.1)) + 1) / 2)
-            drawGeometricParticle(
+            let wave = (sin(t * (.pi * 2 / 1.3)) + 1) * 0.5
+            drawBreathingNode(
               context: &context,
               at: legOut.p3,
-              angle: .pi,
-              color: NativePalette.success.opacity(pulse),
-              haloOpacity: 0.30 * pulse,
-              showChevron: false
+              color: NativePalette.success,
+              intensity: 0.50 + 0.50 * wave
             )
             if !reduceMotion {
-              let cycle = CGFloat((t.truncatingRemainder(dividingBy: 1.35)) / 1.35)
-              let (pt, angle) = sampleThreeLegPath(
-                leg1: legIn, arc: hubArc, leg2: legOut, progress: cycle, reversed: true
-              )
-              drawGeometricParticle(
+              let cycle = CGFloat((t.truncatingRemainder(dividingBy: 1.15)) / 1.15)
+              drawThroughHubJourney(
                 context: &context,
-                at: pt,
-                angle: angle,
-                color: NativePalette.success,
-                haloOpacity: 0.22,
-                showChevron: true,
-                radius: 3.5
+                legIn: legIn,
+                legOut: legOut,
+                hubRect: hubRect,
+                progress: cycle,
+                reversed: true,
+                color: NativePalette.success
               )
             }
 
           case .done:
-            // Return trip home: Target -> Hub top arc -> Source (1.1s)
-            guard let ended = rec.endedAt else { continue }
-            let sinceEnd = max(0, now.timeIntervalSince(ended))
-            let returnDuration: TimeInterval = rec.cacheHit ? 0.65 : 1.05
-            guard sinceEnd <= returnDuration else { continue }
-            if !reduceMotion {
-              let p = CGFloat(sinceEnd / returnDuration)
-              let (pt, angle) = sampleThreeLegPath(
-                leg1: legIn, arc: hubArc, leg2: legOut, progress: p, reversed: true
-              )
-              drawGeometricParticle(
+            guard let legOut, let ended = rec.endedAt, !reduceMotion else { continue }
+            let totalDuration = max(0, ended.timeIntervalSince(rec.startedAt))
+            if totalDuration < 0.32 {
+              // Fast request (e.g. 0ms DNS cache or quick local call): play crisp continuous out -> back round-trip
+              let elapsed = max(0, now.timeIntervalSince(rec.startedAt))
+              let outDur: TimeInterval = rec.cacheHit ? 0.28 : 0.34
+              let retDur: TimeInterval = rec.cacheHit ? 0.38 : 0.48
+              if elapsed < outDur {
+                drawThroughHubJourney(
+                  context: &context,
+                  legIn: legIn,
+                  legOut: legOut,
+                  hubRect: hubRect,
+                  progress: CGFloat(elapsed / outDur),
+                  reversed: false,
+                  color: NativePalette.accent
+                )
+              } else if elapsed < outDur + retDur {
+                drawThroughHubJourney(
+                  context: &context,
+                  legIn: legIn,
+                  legOut: legOut,
+                  hubRect: hubRect,
+                  progress: CGFloat((elapsed - outDur) / retDur),
+                  reversed: true,
+                  color: NativePalette.success
+                )
+              }
+            } else {
+              let sinceEnd = max(0, now.timeIntervalSince(ended))
+              let retDur: TimeInterval = 0.78
+              guard sinceEnd <= retDur else { continue }
+              drawThroughHubJourney(
                 context: &context,
-                at: pt,
-                angle: angle,
-                color: NativePalette.success,
-                haloOpacity: 0.30,
-                showChevron: true
+                legIn: legIn,
+                legOut: legOut,
+                hubRect: hubRect,
+                progress: CGFloat(sinceEnd / retDur),
+                reversed: true,
+                color: NativePalette.success
               )
             }
 
-          case .failed, .blocked:
-            // Error / blocked bounce back: Target -> Hub -> Source in danger red
-            guard let ended = rec.endedAt else { continue }
+          case .blocked:
+            // Blocked at Isolation Hub: rose comet bounces directly back from Hub -> Source
+            guard let ended = rec.endedAt, !reduceMotion else { continue }
             let sinceEnd = max(0, now.timeIntervalSince(ended))
-            let returnDuration: TimeInterval = 1.1
-            guard sinceEnd <= returnDuration else { continue }
-            if !reduceMotion {
-              let p = CGFloat(sinceEnd / returnDuration)
-              let (pt, angle) = sampleThreeLegPath(
-                leg1: legIn, arc: hubArc, leg2: legOut, progress: p, reversed: true
-              )
-              drawGeometricParticle(
+            let dur: TimeInterval = 0.72
+            guard sinceEnd <= dur else { continue }
+            let eased = easeInOutCubic(CGFloat(sinceEnd / dur))
+            let headT = 1.0 - eased
+            let edgeFade = endpointFade(eased)
+            drawComet(
+              context: &context,
+              curve: legIn,
+              headT: headT,
+              reversed: true,
+              color: NativePalette.danger,
+              alpha: edgeFade
+            )
+
+          case .failed:
+            guard let ended = rec.endedAt, !reduceMotion else { continue }
+            let sinceEnd = max(0, now.timeIntervalSince(ended))
+            let dur: TimeInterval = 0.85
+            guard sinceEnd <= dur else { continue }
+            if let legOut {
+              drawThroughHubJourney(
                 context: &context,
-                at: pt,
-                angle: angle,
+                legIn: legIn,
+                legOut: legOut,
+                hubRect: hubRect,
+                progress: CGFloat(sinceEnd / dur),
+                reversed: true,
+                color: NativePalette.danger
+              )
+            } else {
+              let eased = easeInOutCubic(CGFloat(sinceEnd / dur))
+              drawComet(
+                context: &context,
+                curve: legIn,
+                headT: 1.0 - eased,
+                reversed: true,
                 color: NativePalette.danger,
-                haloOpacity: 0.32,
-                showChevron: true
+                alpha: endpointFade(eased)
               )
             }
           }
@@ -299,10 +353,29 @@
       }
     }
 
+    private func wireTone(for rec: LiveFlowRecord, now: Date) -> Color {
+      if rec.isFailedOrBlocked { return NativePalette.danger }
+      switch rec.phase {
+      case .started, .forwarding:
+        return NativePalette.accent
+      case .responding:
+        return NativePalette.success
+      case .done:
+        if let ended = rec.endedAt, ended.timeIntervalSince(rec.startedAt) < 0.32 {
+          let outDur: TimeInterval = rec.cacheHit ? 0.28 : 0.34
+          return now.timeIntervalSince(rec.startedAt) < outDur ? NativePalette.accent : NativePalette.success
+        }
+        return NativePalette.success
+      case .blocked, .failed:
+        return NativePalette.danger
+      }
+    }
+
     private func makeWire(from: CGRect, to: CGRect) -> CubicCurve {
-      let start = CGPoint(x: from.maxX + 1, y: from.midY)
-      let end = CGPoint(x: to.minX - 1, y: to.midY)
-      let span = max(compact ? 10 : 18, abs(end.x - start.x) * (compact ? 0.45 : 0.52))
+      let start = CGPoint(x: from.maxX, y: from.midY)
+      let end = CGPoint(x: to.minX, y: to.midY)
+      let dx = max(12, abs(end.x - start.x))
+      let span = dx * 0.48
       return CubicCurve(
         p0: start,
         p1: CGPoint(x: start.x + span, y: start.y),
@@ -311,131 +384,152 @@
       )
     }
 
-    /// Magpie-inspired top-edge arc clearing the Hub center text.
-    private func makeHubTopArc(inEnd: CGPoint, outStart: CGPoint, hubRect: CGRect) -> CubicCurve {
-      let clearanceY = hubRect.minY - (compact ? 5 : 7)
-      let cy = (8 * clearanceY - inEnd.y - outStart.y) / 6
-      return CubicCurve(
-        p0: inEnd,
-        p1: CGPoint(x: inEnd.x, y: cy),
-        p2: CGPoint(x: outStart.x, y: cy),
-        p3: outStart
-      )
+    private func easeInOutCubic(_ raw: CGFloat) -> CGFloat {
+      let p = max(0, min(1, raw))
+      return p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
     }
 
-    private func sampleThreeLegPath(
-      leg1: CubicCurve,
-      arc: CubicCurve,
-      leg2: CubicCurve,
+    private func endpointFade(_ t: CGFloat) -> Double {
+      let fadeIn = min(1.0, Double(t) / 0.08)
+      let fadeOut = min(1.0, Double(1.0 - t) / 0.10)
+      return max(0, min(fadeIn, fadeOut))
+    }
+
+    /// Passes a luminous comet cleanly through the Hub:
+    /// Leg A -> smooth dissolve into Hub port -> brief subtle Hub port glow -> Leg B.
+    private func drawThroughHubJourney(
+      context: inout GraphicsContext,
+      legIn: CubicCurve,
+      legOut: CubicCurve,
+      hubRect: CGRect,
       progress rawP: CGFloat,
-      reversed: Bool
-    ) -> (CGPoint, CGFloat) {
+      reversed: Bool,
+      color: Color
+    ) {
       let p = max(0, min(1, rawP))
-      // Ease in-out cubic for physical motion
-      let eased = p < 0.5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2
-      let u = reversed ? (1 - eased) : eased
-      if u < 0.42 {
-        let local = u / 0.42
-        return (leg1.point(at: local), leg1.tangentAngle(at: local, reversed: reversed))
-      } else if u < 0.58 {
-        let local = (u - 0.42) / 0.16
-        return (arc.point(at: local), arc.tangentAngle(at: local, reversed: reversed))
-      } else {
-        let local = (u - 0.58) / 0.42
-        return (leg2.point(at: local), leg2.tangentAngle(at: local, reversed: reversed))
+      let firstLeg = reversed ? legOut : legIn
+      let secondLeg = reversed ? legIn : legOut
+
+      if p < 0.48 {
+        let local = easeInOutCubic(p / 0.48)
+        let headT = reversed ? (1.0 - local) : local
+        let alpha = endpointFade(local)
+        drawComet(
+          context: &context,
+          curve: firstLeg,
+          headT: headT,
+          reversed: reversed,
+          color: color,
+          alpha: alpha
+        )
       }
-    }
 
-    private func drawFlowingWire(
-      context: inout GraphicsContext,
-      curve: CubicCurve,
-      color: Color,
-      now: Date,
-      reverse: Bool,
-      lineWidth: CGFloat
-    ) {
-      let dashCycle: CGFloat = 10
-      let speed: Double = 24  // px/sec
-      let rawOffset = CGFloat((now.timeIntervalSinceReferenceDate * speed).truncatingRemainder(dividingBy: Double(dashCycle)))
-      let phase = reverse ? rawOffset : -rawOffset
-      // Soft under-glow
-      context.stroke(
-        curve.path(),
-        with: .color(color.opacity(0.18)),
-        style: StrokeStyle(lineWidth: lineWidth + 2.2, lineCap: .round)
-      )
-      // Animated flowing dashes
-      context.stroke(
-        curve.path(),
-        with: .color(color.opacity(0.92)),
-        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, dash: [4.5, 5.5], dashPhase: phase)
-      )
-    }
+      // Subtle Hub port transit glow while passing inside the Hub
+      if p >= 0.40 && p <= 0.60 {
+        let mid = 1.0 - abs(Double(p) - 0.50) / 0.10
+        let entryPt = CGPoint(x: reversed ? hubRect.maxX : hubRect.minX, y: hubRect.midY)
+        let exitPt = CGPoint(x: reversed ? hubRect.minX : hubRect.maxX, y: hubRect.midY)
+        drawBreathingNode(context: &context, at: entryPt, color: color, intensity: mid * 0.65)
+        drawBreathingNode(context: &context, at: exitPt, color: color, intensity: mid * 0.65)
+      }
 
-    private func drawGeometricParticle(
-      context: inout GraphicsContext,
-      at point: CGPoint,
-      angle: CGFloat,
-      color: Color,
-      haloOpacity: Double,
-      showChevron: Bool,
-      radius rawRadius: CGFloat = 4.2
-    ) {
-      let radius = compact ? rawRadius * 0.8 : rawRadius
-      // Soft geometric halo
-      let haloR = radius * 2.35
-      let haloRect = CGRect(x: point.x - haloR, y: point.y - haloR, width: haloR * 2, height: haloR * 2)
-      context.fill(Path(ellipseIn: haloRect), with: .color(color.opacity(haloOpacity)))
-
-      // Crisp core dot with inner specular highlight
-      let coreRect = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
-      context.fill(Path(ellipseIn: coreRect), with: .color(color))
-      let innerR = radius * 0.42
-      let innerRect = CGRect(x: point.x - innerR, y: point.y - innerR, width: innerR * 2, height: innerR * 2)
-      context.fill(Path(ellipseIn: innerRect), with: .color(Color.white.opacity(0.75)))
-
-      if showChevron {
-        // Tiny trailing directional chevron (geometric, zero icon clutter)
-        let cosA = cos(angle)
-        let sinA = sin(angle)
-        let tipOffset: CGFloat = compact ? 3.2 : 4.2
-        let wing: CGFloat = compact ? 2.4 : 3.1
-        let tip = CGPoint(x: point.x + cosA * (radius + tipOffset), y: point.y + sinA * (radius + tipOffset))
-        let back = CGPoint(x: point.x + cosA * (radius + 0.5), y: point.y + sinA * (radius + 0.5))
-        let perpX = -sinA * wing
-        let perpY = cosA * wing
-        var chev = Path()
-        chev.move(to: CGPoint(x: back.x + perpX, y: back.y + perpY))
-        chev.addLine(to: tip)
-        chev.addLine(to: CGPoint(x: back.x - perpX, y: back.y - perpY))
-        context.stroke(
-          chev,
-          with: .color(color.opacity(0.92)),
-          style: StrokeStyle(lineWidth: compact ? 1.2 : 1.4, lineCap: .round, lineJoin: .round)
+      if p > 0.52 {
+        let local = easeInOutCubic((p - 0.52) / 0.48)
+        let headT = reversed ? (1.0 - local) : local
+        let alpha = endpointFade(local)
+        drawComet(
+          context: &context,
+          curve: secondLeg,
+          headT: headT,
+          reversed: reversed,
+          color: color,
+          alpha: alpha
         )
       }
     }
 
-    private func sourceAccent(_ idx: Int) -> Color {
-      let palette: [Color] = [
-        NativePalette.accent,
-        Color(nsColor: .systemIndigo),
-        Color(nsColor: .systemTeal),
-        Color(nsColor: .systemOrange),
-        Color(nsColor: .systemPurple),
-        Color(nsColor: .systemPink),
-      ]
-      return palette[idx % palette.count]
+    /// Minimalist tapered luminous comet along the exact Bezier curve.
+    private func drawComet(
+      context: inout GraphicsContext,
+      curve: CubicCurve,
+      headT: CGFloat,
+      reversed: Bool,
+      color: Color,
+      alpha: Double
+    ) {
+      guard alpha > 0.01 else { return }
+      let segments = 8
+      let tailSpan: CGFloat = compact ? 0.24 : 0.22
+      let baseWidth: CGFloat = compact ? 2.0 : 2.5
+
+      for i in 0..<segments {
+        let f0 = CGFloat(i) / CGFloat(segments)
+        let f1 = CGFloat(i + 1) / CGFloat(segments)
+        let t0 = reversed ? min(1, headT + f0 * tailSpan) : max(0, headT - f0 * tailSpan)
+        let t1 = reversed ? min(1, headT + f1 * tailSpan) : max(0, headT - f1 * tailSpan)
+        if abs(t1 - t0) < 0.0005 { continue }
+
+        var seg = Path()
+        seg.move(to: curve.point(at: t0))
+        seg.addLine(to: curve.point(at: t1))
+
+        let decay = pow(1.0 - Double(f0), 1.8)
+        let segAlpha = 0.58 * decay * alpha
+        let segWidth = max(0.5, baseWidth * CGFloat(1.0 - f0 * 0.72))
+        context.stroke(
+          seg,
+          with: .color(color.opacity(segAlpha)),
+          style: StrokeStyle(lineWidth: segWidth, lineCap: .round)
+        )
+      }
+
+      let head = curve.point(at: headT)
+      let coreR: CGFloat = compact ? 2.1 : 2.6
+      let bloomR: CGFloat = compact ? 5.0 : 6.2
+
+      context.fill(
+        Path(ellipseIn: CGRect(x: head.x - bloomR, y: head.y - bloomR, width: bloomR * 2, height: bloomR * 2)),
+        with: .color(color.opacity(0.20 * alpha))
+      )
+      context.fill(
+        Path(ellipseIn: CGRect(x: head.x - coreR, y: head.y - coreR, width: coreR * 2, height: coreR * 2)),
+        with: .color(color.opacity(alpha))
+      )
+      let innerR = coreR * 0.42
+      context.fill(
+        Path(ellipseIn: CGRect(x: head.x - innerR, y: head.y - innerR, width: innerR * 2, height: innerR * 2)),
+        with: .color(Color.white.opacity(0.85 * alpha))
+      )
     }
 
-    private func channelColor(_ channel: LiveFlowChannel, failed: Bool) -> Color {
-      if failed { return NativePalette.danger }
-      switch channel {
-      case .network: return NativePalette.accent
-      case .dns: return Color(nsColor: .systemTeal)
-      case .mcp: return Color(nsColor: .systemIndigo)
-      case .hostBridge: return Color(nsColor: .systemOrange)
-      }
+    private func drawBreathingNode(
+      context: inout GraphicsContext,
+      at point: CGPoint,
+      color: Color,
+      intensity: Double
+    ) {
+      let coreR: CGFloat = compact ? 2.0 : 2.5
+      let bloomR: CGFloat = (compact ? 4.8 : 6.2) * CGFloat(0.8 + 0.35 * intensity)
+      context.fill(
+        Path(ellipseIn: CGRect(x: point.x - bloomR, y: point.y - bloomR, width: bloomR * 2, height: bloomR * 2)),
+        with: .color(color.opacity(0.22 * intensity))
+      )
+      context.fill(
+        Path(ellipseIn: CGRect(x: point.x - coreR, y: point.y - coreR, width: coreR * 2, height: coreR * 2)),
+        with: .color(color.opacity(0.55 + 0.45 * intensity))
+      )
+    }
+
+    private func drawPortDot(
+      context: inout GraphicsContext,
+      at point: CGPoint,
+      color: Color
+    ) {
+      let r: CGFloat = compact ? 1.6 : 2.0
+      context.fill(
+        Path(ellipseIn: CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)),
+        with: .color(color)
+      )
     }
   }
 
@@ -700,7 +794,7 @@
           }
         }
 
-        // 3-column live stage with geometric particle canvas
+        // 3-column live stage with clean hairline curves & luminous comets
         HStack(alignment: .center, spacing: 0) {
           // Left Column: Active VMs / Agents
           VStack(spacing: 8) {
@@ -716,17 +810,17 @@
               }
             }
           }
-          .frame(width: 176)
+          .frame(width: 164)
 
-          Spacer(minLength: 42)
+          Spacer(minLength: 56)
 
-          // Center Hub: agentc Gateway
+          // Center Hub: Compact minimalist Gateway pill
           liveCenterHub
-            .frame(width: 146)
+            .frame(width: 96)
 
-          Spacer(minLength: 42)
+          Spacer(minLength: 56)
 
-          // Right Column: Dynamic Targets (Network / DNS / MCP / HostBridge)
+          // Right Column: Dynamic Targets (stable vertical slots)
           VStack(spacing: 6) {
             if snapshot.targets.isEmpty {
               emptyStageSlot(
@@ -740,11 +834,11 @@
               }
             }
           }
-          .frame(minWidth: 256, maxWidth: 340)
+          .frame(minWidth: 236, maxWidth: 312)
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 4)
-        .frame(minHeight: 220)
+        .padding(.vertical, 16)
+        .padding(.horizontal, 6)
+        .frame(minHeight: 224)
         .overlayPreferenceValue(LiveRoutingAnchorKey.self) { anchors in
           LiveRoutingParticleCanvas(
             anchors: anchors,
@@ -806,21 +900,23 @@
 
     private func sourceTile(_ src: LiveFlowSourceNode) -> some View {
       let isFocused = snapshot.focusedRecord?.sourceKey == src.id
-      let color = sourceAccent(src.accentIndex)
-      let justReturned = src.lastReturnAt.map { Date().timeIntervalSince($0) < 1.1 } ?? false
+      let isActive = src.activeCount > 0
+      let dotColor: Color = isActive
+        ? NativePalette.accent
+        : (src.isRunningVM ? NativePalette.success : NativePalette.textTertiary.opacity(0.6))
 
-      return HStack(spacing: 9) {
+      return HStack(spacing: 8) {
         Circle()
-          .fill(src.activeCount > 0 || src.isRunningVM ? color : NativePalette.textTertiary)
-          .frame(width: 8, height: 8)
+          .fill(dotColor)
+          .frame(width: 6, height: 6)
 
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1.5) {
           Text(masked ? LiveFlowPrivacyMask.maskText(src.label) : src.label)
-            .font(.system(size: 12.5, weight: isFocused ? .semibold : .medium))
+            .font(.system(size: 12, weight: isFocused ? .semibold : .medium))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
           Text(src.subtitle)
-            .font(.system(size: 10.5))
+            .font(.system(size: 10))
             .foregroundStyle(NativePalette.textTertiary)
             .lineLimit(1)
         }
@@ -829,31 +925,26 @@
 
         if src.activeCount > 0 {
           Text("\(src.activeCount)")
-            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-            .foregroundStyle(color)
-            .padding(.horizontal, 6)
+            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .foregroundStyle(NativePalette.accent)
+            .padding(.horizontal, 5.5)
             .padding(.vertical, 1.5)
-            .background(color.opacity(0.14), in: Capsule())
+            .background(NativePalette.accent.opacity(0.11), in: Capsule())
         } else if src.totalCount > 0 {
           Text("\(src.totalCount)")
-            .font(.system(size: 10.5).monospacedDigit())
+            .font(.system(size: 10).monospacedDigit())
             .foregroundStyle(NativePalette.textTertiary)
         }
       }
-      .padding(.horizontal, 11)
-      .padding(.vertical, 9)
+      .padding(.horizontal, 10)
+      .padding(.vertical, 8)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        isFocused ? color.opacity(0.08) : NativePalette.surfaceSubtle,
-        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-      )
+      .background(NativePalette.surfaceSubtle.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
       .overlay(
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
           .stroke(
-            justReturned
-              ? NativePalette.success.opacity(0.75)
-              : (isFocused ? color.opacity(0.55) : NativePalette.border),
-            lineWidth: isFocused || justReturned ? 1.2 : 1
+            isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border,
+            lineWidth: isFocused ? 1.0 : 0.75
           )
       )
       .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [src.id: $0] }
@@ -863,45 +954,44 @@
       let active = snapshot.activeCount
       return VStack(spacing: 5) {
         ZStack {
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(active > 0 ? NativePalette.accent.opacity(0.14) : NativePalette.surfaceSubtle)
-            .frame(width: 34, height: 34)
-          Image(systemName: "arrow.left.arrow.right.circle.fill")
-            .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(active > 0 ? NativePalette.accent : NativePalette.textSecondary)
+          RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(active > 0 ? NativePalette.primaryBg : NativePalette.surface)
+            .frame(width: 28, height: 28)
+            .overlay(
+              RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(active > 0 ? Color.clear : NativePalette.borderStrong, lineWidth: 0.75)
+            )
+          Text("ac")
+            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            .foregroundStyle(active > 0 ? NativePalette.primaryFg : NativePalette.textPrimary)
         }
 
-        Text("agentc")
-          .font(.system(size: 12.5, weight: .semibold))
+        Text("Hub")
+          .font(.system(size: 11.5, weight: .semibold))
           .foregroundStyle(NativePalette.textPrimary)
 
-        Text(model.L("隔离路由中枢", "Isolation Hub"))
-          .font(.system(size: 10.5))
-          .foregroundStyle(NativePalette.textTertiary)
-
-        Text(
-          active > 0
-            ? model.L("\(active) 条活跃", "\(active) active")
-            : "DoH · PathNAT"
-        )
-        .font(.system(size: 10, weight: .medium).monospacedDigit())
-        .foregroundStyle(active > 0 ? NativePalette.accent : NativePalette.textSecondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2)
-        .background(
-          (active > 0 ? NativePalette.accent : NativePalette.borderStrong).opacity(0.12),
-          in: Capsule()
-        )
+        if active > 0 {
+          Text("\(active)")
+            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+            .foregroundStyle(NativePalette.accent)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(NativePalette.accent.opacity(0.11), in: Capsule())
+        } else {
+          Text("agentc")
+            .font(.system(size: 9.5))
+            .foregroundStyle(NativePalette.textTertiary)
+        }
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, 10)
       .padding(.vertical, 12)
       .frame(maxWidth: .infinity)
-      .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background(NativePalette.surfaceSubtle.opacity(0.85), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
       .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
           .stroke(
-            active > 0 ? NativePalette.accent.opacity(0.5) : NativePalette.borderStrong,
-            lineWidth: 1.1
+            active > 0 ? NativePalette.accent.opacity(0.42) : NativePalette.borderStrong,
+            lineWidth: active > 0 ? 1.0 : 0.75
           )
       )
       .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { ["live-hub": $0] }
@@ -909,11 +999,16 @@
 
     private func targetTile(_ target: LiveFlowTargetNode) -> some View {
       let isFocused = snapshot.focusedRecord?.targetKey == target.id
-      let color = channelColor(target.channel)
       let recentError = target.lastErrorAt.map { Date().timeIntervalSince($0) < 3.5 } ?? false
       let displayLabel = LiveFlowPrivacyMask.displayTargetLabel(
         for: target.label, channel: target.channel, masked: masked
       )
+      let statusDot: Color = {
+        if recentError { return NativePalette.danger }
+        if target.activeCount > 0 { return NativePalette.accent }
+        if target.cacheHits > 0 && target.channel == .dns { return NativePalette.success }
+        return NativePalette.textTertiary.opacity(0.45)
+      }()
 
       return Button {
         if let rec = snapshot.records.first(where: { $0.targetKey == target.id }) {
@@ -921,78 +1016,50 @@
           model.syncLiveFlowSnapshot()
         }
       } label: {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
+          Circle()
+            .fill(statusDot)
+            .frame(width: 5.5, height: 5.5)
+
           channelBadge(target.channel)
 
-          VStack(alignment: .leading, spacing: 1.5) {
-            HStack(spacing: 5) {
-              Text(displayLabel)
-                .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
-                .foregroundStyle(NativePalette.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-              if recentError {
-                Text(model.L("异常", "ERR"))
-                  .font(.system(size: 9, weight: .bold))
-                  .foregroundStyle(NativePalette.danger)
-                  .padding(.horizontal, 4.5)
-                  .padding(.vertical, 1)
-                  .background(NativePalette.danger.opacity(0.14), in: Capsule())
-              }
-            }
-            if !target.subtitle.isEmpty {
-              Text(masked ? LiveFlowPrivacyMask.maskText(target.subtitle) : target.subtitle)
-                .font(.system(size: 10))
-                .foregroundStyle(NativePalette.textTertiary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            }
-          }
+          Text(displayLabel)
+            .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+            .truncationMode(.middle)
 
           Spacer(minLength: 6)
 
-          VStack(alignment: .trailing, spacing: 1.5) {
-            HStack(spacing: 4) {
-              if target.activeCount > 0 {
-                Circle()
-                  .fill(NativePalette.success)
-                  .frame(width: 5.5, height: 5.5)
-              }
-              if let ms = target.lastLatencyMs {
-                Text("\(ms)ms")
-                  .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                  .foregroundStyle(NativePalette.textSecondary)
-              } else {
-                Text("\(target.totalCount)×")
-                  .font(.system(size: 10.5).monospacedDigit())
-                  .foregroundStyle(NativePalette.textSecondary)
-              }
-            }
-            if target.bytesUp > 0 || target.bytesDown > 0 {
-              Text("↑\(LiveFlowStore.formatBytesCompact(target.bytesUp)) ↓\(LiveFlowStore.formatBytesCompact(target.bytesDown))")
-                .font(.system(size: 9.5).monospacedDigit())
-                .foregroundStyle(NativePalette.textTertiary)
-            } else if target.cacheHits > 0 {
-              Text(model.L("\(target.cacheHits) 命中", "\(target.cacheHits) hit"))
-                .font(.system(size: 9.5))
-                .foregroundStyle(NativePalette.success)
-            }
+          if recentError {
+            Text(model.L("异常", "ERR"))
+              .font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(NativePalette.danger)
+          } else if let ms = target.lastLatencyMs {
+            Text("\(ms)ms")
+              .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+              .foregroundStyle(target.cacheHits > 0 && ms == 0 ? NativePalette.success : NativePalette.textSecondary)
+          } else if target.bytesDown > 0 {
+            Text("↓\(LiveFlowStore.formatBytesCompact(target.bytesDown))")
+              .font(.system(size: 10).monospacedDigit())
+              .foregroundStyle(NativePalette.textSecondary)
+          } else {
+            Text("\(target.totalCount)×")
+              .font(.system(size: 10).monospacedDigit())
+              .foregroundStyle(NativePalette.textTertiary)
           }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, 7.5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-          isFocused ? color.opacity(0.08) : NativePalette.surfaceSubtle,
-          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-        )
+        .background(NativePalette.surfaceSubtle.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
           RoundedRectangle(cornerRadius: 8, style: .continuous)
             .stroke(
               recentError
-                ? NativePalette.danger.opacity(0.65)
-                : (isFocused ? color.opacity(0.55) : NativePalette.border),
-              lineWidth: isFocused || recentError ? 1.2 : 1
+                ? NativePalette.danger.opacity(0.50)
+                : (isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border),
+              lineWidth: isFocused || recentError ? 1.0 : 0.75
             )
         )
       }
@@ -1271,21 +1338,25 @@
     // MARK: Small UI Helpers
 
     private func channelBadge(_ channel: LiveFlowChannel) -> some View {
-      let (text, color): (String, Color) = {
+      let text: String = {
         switch channel {
-        case .network: return ("NET", NativePalette.accent)
-        case .dns: return ("DNS", Color(nsColor: .systemTeal))
-        case .mcp: return ("MCP", Color(nsColor: .systemIndigo))
-        case .hostBridge: return ("HOST", Color(nsColor: .systemOrange))
+        case .network: return "NET"
+        case .dns: return "DNS"
+        case .mcp: return "MCP"
+        case .hostBridge: return "HOST"
         }
       }()
       return Text(text)
-        .font(.system(size: 9, weight: .bold, design: .monospaced))
-        .foregroundStyle(color)
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .frame(width: 36)
+        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+        .foregroundStyle(NativePalette.textSecondary)
+        .padding(.horizontal, 4.5)
+        .padding(.vertical, 1.5)
+        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .stroke(NativePalette.border, lineWidth: 0.6)
+        )
+        .frame(width: 34)
     }
 
     private func hopChip(_ label: String, tint: Color) -> some View {

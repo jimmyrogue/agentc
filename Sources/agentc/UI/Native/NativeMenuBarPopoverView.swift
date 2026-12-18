@@ -889,8 +889,8 @@
             Spacer()
           }
 
-          // Mini 3-column particle stage
-          HStack(alignment: .center, spacing: 14) {
+          // Mini 3-column minimalist stage
+          HStack(alignment: .center, spacing: 0) {
             // Left: Sources
             VStack(spacing: 5) {
               if visibleSources.isEmpty {
@@ -904,43 +904,42 @@
                 }
               }
             }
-            .frame(width: 86)
+            .frame(width: 82)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 18)
 
-            // Center: Hub
-            VStack(spacing: 2) {
-              ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .fill(snap.activeCount > 0 ? NativePalette.accent.opacity(0.14) : NativePalette.surfaceSubtle)
-                  .frame(width: 24, height: 24)
-                Image(systemName: "arrow.left.arrow.right")
-                  .font(.system(size: 10.5, weight: .semibold))
-                  .foregroundStyle(snap.activeCount > 0 ? NativePalette.accent : NativePalette.textSecondary)
-              }
-              Text("Hub")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(NativePalette.textPrimary)
-              if snap.activeCount > 0 {
-                Text("\(snap.activeCount)")
-                  .font(.system(size: 9, weight: .bold).monospacedDigit())
-                  .foregroundStyle(NativePalette.accent)
-              }
+            // Center: Sleek compact Hub pill
+            VStack(spacing: 3) {
+              Text("ac")
+                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(snap.activeCount > 0 ? NativePalette.primaryFg : NativePalette.textPrimary)
+                .frame(width: 22, height: 22)
+                .background(
+                  RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(snap.activeCount > 0 ? NativePalette.primaryBg : NativePalette.surface)
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(snap.activeCount > 0 ? Color.clear : NativePalette.borderStrong, lineWidth: 0.6)
+                )
+              Text(snap.activeCount > 0 ? "\(snap.activeCount)" : "Hub")
+                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                .foregroundStyle(snap.activeCount > 0 ? NativePalette.accent : NativePalette.textTertiary)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 7)
-            .frame(width: 52)
-            .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .frame(width: 44)
+            .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(
               RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(
                   snap.activeCount > 0 ? NativePalette.accent.opacity(0.45) : NativePalette.border,
-                  lineWidth: snap.activeCount > 0 ? 1.1 : 0.7
+                  lineWidth: snap.activeCount > 0 ? 1.0 : 0.6
                 )
             )
             .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { ["live-hub": $0] }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 18)
 
             // Right: Targets
             VStack(spacing: 5) {
@@ -955,12 +954,12 @@
                 }
               }
             }
-            .frame(width: 102)
+            .frame(width: 98)
           }
-          .padding(.vertical, 8)
-          .padding(.horizontal, 4)
-          .frame(minHeight: 112)
-          .background(NativePalette.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .padding(.vertical, 10)
+          .padding(.horizontal, 6)
+          .frame(minHeight: 114)
+          .background(NativePalette.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
           .overlayPreferenceValue(LiveRoutingAnchorKey.self) { anchors in
             LiveRoutingParticleCanvas(
               anchors: anchors,
@@ -1254,13 +1253,15 @@
     }
 
     private func popoverMiniSourceNode(_ src: LiveFlowSourceNode, isFocused: Bool) -> some View {
-      let tint = popoverSourceAccent(src.accentIndex)
+      let dotColor: Color = src.activeCount > 0
+        ? NativePalette.accent
+        : (src.isRunningVM ? NativePalette.success : NativePalette.textTertiary.opacity(0.45))
       return HStack(spacing: 5) {
         Circle()
-          .fill(src.activeCount > 0 ? tint : NativePalette.textTertiary.opacity(0.5))
-          .frame(width: 5.5, height: 5.5)
+          .fill(dotColor)
+          .frame(width: 5, height: 5)
         Text(src.label)
-          .font(.system(size: 10, weight: .medium))
+          .font(.system(size: 10, weight: isFocused ? .semibold : .medium))
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(1)
           .truncationMode(.tail)
@@ -1269,28 +1270,32 @@
       .padding(.horizontal, 6)
       .padding(.vertical, 5)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        isFocused ? tint.opacity(0.10) : NativePalette.surface,
-        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-      )
+      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-          .strokeBorder(isFocused ? tint.opacity(0.5) : NativePalette.border, lineWidth: isFocused ? 1 : 0.6)
+          .strokeBorder(isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: isFocused ? 0.9 : 0.6)
       )
       .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [src.id: $0] }
     }
 
     private func popoverMiniTargetNode(_ target: LiveFlowTargetNode, isFocused: Bool) -> some View {
-      let tint = popoverChannelColor(target.channel)
       let displayLabel = model.liveFlowPrivacyMask
         ? LiveFlowPrivacyMask.maskDomain(target.label)
         : target.label
-      return HStack(spacing: 4) {
+      let dotColor: Color = {
+        if target.lastErrorAt.map({ Date().timeIntervalSince($0) < 3.5 }) == true {
+          return NativePalette.danger
+        }
+        if target.activeCount > 0 { return NativePalette.accent }
+        if target.cacheHits > 0 && target.channel == .dns { return NativePalette.success }
+        return NativePalette.textTertiary.opacity(0.4)
+      }()
+      return HStack(spacing: 4.5) {
         Circle()
-          .fill(target.activeCount > 0 ? tint : NativePalette.textTertiary.opacity(0.45))
-          .frame(width: 5, height: 5)
+          .fill(dotColor)
+          .frame(width: 4.5, height: 4.5)
         Text(displayLabel)
-          .font(.system(size: 9.5, weight: .medium).monospaced())
+          .font(.system(size: 9.5, weight: isFocused ? .semibold : .medium).monospaced())
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(1)
           .truncationMode(.middle)
@@ -1299,13 +1304,10 @@
       .padding(.horizontal, 6)
       .padding(.vertical, 4.5)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        isFocused ? tint.opacity(0.10) : NativePalette.surface,
-        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-      )
+      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-          .strokeBorder(isFocused ? tint.opacity(0.5) : NativePalette.border, lineWidth: isFocused ? 1 : 0.6)
+          .strokeBorder(isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: isFocused ? 0.9 : 0.6)
       )
       .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [target.id: $0] }
     }

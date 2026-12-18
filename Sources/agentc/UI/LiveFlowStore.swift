@@ -308,11 +308,13 @@ struct LiveFlowReplayPlan: Sendable, Equatable {
 struct LiveFlowStore: Sendable {
   static let defaultMaxRecords = 120
   static let maxAloftParticles = 8
+  static let maxStageTargets = 6
   static let returnAnimationWindow: TimeInterval = 1.45
 
   let maxRecords: Int
   private var recordsByID: [String: LiveFlowRecord] = [:]
   private var order: [String] = []  // oldest -> newest
+  private var targetSlotOrder: [String] = []  // stable vertical slot order to prevent jumping
   private(set) var totalIngestedCount: Int = 0
   private(set) var lastFocusedID: String? = nil
 
@@ -325,6 +327,7 @@ struct LiveFlowStore: Sendable {
   mutating func clear() {
     recordsByID.removeAll()
     order.removeAll()
+    targetSlotOrder.removeAll()
     totalIngestedCount = 0
     lastFocusedID = nil
   }
@@ -596,8 +599,9 @@ struct LiveFlowStore: Sendable {
       }
     }
 
-    var targets = targetMap.map { key, agg in
-      LiveFlowTargetNode(
+    var nodesByKey: [String: LiveFlowTargetNode] = [:]
+    for (key, agg) in targetMap {
+      nodesByKey[key] = LiveFlowTargetNode(
         id: key,
         label: agg.label,
         channel: agg.channel,
@@ -614,21 +618,37 @@ struct LiveFlowStore: Sendable {
         lastActivityAt: agg.lastActivity
       )
     }
-    .sorted { lhs, rhs in
-      if (lhs.activeCount > 0) != (rhs.activeCount > 0) {
-        return lhs.activeCount > 0
+
+    // Determine the top-N relevant targets (active first, then most recent, always keeping focused)
+    let rankedKeys = nodesByKey.values
+      .sorted { lhs, rhs in
+        if (lhs.activeCount > 0) != (rhs.activeCount > 0) {
+          return lhs.activeCount > 0
+        }
+        return lhs.lastActivityAt > rhs.lastActivityAt
       }
-      return lhs.lastActivityAt > rhs.lastActivityAt
+      .map(\.id)
+
+    let cap = Self.maxStageTargets
+    var desiredKeys = Array(rankedKeys.prefix(cap))
+    if let focused, nodesByKey[focused.targetKey] != nil, !desiredKeys.contains(focused.targetKey) {
+      if desiredKeys.count >= cap {
+        desiredKeys[cap - 1] = focused.targetKey
+      } else {
+        desiredKeys.append(focused.targetKey)
+      }
     }
 
-    // Always keep focused record's target visible if it exists
-    if let focused, !targets.prefix(8).contains(where: { $0.id == focused.targetKey }),
-      let focusedTarget = targets.first(where: { $0.id == focused.targetKey })
-    {
-      targets = Array(targets.prefix(7)) + [focusedTarget]
-    } else if targets.count > 8 {
-      targets = Array(targets.prefix(8))
+    // Preserve existing vertical slot positions so wires & particles never jump vertically
+    let desiredSet = Set(desiredKeys)
+    var stableSlots = targetSlotOrder.filter { desiredSet.contains($0) }
+    for key in desiredKeys where !stableSlots.contains(key) {
+      stableSlots.append(key)
     }
+    if overrideRecords == nil {
+      targetSlotOrder = stableSlots
+    }
+    let targets: [LiveFlowTargetNode] = stableSlots.compactMap { nodesByKey[$0] }
 
     // 4. Animating records (active OR completed within returnAnimationWindow), capped to ALOFT = 8
     let animating = filtered.filter { rec in

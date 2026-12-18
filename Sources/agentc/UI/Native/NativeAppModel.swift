@@ -1776,7 +1776,7 @@
       liveReplayTask = Task { [weak self] in
         var lastTick = Date()
         while !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(66))  // 15fps
+          try? await Task.sleep(for: .milliseconds(16))  // ~60fps smooth replay
           guard let self, !Task.isCancelled, self.isLiveReplaying, let plan = self.liveReplayPlan else {
             return
           }
