@@ -191,17 +191,19 @@ struct SharedOptions: ParsableArguments {
   var memoryLimitMiB: Int?
 
   @Flag(
-    name: .customLong("no-rootfs-cache"),
+    name: .customLong("rootfs-cache"),
+    inversion: .prefixedNo,
     help: ArgumentHelp(
-      "Unpack the image again for this session instead of reusing a cached rootfs.",
+      "Reuse an unpacked image rootfs across sessions (disabled by default to save disk space).",
       discussion: """
-        A diagnostic and rollback switch for the Apple Containerization runtime; \
+        An opt-in speed optimization for the Apple Containerization runtime; \
         Docker manages its own image storage and ignores it. Every session gets a \
-        fresh, independent writable rootfs either way — this only controls whether \
-        the unpacked image is reused between them. Never persisted in project settings.
+        fresh, independent writable rootfs either way. Keeping this off avoids \
+        storing multi-gigabyte unpacked ext4 copies alongside OCI image blobs. \
+        Never persisted in project settings.
         """)
   )
-  var noRootfsCache: Bool = false
+  var rootfsCache: Bool = false
 
   @Flag(
     name: .customLong("repair-profile-ownership"),

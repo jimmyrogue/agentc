@@ -1052,7 +1052,7 @@ final class UIService: Sendable {
 
   func getSetupStatus() async -> SetupStatusResponse {
     let fm = FileManager.default
-    let bootstrapInstalled = fm.fileExists(atPath: BootstrapManager.bootstrapBinaryPath.path)
+    let bootstrapInstalled = BootstrapManager.isBootstrapInstalled
     let presetsInstalled = fm.fileExists(
       atPath: config.configurationsDir.appendingPathComponent(".git").path
     )
@@ -1107,7 +1107,7 @@ final class UIService: Sendable {
   private func runSetupPrepareTask() async {
     let fm = FileManager.default
     do {
-      if !fm.fileExists(atPath: BootstrapManager.bootstrapBinaryPath.path) {
+      if !BootstrapManager.isBootstrapInstalled {
         setupState.withLock { $0.currentStep = "bootstrap" }
         _ = try await BootstrapManager.resolveBootstrapBinary()
       }
@@ -1130,7 +1130,7 @@ final class UIService: Sendable {
             ociRuntime: nil,
             warningHandler: { _ in },
             diagnostics: nil,
-            rootfsCacheEnabled: true
+            rootfsCacheEnabled: false
           )
           let runtime = AppleContainerRuntime(config: runtimeConfig)
           defer { Task { try? await runtime.shutdown() } }

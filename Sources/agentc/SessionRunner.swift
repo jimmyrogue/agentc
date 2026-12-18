@@ -495,7 +495,7 @@ enum SessionRunner {
         logger.warning("\(message)")
       },
       diagnostics: diagnostics,
-      rootfsCacheEnabled: !options.noRootfsCache,
+      rootfsCacheEnabled: options.rootfsCache,
       socks5Proxy: socks5Proxy,
       hostMCPPort: hostMCPPort,
       guestMCPPort: guestMCPPort,

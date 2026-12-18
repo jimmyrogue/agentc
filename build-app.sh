@@ -132,8 +132,18 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BINARY_SRC}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
-BOOTSTRAP_SRC="${BOOTSTRAP_BINARY:-${HOME}/.agentc/bin/bootstrap}"
-if [[ -f "${BOOTSTRAP_SRC}" ]]; then
+BOOTSTRAP_SRC="${BOOTSTRAP_BINARY:-}"
+if [[ -z "${BOOTSTRAP_SRC}" ]]; then
+    for candidate in \
+        "${HOME}/.agentc/bin/bootstrap" \
+        "/Applications/agentc.app/Contents/Resources/bootstrap"; do
+        if [[ -f "${candidate}" ]]; then
+            BOOTSTRAP_SRC="${candidate}"
+            break
+        fi
+    done
+fi
+if [[ -n "${BOOTSTRAP_SRC}" && -f "${BOOTSTRAP_SRC}" ]]; then
     echo "Bundling Linux bootstrap binary from ${BOOTSTRAP_SRC}..."
     cp "${BOOTSTRAP_SRC}" "${RESOURCES_DIR}/bootstrap"
     chmod 0755 "${RESOURCES_DIR}/bootstrap"

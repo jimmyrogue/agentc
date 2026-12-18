@@ -107,6 +107,13 @@
         context?.set("removed", removed)
       }
 
+      let ingests = IngestDirectoryStore(
+        root: imageStorePath.appendingPathComponent("content").appendingPathComponent("ingest"))
+      diagnostics.span("ingest.sweep") { context in
+        let removed = ingests.sweep()
+        context?.set("removed", removed)
+      }
+
       let kernel = try await getOrDownloadKernel()
 
       let store = try managedImageStore()
@@ -306,7 +313,12 @@
       // pair one image's filesystem with another image's config.
       let store = manager.imageStore
       let resolvedImage = try await diagnostics.span("image.resolve") { context in
-        let image = try await store.get(reference: resolvedRef, pull: true)
+        let image: Containerization.Image
+        if let existing = try await store.getOrNil(reference: resolvedRef) {
+          image = existing
+        } else {
+          image = try await store.pull(reference: resolvedRef, platform: .current)
+        }
         context?.set("digest", image.digest)
         return image
       }

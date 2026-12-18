@@ -49,13 +49,24 @@ enum BootstrapManager {
     bootstrapBinaryPath.appendingPathExtension("json")
   }
 
+  /// Whether a usable bootstrap binary is available either inside the app bundle or in `~/.agentc/bin`.
+  static var isBootstrapInstalled: Bool {
+    bundledBootstrapPath() != nil || FileManager.default.fileExists(atPath: bootstrapBinaryPath.path)
+  }
+
   /// What the installed bootstrap can take part in.
   ///
   /// Returns nothing unless a descriptor exists *and* its recorded digest still
   /// matches the binary on disk, so swapping in a hand-built or older bootstrap
   /// silently falls back to legacy behavior instead of hanging on a handshake it
-  /// cannot complete.
+  /// cannot complete. A bootstrap bundled inside the same `.app` as this binary
+  /// is trusted directly without duplicating it into `~/.agentc/bin`.
   static func capabilities(of binary: URL) -> BootstrapCapabilities {
+    if let bundled = bundledBootstrapPath(),
+      binary.standardizedFileURL == bundled.standardizedFileURL
+    {
+      return [.profileOwnershipHandshake, .hostBridge]
+    }
     guard binary.standardizedFileURL == bootstrapBinaryPath.standardizedFileURL else {
       return []
     }
@@ -89,24 +100,15 @@ enum BootstrapManager {
     try? data.write(to: descriptorPath, options: .atomic)
   }
 
-  /// Resolve the bootstrap binary path, downloading from GitHub Releases if missing.
+  /// Resolve the bootstrap binary path, preferring the copy bundled inside `agentc.app`
+  /// directly to avoid duplicating the 55 MiB binary into `~/.agentc/bin/bootstrap`.
   static func resolveBootstrapBinary(verbose: Bool = false) async throws -> URL {
-    let binaryPath = bootstrapBinaryPath
-
-    if FileManager.default.fileExists(atPath: binaryPath.path) {
-      if capabilities(of: binaryPath).isEmpty,
-        let bundled = bundledBootstrapPath(),
-        FileManager.default.fileExists(atPath: bundled.path)
-      {
-        try installBundledBootstrap(from: bundled, to: binaryPath, verbose: verbose)
-      }
-      return binaryPath
+    if let bundled = bundledBootstrapPath() {
+      return bundled
     }
 
-    if let bundled = bundledBootstrapPath(),
-      FileManager.default.fileExists(atPath: bundled.path)
-    {
-      try installBundledBootstrap(from: bundled, to: binaryPath, verbose: verbose)
+    let binaryPath = bootstrapBinaryPath
+    if FileManager.default.fileExists(atPath: binaryPath.path) {
       return binaryPath
     }
 
@@ -208,22 +210,5 @@ enum BootstrapManager {
       }
     }
     return nil
-  }
-
-  private static func installBundledBootstrap(
-    from source: URL,
-    to destination: URL,
-    verbose: Bool
-  ) throws {
-    let destDir = destination.deletingLastPathComponent()
-    try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
-    try? FileManager.default.removeItem(at: destination)
-    try FileManager.default.copyItem(at: source, to: destination)
-    try FileManager.default.setAttributes(
-      [.posixPermissions: 0o755], ofItemAtPath: destination.path)
-    writeDescriptor(for: destination, version: BuildInfo.version)
-    if verbose {
-      logger.debug("Installed bundled bootstrap binary to \(destination.path)")
-    }
   }
 }
