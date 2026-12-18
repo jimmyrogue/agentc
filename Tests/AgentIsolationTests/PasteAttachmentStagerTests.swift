@@ -78,6 +78,25 @@ struct PasteAttachmentStagerTests {
     #expect(
       stager.rewritePastePayload(multi)
         == "/tmp/attachments/attachment-1.png /tmp/attachments/attachment-2.mp4")
+
+    // Multi-file CJK + backslash-escaped spaces design PSD paste.
+    let psd1 = root.appendingPathComponent("专注星空-应用解锁-无框版-新.psd")
+    let psd2 = root.appendingPathComponent("首页重新修改 - 重要弹窗-9.psd")
+    let xlsx = root.appendingPathComponent("report.xlsx")
+    let tgz = root.appendingPathComponent("bundle.tar.gz")
+    let noExt = root.appendingPathComponent("README")
+    try Data("8BPS-1".utf8).write(to: psd1)
+    try Data("8BPS-2".utf8).write(to: psd2)
+    try Data("xlsx".utf8).write(to: xlsx)
+    try Data("tgz".utf8).write(to: tgz)
+    try Data("readme".utf8).write(to: noExt)
+    let psd2Escaped = psd2.path.replacingOccurrences(of: " ", with: "\\ ")
+    #expect(
+      stager.rewritePastePayload("\(psd1.path) \(psd2Escaped)")
+        == "/tmp/attachments/attachment-3.psd /tmp/attachments/attachment-4.psd")
+    #expect(stager.rewritePastePayload(xlsx.path) == "/tmp/attachments/attachment-5.xlsx")
+    #expect(stager.rewritePastePayload(tgz.path) == "/tmp/attachments/attachment-6.tar.gz")
+    #expect(stager.rewritePastePayload(noExt.path) == "/tmp/attachments/attachment-7")
   }
 
   @Test("Maps already-mounted workspace files without copying and respects excludeFolders")
@@ -146,6 +165,22 @@ struct PasteAttachmentStagerTests {
     #expect(stager.rewritePastePayload(envURL.path) == envURL.path)
     #expect(stager.rewritePastePayload(keyURL.path) == keyURL.path)
     #expect(stager.rewritePastePayload(pemURL.path) == pemURL.path)
+
+    // Sensitive directory & symlink pointing into a sensitive directory must NOT be staged.
+    let blockedDir = root.appendingPathComponent("blocked-ssh")
+    try FileManager.default.createDirectory(at: blockedDir, withIntermediateDirectories: true)
+    let secretFile = blockedDir.appendingPathComponent("config.txt")
+    try Data("Host secret".utf8).write(to: secretFile)
+    let symlinkToSecret = root.appendingPathComponent("harmless-name.txt")
+    try FileManager.default.createSymbolicLink(at: symlinkToSecret, withDestinationURL: secretFile)
+    let dirPolicy = PasteAttachmentPolicy(
+      deniedPathPrefixes: [blockedDir.path],
+      maxFileBytes: 1024,
+      maxSessionBytes: 1500
+    )
+    let dirStager = PasteAttachmentStager(hostStagingDirectory: stagingDir, policy: dirPolicy)
+    #expect(dirStager.rewritePastePayload(secretFile.path) == secretFile.path)
+    #expect(dirStager.rewritePastePayload(symlinkToSecret.path) == symlinkToSecret.path)
 
     // Directory (even with .png extension) must NOT be staged.
     #expect(stager.rewritePastePayload(subDir.path) == subDir.path)

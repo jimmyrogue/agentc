@@ -14,13 +14,22 @@ import Synchronization
   import Musl
 #endif
 
-/// Security and resource bounds for staging pasted host media into a session.
+/// Security and resource bounds for staging pasted host files into a session.
 public struct PasteAttachmentPolicy: Sendable, Equatable {
   /// Neutral container mount path that does not expose agentc internals.
   public var containerMountPath: String
 
-  /// Lowercase file extensions eligible for automatic staging when pasted.
-  public var allowedExtensions: Set<String>
+  /// Optional explicit lowercase extension allowlist. When `nil` (default), any
+  /// regular file is eligible unless blocked by ``deniedExtensions``,
+  /// ``deniedPathPrefixes``, or sensitive-filename rules.
+  public var allowedExtensions: Set<String>?
+
+  /// Lowercase file extensions that are never staged (keys, certs, keystores, env files).
+  public var deniedExtensions: Set<String>
+
+  /// Absolute host directory prefixes whose contents are never staged (checked against
+  /// both the raw path and symlink-resolved canonical path).
+  public var deniedPathPrefixes: [String]
 
   /// Maximum size of a single staged file, in bytes.
   public var maxFileBytes: UInt64
@@ -31,32 +40,119 @@ public struct PasteAttachmentPolicy: Sendable, Equatable {
   /// Maximum bracketed-paste byte length buffered before falling back to passthrough.
   public var maxPasteBytes: Int
 
-  public static let defaultAllowedExtensions: Set<String> = [
-    // Images
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "svg", "avif",
-    "ico",
-    // Video
-    "mp4", "mov", "webm", "mkv", "m4v", "avi",
-    // Audio
-    "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus",
-    // Documents
-    "pdf",
+  public static let defaultDeniedExtensions: Set<String> = [
+    // Private keys, certificates, keystores, provisioning profiles
+    "pem", "key", "p12", "pfx", "p8", "jks", "keystore",
+    "kdbx", "keychain", "keychain-db",
+    "mobileprovision", "provisionprofile",
+    "gpg", "pgp", "asc", "ovpn", "ppk",
+    // Environment / secret dumps
+    "env",
   ]
+
+  public static func defaultDeniedPathPrefixes(
+    homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+  ) -> [String] {
+    let home = PasteMountMapping.normalizePrefix(homeDirectory.path)
+    let homeRelative = [
+      ".ssh",
+      ".gnupg",
+      ".aws",
+      ".kube",
+      ".docker",
+      ".config/gh",
+      ".config/gcloud",
+      ".azure",
+      ".agentc",
+      ".1password",
+      "Library/Keychains",
+      "Library/Cookies",
+      "Library/Safari",
+      "Library/Application Support/Google/Chrome",
+      "Library/Application Support/Firefox",
+      "Library/Application Support/Arc",
+      "Library/Application Support/BraveSoftware",
+      "Library/Application Support/Microsoft Edge",
+      "Library/Application Support/Bitwarden",
+      "Library/Group Containers/2BUA8C4S2C.com.1password",
+    ]
+    let systemDirs = [
+      "/etc",
+      "/private/etc",
+      "/System",
+      "/var/db",
+      "/private/var/db",
+      "/dev",
+      "/proc",
+    ]
+    return systemDirs + homeRelative.map { "\(home)/\($0)" }
+  }
 
   public static let `default` = PasteAttachmentPolicy()
 
   public init(
     containerMountPath: String = "/tmp/attachments",
-    allowedExtensions: Set<String> = PasteAttachmentPolicy.defaultAllowedExtensions,
-    maxFileBytes: UInt64 = 100 * 1024 * 1024,
-    maxSessionBytes: UInt64 = 500 * 1024 * 1024,
+    allowedExtensions: Set<String>? = nil,
+    deniedExtensions: Set<String> = PasteAttachmentPolicy.defaultDeniedExtensions,
+    deniedPathPrefixes: [String] = PasteAttachmentPolicy.defaultDeniedPathPrefixes(),
+    maxFileBytes: UInt64 = 250 * 1024 * 1024,
+    maxSessionBytes: UInt64 = 1024 * 1024 * 1024,
     maxPasteBytes: Int = 16 * 1024
   ) {
     self.containerMountPath = containerMountPath
     self.allowedExtensions = allowedExtensions
+    self.deniedExtensions = deniedExtensions
+    var normalizedPrefixes: [String] = []
+    var seen = Set<String>()
+    for raw in deniedPathPrefixes {
+      let norm = PasteMountMapping.normalizePrefix(raw)
+      if seen.insert(norm).inserted {
+        normalizedPrefixes.append(norm)
+      }
+      let canonical = PasteMountMapping.normalizePrefix(
+        AgentIsolationPathUtils.resolveSymlinksWithPlatformConsiderations(
+          URL(fileURLWithPath: norm)
+        ).path
+      )
+      if seen.insert(canonical).inserted {
+        normalizedPrefixes.append(canonical)
+      }
+    }
+    self.deniedPathPrefixes = normalizedPrefixes
     self.maxFileBytes = maxFileBytes
     self.maxSessionBytes = maxSessionBytes
     self.maxPasteBytes = maxPasteBytes
+  }
+
+  /// Checks whether a filename matches well-known credential, key, secret, or shell-history patterns.
+  public static func isSensitiveFilename(_ filename: String) -> Bool {
+    let lower = filename.lowercased()
+    guard !lower.isEmpty else { return true }
+
+    if lower == ".env" || lower.hasPrefix(".env.") || lower.hasSuffix(".env") {
+      return true
+    }
+
+    let exactSensitiveNames: Set<String> = [
+      ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf",
+      ".dockerconfigjson", "credentials", "credentials.json", "secrets.json",
+      "secrets.yaml", "secrets.yml", "authorized_keys", "known_hosts",
+      "cookies.sqlite", "login data", "key4.db", "logins.json",
+      "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    ]
+    if exactSensitiveNames.contains(lower) {
+      return true
+    }
+
+    if lower.hasPrefix("id_rsa.") || lower.hasPrefix("id_ed25519.")
+      || lower.hasPrefix("id_ecdsa.") || lower.hasPrefix("id_dsa.")
+      || lower.hasPrefix("service-account") && lower.hasSuffix(".json")
+      || lower.hasSuffix("_history")
+    {
+      return true
+    }
+
+    return false
   }
 }
 
@@ -242,13 +338,43 @@ public final class PasteAttachmentStager: Sendable {
     return false
   }
 
+  private func isDeniedHostPath(_ hostPath: String, canonicalPath: String) -> Bool {
+    let candidates = canonicalPath == hostPath ? [hostPath] : [hostPath, canonicalPath]
+    for candidate in candidates {
+      let url = URL(fileURLWithPath: candidate)
+      let filename = url.lastPathComponent
+      if PasteAttachmentPolicy.isSensitiveFilename(filename) {
+        return true
+      }
+      let ext = url.pathExtension.lowercased()
+      if !ext.isEmpty && policy.deniedExtensions.contains(ext) {
+        return true
+      }
+      for prefix in policy.deniedPathPrefixes {
+        if candidate == prefix || candidate.hasPrefix(prefix + "/") {
+          return true
+        }
+      }
+    }
+    return false
+  }
+
   // MARK: - Single-File Pure-Content Staging
 
   private func stageFileIfAllowed(hostPath: String, fileStat: stat) -> String? {
+    let canonical = AgentIsolationPathUtils.resolveSymlinksWithPlatformConsiderations(
+      URL(fileURLWithPath: hostPath)
+    ).path
+    guard !isDeniedHostPath(hostPath, canonicalPath: canonical) else {
+      return nil
+    }
+
     let url = URL(fileURLWithPath: hostPath)
     let ext = url.pathExtension.lowercased()
-    guard !ext.isEmpty, policy.allowedExtensions.contains(ext) else {
-      return nil
+    if let allowedExtensions = policy.allowedExtensions {
+      guard !ext.isEmpty, allowedExtensions.contains(ext) else {
+        return nil
+      }
     }
 
     guard fileStat.st_size >= 0 else { return nil }
@@ -319,10 +445,20 @@ public final class PasteAttachmentStager: Sendable {
     )
   }
 
-  /// Build an opaque, neutral filename (`attachment-<seq>.<ext>`) so host screenshot
+  /// Build an opaque, neutral filename (`attachment-<seq>[.<ext>]`) so host screenshot
   /// names and local wall-clock timestamps never leak into the container.
-  private static func sanitizedFilename(sequence: Int, originalURL _: URL, ext: String) -> String {
-    return "attachment-\(sequence).\(ext)"
+  private static func sanitizedFilename(sequence: Int, originalURL: URL, ext: String) -> String {
+    let lowerName = originalURL.lastPathComponent.lowercased()
+    if lowerName.hasSuffix(".tar.gz") {
+      return "attachment-\(sequence).tar.gz"
+    }
+    let safeExt = String(
+      ext.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(16)
+    )
+    guard !safeExt.isEmpty else {
+      return "attachment-\(sequence)"
+    }
+    return "attachment-\(sequence).\(safeExt)"
   }
 
   /// Copy only raw file bytes (no extended attributes / quarantine metadata) into a
