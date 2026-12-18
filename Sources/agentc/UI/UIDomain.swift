@@ -1091,15 +1091,20 @@ final class UIService: Sendable {
     )
   }
 
-  /// Sends SIGTERM to live agentc VM session processes matching either a
+  /// Sends SIGTERM (or SIGKILL when force=true) to live agentc VM session processes matching either a
   /// specific sessionId or workspacePath so SessionRunner tears down the
   /// container and proxy sidecar cleanly.
-  func stopSessions(sessionId: String? = nil, workspacePath: String? = nil) -> Int {
+  func stopSessions(
+    sessionId: String? = nil,
+    workspacePath: String? = nil,
+    force: Bool = false
+  ) -> Int {
     let myPid = getpid()
     let normWorkspace = workspacePath.map {
       URL(fileURLWithPath: $0).standardizedFileURL.path
     }
     let sessions = config.telemetryStore.loadSessions()
+    let signalToSend: Int32 = force ? SIGKILL : SIGTERM
     var stopped = 0
     for session in sessions {
       guard session.endedAt == nil,
@@ -1114,11 +1119,62 @@ final class UIService: Sendable {
       {
         continue
       }
-      if kill(session.pid, SIGTERM) == 0 {
+      if kill(session.pid, signalToSend) == 0 {
         stopped += 1
       }
     }
     return stopped
+  }
+
+  /// Returns a live snapshot of all running VM sessions (with CPU/RAM metrics, identity,
+  /// proxy exit, and stale-binary detection) plus recent exited sessions.
+  func listVMSnapshots() -> VMRuntimeSnapshot {
+    let myPid = getpid()
+    let records = config.telemetryStore.loadSessions()
+    let proxyConfig = VMProxyStore.load(from: config.proxyConfigFile)
+
+    let aliveCheck: (TelemetrySessionRecord) -> Bool = { rec in
+      rec.endedAt == nil
+        && rec.pid > 1
+        && rec.pid != myPid
+        && TelemetryStore.isProcessAlive(pid: rec.pid)
+        && ProxySidecar.isProcessNamed(rec.pid, matching: "agentc")
+    }
+
+    let livePIDs = records.filter(aliveCheck).map(\.pid)
+    let metricsByPID = VMRuntimeSnapshotBuilder.sampleProcessMetrics(pids: livePIDs)
+
+    var identitiesByProfile: [String: ProfileIdentity] = [:]
+    let profileNames = Set(records.map { $0.profile.isEmpty ? "default" : $0.profile })
+    for name in profileNames {
+      let dir = config.profilesDir.appendingPathComponent(name, isDirectory: true)
+      identitiesByProfile[name] = ProfileIdentityStore.loadOrCreate(in: dir)
+    }
+
+    let fm = FileManager.default
+    func modDate(ofPath path: String?) -> Date? {
+      guard let path, !path.isEmpty else { return nil }
+      return (try? fm.attributesOfItem(atPath: path)[.modificationDate]) as? Date
+    }
+
+    let appExePath = Bundle.main.executablePath
+      ?? CommandLine.arguments.first.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+    let appMod = modDate(ofPath: appExePath)
+    let bootMod = modDate(ofPath: BootstrapManager.activeBootstrapURL?.path)
+    let proxyMod = modDate(ofPath: config.proxyConfigFile.path)
+    let runtimeName = RuntimeChoice.resolve(explicit: config.runtime).rawValue
+
+    return VMRuntimeSnapshotBuilder.build(
+      records: records,
+      aliveCheck: aliveCheck,
+      metricsByPID: metricsByPID,
+      proxyConfig: proxyConfig,
+      identitiesByProfile: identitiesByProfile,
+      appBinaryModifiedAt: appMod,
+      bootstrapModifiedAt: bootMod,
+      proxyConfigModifiedAt: proxyMod,
+      runtimeName: runtimeName
+    )
   }
 
   private func makeProxyStatusResponse(_ cfg: VMProxyConfig) -> VMProxyStatusResponse {

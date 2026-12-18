@@ -51,7 +51,17 @@ enum BootstrapManager {
 
   /// Whether a usable bootstrap binary is available either inside the app bundle or in `~/.agentc/bin`.
   static var isBootstrapInstalled: Bool {
-    bundledBootstrapPath() != nil || FileManager.default.fileExists(atPath: bootstrapBinaryPath.path)
+    activeBootstrapURL != nil
+  }
+
+  /// Active bootstrap binary URL on disk (prefers the app bundle copy).
+  static var activeBootstrapURL: URL? {
+    if let bundled = bundledBootstrapPath() {
+      return bundled
+    }
+    return FileManager.default.fileExists(atPath: bootstrapBinaryPath.path)
+      ? bootstrapBinaryPath
+      : nil
   }
 
   /// What the installed bootstrap can take part in.

@@ -61,6 +61,25 @@
 
               NativeSidebarSectionHeader(title: model.L("监控", "Activity"))
 
+              let vmsRunning = runningVMCount > 0
+              NativeSidebarRow(
+                title: model.L("虚拟机", "VMs"),
+                systemName: "desktopcomputer",
+                isSelected: model.route == .vms,
+                iconTint: vmsRunning ? NativePalette.success : nil,
+                iconEffect: vmsRunning ? .pulse : .none,
+                action: { withAnimation(.easeOut(duration: 0.14)) { model.route = .vms } }
+              ) {
+                if runningVMCount > 0 {
+                  Text("\(runningVMCount)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(NativePalette.success)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1)
+                    .background(NativePalette.success.opacity(0.12), in: Capsule())
+                }
+              }
+
               let monitorErrors = (model.monitorData?.totals.errorCount ?? 0) > 0
               let monitorRunning = (model.monitorData?.totals.runningSessions ?? 0) > 0
               let monitorIconTint: Color? = monitorErrors
@@ -124,7 +143,7 @@
 
               if runningVMCount > 0 {
                 Button {
-                  model.route = .monitor
+                  model.route = .vms
                 } label: {
                   HStack(spacing: 3) {
                     Circle()
@@ -167,6 +186,7 @@
             NativePalette.canvas.ignoresSafeArea()
             persistentRoutePage(.workspaces) { NativeHomeView(model: model) }
             persistentRoutePage(.agents) { NativeAgentsView(model: model) }
+            persistentRoutePage(.vms) { NativeVMsView(model: model) }
             persistentRoutePage(.monitor) { NativeMonitorView(model: model) }
             persistentRoutePage(.routing) { NativeRoutingView(model: model) }
             persistentRoutePage(.projectSettings) { ProjectSettingsHubView(model: model) }
@@ -299,8 +319,11 @@
 
     private var runningVMCount: Int {
       max(
-        model.workspaces?.runningWorkspaces.count ?? 0,
-        model.monitorData?.totals.runningSessions ?? 0
+        model.vmSnapshot?.running.count ?? 0,
+        max(
+          model.workspaces?.runningWorkspaces.count ?? 0,
+          model.monitorData?.totals.runningSessions ?? 0
+        )
       )
     }
 

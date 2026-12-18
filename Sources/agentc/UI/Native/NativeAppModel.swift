@@ -8,6 +8,7 @@
   enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
     case agents
+    case vms
     case monitor
     case routing
     case projectSettings
@@ -84,6 +85,11 @@
         } else {
           stopMonitorPolling()
         }
+        if route == .vms {
+          startVMPolling()
+        } else {
+          stopVMPolling()
+        }
         if route == .resources {
           refreshResourcesIfStale()
         }
@@ -119,6 +125,9 @@
     var personaDetection: PersonaDetectionResult?
     var activeProfileIdentity: ProfileIdentity?
     var monitorData: MonitorResponse?
+    var vmSnapshot: VMRuntimeSnapshot?
+    var stoppingSessionIDs: Set<String> = []
+    var restartingSessionIDs: Set<String> = []
     var cliStatus: CLIInstallStatus?
     var launchAtLogin: LaunchAtLoginStatus?
     var detectedProxySources: [DetectedProxySource] = []
@@ -164,6 +173,8 @@
 
     private var monitorTask: Task<Void, Never>?
     private var monitorRefreshTask: Task<Void, Never>?
+    private var vmPollTask: Task<Void, Never>?
+    private var vmRefreshTask: Task<Void, Never>?
     private var resourcesRefreshTask: Task<Void, Never>?
     private var lastResourcesRefreshAt: Date?
     private var setupPollTask: Task<Void, Never>?
@@ -442,6 +453,7 @@
       self.lastResourcesRefreshAt = Date()
 
       reloadActiveProject()
+      refreshVMs()
       if route == .monitor {
         refreshMonitor()
       }
@@ -1503,6 +1515,110 @@
       } catch {
         showToast(error.localizedDescription, isError: true)
       }
+    }
+
+    // MARK: - VM Runtime Management
+
+    func refreshVMs() {
+      let svc = service
+      vmRefreshTask?.cancel()
+      vmRefreshTask = Task { [weak self] in
+        let snap = await Task.detached(priority: .userInitiated) {
+          svc.listVMSnapshots()
+        }.value
+        guard !Task.isCancelled, let self else { return }
+        self.vmSnapshot = snap
+        let liveIDs = Set(snap.running.map(\.sessionId))
+        self.stoppingSessionIDs.formIntersection(liveIDs)
+      }
+    }
+
+    func stopVM(sessionId: String, force: Bool = false) {
+      stoppingSessionIDs.insert(sessionId)
+      let count = service.stopSessions(sessionId: sessionId, force: force)
+      if count > 0 {
+        showToast(
+          force
+            ? L("已发送强制终止信号", "Sent force kill signal")
+            : L("已发送停止信号", "Sent stop signal")
+        )
+        Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(700))
+          guard let self else { return }
+          self.refreshVMs()
+          self.workspaces = self.service.listWorkspaces()
+          if self.route == .monitor { self.refreshMonitor() }
+        }
+      } else {
+        stoppingSessionIDs.remove(sessionId)
+        showToast(L("该虚拟机已退出", "VM already exited"))
+        refreshVMs()
+      }
+    }
+
+    func stopAllVMs() {
+      let count = service.stopSessions()
+      if count > 0 {
+        showToast(L("已发送停止信号（\(count) 台虚拟机）", "Sent stop signal to \(count) VM(s)"))
+        Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(800))
+          guard let self else { return }
+          self.refreshVMs()
+          self.workspaces = self.service.listWorkspaces()
+          if self.route == .monitor { self.refreshMonitor() }
+        }
+      } else {
+        showToast(L("当前没有运行中的虚拟机", "No running VMs"))
+        refreshVMs()
+      }
+    }
+
+    func restartVM(_ vm: VMInstanceSnapshot) async {
+      guard !restartingSessionIDs.contains(vm.sessionId) else { return }
+      restartingSessionIDs.insert(vm.sessionId)
+      defer { restartingSessionIDs.remove(vm.sessionId) }
+
+      if vm.isRunning {
+        _ = service.stopSessions(sessionId: vm.sessionId)
+        // Wait up to 4s for clean container & sidecar teardown before relaunching
+        for _ in 0..<16 {
+          if !TelemetryStore.isProcessAlive(pid: vm.pid) {
+            break
+          }
+          try? await Task.sleep(for: .milliseconds(250))
+        }
+      }
+
+      let agentArg: String? = vm.mode == "sh" ? nil : vm.primaryAgent
+      await launch(workspacePath: vm.workspacePath, mode: vm.mode, agentId: agentArg)
+      try? await Task.sleep(for: .milliseconds(450))
+      refreshVMs()
+    }
+
+    func inspectVMRouting(_ vm: VMInstanceSnapshot) {
+      routingWorkspacePath = vm.workspacePath
+      selectedRoutingProfile = vm.profile
+      routingSection = .network
+      withAnimation(.easeOut(duration: 0.14)) {
+        route = .routing
+      }
+    }
+
+    private func startVMPolling() {
+      refreshVMs()
+      vmPollTask?.cancel()
+      vmPollTask = Task { [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(3))
+          guard let self, !Task.isCancelled else { return }
+          self.refreshVMs()
+        }
+      }
+    }
+
+    private func stopVMPolling() {
+      vmPollTask?.cancel()
+      vmPollTask = nil
     }
 
     private func startMonitorPolling() {
