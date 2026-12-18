@@ -990,17 +990,17 @@
             HStack(spacing: 10) {
               popoverLiveMiniStat(
                 value: "\(snap.totalRequests)",
-                label: model.L("总请求", "Total"),
+                label: model.L("请求", "Total"),
                 tint: NativePalette.textPrimary
               )
               popoverLiveMiniStat(
                 value: "\(snap.natAndCacheCount)",
                 label: model.L("NAT/缓存", "NAT/Cache"),
-                tint: Color(nsColor: .systemTeal)
+                tint: NativePalette.accent
               )
               popoverLiveMiniStat(
                 value: "\(snap.issueCount)",
-                label: model.L("拦截/失败", "Issues"),
+                label: model.L("异常", "Issues"),
                 tint: snap.issueCount > 0 ? NativePalette.danger : NativePalette.textTertiary
               )
               Spacer()
@@ -1078,7 +1078,6 @@
 
     private func popoverLiveFlowRow(_ rec: LiveFlowRecord) -> some View {
       let isPinned = model.pinnedLiveFlowID == rec.id
-      let chanColor = popoverChannelColor(rec.channel)
       let pColor = popoverPhaseColor(rec.phase)
       let rawTarget = rec.title.isEmpty ? rec.targetLabel : rec.title
       let displayTarget = model.liveFlowPrivacyMask
@@ -1106,14 +1105,18 @@
           HStack(spacing: 6) {
             Circle()
               .fill(pColor)
-              .frame(width: 6, height: 6)
+              .frame(width: 5.5, height: 5.5)
 
             Text(popoverChannelShortLabel(rec.channel))
-              .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-              .foregroundStyle(chanColor)
+              .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+              .foregroundStyle(NativePalette.textSecondary)
               .padding(.horizontal, 4)
               .padding(.vertical, 1.5)
-              .background(chanColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+              .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                  .stroke(NativePalette.border, lineWidth: 0.5)
+              )
               .frame(width: 32)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -1130,11 +1133,11 @@
                 if rec.cacheHit {
                   Text("Cache")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: .systemTeal))
+                    .foregroundStyle(NativePalette.success)
                 } else if rec.totalRewrites > 0 {
                   Text("NAT ×\(rec.totalRewrites)")
                     .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Color(nsColor: .systemOrange))
+                    .foregroundStyle(NativePalette.accent)
                 } else if let hop = rec.hops.last, !hop.label.isEmpty {
                   Text("→ \(hop.label)")
                     .font(.system(size: 9.5))
@@ -1173,7 +1176,7 @@
                     .foregroundStyle(NativePalette.textTertiary)
                   popoverMiniHopChip(
                     model.liveFlowPrivacyMask ? LiveFlowPrivacyMask.maskText(hop.label) : hop.label,
-                    tint: chanColor
+                    tint: hop.role == "cache" ? NativePalette.success : NativePalette.textPrimary
                   )
                 }
                 if rec.phase == .responding || rec.phase == .done {

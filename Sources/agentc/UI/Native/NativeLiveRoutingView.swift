@@ -582,12 +582,12 @@
             .frame(width: 7, height: 7)
           Text(
             model.isLiveReplaying
-              ? model.L("回放中", "Replaying")
+              ? model.L("回放中", "Replay")
               : (model.liveFlowPaused
                 ? model.L("已暂停", "Paused")
                 : (snapshot.activeCount > 0
-                  ? model.L("\(snapshot.activeCount) 个请求在途", "\(snapshot.activeCount) in flight")
-                  : model.L("实时监听", "Live")))
+                  ? model.L("\(snapshot.activeCount) 在途", "\(snapshot.activeCount) active")
+                  : model.L("监听中", "Live")))
           )
           .font(.system(size: 11.5, weight: .semibold))
           .foregroundStyle(NativePalette.textPrimary)
@@ -599,9 +599,9 @@
         // Channel filter pills
         HStack(spacing: 4) {
           filterPill(.all, title: model.L("全部", "All"))
-          filterPill(.networkAndDNS, title: model.L("网络 & DNS", "Network & DNS"))
+          filterPill(.networkAndDNS, title: model.L("网络 · DNS", "Net · DNS"))
           filterPill(.mcp, title: "MCP")
-          filterPill(.hostBridge, title: "HostBridge")
+          filterPill(.hostBridge, title: model.L("宿主机", "Host"))
         }
 
         Spacer(minLength: 8)
@@ -618,15 +618,15 @@
         .buttonStyle(NativeSecondaryButtonStyle())
         .disabled(model.isLiveReplaying)
 
-        // Privacy mask (Magpie "Hide accounts" equivalent for safe screenshots)
+        // Privacy mask
         Button {
           model.liveFlowPrivacyMask.toggle()
         } label: {
-          Image(systemName: masked ? "eye.slash.fill" : "eye")
+          Image(systemName: masked ? "eye.slash" : "eye")
             .foregroundStyle(masked ? NativePalette.accent : NativePalette.textSecondary)
         }
         .buttonStyle(NativeIconButtonStyle())
-        .help(model.L("隐私遮罩（隐藏域名与路径便于截图）", "Privacy mask (redact domains & paths for screenshots)"))
+        .help(model.L("隐私遮罩（隐藏域名与路径）", "Privacy mask (redact domains & paths)"))
 
         // Replay recent completed flows
         Button {
@@ -637,8 +637,8 @@
           }
         } label: {
           Label(
-            model.isLiveReplaying ? model.L("停止回放", "Stop") : model.L("回放", "Replay"),
-            systemImage: model.isLiveReplaying ? "stop.fill" : "gobackward"
+            model.isLiveReplaying ? model.L("停止", "Stop") : model.L("回放", "Replay"),
+            systemImage: model.isLiveReplaying ? "stop.fill" : "arrow.counterclockwise"
           )
         }
         .buttonStyle(NativeSecondaryButtonStyle())
@@ -652,7 +652,7 @@
         }
         .buttonStyle(NativeIconButtonStyle())
         .disabled(snapshot.records.isEmpty)
-        .help(model.L("清空内存流记录", "Clear in-memory flows"))
+        .help(model.L("清空记录", "Clear"))
       }
     }
 
@@ -766,16 +766,16 @@
 
     private var stageCard: some View {
       VStack(alignment: .leading, spacing: 14) {
-        // Minimal 2-line header
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(model.L("实时请求流向舞台", "Live Request Flow Stage"))
+        // Unified compact header
+        HStack(spacing: 8) {
+          Text(model.L("实时流量", "Live Traffic"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(NativePalette.textPrimary)
 
           Text(
             model.liveFlowSocketReady
-              ? model.L("· Unix Socket 实时流 · 零落盘", "· Unix Socket · In-Memory")
-              : model.L("· 等待本地通道就绪", "· Socket initializing")
+              ? model.L("· 纯内存流", "· In-Memory")
+              : model.L("· 连接中", "· Connecting")
           )
           .font(.system(size: 12))
           .foregroundStyle(NativePalette.textSecondary)
@@ -787,7 +787,7 @@
               model.pinnedLiveFlowID = nil
               model.syncLiveFlowSnapshot()
             } label: {
-              Label(model.L("回到实时", "Back to live"), systemImage: "dot.radiowaves.left.and.right")
+              Label(model.L("回到实时", "Live"), systemImage: "arrow.uturn.backward")
                 .font(.system(size: 11.5, weight: .medium))
             }
             .buttonStyle(NativeSecondaryButtonStyle())
@@ -797,12 +797,12 @@
         // 3-column live stage with clean hairline curves & luminous comets
         HStack(alignment: .center, spacing: 0) {
           // Left Column: Active VMs / Agents
-          VStack(spacing: 8) {
+          VStack(spacing: 6) {
             if snapshot.sources.isEmpty {
               emptyStageSlot(
-                icon: "desktopcomputer",
-                title: model.L("暂无运行中沙箱", "No active sandboxes"),
-                subtitle: model.L("启动 agentc run 后自动接入", "Appears when agentc run starts")
+                icon: "terminal",
+                title: model.L("暂无活跃沙箱", "No active sandboxes"),
+                subtitle: model.L("启动 agentc run 自动接入", "Starts with agentc run")
               )
             } else {
               ForEach(snapshot.sources) { src in
@@ -812,21 +812,21 @@
           }
           .frame(width: 164)
 
-          Spacer(minLength: 56)
+          Spacer(minLength: 52)
 
           // Center Hub: Compact minimalist Gateway pill
           liveCenterHub
             .frame(width: 96)
 
-          Spacer(minLength: 56)
+          Spacer(minLength: 52)
 
           // Right Column: Dynamic Targets (stable vertical slots)
           VStack(spacing: 6) {
             if snapshot.targets.isEmpty {
               emptyStageSlot(
-                icon: "point.3.connected.trianglepath.dotted",
-                title: model.L("等待请求经过网关", "Waiting for traffic"),
-                subtitle: model.L("网络、DoH、MCP、HostBridge 实时呈现", "Network, DoH, MCP & HostBridge appear live")
+                icon: "arrow.left.arrow.right",
+                title: model.L("等待流量", "Waiting for traffic"),
+                subtitle: model.L("网络、DNS、MCP 与宿主机请求", "Network, DNS, MCP & Host")
               )
             } else {
               ForEach(snapshot.targets) { target in
@@ -836,9 +836,9 @@
           }
           .frame(minWidth: 236, maxWidth: 312)
         }
-        .padding(.vertical, 16)
+        .padding(.vertical, 14)
         .padding(.horizontal, 6)
-        .frame(minHeight: 224)
+        .frame(minHeight: 204)
         .overlayPreferenceValue(LiveRoutingAnchorKey.self) { anchors in
           LiveRoutingParticleCanvas(
             anchors: anchors,
@@ -852,13 +852,13 @@
 
         Divider().opacity(0.35)
 
-        // Footer: Single-line narration + 3 counters
+        // Footer: Single-line narration + 3 unified inline stats
         HStack(spacing: 12) {
           Text(
             snapshot.caption.isEmpty
               ? model.L(
-                "每条穿出沙箱的请求都会在这里实时展示去程、中枢处理与回程路径。",
-                "Every request leaving a sandbox plays live here — outbound, hub handling, and return."
+                "沙箱发起请求后，实时展示去程、中枢处理与回程路径。",
+                "Requests leaving a sandbox animate live across outbound, hub, and return."
               )
               : (masked ? LiveFlowPrivacyMask.maskText(snapshot.caption) : snapshot.caption)
           )
@@ -870,23 +870,23 @@
           Spacer(minLength: 8)
 
           HStack(spacing: 14) {
-            liveStatPill(value: "\(snapshot.totalRequests)", label: model.L("请求", "requests"), tint: NativePalette.textPrimary)
-            liveStatPill(value: "\(snapshot.natAndCacheCount)", label: model.L("NAT/缓存", "NAT/cache"), tint: NativePalette.accent)
+            RoutingStageStat(value: "\(snapshot.totalRequests)", label: model.L("请求", "requests"), tint: NativePalette.textPrimary)
+            RoutingStageStat(value: "\(snapshot.natAndCacheCount)", label: model.L("NAT/缓存", "NAT/cache"), tint: NativePalette.accent)
             Button {
               if let errRec = snapshot.records.first(where: { $0.isFailedOrBlocked }) {
                 model.pinnedLiveFlowID = errRec.id
                 model.syncLiveFlowSnapshot()
               }
             } label: {
-              liveStatPill(
+              RoutingStageStat(
                 value: "\(snapshot.issueCount)",
-                label: model.L("失败/拦截", "issues"),
+                label: model.L("异常", "issues"),
                 tint: snapshot.issueCount > 0 ? NativePalette.danger : NativePalette.textSecondary
               )
             }
             .buttonStyle(.plain)
             .disabled(snapshot.issueCount == 0)
-            .help(model.L("定位最新一条失败或被拦截的请求", "Jump to latest failed or blocked request"))
+            .help(model.L("定位最新异常请求", "Jump to latest issue"))
           }
         }
       }
@@ -1090,39 +1090,88 @@
       )
     }
 
-    // MARK: Request Story Panel ("How this request was routed")
+    // MARK: Request Path Card (Clean 2-Row Summary + Breadcrumb)
 
     private func storyCard(_ rec: LiveFlowRecord) -> some View {
       let isPinned = model.pinnedLiveFlowID == rec.id
       let title = LiveFlowPrivacyMask.displayTitle(for: rec, masked: masked)
+      let pColor = phaseColor(rec.phase)
 
       return VStack(alignment: .leading, spacing: 10) {
+        // Row 1: Target identity + compact inline metrics + actions
         HStack(spacing: 8) {
           channelBadge(rec.channel)
-          Text(
-            isPinned
-              ? model.L("已固定 · 这条请求的往返路径", "Pinned · How this request was routed")
-              : model.L("最近请求的往返路径", "How the latest request was routed")
-          )
-          .font(.system(size: 12.5, weight: .semibold))
-          .foregroundStyle(NativePalette.textPrimary)
 
           Text(title)
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(NativePalette.textSecondary)
+            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.middle)
 
-          Spacer()
+          if isPinned {
+            Text(model.L("已固定", "Pinned"))
+              .font(.system(size: 9.5, weight: .medium))
+              .foregroundStyle(NativePalette.accent)
+              .padding(.horizontal, 6)
+              .padding(.vertical, 1.5)
+              .background(NativePalette.accent.opacity(0.11), in: Capsule())
+          }
+
+          Spacer(minLength: 8)
+
+          // Quiet inline metrics (zero duplication)
+          HStack(spacing: 12) {
+            HStack(spacing: 4.5) {
+              Circle()
+                .fill(pColor)
+                .frame(width: 5.5, height: 5.5)
+              Text(phaseLabel(rec.phase))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(pColor)
+            }
+
+            if rec.cacheHit {
+              Text("0ms")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(NativePalette.success)
+            } else if let dur = rec.durationMs {
+              Text(formatLatency(dur))
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(NativePalette.textSecondary)
+            } else if let ttft = rec.ttftMs {
+              Text("TTFT \(formatLatency(ttft))")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(NativePalette.textSecondary)
+            }
+
+            if rec.bytesUp > 0 || rec.bytesDown > 0 {
+              Text("↑\(LiveFlowStore.formatBytesCompact(rec.bytesUp)) ↓\(LiveFlowStore.formatBytesCompact(rec.bytesDown))")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(NativePalette.textSecondary)
+            }
+
+            if rec.pathRewritesIn > 0 || rec.pathRewritesOut > 0 {
+              Text("NAT ↑\(rec.pathRewritesIn) ↓\(rec.pathRewritesOut)")
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(NativePalette.accent)
+            }
+
+            if let code = rec.statusCode {
+              Text(rec.channel == .hostBridge ? "Exit \(code)" : "HTTP \(code)")
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .foregroundStyle(rec.isFailedOrBlocked ? NativePalette.danger : NativePalette.textSecondary)
+            }
+          }
 
           if !rec.isActive && !model.isLiveReplaying {
             Button {
               model.startLiveReplay(from: rec)
             } label: {
-              Label(model.L("回放此条", "Replay"), systemImage: "play.circle")
-                .font(.system(size: 11.5))
+              Image(systemName: "arrow.counterclockwise")
+                .font(.system(size: 11, weight: .medium))
             }
-            .buttonStyle(NativeSecondaryButtonStyle())
+            .buttonStyle(NativeIconButtonStyle())
+            .help(model.L("回放此条请求", "Replay this flow"))
           }
 
           if isPinned && !model.isLiveReplaying {
@@ -1130,118 +1179,85 @@
               model.pinnedLiveFlowID = nil
               model.syncLiveFlowSnapshot()
             } label: {
-              Text(model.L("取消固定", "Unpin"))
-                .font(.system(size: 11.5))
+              Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
             }
-            .buttonStyle(NativeSecondaryButtonStyle())
+            .buttonStyle(NativeIconButtonStyle())
+            .help(model.L("取消固定", "Unpin"))
           }
         }
 
-        // Hop breadcrumbs: Source -> Hub -> Transit -> Landing -> Target
+        Divider().opacity(0.35)
+
+        // Row 2: Clean uniform hop breadcrumbs
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 6) {
-            hopChip(masked ? LiveFlowPrivacyMask.maskText(rec.sourceLabel) : rec.sourceLabel, tint: NativePalette.accent)
+            hopChip(
+              masked ? LiveFlowPrivacyMask.maskText(rec.sourceLabel) : rec.sourceLabel,
+              emphasized: false
+            )
             Image(systemName: "arrow.right")
-              .font(.system(size: 9, weight: .semibold))
+              .font(.system(size: 8.5, weight: .medium))
               .foregroundStyle(NativePalette.textTertiary)
-            hopChip("agentc Hub", tint: NativePalette.textSecondary)
-            ForEach(rec.hops, id: \.id) { hop in
+            hopChip("Hub", emphasized: false)
+            ForEach(Array(rec.hops.enumerated()), id: \.element.id) { idx, hop in
               Image(systemName: "arrow.right")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 8.5, weight: .medium))
                 .foregroundStyle(NativePalette.textTertiary)
               let label = masked ? LiveFlowPrivacyMask.maskText(hop.label) : hop.label
+              let isLast = idx == rec.hops.count - 1
               hopChip(
                 label,
+                emphasized: isLast,
                 tint: hop.role == "cache"
                   ? NativePalette.success
-                  : (hop.role == "landing" ? NativePalette.accent : NativePalette.textPrimary)
+                  : (rec.isFailedOrBlocked && isLast ? NativePalette.danger : nil)
               )
             }
           }
         }
 
-        // Metrics strip
-        HStack(spacing: 16) {
-          metricKV(model.L("状态", "Phase"), phaseLabel(rec.phase), tint: phaseColor(rec.phase))
-          if let ttft = rec.ttftMs {
-            metricKV("TTFT", "\(ttft)ms", tint: NativePalette.textPrimary)
-          }
-          if let dur = rec.durationMs {
-            metricKV(model.L("总耗时", "Total"), "\(dur)ms", tint: NativePalette.textPrimary)
-          }
-          if rec.bytesUp > 0 || rec.bytesDown > 0 {
-            metricKV(
-              model.L("往返流量", "Traffic"),
-              "↑\(LiveFlowStore.formatBytesCompact(rec.bytesUp))  ↓\(LiveFlowStore.formatBytesCompact(rec.bytesDown))",
-              tint: NativePalette.textPrimary
-            )
-          }
-          if rec.pathRewritesIn > 0 || rec.pathRewritesOut > 0 {
-            metricKV(
-              "PathNAT",
-              model.L("还原 \(rec.pathRewritesIn) · 脱敏 \(rec.pathRewritesOut)", "in \(rec.pathRewritesIn) · out \(rec.pathRewritesOut)"),
-              tint: NativePalette.accent
-            )
-          }
-          if let code = rec.statusCode {
-            metricKV(rec.channel == .hostBridge ? "Exit" : "HTTP", "\(code)", tint: rec.isFailedOrBlocked ? NativePalette.danger : NativePalette.success)
-          }
-          Spacer()
-        }
-
-        // Step-by-step phase timeline
-        VStack(alignment: .leading, spacing: 5) {
-          ForEach(rec.steps) { step in
-            HStack(spacing: 8) {
-              Text(Self.timeFormatter.string(from: step.timestamp))
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(NativePalette.textTertiary)
-                .frame(width: 72, alignment: .leading)
-              Circle()
-                .fill(phaseColor(step.phase))
-                .frame(width: 5.5, height: 5.5)
-              Text(phaseLabel(step.phase))
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(phaseColor(step.phase))
-                .frame(width: 58, alignment: .leading)
-              Text(masked ? LiveFlowPrivacyMask.maskText(step.note) : step.note)
-                .font(.system(size: 11.5))
-                .foregroundStyle(NativePalette.textSecondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-              Spacer()
-            }
+        if rec.isFailedOrBlocked, let err = rec.errorMessage, !err.isEmpty {
+          HStack(spacing: 6) {
+            Circle()
+              .fill(NativePalette.danger)
+              .frame(width: 5, height: 5)
+            Text(masked ? LiveFlowPrivacyMask.maskText(err) : err)
+              .font(.system(size: 11))
+              .foregroundStyle(NativePalette.danger)
+              .lineLimit(1)
+              .truncationMode(.tail)
           }
         }
-        .padding(.top, 2)
       }
-      .padding(14)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
       .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
       .overlay(
         RoundedRectangle(cornerRadius: 11, style: .continuous)
-          .stroke(isPinned ? NativePalette.accent.opacity(0.55) : NativePalette.border, lineWidth: 1)
+          .stroke(isPinned ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: 1)
       )
     }
 
-    // MARK: Live Request List
+    // MARK: Live Request List (Laser-Aligned Fixed-Column Table)
 
     private var requestListSection: some View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text(model.L("实时请求流（点击行可固定查看路径）", "Live Requests (click any row to pin its path)"))
+          Text(model.L("最近请求", "Recent Requests"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NativePalette.textSecondary)
           Spacer()
-          Text(model.L("内存保留最近 \(snapshot.records.count) 条", "\(snapshot.records.count) in memory"))
-            .font(.caption)
+          Text(model.L("\(snapshot.records.count) 条", "\(snapshot.records.count)"))
+            .font(.caption.monospacedDigit())
             .foregroundStyle(NativePalette.textTertiary)
         }
 
         if snapshot.records.isEmpty {
           NativeEmptyCardRow(
             text: model.L(
-              "尚无实时流记录。保持此窗口打开，在任意沙箱中发起网络请求、MCP 或 host-exec 即可实时看到每一跳路径。",
-              "No live flows yet. Keep this window open and run any network, MCP, or host-exec action inside a sandbox."
+              "暂无请求记录，在沙箱中发起网络、MCP 或宿主机命令后将实时显示。",
+              "No flows yet. Run any network, MCP, or host command in a sandbox."
             )
           )
         } else {
@@ -1265,74 +1281,114 @@
     private func requestRow(_ rec: LiveFlowRecord) -> some View {
       let isSelected = model.pinnedLiveFlowID == rec.id || (model.pinnedLiveFlowID == nil && snapshot.focusedRecord?.id == rec.id)
       let displayTitle = LiveFlowPrivacyMask.displayTitle(for: rec, masked: masked)
-      let displaySub = rec.subtitle.map { masked ? LiveFlowPrivacyMask.maskText($0) : $0 } ?? ""
+      let displayRoute = compactRowSubtitle(for: rec)
+      let pColor = phaseColor(rec.phase)
 
       return Button {
         model.pinnedLiveFlowID = (model.pinnedLiveFlowID == rec.id) ? nil : rec.id
         model.syncLiveFlowSnapshot()
       } label: {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
+          // Col 1: Timestamp (fixed)
           Text(Self.timeFormatter.string(from: rec.startedAt))
             .font(.system(size: 10.5, design: .monospaced))
             .foregroundStyle(NativePalette.textTertiary)
-            .frame(width: 60, alignment: .leading)
+            .frame(width: 54, alignment: .leading)
 
+          // Col 2: Channel tag (fixed)
           channelBadge(rec.channel)
+            .frame(width: 36, alignment: .leading)
 
+          // Col 3: Target / Command (fixed)
           Text(displayTitle)
             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.middle)
-            .frame(minWidth: 140, maxWidth: 230, alignment: .leading)
+            .frame(width: 168, alignment: .leading)
 
-          if !displaySub.isEmpty {
-            Text(displaySub)
-              .font(.system(size: 11))
-              .foregroundStyle(NativePalette.textSecondary)
-              .lineLimit(1)
-              .truncationMode(.tail)
+          // Col 4: Route / PathNAT note (flexible, left-aligned consistently)
+          Text(displayRoute)
+            .font(.system(size: 11))
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+          // Col 5: Traffic (fixed slot so Col 4 never shifts!)
+          Group {
+            if rec.bytesUp > 0 || rec.bytesDown > 0 {
+              Text("↑\(LiveFlowStore.formatBytesCompact(rec.bytesUp)) ↓\(LiveFlowStore.formatBytesCompact(rec.bytesDown))")
+                .foregroundStyle(NativePalette.textTertiary)
+            } else {
+              Text("—")
+                .foregroundStyle(NativePalette.textTertiary.opacity(0.4))
+            }
           }
+          .font(.system(size: 10.5, design: .monospaced))
+          .lineLimit(1)
+          .frame(width: 112, alignment: .trailing)
 
-          Spacer(minLength: 6)
-
-          if rec.bytesUp > 0 || rec.bytesDown > 0 {
-            Text("↑\(LiveFlowStore.formatBytesCompact(rec.bytesUp)) ↓\(LiveFlowStore.formatBytesCompact(rec.bytesDown))")
-              .font(.system(size: 10.5, design: .monospaced))
-              .foregroundStyle(NativePalette.textTertiary)
+          // Col 6: Latency (fixed)
+          Group {
+            if rec.cacheHit {
+              Text("0ms")
+                .foregroundStyle(NativePalette.success)
+            } else if let ms = rec.durationMs ?? rec.ttftMs {
+              Text(formatLatency(ms))
+                .foregroundStyle(NativePalette.textSecondary)
+            } else {
+              Text("…")
+                .foregroundStyle(NativePalette.accent)
+            }
           }
+          .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+          .frame(width: 48, alignment: .trailing)
 
-          if rec.cacheHit {
-            Text("0ms")
-              .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-              .foregroundStyle(NativePalette.success)
-              .frame(width: 48, alignment: .trailing)
-          } else if let ms = rec.durationMs ?? rec.ttftMs {
-            Text(ms >= 1000 ? String(format: "%.1fs", Double(ms) / 1000.0) : "\(ms)ms")
-              .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-              .foregroundStyle(NativePalette.textSecondary)
-              .frame(width: 48, alignment: .trailing)
-          } else {
-            Text("…")
-              .font(.system(size: 10.5))
-              .foregroundStyle(NativePalette.accent)
-              .frame(width: 48, alignment: .trailing)
-          }
-
+          // Col 7: Status pill (fixed)
           Text(phaseLabel(rec.phase))
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(phaseColor(rec.phase))
-            .padding(.horizontal, 6.5)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(pColor)
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
-            .background(phaseColor(rec.phase).opacity(0.12), in: Capsule())
-            .frame(width: 58, alignment: .center)
+            .background(pColor.opacity(0.11), in: Capsule())
+            .frame(width: 48, alignment: .trailing)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7.5)
-        .background(isSelected ? NativePalette.accent.opacity(0.07) : Color.clear)
+        .background(isSelected ? NativePalette.accent.opacity(0.06) : Color.clear)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+    }
+
+    private func compactRowSubtitle(for rec: LiveFlowRecord) -> String {
+      if rec.channel == .hostBridge {
+        if rec.pathRewritesIn > 0 || rec.pathRewritesOut > 0 {
+          var parts: [String] = []
+          if rec.pathRewritesIn > 0 { parts.append("↑\(rec.pathRewritesIn)") }
+          if rec.pathRewritesOut > 0 { parts.append("↓\(rec.pathRewritesOut)") }
+          return "PathNAT " + parts.joined(separator: " ")
+        }
+        return model.L("宿主机命令", "Host exec")
+      }
+      if rec.cacheHit {
+        return model.L("DNS 缓存命中", "DNS cache")
+      }
+      if let sub = rec.subtitle, !sub.isEmpty {
+        return masked ? LiveFlowPrivacyMask.maskText(sub) : sub
+      }
+      if let lastHop = rec.hops.last, !lastHop.label.isEmpty {
+        return masked ? LiveFlowPrivacyMask.maskText(lastHop.label) : lastHop.label
+      }
+      return "—"
+    }
+
+    private func formatLatency(_ ms: Int) -> String {
+      if ms >= 1000 {
+        return String(format: "%.1fs", Double(ms) / 1000.0)
+      }
+      return "\(ms)ms"
     }
 
     // MARK: Small UI Helpers
@@ -1359,13 +1415,20 @@
         .frame(width: 34)
     }
 
-    private func hopChip(_ label: String, tint: Color) -> some View {
+    private func hopChip(_ label: String, emphasized: Bool, tint: Color? = nil) -> some View {
       Text(label)
-        .font(.system(size: 11, weight: .medium, design: .monospaced))
-        .foregroundStyle(tint)
+        .font(.system(size: 11, weight: emphasized ? .medium : .regular, design: .monospaced))
+        .foregroundStyle(tint ?? (emphasized ? NativePalette.textPrimary : NativePalette.textSecondary))
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .background(
+          (tint?.opacity(0.09) ?? NativePalette.surfaceSubtle),
+          in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .stroke(tint?.opacity(0.28) ?? NativePalette.border, lineWidth: 0.6)
+        )
     }
 
     private func metricKV(_ key: String, _ value: String, tint: Color) -> some View {
