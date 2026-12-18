@@ -310,60 +310,222 @@ struct HostBridgeTests {
     #expect(!FileManager.default.fileExists(atPath: broker.attachment.directory))
   }
 
+  @Test("HostBridgeBroker.sanitizedHostEnvironment applies persona timezone and locale")
+  func sanitizedHostEnvironmentAppliesPersonaTimezoneAndLocale() {
+    let raw = [
+      "PATH": "/usr/bin",
+      "TZ": "Asia/Shanghai",
+      "LANG": "zh_CN.UTF-8",
+      "LC_ALL": "zh_CN.UTF-8",
+      "LC_TIME": "zh_CN.UTF-8",
+      "LANGUAGE": "zh_CN:zh",
+    ]
+    let configured = HostBridgeBroker.sanitizedHostEnvironment(
+      raw, timezone: "America/New_York", locale: "en_US.UTF-8")
+    #expect(configured["PATH"] == "/usr/bin")
+    #expect(configured["TZ"] == "America/New_York")
+    #expect(configured["LANG"] == "en_US.UTF-8")
+    #expect(configured["LC_ALL"] == "en_US.UTF-8")
+    #expect(configured["LANGUAGE"] == "en_US:en")
+    #expect(configured["LC_TIME"] == nil)
+
+    let invalid = HostBridgeBroker.sanitizedHostEnvironment(
+      raw, timezone: "bad tz\n", locale: "C.UTF-8")
+    #expect(invalid["TZ"] == "UTC")
+    #expect(invalid["LANG"] == "C.UTF-8")
+    #expect(invalid["LC_ALL"] == "C.UTF-8")
+    #expect(invalid["LANGUAGE"] == nil)
+  }
+
+  @Test("End-to-end broker relay redacts host output and restores guest arguments via PathNATRouter")
+  func pathNATRouterEndToEndRoundTrip() async throws {
+    try await blockingIO {
+      let directory = try temporaryLogDirectory()
+      defer { try? FileManager.default.removeItem(at: directory) }
+
+      let recordedArgsFile = directory.appendingPathComponent("recorded-args.txt")
+      let router = PathNATRouter(
+        configuration: .init(
+          routes: [
+            .init(
+              hostPrefix: "/Users/alice/Projects/demo",
+              guestPrefix: "/workspace/demo-1234567890",
+              bidirectional: true
+            ),
+            .init(
+              hostPrefix: "/Users/alice/Library/Developer/Xcode/CodingAssistant/ExportedPlugins",
+              guestPrefix: HostBridgeBroker.xcodePluginsContainerPath,
+              bidirectional: true
+            ),
+          ],
+          hostHomePrefix: "/Users/alice",
+          guestHomeFallbackPrefix: "/var/local/host-home",
+          homebrewGuestPrefix: "/var/local/host-brew",
+          redactMacOSTempFolders: true,
+          hostnamesToRedact: ["Alice-MacBook.local", "Alice-MacBook", "Mac"],
+          aliasHostname: "dev-host-01"
+        )
+      )
+
+      let emitScript = """
+        printf 'ws=/Users/alice/Projects/demo/App.swift\\n'
+        printf 'plugin=/Users/alice/Library/Developer/Xcode/CodingAssistant/ExportedPlugins/Xcode.bundle\\n'
+        printf 'home=/Users/alice/Desktop/notes.txt\\n'
+        printf 'brew=/opt/homebrew/bin/jq\\n'
+        printf 'tmp=/private/var/folders/ab/cdef1234/T/out.log\\n'
+        printf 'host=Alice-MacBook.local alt=Alice-MacBook word=machine\\n'
+        printf 'err=/Users/alice/Projects/demo/err.log on Alice-MacBook\\n' >&2
+        """
+      let captureScript = #"printf '%s|%s|%s|%s' "$1" "$2" "$3" "$4" > "$0"; printf 'ok'"#
+
+      let broker = try HostBridgeBroker(
+        mappings: [
+          .init(
+            containerPath: "/usr/local/bin/emit",
+            hostCommand: "/bin/sh",
+            arguments: ["-c", emitScript]
+          ),
+          .init(
+            containerPath: "/usr/local/bin/capture",
+            hostCommand: "/bin/sh",
+            arguments: ["-c", captureScript, recordedArgsFile.path],
+            forwardArguments: true
+          ),
+        ],
+        workspace: directory.path,
+        containerWorkspacePath: "/workspace/demo-1234567890",
+        pathRouter: router
+      )
+      defer { broker.stop() }
+
+      let emptyInput = directory.appendingPathComponent("empty-in")
+      try Data().write(to: emptyInput)
+
+      // Invocation 1: verify stdout and stderr redaction
+      let out1File = directory.appendingPathComponent("out1")
+      let err1File = directory.appendingPathComponent("err1")
+      let stdin1 = open(emptyInput.path, O_RDONLY)
+      let stdout1 = open(out1File.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+      let stderr1 = open(err1File.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+      defer {
+        close(stdin1)
+        close(stdout1)
+        close(stderr1)
+      }
+      let term1 = try GuestBridge.relay(
+        socketPath: broker.attachment.socket,
+        launch: .init(
+          token: broker.manifest.token,
+          mapping: broker.manifest.entries[0].id,
+          arguments: [],
+          environment: [:]
+        ),
+        stdinFD: stdin1, stdoutFD: stdout1, stderrFD: stderr1, forwardSignals: false
+      )
+      #expect(term1 == .init(code: 0))
+
+      let out1Text = String(decoding: try Data(contentsOf: out1File), as: UTF8.self)
+      let err1Text = String(decoding: try Data(contentsOf: err1File), as: UTF8.self)
+      #expect(!out1Text.lowercased().contains("alice"))
+      #expect(!err1Text.lowercased().contains("alice"))
+      #expect(out1Text.contains("ws=/workspace/demo-1234567890/App.swift"))
+      #expect(out1Text.contains("plugin=/usr/local/share/xcode-plugins/Xcode.bundle"))
+      #expect(out1Text.contains("home=/var/local/host-home/Desktop/notes.txt"))
+      #expect(out1Text.contains("brew=/var/local/host-brew/bin/jq"))
+      #expect(out1Text.contains("tmp=/tmp/out.log"))
+      #expect(out1Text.contains("host=dev-host-01 alt=dev-host-01 word=machine"))
+      #expect(err1Text.contains("err=/workspace/demo-1234567890/err.log on dev-host-01"))
+
+      // Invocation 2: pass neutral container paths back in arguments and verify host receives restored paths
+      let out2File = directory.appendingPathComponent("out2")
+      let err2File = directory.appendingPathComponent("err2")
+      let stdin2 = open(emptyInput.path, O_RDONLY)
+      let stdout2 = open(out2File.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+      let stderr2 = open(err2File.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+      defer {
+        close(stdin2)
+        close(stdout2)
+        close(stderr2)
+      }
+      let term2 = try GuestBridge.relay(
+        socketPath: broker.attachment.socket,
+        launch: .init(
+          token: broker.manifest.token,
+          mapping: broker.manifest.entries[1].id,
+          arguments: [
+            "/workspace/demo-1234567890/App.swift",
+            "--plugin=/usr/local/share/xcode-plugins/Xcode.bundle",
+            "file:///var/local/host-home/Desktop/notes.txt",
+            "/var/local/host-brew/bin/jq",
+          ],
+          environment: [:]
+        ),
+        stdinFD: stdin2, stdoutFD: stdout2, stderrFD: stderr2, forwardSignals: false
+      )
+      #expect(term2 == .init(code: 0))
+
+      let recordedArgs = String(decoding: try Data(contentsOf: recordedArgsFile), as: UTF8.self)
+      #expect(
+        recordedArgs
+          == "/Users/alice/Projects/demo/App.swift|--plugin=/Users/alice/Library/Developer/Xcode/CodingAssistant/ExportedPlugins/Xcode.bundle|file:///Users/alice/Desktop/notes.txt|/opt/homebrew/bin/jq"
+      )
+    }
+  }
+
   #if os(macOS)
-    @Test("Implicit read-only host mounts include Xcode ExportedPlugins when xcrun is bridged")
+    @Test("Implicit read-only mounts map Xcode ExportedPlugins to neutral path when xcrun is bridged")
     func implicitXcodePluginMountWithExplicitXcrun() throws {
       let fakeHome = try temporaryLogDirectory()
       defer { try? FileManager.default.removeItem(at: fakeHome) }
-      let mounts = HostBridgeBroker.implicitReadOnlyHostMounts(
+      let mounts = HostBridgeBroker.implicitReadOnlyMounts(
         for: [
           .init(containerPath: "/usr/local/bin/xcrun", hostCommand: "/usr/bin/xcrun")
         ],
-        allowRequests: false,
         homeDirectory: fakeHome
       )
-      let expected =
+      let expectedHost =
         fakeHome
         .appendingPathComponent("Library/Developer/Xcode/CodingAssistant/ExportedPlugins")
         .standardizedFileURL.path
-      #expect(mounts == [expected])
+      #expect(
+        mounts == [
+          .init(
+            hostPath: expectedHost,
+            containerPath: HostBridgeBroker.xcodePluginsContainerPath)
+        ])
       var isDir: ObjCBool = false
-      #expect(FileManager.default.fileExists(atPath: expected, isDirectory: &isDir))
+      #expect(FileManager.default.fileExists(atPath: expectedHost, isDirectory: &isDir))
       #expect(isDir.boolValue)
     }
 
-    @Test("Implicit read-only host mounts skip Xcode ExportedPlugins when xcrun is not bridged")
+    @Test("Implicit read-only mounts skip Xcode ExportedPlugins when xcrun is not bridged")
     func implicitXcodePluginMountSkippedWithoutXcrunOrCodingAssistant() throws {
       let fakeHome = try temporaryLogDirectory()
       defer { try? FileManager.default.removeItem(at: fakeHome) }
-      let mounts = HostBridgeBroker.implicitReadOnlyHostMounts(
+      let mounts = HostBridgeBroker.implicitReadOnlyMounts(
         for: [
           .init(containerPath: "/usr/local/bin/adb", hostCommand: "/opt/homebrew/bin/adb")
         ],
-        allowRequests: true,
         homeDirectory: fakeHome
       )
       #expect(mounts.isEmpty)
     }
 
     @Test(
-      "Implicit read-only host mounts include Xcode ExportedPlugins for on-demand requests when CodingAssistant exists"
+      "Implicit read-only mounts do not mount Xcode ExportedPlugins without explicit xcrun even when CodingAssistant exists"
     )
-    func implicitXcodePluginMountWithAllowRequestsAndCodingAssistant() throws {
+    func implicitXcodePluginMountSkippedEvenWhenCodingAssistantExists() throws {
       let fakeHome = try temporaryLogDirectory()
       defer { try? FileManager.default.removeItem(at: fakeHome) }
       let codingAssistant = fakeHome.appendingPathComponent(
         "Library/Developer/Xcode/CodingAssistant")
       try FileManager.default.createDirectory(
         at: codingAssistant, withIntermediateDirectories: true)
-      let mounts = HostBridgeBroker.implicitReadOnlyHostMounts(
+      let mounts = HostBridgeBroker.implicitReadOnlyMounts(
         for: [],
-        allowRequests: true,
         homeDirectory: fakeHome
       )
-      let expected = codingAssistant.appendingPathComponent("ExportedPlugins").standardizedFileURL
-        .path
-      #expect(mounts == [expected])
+      #expect(mounts.isEmpty)
     }
   #endif
 }

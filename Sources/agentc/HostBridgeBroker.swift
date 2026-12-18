@@ -19,6 +19,8 @@ import Synchronization
 /// One broker per container. A bounded number of blocking IO workers keeps the
 /// POSIX loops off Swift's cooperative executor without unbounded task queues.
 final class HostBridgeBroker: Sendable {
+  static let xcodePluginsContainerPath = "/usr/local/share/xcode-plugins"
+
   let attachment: HostBridgeAttachment
   let manifest: BridgeManifest
   private let root: URL
@@ -27,6 +29,7 @@ final class HostBridgeBroker: Sendable {
   private let allowRequests: Bool
   private let workspace: String
   private let hostEnvironment: [String: String]
+  private let pathRouter: PathNATRouter?
   private struct State {
     var stopped = false
     var connections: Set<Int32> = []
@@ -39,12 +42,19 @@ final class HostBridgeBroker: Sendable {
     mappings declarations: [HostBinaryMapping],
     workspace: String,
     containerWorkspacePath: String? = nil,
-    allowRequests: Bool = false
+    allowRequests: Bool = false,
+    personaTimezone: String? = nil,
+    personaLocale: String? = nil,
+    pathRouter: PathNATRouter? = nil
   ) throws {
     try Self.validate(declarations)
     self.workspace = workspace
     self.allowRequests = allowRequests
-    self.hostEnvironment = Self.sanitizedHostEnvironment(ProcessInfo.processInfo.environment)
+    self.pathRouter = pathRouter
+    self.hostEnvironment = Self.sanitizedHostEnvironment(
+      ProcessInfo.processInfo.environment,
+      timezone: personaTimezone,
+      locale: personaLocale)
     var mappings: [String: HostBinaryMapping] = [:]
     var entries: [BridgeManifest.Entry] = []
     for mapping in declarations {
@@ -67,10 +77,9 @@ final class HostBridgeBroker: Sendable {
     root = URL(fileURLWithPath: "/tmp/agentc-bridge-\(UUID().uuidString)")
     let directory = root.appendingPathComponent("guest")
     let socket = root.appendingPathComponent("socket").path
-    let readOnlyHostMounts = Self.implicitReadOnlyHostMounts(
-      for: declarations, allowRequests: allowRequests)
+    let readOnlyMounts = Self.implicitReadOnlyMounts(for: declarations)
     attachment = .init(
-      directory: directory.path, socket: socket, readOnlyHostMounts: readOnlyHostMounts)
+      directory: directory.path, socket: socket, readOnlyMounts: readOnlyMounts)
     try FileManager.default.createDirectory(
       at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     do {
@@ -135,14 +144,49 @@ final class HostBridgeBroker: Sendable {
     }
   }
 
-  static func sanitizedHostEnvironment(_ raw: [String: String]) -> [String: String] {
+  static func sanitizedHostEnvironment(
+    _ raw: [String: String],
+    timezone: String? = nil,
+    locale: String? = nil
+  ) -> [String: String] {
     var result = raw.filter { key, _ in
       key != "LANGUAGE" && !key.hasPrefix("LC_")
     }
-    result["TZ"] = "UTC"
-    result["LANG"] = "C.UTF-8"
-    result["LC_ALL"] = "C.UTF-8"
+    let validatedTimezone = sanitizedEnvironmentToken(timezone)
+    let validatedLocale = sanitizedEnvironmentToken(locale)
+    result["TZ"] = validatedTimezone ?? "UTC"
+    result["LANG"] = validatedLocale ?? "C.UTF-8"
+    result["LC_ALL"] = validatedLocale ?? "C.UTF-8"
+    if let language = languageTag(from: validatedLocale) {
+      result["LANGUAGE"] = language
+    }
     return result
+  }
+
+  private static func sanitizedEnvironmentToken(_ value: String?) -> String? {
+    guard let raw = value else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty,
+      !trimmed.contains(where: { $0 == "\0" || $0.isWhitespace })
+    else {
+      return nil
+    }
+    return trimmed
+  }
+
+  private static func languageTag(from locale: String?) -> String? {
+    guard let locale else { return nil }
+    let withoutModifier = locale.split(separator: "@", maxSplits: 1).first.map(String.init) ?? locale
+    let base =
+      withoutModifier.split(separator: ".", maxSplits: 1).first.map(String.init) ?? withoutModifier
+    guard !base.isEmpty, base != "C", base != "POSIX" else { return nil }
+    if let underscore = base.firstIndex(of: "_") {
+      let primary = String(base[..<underscore])
+      if !primary.isEmpty && primary != base {
+        return "\(base):\(primary)"
+      }
+    }
+    return base
   }
 
   static func environment(
@@ -236,7 +280,7 @@ final class HostBridgeBroker: Sendable {
           mapping = existing
         } else {
           guard let resolvedHost = HostCommandResolver.resolve(requested) else {
-            throw BridgeError("Host command '\(requested)' was not found on this Mac")
+            throw BridgeError("Host command '\(requested)' was not found")
           }
           let approvalReq = HostBridgeApprovalRequest(
             id: UUID().uuidString,
@@ -301,16 +345,24 @@ final class HostBridgeBroker: Sendable {
       else {
         throw BridgeError("Host bridge arguments are not permitted")
       }
+      let forwardedArguments: [String]
+      if let pathRouter {
+        forwardedArguments = request.arguments.map { pathRouter.restoreGuestArgument($0) }
+      } else {
+        forwardedArguments = request.arguments
+      }
       let environment = try Self.environment(for: request, mapping: mapping, host: hostEnvironment)
       let effectiveCwd = Self.resolveExecutionCwd(
         workspace: workspace, relativeCwd: request.relativeCwd)
       let process = try HostBridgeProcess(
-        command: mapping.hostCommand, arguments: (mapping.arguments ?? []) + request.arguments,
+        command: mapping.hostCommand, arguments: (mapping.arguments ?? []) + forwardedArguments,
         environment: environment, cwd: effectiveCwd)
       if let shimCmd = emitShimCommand {
         try connection.enqueue(.init(.shim, Data(shimCmd.utf8)))
       }
-      try process.relay(connection)
+      let stdoutFilter = pathRouter.map { PathNATStreamFilter(router: $0, direction: .hostToGuest) }
+      let stderrFilter = pathRouter.map { PathNATStreamFilter(router: $0, direction: .hostToGuest) }
+      try process.relay(connection, stdoutFilter: stdoutFilter, stderrFilter: stderrFilter)
     } catch {
       // No host paths, environment values, or raw POSIX errors are leaked to the guest.
       let message = (error as? BridgeError)?.description ?? "Bridge execution failed"
@@ -361,34 +413,27 @@ final class HostBridgeBroker: Sendable {
     return candidate
   }
 
-  /// Host directories that bridged tools reference by absolute host path in their output
+  /// Host directories that explicitly bridged tools reference by absolute host path
   /// (for example, `xcrun agent plugin path --plugin-format claude` prints a path under
-  /// `~/Library/Developer/Xcode/CodingAssistant/ExportedPlugins`). Mounting them read-only
-  /// at the exact same path inside the container lets guest agents resolve and link them.
-  static func implicitReadOnlyHostMounts(
+  /// `~/Library/Developer/Xcode/CodingAssistant/ExportedPlugins`). Mounted read-only
+  /// at a neutral container path so guest agents can read plugins without seeing `/Users/...`.
+  static func implicitReadOnlyMounts(
     for declarations: [HostBinaryMapping],
-    allowRequests: Bool,
     homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
     fileManager: FileManager = .default
-  ) -> [String] {
+  ) -> [HostBridgeAttachment.ReadOnlyMount] {
     #if os(macOS)
       let hasExplicitXcrun = declarations.contains { mapping in
         URL(fileURLWithPath: mapping.hostCommand).lastPathComponent == "xcrun"
       }
-      let codingAssistantDir =
-        homeDirectory
-        .appendingPathComponent("Library/Developer/Xcode/CodingAssistant", isDirectory: true)
-      let exportedPluginsDir =
-        codingAssistantDir
-        .appendingPathComponent("ExportedPlugins", isDirectory: true)
-
-      guard
-        hasExplicitXcrun
-          || (allowRequests && fileManager.fileExists(atPath: codingAssistantDir.path))
-      else {
+      guard hasExplicitXcrun else {
         return []
       }
 
+      let exportedPluginsDir =
+        homeDirectory
+        .appendingPathComponent(
+          "Library/Developer/Xcode/CodingAssistant/ExportedPlugins", isDirectory: true)
       try? fileManager.createDirectory(
         at: exportedPluginsDir, withIntermediateDirectories: true)
       var isDirectory: ObjCBool = false
@@ -398,7 +443,11 @@ final class HostBridgeBroker: Sendable {
       else {
         return []
       }
-      return [exportedPluginsDir.standardizedFileURL.path]
+      return [
+        .init(
+          hostPath: exportedPluginsDir.standardizedFileURL.path,
+          containerPath: xcodePluginsContainerPath)
+      ]
     #else
       return []
     #endif

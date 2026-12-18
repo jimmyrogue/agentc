@@ -509,6 +509,26 @@ public final class AgentSession<Runtime: ContainerRuntime>: Sendable {
           hostPath: bridge.directory,
           containerPath: "/agent-isolation/host-bridge",
           isReadOnly: true))
+      for mount in bridge.readOnlyMounts {
+        guard mount.containerPath.hasPrefix("/"), !mount.containerPath.contains("\0") else {
+          continue
+        }
+        let normalizedContainer = AgentIsolationPathUtils.lexicallyStandardizedAbsolutePath(
+          mount.containerPath)
+        guard !AgentIsolationPathUtils.isReservedHostMountDestination(normalizedContainer) else {
+          continue
+        }
+        guard !mounts.contains(where: { $0.containerPath == normalizedContainer }) else { continue }
+        let normalizedHost = URL(fileURLWithPath: mount.hostPath).standardizedFileURL.path
+        let canonicalHost = AgentIsolationPathUtils.resolveSymlinksWithPlatformConsiderations(
+          URL(fileURLWithPath: normalizedHost)
+        ).path
+        mounts.append(
+          .init(
+            hostPath: canonicalHost,
+            containerPath: normalizedContainer,
+            isReadOnly: true))
+      }
       for path in bridge.readOnlyHostMounts {
         let normalized = URL(fileURLWithPath: path).standardizedFileURL.path
         guard !AgentIsolationPathUtils.isReservedHostMountDestination(normalized) else { continue }

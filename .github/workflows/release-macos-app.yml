@@ -42,7 +42,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: agentc-bootstrap
-          key: bootstrap-linux-arm64-${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/agentc-bootstrap/**', 'Sources/AgentIsolation/**') }}
+          key: bootstrap-linux-arm64-${{ hashFiles('Package.swift', 'Package.resolved', 'Sources/agentc-bootstrap/**', 'Sources/AgentIsolation/**', 'Sources/HostBridge/**') }}
 
       - name: Setup Swift Static Linux SDK
         if: steps.bootstrap-cache.outputs.cache-hit != 'true'

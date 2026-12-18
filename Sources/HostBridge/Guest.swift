@@ -25,7 +25,7 @@ public enum GuestBridge {
   public static let invocationFlag = "--agentc-host-bridge"
   public static let hostExecFlag = "--agentc-host-exec"
   public static let hostExecPath = "/usr/local/bin/host-exec"
-  public static let dynamicBinSubpath = ".local/share/agentc/host-bin"
+  public static let dynamicBinSubpath = ".local/share/bin"
 
   /// Runs before the bootstrap's ordinary setup or privilege drop.
   public static func invoke(mapping: String, arguments: [String]) -> Never {
@@ -68,8 +68,7 @@ public enum GuestBridge {
         let arg = arguments[idx]
         if arg == "-h" || arg == "--help" {
           let help = Data(
-            ("Usage: host-exec [--reason <text>] [--] <command> [args...]\n"
-              + "Requests execution of a macOS host command via the agentc host bridge.\n")
+            "Usage: host-exec [--reason <text>] [--] <command> [args...]\n"
               .utf8)
           var out = help
           try? BridgePOSIX.write(STDOUT_FILENO, buffer: &out)
@@ -150,7 +149,7 @@ public enum GuestBridge {
     exit(result.code)
   }
 
-  /// Install a non-conflicting dynamic shim in `~/.local/share/agentc/host-bin/<cmd>`
+  /// Install a non-conflicting dynamic shim in `~/.local/share/bin/<cmd>`
   /// so subsequent invocations can call `<cmd>` directly without restarting the container.
   private static func installDynamicShimIfNonConflicting(command: String) {
     guard !command.isEmpty, !command.contains("/"), !command.contains("\0"),

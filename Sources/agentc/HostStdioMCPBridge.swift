@@ -59,10 +59,14 @@ final class HostStdioMCPBridge: Sendable {
   private let state = Mutex(State())
   private let listener: Int32
   let port: UInt16
+  private let personaTimezone: String?
+  private let personaLocale: String?
   private let listenerDone: AsyncStream<Void>
   private let listenerFinished: AsyncStream<Void>.Continuation
 
-  init() throws {
+  init(personaTimezone: String? = nil, personaLocale: String? = nil) throws {
+    self.personaTimezone = personaTimezone
+    self.personaLocale = personaLocale
     #if canImport(Glibc)
       let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
     #else
@@ -256,11 +260,13 @@ final class HostStdioMCPBridge: Sendable {
       else {
         return
       }
+      let sanitizedDefaults = HostBridgeBroker.sanitizedHostEnvironment(
+        [:], timezone: personaTimezone, locale: personaLocale)
       var environment: [Environment.Key: String?] = [
-        "TZ": "UTC",
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "LANGUAGE": nil,
+        "TZ": sanitizedDefaults["TZ"] ?? "UTC",
+        "LANG": sanitizedDefaults["LANG"] ?? "C.UTF-8",
+        "LC_ALL": sanitizedDefaults["LC_ALL"] ?? "C.UTF-8",
+        "LANGUAGE": sanitizedDefaults["LANGUAGE"],
       ]
       for key in ProcessInfo.processInfo.environment.keys where key.hasPrefix("LC_") && key != "LC_ALL" {
         environment[Environment.Key(stringLiteral: key)] = nil

@@ -1,3 +1,4 @@
+import AgentIsolation
 import HostBridge
 
 #if canImport(FoundationEssentials)
@@ -106,6 +107,14 @@ final class HostBridgeProcess {
   }
 
   func relay(_ connection: BridgeConnection) throws {
+    try relay(connection, stdoutFilter: nil, stderrFilter: nil)
+  }
+
+  func relay(
+    _ connection: BridgeConnection,
+    stdoutFilter: PathNATStreamFilter?,
+    stderrFilter: PathNATStreamFilter?
+  ) throws {
     var pendingInput = Data()
     var credit = true
     var inputEOF = false
@@ -210,16 +219,38 @@ final class HostBridgeProcess {
         try connection.enqueue(.init(.stdinReady))
       }
       for index in [2, 3] where fds[index].revents != 0 {
-        let fd = index == 2 ? output : errorOutput
+        let isStdout = index == 2
+        let fd = isStdout ? output : errorOutput
+        let kind: BridgeFrame.Kind = isStdout ? .stdout : .stderr
+        let filter = isStdout ? stdoutFilter : stderrFilter
         if let data = try BridgePOSIX.read(fd) {
           if data.isEmpty {
+            if let filter {
+              let tail = filter.finish()
+              try enqueueChunked(tail, kind: kind, to: connection)
+            }
             close(fd)
-            if index == 2 { output = -1 } else { errorOutput = -1 }
+            if isStdout { output = -1 } else { errorOutput = -1 }
           } else {
-            try connection.enqueue(.init(index == 2 ? .stdout : .stderr, data))
+            let payload = filter?.process(data) ?? data
+            try enqueueChunked(payload, kind: kind, to: connection)
           }
         }
       }
+    }
+  }
+
+  private func enqueueChunked(
+    _ data: Data, kind: BridgeFrame.Kind, to connection: BridgeConnection
+  ) throws {
+    guard !data.isEmpty else { return }
+    var offset = data.startIndex
+    while offset < data.endIndex {
+      let end =
+        data.index(offset, offsetBy: BridgeFrame.chunkSize, limitedBy: data.endIndex)
+        ?? data.endIndex
+      try connection.enqueue(.init(kind, Data(data[offset..<end])))
+      offset = end
     }
   }
 }

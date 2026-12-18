@@ -34,6 +34,44 @@ struct AgentSessionTests {
     _ = try await session.wait()
   }
 
+  @Test("Host bridge mounts readOnlyMounts at neutral container paths read-only and guards reserved destinations")
+  func hostBridgeNeutralReadOnlyMounts() async throws {
+    let runtime = MockRuntime(config: .init(storagePath: "/tmp"))
+    runtime.supportsHostBridge = true
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "agentc-bridge-ro-neutral-\(UUID())")
+    let pluginDir = directory.appendingPathComponent("ExportedPlugins")
+    let duplicateDir = directory.appendingPathComponent("DuplicatePlugins")
+    try FileManager.default.createDirectory(at: pluginDir, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: duplicateDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var config = IsolationConfig(
+      image: "test", profileHomeDir: directory.appendingPathComponent("home"),
+      workspace: directory, configurationsDir: directory, configurations: [])
+    config.hostBridge = .init(
+      directory: "/private/manifest",
+      socket: "/private/socket",
+      readOnlyMounts: [
+        .init(hostPath: pluginDir.path, containerPath: "/usr/local/share/xcode-plugins"),
+        .init(hostPath: duplicateDir.path, containerPath: "/usr/local/share/xcode-plugins"),
+        .init(hostPath: pluginDir.path, containerPath: "/"),
+        .init(hostPath: pluginDir.path, containerPath: "/home/agent"),
+      ])
+    let session = AgentSession(config: config, runtime: runtime)
+    try await session.start()
+    let container = try #require(runtime.lastContainerConfiguration)
+    let pluginMounts = container.mounts.filter {
+      $0.containerPath == "/usr/local/share/xcode-plugins"
+    }
+    #expect(pluginMounts.count == 1)
+    #expect(pluginMounts[0].isReadOnly)
+    #expect(pluginMounts[0].hostPath.hasSuffix("ExportedPlugins"))
+    #expect(!container.mounts.contains { $0.containerPath == "/" })
+    #expect(
+      container.mounts.filter { $0.containerPath == "/home/agent" }.count == 1)
+    _ = try await session.wait()
+  }
+
   @Test("Host bridge mounts readOnlyHostMounts at their exact host paths read-only")
   func hostBridgeReadOnlyHostMounts() async throws {
     let runtime = MockRuntime(config: .init(storagePath: "/tmp"))
