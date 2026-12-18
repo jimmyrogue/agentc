@@ -428,7 +428,11 @@
                 .foregroundStyle(NativePalette.textTertiary)
             }
             Spacer()
-            if snap.status == .tokenExpired {
+            if snap.status == .proxyRequired {
+              Text(model.L("需开代理", "Proxy off"))
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.textTertiary)
+            } else if snap.status == .tokenExpired {
               Text(model.L("凭证已过期", "Expired"))
                 .font(.system(size: 10))
                 .foregroundStyle(NativePalette.textTertiary)

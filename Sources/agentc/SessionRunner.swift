@@ -82,15 +82,7 @@ enum SessionRunner {
     // Priority: explicit CLI --socks5-proxy > built-in global proxy (with per-profile route override) > workspace socks5Proxy.
     var socks5Proxy: SOCKS5Proxy?
     var proxySidecar: ProxySidecar?
-    var vmProxyConfig = VMProxyStore.load()
-    if let prefNode = profileIdentity.preferredProxyNode, !prefNode.isEmpty,
-      vmProxyConfig.nodes.contains(where: { $0.name == prefNode })
-    {
-      vmProxyConfig.selectedNode = prefNode
-      if let prefLanding = profileIdentity.preferredLandingProxy {
-        vmProxyConfig.landingProxy = prefLanding == "__none__" ? nil : prefLanding
-      }
-    }
+    let vmProxyConfig = VMProxyStore.load().resolved(for: profileIdentity)
     if options.socks5Proxy == nil, vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
       let sidecar = try await ProxySidecar.start(
         config: vmProxyConfig,
@@ -229,6 +221,10 @@ enum SessionRunner {
       throw ValidationError(
         "Strict region guard blocked launch: no proxy is active."
       )
+    } else if let bound = profileIdentity.boundCountryCode?.uppercased(), !bound.isEmpty {
+      throw ValidationError(
+        "Blocked direct host network launch: profile '\(profileName)' is bound to \(bound). Enable proxy or reset profile identity before launching."
+      )
     }
 
     let explicitHostname =
@@ -328,15 +324,65 @@ enum SessionRunner {
       }
       let containerWsPath = AgentIsolationPathUtils.containerMountPath(
         for: workspace, scheme: isolationConfig.mountPathScheme)
+      let hostBridgeRouter: PathNATRouter?
+      if socks5Proxy != nil {
+        let canonicalWorkspace = workspace.resolvingSymlinksInPath()
+        var routes: [PathNATRouter.PathRoute] = [
+          .init(hostPrefix: workspace.path, guestPrefix: containerWsPath),
+          .init(hostPrefix: canonicalWorkspace.path, guestPrefix: containerWsPath),
+          .init(hostPrefix: profileHomeDir.path, guestPrefix: "/home/agent"),
+          .init(
+            hostPrefix: profileHomeDir.resolvingSymlinksInPath().path,
+            guestPrefix: "/home/agent"
+          ),
+        ]
+        for hostMount in isolationConfig.additionalHostMounts {
+          let containerPath = AgentIsolationPathUtils.containerMountPath(
+            for: hostMount, scheme: isolationConfig.mountPathScheme)
+          routes.append(.init(hostPrefix: hostMount.path, guestPrefix: containerPath))
+          routes.append(
+            .init(hostPrefix: hostMount.resolvingSymlinksInPath().path, guestPrefix: containerPath)
+          )
+        }
+        for roMount in HostBridgeBroker.implicitReadOnlyMounts(for: hostBinaries) {
+          routes.append(.init(hostPrefix: roMount.hostPath, guestPrefix: roMount.containerPath))
+        }
+        hostBridgeRouter = PathNATRouter(
+          configuration: .init(
+            routes: routes,
+            hostHomePrefix: MigrationCheck.homeDir.path,
+            guestHomeFallbackPrefix: "/var/local/host-home",
+            hostHomeBidirectional: true,
+            homebrewGuestPrefix: "/var/local/host-brew",
+            homebrewBidirectional: true,
+            redactMacOSTempFolders: true,
+            hostnamesToRedact: MCPProxyServer.detectHostnames(),
+            aliasHostname: resolvedHostname
+          )
+        )
+      } else {
+        hostBridgeRouter = nil
+      }
       bridge = try HostBridgeBroker(
         mappings: hostBinaries,
         workspace: workspace.path,
         containerWorkspacePath: containerWsPath,
-        allowRequests: allowHostRequests
+        allowRequests: allowHostRequests,
+        personaTimezone: guestEnv["TZ"],
+        personaLocale: guestEnv["LANG"],
+        pathRouter: hostBridgeRouter
       )
       isolationConfig.hostBridge = bridge?.attachment
     }
     defer { bridge?.stop() }
+
+    if isolationConfig.mountPathScheme != .host,
+      GitWorktreeResolver.hasAbsoluteHostGitPointer(at: workspace.resolvingSymlinksInPath())
+    {
+      logger.warning(
+        "Workspace uses an absolute host .git worktree pointer; run 'git worktree repair --relative-paths' to avoid exposing host paths inside the container."
+      )
+    }
 
     let knownAgents: Set<String> = ["claude", "codex", "copilot", "agy"]
     let primaryAgent =

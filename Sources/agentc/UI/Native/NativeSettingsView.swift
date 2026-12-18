@@ -1198,8 +1198,14 @@
       model.project?.settings ?? ProjectSettings()
     }
 
+    private var effectiveDefaultHostname: String {
+      model.activeProfileIdentity?.defaultHostname ?? "dev"
+    }
+
     private var deviceSummary: String {
-      let host = hostname.isEmpty ? "dev" : hostname
+      let proxyActive = model.proxyStatus?.enabled == true || !socks5Proxy.isEmpty
+      let defaultHost = proxyActive ? effectiveDefaultHostname : "dev"
+      let host = hostname.isEmpty ? defaultHost : hostname
       let tz = timezone.isEmpty ? model.L("自动时区", "Auto TZ") : timezone
       let loc = locale.isEmpty ? "en_US" : locale
       return "\(host) · \(tz) · \(loc)"
@@ -1356,7 +1362,7 @@
 
             NativeSettingRow(model.L("电脑名称", "Hostname")) {
               HStack(spacing: 6) {
-                TextField("dev", text: $hostname)
+                TextField(effectiveDefaultHostname, text: $hostname)
                   .textFieldStyle(.roundedBorder)
                   .font(.callout.monospaced())
                   .frame(width: NativeMetrics.controlWidth - 34)

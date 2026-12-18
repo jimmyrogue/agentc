@@ -430,6 +430,35 @@ struct VMProxyStatusResponse: Codable, Sendable, Equatable {
   let cachedRouteTimezone: String?
   let cachedRouteLocation: String?
   let cachedRouteCountryCode: String?
+  var routeGeoCache: [String: RouteGeoSnapshot]?
+
+  init(
+    enabled: Bool,
+    mihomoAvailable: Bool,
+    sourceInput: String,
+    selectedNode: String?,
+    landingProxy: String?,
+    nodes: [VMProxyNodeSummary],
+    updatedAt: String?,
+    autoSyncTimezone: Bool,
+    cachedRouteTimezone: String?,
+    cachedRouteLocation: String?,
+    cachedRouteCountryCode: String?,
+    routeGeoCache: [String: RouteGeoSnapshot]? = nil
+  ) {
+    self.enabled = enabled
+    self.mihomoAvailable = mihomoAvailable
+    self.sourceInput = sourceInput
+    self.selectedNode = selectedNode
+    self.landingProxy = landingProxy
+    self.nodes = nodes
+    self.updatedAt = updatedAt
+    self.autoSyncTimezone = autoSyncTimezone
+    self.cachedRouteTimezone = cachedRouteTimezone
+    self.cachedRouteLocation = cachedRouteLocation
+    self.cachedRouteCountryCode = cachedRouteCountryCode
+    self.routeGeoCache = routeGeoCache
+  }
 }
 
 struct ImportProxyRequest: Codable, Sendable, Equatable {
@@ -590,6 +619,82 @@ struct UIServiceError: Error, Sendable {
   }
 }
 
+struct OAuthBrowserLaunchSpec: Equatable, Sendable {
+  let executablePath: String
+  let arguments: [String]
+  let environment: [String: String]
+}
+
+private final class QuotaProxyPool: Sendable {
+  private struct Entry: Sendable {
+    let sidecar: ProxySidecar
+    var lastUsed: Date
+  }
+
+  private let entries = Mutex<[String: Entry]>([:])
+  private let idleTTLSeconds: TimeInterval = 300
+
+  deinit {
+    invalidateAll()
+  }
+
+  func acquire(for config: VMProxyConfig) async throws -> ProxySidecar {
+    let key = config.activeRouteKey
+    let now = Date()
+
+    let (existing, evicted) = entries.withLock { store -> (ProxySidecar?, [ProxySidecar]) in
+      var toStop: [ProxySidecar] = []
+      var staleKeys: [String] = []
+      for (k, entry) in store {
+        if !entry.sidecar.isRunning || now.timeIntervalSince(entry.lastUsed) > idleTTLSeconds {
+          staleKeys.append(k)
+          toStop.append(entry.sidecar)
+        }
+      }
+      for k in staleKeys {
+        store.removeValue(forKey: k)
+      }
+      if var hit = store[key], hit.sidecar.isRunning {
+        hit.lastUsed = now
+        store[key] = hit
+        return (hit.sidecar, toStop)
+      }
+      return (nil, toStop)
+    }
+
+    for dead in evicted {
+      dead.stop()
+    }
+    if let existing {
+      return existing
+    }
+
+    let fresh = try await ProxySidecar.start(config: config, logLevel: "silent")
+    let (winner, loser) = entries.withLock { store -> (ProxySidecar, ProxySidecar?) in
+      if var existingHit = store[key], existingHit.sidecar.isRunning {
+        existingHit.lastUsed = Date()
+        store[key] = existingHit
+        return (existingHit.sidecar, fresh)
+      }
+      store[key] = Entry(sidecar: fresh, lastUsed: Date())
+      return (fresh, nil)
+    }
+    loser?.stop()
+    return winner
+  }
+
+  func invalidateAll() {
+    let all = entries.withLock { store -> [ProxySidecar] in
+      let vals = store.values.map(\.sidecar)
+      store.removeAll()
+      return vals
+    }
+    for sidecar in all {
+      sidecar.stop()
+    }
+  }
+}
+
 final class UIService: Sendable {
   let config: UIServiceConfig
   private struct ActiveWorkspaceState: Sendable {
@@ -601,8 +706,13 @@ final class UIService: Sendable {
   private let stateLock = Mutex<Void>(())
   private let setupState = Mutex(SetupProgressState())
   private let oauthSidecars = Mutex<[String: ProxySidecar]>([:])
+  private let quotaProxyPool = QuotaProxyPool()
 
   deinit {
+    stopOAuthSidecars()
+  }
+
+  func stopOAuthSidecars() {
     let active = oauthSidecars.withLock { dict -> [ProxySidecar] in
       let vals = Array(dict.values)
       dict.removeAll()
@@ -611,6 +721,7 @@ final class UIService: Sendable {
     for sidecar in active {
       sidecar.stop()
     }
+    quotaProxyPool.invalidateAll()
   }
 
   private struct SetupProgressState: Sendable {
@@ -906,6 +1017,8 @@ final class UIService: Sendable {
     cfg.enabled = true
     cfg.updatedAt = ISO8601DateFormatter().string(from: Date())
     try VMProxyStore.save(cfg, to: config.proxyConfigFile)
+    quotaProxyPool.invalidateAll()
+    AgentQuotaService.invalidateCache()
     return makeProxyStatusResponse(cfg)
   }
 
@@ -959,6 +1072,8 @@ final class UIService: Sendable {
     }
     cfg.updatedAt = ISO8601DateFormatter().string(from: Date())
     try VMProxyStore.save(cfg, to: config.proxyConfigFile)
+    quotaProxyPool.invalidateAll()
+    AgentQuotaService.invalidateCache()
     return makeProxyStatusResponse(cfg)
   }
 
@@ -1011,6 +1126,7 @@ final class UIService: Sendable {
     let loc = cached.map {
       [$0.city, $0.country].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
+    let cachedTZ = (cached?.timezone.isEmpty == false) ? cached?.timezone : nil
     return VMProxyStatusResponse(
       enabled: cfg.enabled,
       mihomoAvailable: VMProxyStore.resolveMihomoBinary() != nil,
@@ -1022,9 +1138,10 @@ final class UIService: Sendable {
       },
       updatedAt: cfg.updatedAt,
       autoSyncTimezone: cfg.autoSyncTimezone,
-      cachedRouteTimezone: cached?.timezone,
+      cachedRouteTimezone: cachedTZ,
       cachedRouteLocation: (loc?.isEmpty == false) ? loc : nil,
-      cachedRouteCountryCode: cached?.countryCode
+      cachedRouteCountryCode: cached?.countryCode,
+      routeGeoCache: cfg.routeGeoCache
     )
   }
 
@@ -1816,21 +1933,58 @@ final class UIService: Sendable {
       proxyNode: proxyNode,
       landingProxy: landingProxy
     )
+    quotaProxyPool.invalidateAll()
+    AgentQuotaService.invalidateCache(for: dir.appendingPathComponent("home", isDirectory: true))
     return try listProfiles()
+  }
+
+  static func buildOAuthBrowserLaunchSpec(
+    appPath: String,
+    executablePath: String?,
+    socks5Port: UInt16,
+    browserDataDir: URL,
+    timezone: String,
+    locale: String = OverseasPersona.defaultLocale,
+    baseEnvironment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> OAuthBrowserLaunchSpec {
+    let socksURL = "socks5://127.0.0.1:\(socks5Port)"
+    let browserArgs = [
+      "--proxy-server=\(socksURL)",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--lang=en-US",
+      "--user-data-dir=\(browserDataDir.path)",
+      "--no-first-run",
+      "https://claude.ai",
+    ]
+    let resolvedExecutable: String
+    let resolvedArguments: [String]
+    if let exec = executablePath?.trimmingCharacters(in: .whitespacesAndNewlines), !exec.isEmpty {
+      resolvedExecutable = exec
+      resolvedArguments = browserArgs
+    } else {
+      resolvedExecutable = "/usr/bin/open"
+      resolvedArguments = ["-na", appPath, "--args"] + browserArgs
+    }
+    let effectiveLocale = locale.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      ? "en_US.UTF-8"
+      : locale
+    var env = baseEnvironment
+    env["TZ"] = timezone
+    env["LANG"] = effectiveLocale
+    env["LC_ALL"] = effectiveLocale
+    env["LANGUAGE"] = "en_US:en"
+    return OAuthBrowserLaunchSpec(
+      executablePath: resolvedExecutable,
+      arguments: resolvedArguments,
+      environment: env
+    )
   }
 
   func launchOAuthBrowser(profileName: String) async throws -> String {
     let dir = config.profilesDir.appendingPathComponent(profileName, isDirectory: true)
     let identity = ProfileIdentityStore.loadOrCreate(in: dir)
-    var cfg = VMProxyStore.load(from: config.proxyConfigFile)
-    if let prefNode = identity.preferredProxyNode, !prefNode.isEmpty,
-      cfg.nodes.contains(where: { $0.name == prefNode })
-    {
-      cfg.selectedNode = prefNode
-      if let prefLanding = identity.preferredLandingProxy {
-        cfg.landingProxy = prefLanding == "__none__" ? nil : prefLanding
-      }
-    }
+    let cfg = VMProxyStore.load(from: config.proxyConfigFile).resolved(for: identity)
     guard !cfg.nodes.isEmpty else {
       throw UIServiceError(.badRequest, "No proxy nodes configured.")
     }
@@ -1855,15 +2009,22 @@ final class UIService: Sendable {
       if let appPath = candidates.first(where: { fm.fileExists(atPath: $0) }) {
         let browserDataDir = dir.appendingPathComponent("oauth-browser", isDirectory: true)
         try? fm.createDirectory(at: browserDataDir, withIntermediateDirectories: true)
+        let cachedTZ = cfg.cachedGeo(for: identity)?.timezone
+        let validCachedTZ = (cachedTZ?.isEmpty == false) ? cachedTZ : nil
+        let targetTZ = identity.boundTimezone ?? validCachedTZ ?? OverseasPersona.defaultTimezone
+        let execPath = Bundle(path: appPath)?.executableURL?.path
+        let spec = Self.buildOAuthBrowserLaunchSpec(
+          appPath: appPath,
+          executablePath: execPath,
+          socks5Port: sidecar.socks5Proxy.port,
+          browserDataDir: browserDataDir,
+          timezone: targetTZ,
+          locale: OverseasPersona.defaultLocale
+        )
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        proc.arguments = [
-          "-na", appPath, "--args",
-          "--proxy-server=\(socksURL)",
-          "--user-data-dir=\(browserDataDir.path)",
-          "--no-first-run",
-          "https://claude.ai",
-        ]
+        proc.executableURL = URL(fileURLWithPath: spec.executablePath)
+        proc.arguments = spec.arguments
+        proc.environment = spec.environment
         try proc.run()
         return "\(sidecar.routeLabel) (\(socksURL))"
       }
@@ -2361,8 +2522,22 @@ final class UIService: Sendable {
     guard let details = try? manager.inspect(name: trimmedProfile) else {
       return [:]
     }
+    let cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    let identity = ProfileIdentityStore.loadOrCreate(in: details.path)
+    let effectiveCfg = cfg.resolved(for: identity)
+    let installedVersions = Self.loadCachedAgentVersions(in: details.path)
+
+    var socks5HostPort: String? = nil
+    if effectiveCfg.enabled && !effectiveCfg.nodes.isEmpty {
+      if let sidecar = try? await quotaProxyPool.acquire(for: effectiveCfg) {
+        socks5HostPort = "127.0.0.1:\(sidecar.socks5Proxy.port)"
+      }
+    }
+
     return await AgentQuotaService.fetchQuotas(
       profileHome: details.homeDirectory,
+      socks5Proxy: socks5HostPort,
+      installedVersions: installedVersions,
       force: force
     )
   }

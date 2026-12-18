@@ -13,6 +13,7 @@ enum AgentQuotaStatus: String, Codable, Sendable, Equatable {
   case notSignedIn
   case tokenExpired
   case rateLimited
+  case proxyRequired
   case error
 }
 
@@ -89,6 +90,7 @@ enum AgentQuotaService {
 
   private struct CacheKey: Hashable, Sendable {
     let profileHomePath: String
+    let socks5Proxy: String
   }
 
   private struct CacheEntry: Sendable {
@@ -101,7 +103,8 @@ enum AgentQuotaService {
   static func invalidateCache(for profileHome: URL? = nil) {
     cache.withLock { store in
       if let profileHome {
-        store.removeValue(forKey: CacheKey(profileHomePath: profileHome.path))
+        let targetPath = profileHome.path
+        store = store.filter { $0.key.profileHomePath != targetPath }
       } else {
         store.removeAll()
       }
@@ -110,9 +113,16 @@ enum AgentQuotaService {
 
   static func fetchQuotas(
     profileHome: URL,
+    socks5Proxy: String?,
+    installedVersions: [String: String] = [:],
     force: Bool = false
   ) async -> [String: AgentQuotaSnapshot] {
-    let key = CacheKey(profileHomePath: profileHome.path)
+    let normalizedProxy = socks5Proxy?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let effectiveProxy = (normalizedProxy?.isEmpty == false) ? normalizedProxy : nil
+    let key = CacheKey(
+      profileHomePath: profileHome.path,
+      socks5Proxy: effectiveProxy ?? "none"
+    )
     let now = Date()
     let cachedEntry = cache.withLock { $0[key] }
     if !force, let cachedEntry, now.timeIntervalSince(cachedEntry.fetchedAt) < cacheTTLSeconds {
@@ -120,17 +130,32 @@ enum AgentQuotaService {
     }
 
     let previous = cachedEntry?.snapshots ?? [:]
+    let versions = installedVersions
     let fetched = await withTaskGroup(of: (String, AgentQuotaSnapshot).self) { group in
       group.addTask {
-        let snap = await fetchClaudeQuota(profileHome: profileHome, previous: previous["claude"])
+        let snap = await fetchClaudeQuota(
+          profileHome: profileHome,
+          socks5Proxy: effectiveProxy,
+          installedVersion: versions["claude"],
+          previous: previous["claude"]
+        )
         return ("claude", snap)
       }
       group.addTask {
-        let snap = await fetchCodexQuota(profileHome: profileHome, previous: previous["codex"])
+        let snap = await fetchCodexQuota(
+          profileHome: profileHome,
+          socks5Proxy: effectiveProxy,
+          installedVersion: versions["codex"],
+          previous: previous["codex"]
+        )
         return ("codex", snap)
       }
       group.addTask {
-        let snap = await fetchAntigravityQuota(profileHome: profileHome, previous: previous["agy"])
+        let snap = await fetchAntigravityQuota(
+          profileHome: profileHome,
+          socks5Proxy: effectiveProxy,
+          previous: previous["agy"]
+        )
         return ("agy", snap)
       }
       var result: [String: AgentQuotaSnapshot] = [:]
@@ -146,19 +171,90 @@ enum AgentQuotaService {
     return fetched
   }
 
-  // MARK: - HTTP Session
+  // MARK: - Proxied HTTP via curl
 
-  private static func makeSession() -> URLSession {
-    let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForRequest = 8
-    config.timeoutIntervalForResource = 12
-    return URLSession(configuration: config)
+  private struct CurlHTTPResponse: Sendable {
+    let statusCode: Int
+    let body: Data
+    let error: String?
+  }
+
+  private static func escapeCurlConfigValue(_ raw: String) -> String {
+    raw
+      .replacingOccurrences(of: "\\", with: "\\\\")
+      .replacingOccurrences(of: "\"", with: "\\\"")
+      .replacingOccurrences(of: "\r", with: "")
+      .replacingOccurrences(of: "\n", with: "")
+  }
+
+  private static func performProxiedCurlRequest(
+    url: String,
+    method: String = "GET",
+    socks5Proxy: String,
+    headers: [(String, String)],
+    body: String? = nil
+  ) async -> CurlHTTPResponse {
+    var configLines: [String] = []
+    for (name, value) in headers {
+      configLines.append(
+        "header = \"\(escapeCurlConfigValue(name)): \(escapeCurlConfigValue(value))\""
+      )
+    }
+    let stdinData = Data((configLines.joined(separator: "\n") + "\n").utf8)
+
+    var args = [
+      "-sS",
+      "--max-time", "10",
+      "--max-filesize", "524288",
+      "--socks5-hostname", socks5Proxy,
+      "--config", "-",
+      "-X", method,
+      "-w", "\n%{http_code}",
+    ]
+    if let body {
+      args += ["--data-raw", body]
+    }
+    args.append(url)
+
+    let res = await Task.detached(priority: .utility) {
+      ProxySidecar.runCurlProcess(args: args, stdinData: stdinData)
+    }.value
+
+    if let launchErr = res.launchError {
+      return CurlHTTPResponse(statusCode: 0, body: Data(), error: launchErr)
+    }
+
+    if let lastNewline = res.stdout.lastIndex(of: 0x0A) {
+      let bodyData = res.stdout[..<lastNewline]
+      let codeData = res.stdout[res.stdout.index(after: lastNewline)...]
+      let codeStr = String(decoding: codeData, as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if let code = Int(codeStr), code > 0 {
+        let stderrText = String(decoding: res.stderr, as: UTF8.self)
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+        return CurlHTTPResponse(
+          statusCode: code,
+          body: Data(bodyData),
+          error: res.status == 0 ? nil : (stderrText.isEmpty ? nil : stderrText)
+        )
+      }
+    }
+
+    let errText = String(decoding: res.stderr, as: UTF8.self)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    return CurlHTTPResponse(
+      statusCode: 0,
+      body: res.stdout,
+      error: errText.isEmpty ? "curl exited with status \(res.status)" : errText
+    )
   }
 
   // MARK: - Claude Code
 
   private static func fetchClaudeQuota(
     profileHome: URL,
+    socks5Proxy: String?,
+    installedVersion: String?,
     previous: AgentQuotaSnapshot?
   ) async -> AgentQuotaSnapshot {
     let now = Date()
@@ -200,81 +296,71 @@ enum AgentQuotaService {
       )
     }
 
-    guard let url = URL(string: "https://api.anthropic.com/api/oauth/usage") else {
+    guard let socks5Proxy, !socks5Proxy.isEmpty else {
       return AgentQuotaSnapshot(
         agentId: "claude",
-        status: .error,
+        status: .proxyRequired,
         planLabel: planLabel,
         windows: [],
         source: nil,
-        detail: "Invalid URL",
+        detail: "Proxy required",
         fetchedAt: now
       )
     }
 
-    var req = URLRequest(url: url)
-    req.httpMethod = "GET"
-    req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-    req.setValue("claude-code/2.1.0", forHTTPHeaderField: "User-Agent")
+    let normalizedVer = installedVersion.flatMap(UIService.normalizeVersionString) ?? "2.1.0"
+    let resp = await performProxiedCurlRequest(
+      url: "https://api.anthropic.com/api/oauth/usage",
+      method: "GET",
+      socks5Proxy: socks5Proxy,
+      headers: [
+        ("Authorization", "Bearer \(token)"),
+        ("anthropic-beta", "oauth-2025-04-20"),
+        ("User-Agent", "claude-code/\(normalizedVer)"),
+      ]
+    )
 
-    let session = makeSession()
-    defer { session.invalidateAndCancel() }
-
-    do {
-      let (respData, resp) = try await session.data(for: req)
-      let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
-      if statusCode == 401 || statusCode == 403 {
-        return AgentQuotaSnapshot(
-          agentId: "claude",
-          status: .tokenExpired,
-          planLabel: planLabel,
-          windows: [],
-          source: "api",
-          detail: "HTTP \(statusCode)",
-          fetchedAt: now
-        )
-      }
-      if statusCode == 429 {
-        if let previous, previous.status == .ok, !previous.windows.isEmpty {
-          return previous
-        }
-        return AgentQuotaSnapshot(
-          agentId: "claude",
-          status: .rateLimited,
-          planLabel: planLabel,
-          windows: [],
-          source: "api",
-          detail: "HTTP 429",
-          fetchedAt: now
-        )
-      }
-      guard statusCode == 200 else {
-        return AgentQuotaSnapshot(
-          agentId: "claude",
-          status: .error,
-          planLabel: planLabel,
-          windows: [],
-          source: "api",
-          detail: "HTTP \(statusCode)",
-          fetchedAt: now
-        )
-      }
-      return parseClaudeUsageResponse(data: respData, planLabel: planLabel, now: now)
-    } catch {
+    let statusCode = resp.statusCode
+    if statusCode == 401 || statusCode == 403 {
+      return AgentQuotaSnapshot(
+        agentId: "claude",
+        status: .tokenExpired,
+        planLabel: planLabel,
+        windows: [],
+        source: "api",
+        detail: "HTTP \(statusCode)",
+        fetchedAt: now
+      )
+    }
+    if statusCode == 429 {
       if let previous, previous.status == .ok, !previous.windows.isEmpty {
         return previous
       }
       return AgentQuotaSnapshot(
         agentId: "claude",
-        status: .error,
+        status: .rateLimited,
         planLabel: planLabel,
         windows: [],
         source: "api",
-        detail: error.localizedDescription,
+        detail: "HTTP 429",
         fetchedAt: now
       )
     }
+    if statusCode == 200 {
+      return parseClaudeUsageResponse(data: resp.body, planLabel: planLabel, now: now)
+    }
+    if statusCode == 0, let previous, previous.status == .ok, !previous.windows.isEmpty {
+      return previous
+    }
+    return AgentQuotaSnapshot(
+      agentId: "claude",
+      status: .error,
+      planLabel: planLabel,
+      windows: [],
+      source: "api",
+      detail: statusCode > 0 ? "HTTP \(statusCode)" : (resp.error ?? "Request failed"),
+      fetchedAt: now
+    )
   }
 
   static func parseClaudeUsageResponse(
@@ -353,6 +439,8 @@ enum AgentQuotaService {
 
   private static func fetchCodexQuota(
     profileHome: URL,
+    socks5Proxy: String?,
+    installedVersion: String?,
     previous: AgentQuotaSnapshot?
   ) async -> AgentQuotaSnapshot {
     let now = Date()
@@ -375,46 +463,61 @@ enum AgentQuotaService {
       }
     }
 
-    if let token = accessToken, !token.isEmpty,
-      let url = URL(string: "https://chatgpt.com/backend-api/wham/usage")
-    {
-      var req = URLRequest(url: url)
-      req.httpMethod = "GET"
-      req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-      if let accountId, !accountId.isEmpty {
-        req.setValue(accountId, forHTTPHeaderField: "ChatGPT-Account-Id")
+    let hasAuth = accessToken != nil && !(accessToken?.isEmpty ?? true)
+
+    guard let socks5Proxy, !socks5Proxy.isEmpty else {
+      if let local = parseLatestCodexLocalRateLimits(profileHome: profileHome, now: now) {
+        return local
       }
-      req.setValue("codex-cli/1.0", forHTTPHeaderField: "User-Agent")
+      return AgentQuotaSnapshot(
+        agentId: "codex",
+        status: hasAuth ? .proxyRequired : .notSignedIn,
+        planLabel: nil,
+        windows: [],
+        source: nil,
+        detail: hasAuth ? "Proxy required" : nil,
+        fetchedAt: now
+      )
+    }
 
-      let session = makeSession()
-      defer { session.invalidateAndCancel() }
+    if let token = accessToken, !token.isEmpty {
+      let normalizedVer = installedVersion.flatMap(UIService.normalizeVersionString) ?? "1.0"
+      var headers: [(String, String)] = [
+        ("Authorization", "Bearer \(token)"),
+        ("User-Agent", "codex-cli/\(normalizedVer)"),
+      ]
+      if let accountId, !accountId.isEmpty {
+        headers.append(("ChatGPT-Account-Id", accountId))
+      }
 
-      do {
-        let (respData, resp) = try await session.data(for: req)
-        let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if statusCode == 200 {
-          let parsed = parseCodexUsageResponse(data: respData, now: now)
-          if parsed.status == .ok {
-            return parsed
-          }
-        } else if statusCode == 401 || statusCode == 403 {
-          if let local = parseLatestCodexLocalRateLimits(profileHome: profileHome, now: now) {
-            return local
-          }
-          return AgentQuotaSnapshot(
-            agentId: "codex",
-            status: .tokenExpired,
-            planLabel: nil,
-            windows: [],
-            source: "api",
-            detail: "HTTP \(statusCode)",
-            fetchedAt: now
-          )
-        } else if statusCode == 429, let previous, previous.status == .ok {
-          return previous
+      let resp = await performProxiedCurlRequest(
+        url: "https://chatgpt.com/backend-api/wham/usage",
+        method: "GET",
+        socks5Proxy: socks5Proxy,
+        headers: headers
+      )
+
+      let statusCode = resp.statusCode
+      if statusCode == 200 {
+        let parsed = parseCodexUsageResponse(data: resp.body, now: now)
+        if parsed.status == .ok {
+          return parsed
         }
-      } catch {
-        // Fall through to local JSONL fallback
+      } else if statusCode == 401 || statusCode == 403 {
+        if let local = parseLatestCodexLocalRateLimits(profileHome: profileHome, now: now) {
+          return local
+        }
+        return AgentQuotaSnapshot(
+          agentId: "codex",
+          status: .tokenExpired,
+          planLabel: nil,
+          windows: [],
+          source: "api",
+          detail: "HTTP \(statusCode)",
+          fetchedAt: now
+        )
+      } else if statusCode == 429, let previous, previous.status == .ok {
+        return previous
       }
     }
 
@@ -426,7 +529,6 @@ enum AgentQuotaService {
       return previous
     }
 
-    let hasAuth = accessToken != nil && !(accessToken?.isEmpty ?? true)
     return AgentQuotaSnapshot(
       agentId: "codex",
       status: hasAuth ? .error : .notSignedIn,
@@ -641,6 +743,7 @@ enum AgentQuotaService {
 
   private static func fetchAntigravityQuota(
     profileHome: URL,
+    socks5Proxy: String?,
     previous: AgentQuotaSnapshot?
   ) async -> AgentQuotaSnapshot {
     let now = Date()
@@ -683,63 +786,74 @@ enum AgentQuotaService {
       )
     }
 
+    guard let socks5Proxy, !socks5Proxy.isEmpty else {
+      return AgentQuotaSnapshot(
+        agentId: "agy",
+        status: .proxyRequired,
+        planLabel: planLabel,
+        windows: [],
+        source: nil,
+        detail: "Proxy required",
+        fetchedAt: now
+      )
+    }
+
     let endpoints = [
       "https://daily-cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
       "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels",
     ]
 
-    let session = makeSession()
-    defer { session.invalidateAndCancel() }
-
     var lastStatus = 0
     var lastError: String?
 
     for endpoint in endpoints {
-      guard let url = URL(string: endpoint) else { continue }
-      var req = URLRequest(url: url)
-      req.httpMethod = "POST"
-      req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      req.setValue("antigravity", forHTTPHeaderField: "User-Agent")
-      req.httpBody = Data("{}".utf8)
+      let resp = await performProxiedCurlRequest(
+        url: endpoint,
+        method: "POST",
+        socks5Proxy: socks5Proxy,
+        headers: [
+          ("Authorization", "Bearer \(accessToken)"),
+          ("Content-Type", "application/json"),
+          ("User-Agent", "antigravity"),
+        ],
+        body: "{}"
+      )
 
-      do {
-        let (respData, resp) = try await session.data(for: req)
-        let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        lastStatus = statusCode
-        if statusCode == 401 || statusCode == 403 {
-          return AgentQuotaSnapshot(
-            agentId: "agy",
-            status: .tokenExpired,
-            planLabel: planLabel,
-            windows: [],
-            source: "api",
-            detail: "HTTP \(statusCode)",
-            fetchedAt: now
-          )
+      let statusCode = resp.statusCode
+      lastStatus = statusCode
+      if let err = resp.error {
+        lastError = err
+      }
+      if statusCode == 401 || statusCode == 403 {
+        return AgentQuotaSnapshot(
+          agentId: "agy",
+          status: .tokenExpired,
+          planLabel: planLabel,
+          windows: [],
+          source: "api",
+          detail: "HTTP \(statusCode)",
+          fetchedAt: now
+        )
+      }
+      if statusCode == 429 {
+        if let previous, previous.status == .ok, !previous.windows.isEmpty {
+          return previous
         }
-        if statusCode == 429 {
-          if let previous, previous.status == .ok, !previous.windows.isEmpty {
-            return previous
-          }
-          return AgentQuotaSnapshot(
-            agentId: "agy",
-            status: .rateLimited,
-            planLabel: planLabel,
-            windows: [],
-            source: "api",
-            detail: "HTTP 429",
-            fetchedAt: now
-          )
+        return AgentQuotaSnapshot(
+          agentId: "agy",
+          status: .rateLimited,
+          planLabel: planLabel,
+          windows: [],
+          source: "api",
+          detail: "HTTP 429",
+          fetchedAt: now
+        )
+      }
+      if statusCode == 200 {
+        let parsed = parseAntigravityModelsResponse(data: resp.body, planLabel: planLabel, now: now)
+        if parsed.status == .ok {
+          return parsed
         }
-        if statusCode == 200 {
-          let parsed = parseAntigravityModelsResponse(data: respData, planLabel: planLabel, now: now)
-          if parsed.status == .ok {
-            return parsed
-          }
-        }
-      } catch {
-        lastError = error.localizedDescription
       }
     }
 

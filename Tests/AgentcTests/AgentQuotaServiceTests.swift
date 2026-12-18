@@ -157,4 +157,131 @@ struct AgentQuotaServiceTests {
     let parsedNano = AgentQuotaService.parseISO8601Date("2026-12-11T23:44:33.311264001-05:00")
     #expect(parsedNano != nil)
   }
+
+  @Test("Fails closed with proxyRequired when socks5Proxy is nil and tokens exist")
+  func failsClosedWithoutProxy() async throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent(
+      "agentc-quota-noproxy-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: home, withIntermediateDirectories: true)
+    defer {
+      AgentQuotaService.invalidateCache(for: home)
+      try? fm.removeItem(at: home)
+    }
+
+    // Claude unexpired credentials
+    let claudeDir = home.appendingPathComponent(".claude", isDirectory: true)
+    try fm.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+    let futureMs = Int64((Date().timeIntervalSince1970 + 3600) * 1000)
+    let claudeJSON = """
+      {
+        "claudeAiOauth": {
+          "accessToken": "test-claude-token",
+          "expiresAt": \(futureMs),
+          "subscriptionType": "max",
+          "rateLimitTier": "default_claude_max_5x"
+        }
+      }
+      """
+    try claudeJSON.write(
+      to: claudeDir.appendingPathComponent(".credentials.json"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    // Antigravity unexpired credentials
+    let agyDir = home.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
+    try fm.createDirectory(at: agyDir, withIntermediateDirectories: true)
+    let futureISO = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
+    let agyJSON = """
+      {
+        "auth_method": "pro",
+        "token": {
+          "access_token": "test-agy-token",
+          "expiry": "\(futureISO)"
+        }
+      }
+      """
+    try agyJSON.write(
+      to: agyDir.appendingPathComponent("antigravity-oauth-token"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    // Codex auth without local JSONL sessions
+    let codexDir = home.appendingPathComponent(".codex", isDirectory: true)
+    try fm.createDirectory(at: codexDir, withIntermediateDirectories: true)
+    let codexAuthJSON = """
+      {
+        "tokens": {
+          "access_token": "test-codex-token"
+        }
+      }
+      """
+    try codexAuthJSON.write(
+      to: codexDir.appendingPathComponent("auth.json"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    let quotas = await AgentQuotaService.fetchQuotas(
+      profileHome: home,
+      socks5Proxy: nil,
+      force: true
+    )
+
+    #expect(quotas["claude"]?.status == .proxyRequired)
+    #expect(quotas["claude"]?.planLabel == "Max 5x")
+    #expect(quotas["claude"]?.detail == "Proxy required")
+
+    #expect(quotas["agy"]?.status == .proxyRequired)
+    #expect(quotas["agy"]?.planLabel == "Pro")
+    #expect(quotas["agy"]?.detail == "Proxy required")
+
+    #expect(quotas["codex"]?.status == .proxyRequired)
+    #expect(quotas["codex"]?.detail == "Proxy required")
+  }
+
+  @Test("Returns offline local Codex JSONL rate limits when socks5Proxy is nil")
+  func returnsCodexLocalRateLimitsWithoutProxy() async throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent(
+      "agentc-quota-codex-local-\(UUID().uuidString)", isDirectory: true)
+    let sessionsDir = home.appendingPathComponent(".codex/sessions/2026", isDirectory: true)
+    try fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+    defer {
+      AgentQuotaService.invalidateCache(for: home)
+      try? fm.removeItem(at: home)
+    }
+
+    let codexAuth = #"{"tokens":{"access_token":"test-codex-token"}}"#
+    try codexAuth.write(
+      to: home.appendingPathComponent(".codex/auth.json"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    let jsonl = """
+      {"type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":20,"window_minutes":300,"resets_at":1797507600},"secondary":{"used_percent":35,"window_minutes":10080,"resets_at":1797939600}}}}
+      """
+    try jsonl.write(
+      to: sessionsDir.appendingPathComponent("session-1.jsonl"),
+      atomically: true,
+      encoding: .utf8
+    )
+
+    let quotas = await AgentQuotaService.fetchQuotas(
+      profileHome: home,
+      socks5Proxy: nil,
+      force: true
+    )
+
+    #expect(quotas["codex"]?.status == .ok)
+    #expect(quotas["codex"]?.source == "local")
+    #expect(quotas["codex"]?.windows.count == 2)
+    #expect(quotas["codex"]?.windows[0].remainingPercent == 80.0)
+    #expect(quotas["codex"]?.windows[1].remainingPercent == 65.0)
+    #expect(quotas["claude"]?.status == .notSignedIn)
+    #expect(quotas["agy"]?.status == .notSignedIn)
+  }
 }

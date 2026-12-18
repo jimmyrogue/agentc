@@ -8,8 +8,18 @@
 /// a git directory outside the mounted workspace, and computes a safe container
 /// mount for that common git directory so git operations work seamlessly inside
 /// the container without exposing the main repository's working tree.
-enum GitWorktreeResolver {
+public enum GitWorktreeResolver {
   private static let maxGitPointerBytes = 4096
+
+  /// Returns `true` when `<canonicalRoot>/.git` is a regular `gitdir:` pointer file
+  /// pointing to an absolute host path starting with `/`.
+  public static func hasAbsoluteHostGitPointer(at canonicalRoot: URL) -> Bool {
+    let dotGitPath = canonicalRoot.appendingPathComponent(".git").path
+    guard let rawGitDir = readGitDirPointer(atPath: dotGitPath) else {
+      return false
+    }
+    return rawGitDir.hasPrefix("/")
+  }
 
   /// Resolve automatic mounts for an external git common directory, if needed.
   ///

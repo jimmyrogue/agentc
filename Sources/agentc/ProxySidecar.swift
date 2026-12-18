@@ -61,6 +61,27 @@ struct VMProxyConfig: Codable, Sendable, Equatable {
     "\(selectedNode ?? "")->\(landingProxy ?? "")"
   }
 
+  func resolved(for identity: ProfileIdentity?) -> VMProxyConfig {
+    var copy = self
+    guard let identity else { return copy }
+    if let prefNode = identity.preferredProxyNode?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !prefNode.isEmpty,
+      copy.nodes.contains(where: { $0.name == prefNode })
+    {
+      copy.selectedNode = prefNode
+    }
+    if let prefLanding = identity.preferredLandingProxy?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !prefLanding.isEmpty
+    {
+      copy.landingProxy = prefLanding == "__none__" ? nil : prefLanding
+    }
+    return copy
+  }
+
+  func cachedGeo(for identity: ProfileIdentity?) -> RouteGeoSnapshot? {
+    routeGeoCache[resolved(for: identity).activeRouteKey]
+  }
+
   init(
     enabled: Bool = false,
     sourceInput: String = "",
@@ -931,6 +952,10 @@ final class ProxySidecar: Sendable {
     stop()
   }
 
+  var isRunning: Bool {
+    !stopped.withLock { $0 } && process.isRunning
+  }
+
   func readCapturedLogs() -> String {
     guard let logFile, let text = try? String(contentsOf: logFile, encoding: .utf8) else {
       return ""
@@ -1009,9 +1034,63 @@ final class ProxySidecar: Sendable {
     }
   }
 
+  static func buildMihomoConfig(
+    socksPort: UInt16,
+    dnsPort: UInt16?,
+    proxies: [[String: Any]],
+    primaryName: String,
+    finalExitName: String,
+    logLevel: String,
+    useDoH: Bool,
+    usePrimaryDNSFallback: Bool
+  ) -> [String: Any] {
+    var config: [String: Any] = [
+      "socks-port": Int(socksPort),
+      "bind-address": "127.0.0.1",
+      "allow-lan": false,
+      "mode": "rule",
+      "log-level": logLevel,
+      "ipv6": false,
+      "proxies": proxies,
+    ]
+    if useDoH, let dnsPort {
+      config["dns"] = [
+        "enable": true,
+        "listen": "127.0.0.1:\(dnsPort)",
+        "ipv6": false,
+        "enhanced-mode": "normal",
+        "proxy-server-nameserver": ["system"],
+        "direct-nameserver": ["system"],
+        "nameserver": [
+          "https://1.1.1.1/dns-query#\(finalExitName)",
+          "https://8.8.8.8/dns-query#\(finalExitName)",
+        ],
+      ] as [String: Any]
+      config["rules"] = [
+        "AND,((IP-CIDR,127.0.0.1/32,no-resolve),(DST-PORT,\(dnsPort))),DIRECT",
+        "MATCH,\(finalExitName)",
+      ]
+    } else {
+      let rules: [String] =
+        usePrimaryDNSFallback
+        ? ["DST-PORT,53,\(primaryName)", "MATCH,\(finalExitName)"]
+        : ["MATCH,\(finalExitName)"]
+      config["rules"] = rules
+    }
+    return config
+  }
+
+  static func serializeMihomoConfig(_ config: [String: Any]) throws -> Data {
+    try JSONSerialization.data(
+      withJSONObject: config,
+      options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    )
+  }
+
   static func start(
     config: VMProxyConfig,
     dns: SOCKS5DNS = .default,
+    useDoH: Bool = true,
     logLevel: String = "silent",
     sessionId: String? = nil,
     workspacePath: String? = nil,
@@ -1071,6 +1150,15 @@ final class ProxySidecar: Sendable {
     }
 
     let port = try allocateEphemeralLoopbackPort()
+    let effectiveUseDoH = useDoH && dns == .default
+    var dnsPort: UInt16? = nil
+    if effectiveUseDoH {
+      var candidate = try allocateEphemeralLoopbackPort()
+      if candidate == port {
+        candidate = try allocateEphemeralLoopbackPort()
+      }
+      dnsPort = candidate
+    }
     let workDir = FileManager.default.temporaryDirectory
       .appendingPathComponent("agentc-proxy-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
@@ -1080,27 +1168,24 @@ final class ProxySidecar: Sendable {
 
     // YAML 1.2 is a strict superset of JSON; writing JSON avoids YAML escaping issues
     // and enforces 100% proxy routing with zero DIRECT rules.
-    // Prefer routing DNS through finalExitName so GeoDNS answers match the exit IP;
-    // only fall back to primaryName for port 53 when the landing proxy is known to block port 53.
+    // In DoH mode, Mihomo's local DNS listener forwards HTTPS/443 queries through finalExitName
+    // so residential proxies that block port 53 still resolve GeoDNS at the exit IP.
     let cachedBlocksDNS53 = config.routeGeoCache[config.activeRouteKey]?.landingBlocksDNS53 == true
-    let usePrimaryDNSFallback = finalExitName != primaryName && (forcePrimaryDNS || cachedBlocksDNS53)
-    let rules: [String] =
-      usePrimaryDNSFallback
-      ? ["DST-PORT,53,\(primaryName)", "MATCH,\(finalExitName)"]
-      : ["MATCH,\(finalExitName)"]
-    let mihomoConfig: [String: Any] = [
-      "socks-port": Int(port),
-      "bind-address": "127.0.0.1",
-      "allow-lan": false,
-      "mode": "rule",
-      "log-level": logLevel,
-      "ipv6": false,
-      "proxies": proxies,
-      "rules": rules,
-    ]
+    let usePrimaryDNSFallback =
+      !effectiveUseDoH && finalExitName != primaryName && (forcePrimaryDNS || cachedBlocksDNS53)
+    let mihomoConfig = buildMihomoConfig(
+      socksPort: port,
+      dnsPort: dnsPort,
+      proxies: proxies,
+      primaryName: primaryName,
+      finalExitName: finalExitName,
+      logLevel: logLevel,
+      useDoH: effectiveUseDoH,
+      usePrimaryDNSFallback: usePrimaryDNSFallback
+    )
 
     let configFile = workDir.appendingPathComponent("config.yaml")
-    let configData = try JSONSerialization.data(withJSONObject: mihomoConfig, options: [.prettyPrinted])
+    let configData = try serializeMihomoConfig(mihomoConfig)
     try configData.write(to: configFile, options: .atomic)
     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configFile.path)
 
@@ -1137,12 +1222,25 @@ final class ProxySidecar: Sendable {
     try? "\(proc.processIdentifier)\n".write(
       to: workDir.appendingPathComponent("mihomo.pid"), atomically: true, encoding: .utf8)
 
-    let ready = await waitForLoopbackPort(port: port, process: proc, timeoutSeconds: 4.0)
+    let ready = await waitForLoopbackPort(
+      port: port,
+      dnsPort: dnsPort,
+      process: proc,
+      timeoutSeconds: 4.0
+    )
     guard ready else {
-      if proc.isRunning { proc.terminate() }
-      let errText =
+      if proc.isRunning {
+        proc.terminate()
+        proc.waitUntilExit()
+      }
+      var errText =
         logFileURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) }?
         .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if errText.isEmpty, let pipe = logPipe {
+        try? pipe.fileHandleForWriting.close()
+        let raw = pipe.fileHandleForReading.readDataToEndOfFile()
+        errText = String(decoding: raw, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      }
       try? FileManager.default.removeItem(at: workDir)
       throw ProxySidecarError.startupFailed(
         errText.isEmpty ? "Timed out waiting for local SOCKS5 port \(port)." : errText
@@ -1197,9 +1295,15 @@ final class ProxySidecar: Sendable {
       telemetryTask = nil
     }
 
+    let effectiveDNS: SOCKS5DNS
+    if let dnsPort {
+      effectiveDNS = try SOCKS5DNS(url: "tcp://127.0.0.1:\(dnsPort)")
+    } else {
+      effectiveDNS = dns
+    }
     let socks = try SOCKS5Proxy(
       url: "socks5://127.0.0.1:\(port)",
-      dns: dns,
+      dns: effectiveDNS,
       routeLabel: routeLabel
     )
     let sidecar = ProxySidecar(
@@ -1212,26 +1316,39 @@ final class ProxySidecar: Sendable {
       logTask: telemetryTask
     )
 
-    // For chained proxies whose port-53 support hasn't been probed yet, verify DNS
+    // For non-DoH chained proxies whose port-53 support hasn't been probed yet, verify DNS
     // over the landing node once; if the residential proxy blocks port 53, transparently
     // restart with port-53 routed via primaryName and remember that in routeGeoCache.
-    if finalExitName != primaryName && !forcePrimaryDNS
+    if !effectiveUseDoH && finalExitName != primaryName && !forcePrimaryDNS
       && config.routeGeoCache[config.activeRouteKey]?.landingBlocksDNS53 == nil
     {
+      let probeHost = effectiveDNS.host
+      let probePort = effectiveDNS.port
       let dnsOK = await Task.detached {
-        probeDNSOverSOCKS5(port: port).0
+        probeDNSOverSOCKS5(port: port, dnsHost: probeHost, dnsPort: probePort).0
       }.value
       var latest = VMProxyStore.load()
       if var snap = latest.routeGeoCache[config.activeRouteKey] {
         snap.landingBlocksDNS53 = !dnsOK
         latest.routeGeoCache[config.activeRouteKey] = snap
-        try? VMProxyStore.save(latest)
+      } else {
+        latest.routeGeoCache[config.activeRouteKey] = RouteGeoSnapshot(
+          exitIP: nil,
+          country: nil,
+          countryCode: nil,
+          city: nil,
+          timezone: "",
+          updatedAt: "",
+          landingBlocksDNS53: !dnsOK
+        )
       }
+      try? VMProxyStore.save(latest)
       if !dnsOK {
         sidecar.stop()
         return try await start(
           config: config,
           dns: dns,
+          useDoH: useDoH,
           logLevel: logLevel,
           sessionId: sessionId,
           workspacePath: workspacePath,
@@ -1281,10 +1398,12 @@ final class ProxySidecar: Sendable {
     defer { sidecar.stop() }
 
     let port = sidecar.socks5Proxy.port
+    let dnsHost = sidecar.socks5Proxy.dns.host
+    let dnsPort = sidecar.socks5Proxy.dns.port
     let route = sidecar.routeLabel
 
     async let dnsTask: (Bool, Int?, String?) = Task.detached {
-      probeDNSOverSOCKS5(port: port)
+      probeDNSOverSOCKS5(port: port, dnsHost: dnsHost, dnsPort: dnsPort)
     }.value
 
     async let intelTask: IPIntelProbeResult = Task.detached {
@@ -1378,7 +1497,15 @@ final class ProxySidecar: Sendable {
     return nil
   }
 
-  private static func probeDNSOverSOCKS5(port: UInt16) -> (Bool, Int?, String?) {
+  private static func probeDNSOverSOCKS5(
+    port: UInt16,
+    dnsHost: String = "1.1.1.1",
+    dnsPort: UInt16 = 53
+  ) -> (Bool, Int?, String?) {
+    let octets = dnsHost.split(separator: ".").compactMap { UInt8($0) }
+    guard octets.count == 4 else {
+      return (false, nil, "Invalid DNS IPv4 host \(dnsHost)")
+    }
     let start = DispatchTime.now()
     let fd = socket(AF_INET, SOCK_STREAM, 0)
     guard fd >= 0 else { return (false, nil, "socket failed") }
@@ -1430,13 +1557,19 @@ final class ProxySidecar: Sendable {
       return out
     }
 
-    // SOCKS5 no-auth greeting + CONNECT 1.1.1.1:53
+    // SOCKS5 no-auth greeting + CONNECT <dnsHost>:<dnsPort>
+    let dnsPortHi = UInt8((dnsPort >> 8) & 0xFF)
+    let dnsPortLo = UInt8(dnsPort & 0xFF)
     guard sendAll([0x05, 0x01, 0x00]),
       let greet = recvExact(2), greet == [0x05, 0x00],
-      sendAll([0x05, 0x01, 0x00, 0x01, 1, 1, 1, 1, 0x00, 0x35]),
+      sendAll([
+        0x05, 0x01, 0x00, 0x01,
+        octets[0], octets[1], octets[2], octets[3],
+        dnsPortHi, dnsPortLo,
+      ]),
       let rep = recvExact(10), rep[0] == 0x05, rep[1] == 0x00
     else {
-      return (false, nil, "SOCKS5 handshake to 1.1.1.1:53 failed")
+      return (false, nil, "SOCKS5 handshake to \(dnsHost):\(dnsPort) failed")
     }
 
     // DNS A query for antigravity.google over TCP (2-byte length prefix)
@@ -1451,7 +1584,7 @@ final class ProxySidecar: Sendable {
     guard sendAll([lenHi, lenLo] + dnsQuery),
       let hdr = recvExact(2)
     else {
-      return (false, nil, "DNS 1.1.1.1:53 closed or timed out")
+      return (false, nil, "DNS \(dnsHost):\(dnsPort) closed or timed out")
     }
     let respLen = Int(hdr[0]) << 8 | Int(hdr[1])
     guard respLen >= 12, recvExact(respLen) != nil else {
@@ -1461,14 +1594,38 @@ final class ProxySidecar: Sendable {
     return (true, elapsedMs, nil)
   }
 
+  static func buildCurlProxyConfig(username: String, password: String) -> Data {
+    func escape(_ raw: String) -> String {
+      raw
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+        .replacingOccurrences(of: "\r", with: "")
+        .replacingOccurrences(of: "\n", with: "")
+    }
+    let line = "proxy-user = \"\(escape(username)):\(escape(password))\"\n"
+    return Data(line.utf8)
+  }
+
   /// Runs `/usr/bin/curl` while draining stdout and stderr concurrently so
   /// responses larger than the 64 KiB pipe buffer can never deadlock `waitUntilExit()`.
-  private static func runCurlProcess(args: [String]) -> (status: Int32, stdout: Data, stderr: Data, launchError: String?) {
+  static func runCurlProcess(
+    args: [String],
+    stdinData: Data? = nil
+  ) -> (status: Int32, stdout: Data, stderr: Data, launchError: String?) {
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
     proc.arguments = args
     let outPipe = Pipe()
     let errPipe = Pipe()
+    let inPipe: Pipe?
+    if stdinData != nil {
+      let pipe = Pipe()
+      proc.standardInput = pipe
+      inPipe = pipe
+    } else {
+      proc.standardInput = FileHandle.nullDevice
+      inPipe = nil
+    }
     proc.standardOutput = outPipe
     proc.standardError = errPipe
     do {
@@ -1479,6 +1636,17 @@ final class ProxySidecar: Sendable {
     let outBox = Mutex<Data>(Data())
     let errBox = Mutex<Data>(Data())
     let group = DispatchGroup()
+    if let inPipe, let stdinData {
+      group.enter()
+      DispatchQueue.global(qos: .utility).async {
+        let writer = inPipe.fileHandleForWriting
+        if !stdinData.isEmpty {
+          try? writer.write(contentsOf: stdinData)
+        }
+        try? writer.close()
+        group.leave()
+      }
+    }
     group.enter()
     DispatchQueue.global(qos: .utility).async {
       let d = outPipe.fileHandleForReading.readDataToEndOfFile()
@@ -1662,13 +1830,16 @@ final class ProxySidecar: Sendable {
 
   private static func waitForLoopbackPort(
     port: UInt16,
+    dnsPort: UInt16? = nil,
     process: Process,
     timeoutSeconds: Double
   ) async -> Bool {
     let deadline = Date().addingTimeInterval(timeoutSeconds)
     while Date() < deadline {
       if !process.isRunning { return false }
-      if canConnectLoopback(port: port) { return true }
+      let socksReady = canConnectLoopback(port: port)
+      let dnsReady = dnsPort.map { canConnectLoopback(port: $0) } ?? true
+      if socksReady && dnsReady { return true }
       try? await Task.sleep(for: .milliseconds(60))
     }
     return false
@@ -1710,15 +1881,8 @@ struct PersonaDetectionResult: Codable, Sendable {
 }
 
 extension ProxySidecar {
-  private static let hostnamePrefixes = [
-    "mbp", "studio", "devbox", "workstation", "laptop", "air", "mini", "macbook", "thinkpad",
-    "desktop",
-  ]
-
   static func randomHostname() -> String {
-    let prefix = hostnamePrefixes.randomElement() ?? "workstation"
-    let suffix = String(format: "%04x", UInt16.random(in: 0x1000...0xffff))
-    return "\(prefix)-\(suffix)"
+    ProfileIdentity.randomHostname()
   }
 
   /// Maps exit country code to a container-safe UTF-8 locale.
@@ -1742,6 +1906,7 @@ extension ProxySidecar {
     let generatedHost = randomHostname()
     var sidecar: ProxySidecar?
     var socksArg: String?
+    var socksCreds: (String, String)? = nil
     var routeLabel = "Direct"
 
     if config.enabled {
@@ -1766,30 +1931,43 @@ extension ProxySidecar {
       }
     } else if let raw = customSocks5?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
       routeLabel = raw
-      var stripped = raw
-      for scheme in ["socks5h://", "socks5://"] where stripped.lowercased().hasPrefix(scheme) {
-        stripped = String(stripped.dropFirst(scheme.count))
+      if let comps = URLComponents(string: raw.contains("://") ? raw : "socks5://\(raw)"),
+        let host = comps.host, !host.isEmpty,
+        let port = comps.port
+      {
+        socksArg = "\(host):\(port)"
+        if let user = comps.user, !user.isEmpty, let pass = comps.password {
+          socksCreds = (user, pass)
+        }
+      } else {
+        var stripped = raw
+        for scheme in ["socks5h://", "socks5://"] where stripped.lowercased().hasPrefix(scheme) {
+          stripped = String(stripped.dropFirst(scheme.count))
+        }
+        socksArg = stripped
       }
-      socksArg = stripped
     }
 
     defer { sidecar?.stop() }
 
     let capturedSocks = socksArg
+    let capturedCreds = socksCreds
     let geo = await Task.detached {
-      probeGeoOverProxy(socks5HostPort: capturedSocks)
+      probeGeoOverProxy(socks5HostPort: capturedSocks, credentials: capturedCreds)
     }.value
 
     if let geo = geo.info {
       if config.enabled, let tz = geo.timezone, !tz.isEmpty {
         var latest = VMProxyStore.load(from: configURL)
+        let existingBlocks53 = latest.routeGeoCache[config.activeRouteKey]?.landingBlocksDNS53
         latest.routeGeoCache[config.activeRouteKey] = RouteGeoSnapshot(
           exitIP: geo.ip,
           country: geo.country,
           countryCode: geo.countryCode,
           city: geo.city,
           timezone: tz,
-          updatedAt: ISO8601DateFormatter().string(from: Date())
+          updatedAt: ISO8601DateFormatter().string(from: Date()),
+          landingBlocksDNS53: existingBlocks53
         )
         try? VMProxyStore.save(latest, to: configURL)
       }
@@ -1833,6 +2011,7 @@ extension ProxySidecar {
   ) async -> RouteGeoSnapshot? {
     let key = config.activeRouteKey
     if let cached = config.routeGeoCache[key],
+      !cached.timezone.isEmpty,
       let date = ISO8601DateFormatter().date(from: cached.updatedAt),
       Date().timeIntervalSince(date) < maxCacheAgeSeconds
     {
@@ -1843,7 +2022,10 @@ extension ProxySidecar {
       probeGeoOverProxy(socks5HostPort: "127.0.0.1:\(port)")
     }.value
     guard let info = geo.info, let tz = info.timezone, !tz.isEmpty else {
-      return maxCacheAgeSeconds >= 7 * 86400 ? config.routeGeoCache[key] : nil
+      if maxCacheAgeSeconds >= 7 * 86400, let cached = config.routeGeoCache[key], !cached.timezone.isEmpty {
+        return cached
+      }
+      return nil
     }
     let existingBlocks53 = config.routeGeoCache[key]?.landingBlocksDNS53
     let snapshot = RouteGeoSnapshot(
@@ -1865,8 +2047,14 @@ extension ProxySidecar {
   /// or project-level `socks5Proxy`) so timezone sync and `strictRegionGuard` apply equally.
   static func probeGeoOverExternalSOCKS5(socks5Proxy: SOCKS5Proxy) async -> RouteGeoSnapshot? {
     let hostPort = "\(socks5Proxy.host):\(socks5Proxy.port)"
+    let credentials: (String, String)? =
+      if let u = socks5Proxy.username, let p = socks5Proxy.password {
+        (u, p)
+      } else {
+        nil
+      }
     let geo = await Task.detached {
-      probeGeoOverProxy(socks5HostPort: hostPort)
+      probeGeoOverProxy(socks5HostPort: hostPort, credentials: credentials)
     }.value
     guard let info = geo.info, let tz = info.timezone, !tz.isEmpty else {
       return nil
@@ -1889,8 +2077,15 @@ extension ProxySidecar {
     let timezone: String?
   }
 
-  private static func probeGeoOverProxy(socks5HostPort: String?) -> (info: GeoInfo?, error: String?) {
-    if let res = fetchGeoJSON(url: "https://ipwho.is/", socks5HostPort: socks5HostPort) {
+  private static func probeGeoOverProxy(
+    socks5HostPort: String?,
+    credentials: (String, String)? = nil
+  ) -> (info: GeoInfo?, error: String?) {
+    if let res = fetchGeoJSON(
+      url: "https://ipwho.is/",
+      socks5HostPort: socks5HostPort,
+      credentials: credentials
+    ) {
       if (res["success"] as? Bool) != false,
         let tzObj = res["timezone"] as? [String: Any],
         let tz = tzObj["id"] as? String, !tz.isEmpty
@@ -1910,7 +2105,8 @@ extension ProxySidecar {
 
     if let res = fetchGeoJSON(
       url: "http://ip-api.com/json/?fields=status,message,country,countryCode,city,timezone,query",
-      socks5HostPort: socks5HostPort
+      socks5HostPort: socks5HostPort,
+      credentials: credentials
     ) {
       if (res["status"] as? String) == "success",
         let tz = res["timezone"] as? String, !tz.isEmpty
@@ -1934,13 +2130,22 @@ extension ProxySidecar {
     return (nil, "Could not resolve exit IP geolocation over current route")
   }
 
-  private static func fetchGeoJSON(url: String, socks5HostPort: String?) -> [String: Any]? {
+  private static func fetchGeoJSON(
+    url: String,
+    socks5HostPort: String?,
+    credentials: (String, String)? = nil
+  ) -> [String: Any]? {
     var args = ["-sS", "--max-time", "10", "--max-filesize", "65536"]
+    var stdinData: Data? = nil
     if let socks5HostPort, !socks5HostPort.isEmpty {
       args += ["--socks5-hostname", socks5HostPort]
+      if let (user, pass) = credentials {
+        args += ["--config", "-"]
+        stdinData = buildCurlProxyConfig(username: user, password: pass)
+      }
     }
     args.append(url)
-    let res = runCurlProcess(args: args)
+    let res = runCurlProcess(args: args, stdinData: stdinData)
     guard res.launchError == nil, res.status == 0 else { return nil }
     return (try? JSONSerialization.jsonObject(with: res.stdout)) as? [String: Any]
   }

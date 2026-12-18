@@ -533,7 +533,46 @@
       showToast(L("已为账号方案「\(name)」生成新设备指纹", "Reset device identity for \(name)"))
     }
 
-    /// Lightweight preflight consistency checks across Proxy, Profile bound region, and guest TZ.
+    func effectiveRouteNodeName(for identity: ProfileIdentity?) -> String? {
+      guard let proxy = proxyStatus else { return nil }
+      if let prefNode = identity?.preferredProxyNode?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !prefNode.isEmpty,
+        proxy.nodes.contains(where: { $0.name == prefNode })
+      {
+        return prefNode
+      }
+      return proxy.selectedNode
+    }
+
+    func effectiveRouteGeo(for identity: ProfileIdentity?) -> RouteGeoSnapshot? {
+      guard let proxy = proxyStatus else { return nil }
+      let selected = effectiveRouteNodeName(for: identity)
+      var landing = proxy.landingProxy
+      if let prefLanding = identity?.preferredLandingProxy?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !prefLanding.isEmpty
+      {
+        landing = prefLanding == "__none__" ? nil : prefLanding
+      }
+      let key = "\(selected ?? "")->\(landing ?? "")"
+      if let snap = proxy.routeGeoCache?[key] {
+        return snap
+      }
+      if selected == proxy.selectedNode && landing == proxy.landingProxy,
+        (proxy.cachedRouteCountryCode != nil || proxy.cachedRouteTimezone != nil)
+      {
+        return RouteGeoSnapshot(
+          exitIP: nil,
+          country: nil,
+          countryCode: proxy.cachedRouteCountryCode,
+          city: nil,
+          timezone: proxy.cachedRouteTimezone ?? "",
+          updatedAt: ""
+        )
+      }
+      return nil
+    }
+
+    /// Lightweight preflight consistency checks across Proxy, Profile bound region, guest TZ, and git worktree paths.
     var preflightWarnings: [String] {
       var warnings: [String] = []
       let proxyEnabled = proxyStatus?.enabled == true
@@ -541,43 +580,52 @@
 
       if !proxyEnabled && !hasCustomSocks {
         warnings.append(L("未开启网络代理，当前将以本机直连运行。", "Network Proxy and SOCKS5 are off; VM will use direct host network."))
-        return warnings
-      }
-
-      if proxyEnabled,
-        let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty,
-        ProxySidecar.unsupportedRegionCodes.contains(routeCC)
-      {
-        warnings.append(
-          L(
-            "高危地区警告：当前代理出口位于 \(routeCC)，不在 Anthropic 支持地区名单内，请切换海外节点。",
-            "Unsupported region: current proxy exits in \(routeCC), which is not supported by Anthropic."
+      } else if proxyEnabled {
+        let routeGeo = effectiveRouteGeo(for: activeProfileIdentity)
+        if let routeCC = routeGeo?.countryCode?.uppercased(), !routeCC.isEmpty,
+          ProxySidecar.unsupportedRegionCodes.contains(routeCC)
+        {
+          warnings.append(
+            L(
+              "高危地区警告：当前代理出口位于 \(routeCC)，不在 Anthropic 支持地区名单内，请切换海外节点。",
+              "Unsupported region: current proxy exits in \(routeCC), which is not supported by Anthropic."
+            )
           )
-        )
-      }
+        }
 
-      if proxyEnabled,
-        let boundCC = activeProfileIdentity?.boundCountryCode?.uppercased(), !boundCC.isEmpty,
-        let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty,
-        boundCC != routeCC
-      {
-        warnings.append(
-          L(
-            "跨区提醒：账号方案「\(activeProfileName)」历史绑定地区为 \(boundCC)，当前出口为 \(routeCC)，建议切回同区节点或新建独立账号。",
-            "Region mismatch: Profile '\(activeProfileName)' was bound to \(boundCC), current route exits in \(routeCC)."
+        if let boundCC = activeProfileIdentity?.boundCountryCode?.uppercased(), !boundCC.isEmpty,
+          let routeCC = routeGeo?.countryCode?.uppercased(), !routeCC.isEmpty,
+          boundCC != routeCC
+        {
+          warnings.append(
+            L(
+              "跨区提醒：账号方案「\(activeProfileName)」历史绑定地区为 \(boundCC)，当前出口为 \(routeCC)，建议切回同区节点或新建独立账号。",
+              "Region mismatch: Profile '\(activeProfileName)' was bound to \(boundCC), current route exits in \(routeCC)."
+            )
           )
-        )
+        }
+
+        if let explicitTZ = project?.settings.agent?.timezone, !explicitTZ.isEmpty,
+          let routeTZ = routeGeo?.timezone, !routeTZ.isEmpty,
+          explicitTZ != routeTZ
+        {
+          warnings.append(
+            L(
+              "时区不一致：手动时区为 \(explicitTZ)，当前线路时区为 \(routeTZ)。",
+              "Timezone mismatch: manual TZ (\(explicitTZ)) differs from route TZ (\(routeTZ))."
+            )
+          )
+        }
       }
 
-      if proxyEnabled,
-        let explicitTZ = project?.settings.agent?.timezone, !explicitTZ.isEmpty,
-        let routeTZ = proxyStatus?.cachedRouteTimezone, !routeTZ.isEmpty,
-        explicitTZ != routeTZ
+      let wsPath = activeWorkspacePath
+      if !wsPath.isEmpty,
+        GitWorktreeResolver.hasAbsoluteHostGitPointer(at: URL(fileURLWithPath: wsPath))
       {
         warnings.append(
           L(
-            "时区不一致：手动时区为 \(explicitTZ)，当前线路时区为 \(routeTZ)。",
-            "Timezone mismatch: manual TZ (\(explicitTZ)) differs from route TZ (\(routeTZ))."
+            "Worktree 宿主机路径暴露：当前目录 .git 指向绝对宿主机路径，建议运行 `git worktree repair --relative-paths` 转为相对路径。",
+            "Worktree host path exposure: .git points to an absolute host path; run `git worktree repair --relative-paths`."
           )
         )
       }
@@ -586,24 +634,35 @@
 
     func launchBlockReason(for workspacePath: String) -> String? {
       let proj = loadProject(for: workspacePath)
-      guard proj?.settings.agent?.strictRegionGuard == true else { return nil }
+      let profName = (proj?.settings.agent?.profile?.isEmpty == false) ? proj!.settings.agent!.profile! : "default"
+      let identity = service.getProfileIdentity(profileName: profName)
       let proxyEnabled = proxyStatus?.enabled == true
       let hasCustomSocks = !(proj?.settings.agent?.socks5Proxy ?? "").isEmpty
+
+      if let boundCC = identity.boundCountryCode?.uppercased(), !boundCC.isEmpty,
+        !proxyEnabled && !hasCustomSocks
+      {
+        return L(
+          "账号方案「\(profName)」已绑定地区 \(boundCC)，未开启代理已拦截启动，防止本机 IP 直连。",
+          "Launch blocked: profile '\(profName)' is bound to \(boundCC), enable proxy to prevent direct host IP connection."
+        )
+      }
+
+      guard proj?.settings.agent?.strictRegionGuard == true else { return nil }
       if !proxyEnabled && !hasCustomSocks {
         return L("已开启启动保护：请先开启网络代理或配置 SOCKS5。", "Launch blocked: enable Network Proxy or configure SOCKS5 first.")
       }
-      if proxyEnabled, (proxyStatus?.selectedNode ?? "").isEmpty {
+      if proxyEnabled, (effectiveRouteNodeName(for: identity) ?? "").isEmpty {
         return L("已开启启动保护：当前未选择可用代理节点。", "Launch blocked: no proxy node selected.")
       }
       if proxyEnabled {
-        guard let routeCC = proxyStatus?.cachedRouteCountryCode?.uppercased(), !routeCC.isEmpty else {
+        let routeGeo = effectiveRouteGeo(for: identity)
+        guard let routeCC = routeGeo?.countryCode?.uppercased(), !routeCC.isEmpty else {
           return L("已开启启动保护：当前线路尚未探测出口地区，请先在「网络代理」检测连通性。", "Launch blocked: exit region not yet verified. Run a connectivity check in Network Proxy first.")
         }
         if ProxySidecar.unsupportedRegionCodes.contains(routeCC) {
           return L("已拦截启动：当前出口地区 \(routeCC) 不在支持名单内，请先切换节点。", "Launch blocked: exit region \(routeCC) is unsupported.")
         }
-        let profName = (proj?.settings.agent?.profile?.isEmpty == false) ? proj!.settings.agent!.profile! : "default"
-        let identity = service.getProfileIdentity(profileName: profName)
         if let boundCC = identity.boundCountryCode?.uppercased(), !boundCC.isEmpty, boundCC != routeCC {
           return L("已拦截启动：账号方案「\(profName)」绑定地区为 \(boundCC)，与当前出口 \(routeCC) 不一致。", "Launch blocked: profile '\(profName)' is bound to \(boundCC), current exit is \(routeCC).")
         }

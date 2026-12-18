@@ -63,6 +63,17 @@ public struct ProfileIdentity: Codable, Sendable, Equatable {
     return true
   }
 
+  private static let linuxHostnamePrefixes = [
+    "devbox", "workstation", "ubuntu", "thinkpad", "desktop", "laptop", "srv", "node", "builder",
+    "box",
+  ]
+
+  public static func randomHostname() -> String {
+    let prefix = linuxHostnamePrefixes.randomElement() ?? "workstation"
+    let suffix = String(format: "%04x", UInt16.random(in: 0x1000...0xffff))
+    return "\(prefix)-\(suffix)"
+  }
+
   public static func generate() -> ProfileIdentity {
     let hexChars: [UInt8] = Array("0123456789abcdef".utf8)
     let machineId = (0..<16).map { _ in
@@ -70,10 +81,7 @@ public struct ProfileIdentity: Codable, Sendable, Equatable {
       return String(decoding: [hexChars[Int(b >> 4)], hexChars[Int(b & 0x0F)]], as: UTF8.self)
     }.joined()
 
-    let prefixes = ["devbox", "workstation", "ubuntu", "thinkpad", "desktop", "laptop", "srv", "node", "builder", "box"]
-    let prefix = prefixes.randomElement() ?? "workstation"
-    let suffix = String(format: "%04x", UInt16.random(in: 0x1000...0xffff))
-    let defaultHostname = "\(prefix)-\(suffix)"
+    let defaultHostname = randomHostname()
 
     let subnet: UInt32
     switch Int.random(in: 0..<3) {

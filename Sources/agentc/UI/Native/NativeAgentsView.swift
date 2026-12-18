@@ -499,6 +499,18 @@
           }
           .padding(.leading, 46)
 
+        case .proxyRequired:
+          HStack(spacing: 5) {
+            Image(systemName: "network.slash")
+              .font(.system(size: 10))
+              .foregroundStyle(NativePalette.textTertiary)
+            Text(model.L("需开代理", "Proxy off"))
+              .font(.system(size: 11))
+              .foregroundStyle(NativePalette.textTertiary)
+              .help(model.L("开启网络代理后可查询剩余额度", "Enable Network Proxy to fetch quotas"))
+          }
+          .padding(.leading, 46)
+
         case .rateLimited:
           HStack(spacing: 5) {
             Image(systemName: "hourglass")
