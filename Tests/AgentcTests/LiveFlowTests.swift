@@ -245,4 +245,129 @@ struct LiveFlowTests {
     #expect(lateGhosts.count == 2)
     #expect(lateGhosts.allSatisfy { !$0.isActive })
   }
+
+  @Test("LiveFlowHostExecInfo clamps arguments safely and quotes shell command lines")
+  func hostExecClampingAndFormatting() {
+    let clampedCount = LiveFlowHostExecInfo.clampedArguments(
+      (0..<10).map { "arg\($0)" },
+      maxCount: 4,
+      maxTotalBytes: 1024
+    )
+    #expect(clampedCount.arguments == ["arg0", "arg1", "arg2", "arg3"])
+    #expect(clampedCount.truncated)
+
+    let clampedUTF8 = LiveFlowHostExecInfo.clampedArguments(
+      ["ok", "你好世界"],
+      maxCount: 10,
+      maxTotalBytes: 8  // "ok"(2) + 2 chinese chars (6) = 8 bytes
+    )
+    #expect(clampedUTF8.arguments == ["ok", "你好"])
+    #expect(clampedUTF8.truncated)
+
+    let info = LiveFlowHostExecInfo(
+      command: "xcrun",
+      arguments: ["simctl", "launch", "booted", "my app", "it's", ""],
+      argumentsTruncated: false
+    )
+    #expect(info.formattedArguments == "simctl launch booted 'my app' 'it'\\''s' ''")
+    #expect(info.formattedCommandLine == "xcrun simctl launch booted 'my app' 'it'\\''s' ''")
+
+    let truncatedInfo = LiveFlowHostExecInfo(
+      command: "git",
+      arguments: ["status", "-s"],
+      argumentsTruncated: true
+    )
+    #expect(truncatedInfo.formattedCommandLine == "git status -s …")
+  }
+
+  @Test("LiveFlowStore merges hostExec metadata across phases without regressing fields")
+  func storeMergesHostExecAcrossPhases() {
+    var store = LiveFlowStore()
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    store.ingest(
+      LiveFlowEvent(
+        id: "hb-1",
+        timestamp: t0,
+        sessionId: "s1",
+        workspaceName: "demo",
+        channel: .hostBridge,
+        phase: .started,
+        title: "xcrun",
+        targetKey: "hb:xcrun",
+        targetLabel: "host: xcrun",
+        hostExec: LiveFlowHostExecInfo(
+          command: "xcrun",
+          arguments: ["simctl", "list", "/workspace/app"],
+          cwd: "ios",
+          hostPath: "/usr/bin/xcrun",
+          reason: "Inspect simulators"
+        )
+      )
+    )
+
+    store.ingest(
+      LiveFlowEvent(
+        id: "hb-1",
+        timestamp: t0.addingTimeInterval(0.3),
+        sessionId: "s1",
+        workspaceName: "demo",
+        channel: .hostBridge,
+        phase: .done,
+        title: "xcrun",
+        targetKey: "hb:xcrun",
+        targetLabel: "host: xcrun",
+        pathRewritesIn: 1,
+        statusCode: 0,
+        hostExec: LiveFlowHostExecInfo(
+          command: "xcrun",
+          arguments: ["simctl", "list", "/workspace/app"],
+          authorization: "once",
+          pathRewrites: [
+            LiveFlowPathRewrite(from: "/workspace/app", to: "/Users/alice/app")
+          ]
+        )
+      )
+    )
+
+    let snap = store.buildSnapshot(now: t0.addingTimeInterval(1.0))
+    let rec = snap.records.first
+    #expect(rec?.hostExec?.command == "xcrun")
+    #expect(rec?.hostExec?.cwd == "ios")
+    #expect(rec?.hostExec?.hostPath == "/usr/bin/xcrun")
+    #expect(rec?.hostExec?.reason == "Inspect simulators")
+    #expect(rec?.hostExec?.authorization == "once")
+    #expect(rec?.hostExec?.pathRewrites.count == 1)
+    #expect(rec?.hostExec?.pathRewrites.first?.to == "/Users/alice/app")
+    #expect(rec?.hostDisplayCommand == "xcrun simctl list /workspace/app")
+
+    // Legacy event with empty detail string must fall back to title, never blank
+    store.ingest(
+      LiveFlowEvent(
+        id: "hb-legacy-empty",
+        timestamp: t0.addingTimeInterval(0.4),
+        channel: .hostBridge,
+        phase: .done,
+        title: "cat",
+        targetKey: "hb:cat",
+        targetLabel: "host: cat",
+        detail: ""
+      )
+    )
+    store.ingest(
+      LiveFlowEvent(
+        id: "hb-legacy-args",
+        timestamp: t0.addingTimeInterval(0.5),
+        channel: .hostBridge,
+        phase: .done,
+        title: "xcrun",
+        targetKey: "hb:xcrun",
+        targetLabel: "host: xcrun",
+        detail: "simctl list"
+      )
+    )
+    let snapLegacy = store.buildSnapshot(now: t0.addingTimeInterval(1.0))
+    #expect(snapLegacy.records.first(where: { $0.id == "hb-legacy-empty" })?.hostDisplayCommand == "cat")
+    #expect(snapLegacy.records.first(where: { $0.id == "hb-legacy-args" })?.hostDisplayCommand == "xcrun simctl list")
+  }
 }

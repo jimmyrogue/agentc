@@ -50,6 +50,123 @@ public struct LiveFlowHop: Codable, Sendable, Equatable, Hashable {
   }
 }
 
+public struct LiveFlowPathRewrite: Codable, Sendable, Equatable, Hashable {
+  public let from: String
+  public let to: String
+
+  public init(from: String, to: String) {
+    self.from = from
+    self.to = to
+  }
+}
+
+public struct LiveFlowHostExecInfo: Codable, Sendable, Equatable, Hashable {
+  public static let maxArguments = 64
+  public static let maxTotalArgumentBytes = 4096
+  public static let maxSingleFieldBytes = 1024
+  public static let maxPathRewrites = 8
+  public static let maxDetailPreviewChars = 512
+
+  public let command: String
+  public let arguments: [String]
+  public let argumentsTruncated: Bool
+  public let cwd: String?
+  public let hostPath: String?
+  /// "configured" | "cached" | "once" | "session" | "always" | "deny"
+  public let authorization: String?
+  public let reason: String?
+  public let pathRewrites: [LiveFlowPathRewrite]
+
+  public init(
+    command: String,
+    arguments: [String] = [],
+    argumentsTruncated: Bool = false,
+    cwd: String? = nil,
+    hostPath: String? = nil,
+    authorization: String? = nil,
+    reason: String? = nil,
+    pathRewrites: [LiveFlowPathRewrite] = []
+  ) {
+    self.command = command
+    self.arguments = arguments
+    self.argumentsTruncated = argumentsTruncated
+    self.cwd = cwd
+    self.hostPath = hostPath
+    self.authorization = authorization
+    self.reason = reason
+    self.pathRewrites = pathRewrites
+  }
+
+  /// Captures arguments safely within memory and socket framing budgets.
+  public static func clampedArguments(
+    _ rawArguments: [String],
+    maxCount: Int = maxArguments,
+    maxTotalBytes: Int = maxTotalArgumentBytes
+  ) -> (arguments: [String], truncated: Bool) {
+    var result: [String] = []
+    var totalBytes = 0
+    var truncated = false
+    for arg in rawArguments {
+      if result.count >= maxCount {
+        truncated = true
+        break
+      }
+      let remaining = maxTotalBytes - totalBytes
+      if remaining <= 0 {
+        truncated = true
+        break
+      }
+      let argBytes = arg.utf8.count
+      if argBytes <= remaining {
+        result.append(arg)
+        totalBytes += argBytes
+      } else {
+        result.append(truncateUTF8(arg, maxBytes: remaining))
+        totalBytes = maxTotalBytes
+        truncated = true
+        break
+      }
+    }
+    return (result, truncated)
+  }
+
+  public static func truncateUTF8(_ value: String, maxBytes: Int) -> String {
+    guard maxBytes > 0 else { return "" }
+    if value.utf8.count <= maxBytes { return value }
+    var end = value.startIndex
+    var count = 0
+    for idx in value.indices {
+      let charLen = String(value[idx]).utf8.count
+      if count + charLen > maxBytes { break }
+      count += charLen
+      end = value.index(after: idx)
+    }
+    return String(value[..<end])
+  }
+
+  public static func shellQuote(_ arg: String) -> String {
+    guard !arg.isEmpty else { return "''" }
+    let safeChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_./:=+@,%"))
+    if arg.unicodeScalars.allSatisfy({ safeChars.contains($0) }) {
+      return arg
+    }
+    return "'" + arg.replacingOccurrences(of: "'", with: "'\\''") + "'"
+  }
+
+  /// Shell-escaped arguments string (without the command name).
+  public var formattedArguments: String {
+    guard !arguments.isEmpty else { return "" }
+    let joined = arguments.map(Self.shellQuote).joined(separator: " ")
+    return argumentsTruncated ? "\(joined) …" : joined
+  }
+
+  /// Full shell-escaped command line (`command arg1 arg2 ...`).
+  public var formattedCommandLine: String {
+    guard !arguments.isEmpty else { return Self.shellQuote(command) }
+    return "\(Self.shellQuote(command)) \(formattedArguments)"
+  }
+}
+
 /// Real-time incremental update for a single request/connection traversing agentc's
 /// isolation boundary (Network/SOCKS5, DNS/DoH, Host MCP Bridge, or HostBridge/PathNAT).
 public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
@@ -77,6 +194,7 @@ public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
   public let statusCode: Int?
   public let errorMessage: String?
   public let detail: String?
+  public let hostExec: LiveFlowHostExecInfo?
 
   public init(
     id: String,
@@ -102,7 +220,8 @@ public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
     cacheHit: Bool = false,
     statusCode: Int? = nil,
     errorMessage: String? = nil,
-    detail: String? = nil
+    detail: String? = nil,
+    hostExec: LiveFlowHostExecInfo? = nil
   ) {
     self.id = id
     self.timestamp = timestamp
@@ -128,6 +247,7 @@ public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
     self.statusCode = statusCode
     self.errorMessage = errorMessage
     self.detail = detail
+    self.hostExec = hostExec
   }
 }
 

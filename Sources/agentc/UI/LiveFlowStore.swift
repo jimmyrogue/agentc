@@ -60,6 +60,7 @@ struct LiveFlowRecord: Sendable, Equatable, Identifiable {
   var statusCode: Int?
   var errorMessage: String?
   var detail: String?
+  var hostExec: LiveFlowHostExecInfo?
   let startedAt: Date
   var firstResponseAt: Date?
   var endedAt: Date?
@@ -80,6 +81,25 @@ struct LiveFlowRecord: Sendable, Equatable, Identifiable {
   var isActive: Bool { phase.isActive }
   var isFailedOrBlocked: Bool { phase == .failed || phase == .blocked }
   var totalRewrites: Int { pathRewritesIn + pathRewritesOut }
+
+  /// Non-empty display command line for hostBridge flows, safely handling legacy events
+  /// whose `detail` may be empty or contain only arguments.
+  var hostDisplayCommand: String {
+    if let formatted = hostExec?.formattedCommandLine,
+      !formatted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      return formatted
+    }
+    if let rawDetail = detail?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !rawDetail.isEmpty
+    {
+      if rawDetail == title || rawDetail.hasPrefix(title + " ") || rawDetail.hasPrefix("Awaiting approval") {
+        return rawDetail
+      }
+      return "\(title) \(rawDetail)"
+    }
+    return title
+  }
 }
 
 // MARK: - Stage Nodes & Snapshot
@@ -392,6 +412,23 @@ struct LiveFlowStore: Sendable {
       if let status = event.statusCode { existing.statusCode = status }
       if let err = event.errorMessage, !err.isEmpty { existing.errorMessage = err }
       if let detail = event.detail, !detail.isEmpty { existing.detail = detail }
+      if let incoming = event.hostExec {
+        if let prev = existing.hostExec {
+          existing.hostExec = LiveFlowHostExecInfo(
+            command: incoming.command.isEmpty ? prev.command : incoming.command,
+            arguments: incoming.arguments.isEmpty ? prev.arguments : incoming.arguments,
+            argumentsTruncated: incoming.arguments.isEmpty
+              ? prev.argumentsTruncated : incoming.argumentsTruncated,
+            cwd: incoming.cwd ?? prev.cwd,
+            hostPath: incoming.hostPath ?? prev.hostPath,
+            authorization: incoming.authorization ?? prev.authorization,
+            reason: incoming.reason ?? prev.reason,
+            pathRewrites: incoming.pathRewrites.isEmpty ? prev.pathRewrites : incoming.pathRewrites
+          )
+        } else {
+          existing.hostExec = incoming
+        }
+      }
       if event.phase == .responding && existing.firstResponseAt == nil {
         existing.firstResponseAt = event.timestamp
       }
@@ -434,6 +471,7 @@ struct LiveFlowStore: Sendable {
         statusCode: event.statusCode,
         errorMessage: event.errorMessage,
         detail: event.detail,
+        hostExec: event.hostExec,
         startedAt: event.timestamp,
         firstResponseAt: event.phase == .responding ? event.timestamp : nil,
         endedAt: event.phase.isTerminal ? event.timestamp : nil,

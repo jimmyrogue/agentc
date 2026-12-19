@@ -538,6 +538,8 @@
   struct LiveRoutingMapPane: View {
     @Bindable var model: NativeAppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expandedCommandID: String? = nil
+    @State private var expandedHostDetailID: String? = nil
 
     private var snapshot: LiveFlowStageSnapshot {
       model.liveFlowSnapshot
@@ -1217,6 +1219,10 @@
           }
         }
 
+        if rec.channel == .hostBridge {
+          hostCommandDetailBlock(rec)
+        }
+
         if rec.isFailedOrBlocked, let err = rec.errorMessage, !err.isEmpty {
           HStack(spacing: 6) {
             Circle()
@@ -1362,13 +1368,239 @@
       .buttonStyle(.plain)
     }
 
+    @ViewBuilder
+    private func hostCommandDetailBlock(_ rec: LiveFlowRecord) -> some View {
+      let info = rec.hostExec
+      let rawCommand = rec.hostDisplayCommand
+      let displayCommand = masked ? LiveFlowPrivacyMask.maskText(rawCommand) : rawCommand
+      let isCmdExpanded = expandedCommandID == rec.id
+      let isMetaExpanded = expandedHostDetailID == rec.id
+      let canExpandCmd = displayCommand.count > 96 || displayCommand.contains("\n") || (info?.argumentsTruncated == true)
+      let rewrites = info?.pathRewrites ?? []
+      let hasExtra = !rewrites.isEmpty || (info?.reason?.isEmpty == false) || (info?.hostPath?.isEmpty == false)
+      let hasCwd = (info?.cwd?.isEmpty == false)
+      let hasAuth = (info?.authorization?.isEmpty == false)
+      let isTruncated = (info?.argumentsTruncated == true)
+      let isLegacyEvent = (info == nil)
+      let showMetaRow = hasCwd || hasAuth || isTruncated || hasExtra || isLegacyEvent
+
+      VStack(alignment: .leading, spacing: 6) {
+        // Minimal monospace command bar (2 lines default, expandable, copyable)
+        HStack(alignment: .top, spacing: 8) {
+          Text(displayCommand)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(isCmdExpanded ? nil : 2)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+              if canExpandCmd {
+                withAnimation(.snappy(duration: 0.14)) {
+                  expandedCommandID = isCmdExpanded ? nil : rec.id
+                }
+              }
+            }
+
+          HStack(spacing: 4) {
+            if canExpandCmd {
+              Button {
+                withAnimation(.snappy(duration: 0.14)) {
+                  expandedCommandID = isCmdExpanded ? nil : rec.id
+                }
+              } label: {
+                Text(isCmdExpanded ? model.L("收起", "Less") : model.L("展开", "More"))
+                  .font(.system(size: 10, weight: .medium))
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+              .buttonStyle(.plain)
+            }
+
+            Button {
+              model.copyText(displayCommand, toastMessage: model.L("已复制命令", "Command copied"))
+            } label: {
+              Image(systemName: "doc.on.doc")
+                .font(.system(size: 10.5))
+                .foregroundStyle(NativePalette.textSecondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(model.L("复制命令", "Copy command"))
+          }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(NativePalette.surfaceSubtle.opacity(0.8), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .stroke(NativePalette.border, lineWidth: 0.6)
+        )
+
+        // Quiet single-line metadata + optional collapsed disclosure
+        if showMetaRow {
+          HStack(spacing: 10) {
+            if let cwd = info?.cwd, !cwd.isEmpty {
+              HStack(spacing: 3.5) {
+                Image(systemName: "folder")
+                  .font(.system(size: 9.5))
+                  .foregroundStyle(NativePalette.textTertiary)
+                Text(masked ? LiveFlowPrivacyMask.maskText(cwd) : cwd)
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(NativePalette.textSecondary)
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+              }
+            }
+
+            if let auth = info?.authorization, !auth.isEmpty {
+              Text(hostAuthorizationLabel(auth))
+                .font(.system(size: 10.5))
+                .foregroundStyle(auth == "deny" ? NativePalette.danger : NativePalette.textTertiary)
+            } else if isLegacyEvent {
+              Text(model.L("旧会话未上报详细参数，重启会话后生效", "Legacy session event · restart session for full args"))
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+
+            if isTruncated {
+              Text(model.L("参数已截断", "Truncated"))
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.warning)
+            }
+
+            Spacer(minLength: 4)
+
+            if hasExtra {
+              Button {
+                withAnimation(.snappy(duration: 0.14)) {
+                  expandedHostDetailID = isMetaExpanded ? nil : rec.id
+                }
+              } label: {
+                HStack(spacing: 3.5) {
+                  Text(
+                    !rewrites.isEmpty
+                      ? model.L("详情 · \(rewrites.count) 处改写", "Details · \(rewrites.count) NAT")
+                      : model.L("详情", "Details")
+                  )
+                  .font(.system(size: 10.5, weight: .medium))
+                  Image(systemName: isMetaExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                }
+                .foregroundStyle(NativePalette.textSecondary)
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+
+        if isMetaExpanded, hasExtra {
+          VStack(alignment: .leading, spacing: 5) {
+            if let hostPath = info?.hostPath, !hostPath.isEmpty {
+              hostDetailKV(
+                model.L("程序", "Binary"),
+                masked ? LiveFlowPrivacyMask.maskText(hostPath) : hostPath,
+                monospaced: true
+              )
+            }
+            if let reason = info?.reason, !reason.isEmpty {
+              hostDetailKV(
+                model.L("理由", "Reason"),
+                masked ? LiveFlowPrivacyMask.maskText(reason) : reason,
+                monospaced: false
+              )
+            }
+            if !rewrites.isEmpty {
+              VStack(alignment: .leading, spacing: 3) {
+                Text("PathNAT")
+                  .font(.system(size: 10, weight: .medium))
+                  .foregroundStyle(NativePalette.textTertiary)
+                ForEach(Array(rewrites.enumerated()), id: \.offset) { _, rw in
+                  HStack(spacing: 5) {
+                    Text(masked ? LiveFlowPrivacyMask.maskText(rw.from) : rw.from)
+                      .foregroundStyle(NativePalette.textTertiary)
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                    Image(systemName: "arrow.right")
+                      .font(.system(size: 8))
+                      .foregroundStyle(NativePalette.textTertiary)
+                    Text(masked ? LiveFlowPrivacyMask.maskText(rw.to) : rw.to)
+                      .foregroundStyle(NativePalette.textPrimary)
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                  }
+                  .font(.system(size: 10.5, design: .monospaced))
+                }
+              }
+            }
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 7)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(NativePalette.surfaceSubtle.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+      }
+    }
+
+    private func hostDetailKV(_ label: String, _ value: String, monospaced: Bool) -> some View {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(label)
+          .font(.system(size: 10, weight: .medium))
+          .foregroundStyle(NativePalette.textTertiary)
+          .frame(width: 34, alignment: .leading)
+        Text(value)
+          .font(monospaced ? .system(size: 10.5, design: .monospaced) : .system(size: 10.5))
+          .foregroundStyle(NativePalette.textSecondary)
+          .lineLimit(2)
+          .truncationMode(.middle)
+          .textSelection(.enabled)
+      }
+    }
+
+    private func hostAuthorizationLabel(_ raw: String) -> String {
+      switch raw {
+      case "configured": return model.L("已配置", "Configured")
+      case "cached": return model.L("会话缓存", "Session cached")
+      case "once": return model.L("本次审批", "Approved once")
+      case "session": return model.L("会话审批", "Session approved")
+      case "always": return model.L("始终允许", "Always allowed")
+      case "deny": return model.L("已拒绝", "Denied")
+      default: return raw
+      }
+    }
+
     private func compactRowSubtitle(for rec: LiveFlowRecord) -> String {
       if rec.channel == .hostBridge {
+        var natSuffix = ""
         if rec.pathRewritesIn > 0 || rec.pathRewritesOut > 0 {
           var parts: [String] = []
           if rec.pathRewritesIn > 0 { parts.append("↑\(rec.pathRewritesIn)") }
           if rec.pathRewritesOut > 0 { parts.append("↓\(rec.pathRewritesOut)") }
-          return "PathNAT " + parts.joined(separator: " ")
+          natSuffix = "NAT " + parts.joined(separator: " ")
+        }
+        let argsPreview: String = {
+          if let formatted = rec.hostExec?.formattedArguments {
+            let trimmed = formatted.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+              return masked ? LiveFlowPrivacyMask.maskText(trimmed) : trimmed
+            }
+            return ""
+          }
+          if let detail = rec.detail?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !detail.isEmpty, detail != rec.title
+          {
+            return masked ? LiveFlowPrivacyMask.maskText(detail) : detail
+          }
+          return ""
+        }()
+        if !argsPreview.isEmpty {
+          return natSuffix.isEmpty ? argsPreview : "\(argsPreview) · \(natSuffix)"
+        }
+        if !natSuffix.isEmpty {
+          return "Path\(natSuffix)"
+        }
+        if rec.hostExec != nil {
+          return model.L("无参数", "No args")
         }
         return model.L("宿主机命令", "Host exec")
       }

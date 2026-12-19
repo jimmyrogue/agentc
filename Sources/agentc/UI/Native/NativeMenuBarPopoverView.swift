@@ -1188,6 +1188,35 @@
               }
             }
 
+            if rec.channel == .hostBridge {
+              let rawCmd = rec.hostDisplayCommand
+              let displayCmd = model.liveFlowPrivacyMask ? LiveFlowPrivacyMask.maskText(rawCmd) : rawCmd
+              HStack(alignment: .top, spacing: 6) {
+                Text(displayCmd)
+                  .font(.system(size: 10, design: .monospaced))
+                  .foregroundStyle(NativePalette.textPrimary)
+                  .lineLimit(2)
+                  .truncationMode(.tail)
+                  .textSelection(.enabled)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                  model.copyText(displayCmd, toastMessage: model.L("已复制命令", "Command copied"))
+                } label: {
+                  Image(systemName: "doc.on.doc")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(NativePalette.textTertiary)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .help(model.L("复制命令", "Copy command"))
+              }
+              .padding(.horizontal, 7)
+              .padding(.vertical, 5)
+              .background(NativePalette.surfaceSubtle.opacity(0.8), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+
             HStack(spacing: 8) {
               if rec.bytesUp > 0 || rec.bytesDown > 0 {
                 Text("↑\(formatCompactBytes(Int(rec.bytesUp)))  ↓\(formatCompactBytes(Int(rec.bytesDown)))")

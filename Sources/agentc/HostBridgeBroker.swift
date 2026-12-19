@@ -274,6 +274,51 @@ final class HostBridgeBroker: Sendable {
     var commandName = "host-exec"
     var rewritesIn = 0
     var detailPreview: String? = nil
+    var capturedArgs: [String] = []
+    var capturedArgsTruncated = false
+    var capturedCwd: String? = nil
+    var capturedHostPath: String? = nil
+    var capturedAuthorization: String? = nil
+    var capturedReason: String? = nil
+    var capturedPathRewrites: [LiveFlowPathRewrite] = []
+
+    func updateCapturedCommand(
+      command: String,
+      arguments: [String],
+      cwd: String?,
+      reason: String? = nil
+    ) {
+      commandName = command
+      let clamped = LiveFlowHostExecInfo.clampedArguments(arguments)
+      capturedArgs = clamped.arguments
+      capturedArgsTruncated = clamped.truncated
+      let trimmedCwd = cwd?.trimmingCharacters(in: .whitespacesAndNewlines)
+      capturedCwd = (trimmedCwd?.isEmpty == false)
+        ? LiveFlowHostExecInfo.truncateUTF8(trimmedCwd!, maxBytes: LiveFlowHostExecInfo.maxSingleFieldBytes)
+        : nil
+      if let reason {
+        let trimmedReason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedReason.isEmpty {
+          capturedReason = LiveFlowHostExecInfo.truncateUTF8(
+            trimmedReason, maxBytes: LiveFlowHostExecInfo.maxSingleFieldBytes)
+        }
+      }
+      let info = LiveFlowHostExecInfo(
+        command: commandName,
+        arguments: capturedArgs,
+        argumentsTruncated: capturedArgsTruncated,
+        cwd: capturedCwd,
+        hostPath: capturedHostPath,
+        authorization: capturedAuthorization,
+        reason: capturedReason,
+        pathRewrites: capturedPathRewrites
+      )
+      detailPreview = LiveFlowHostExecInfo.truncateUTF8(
+        info.formattedCommandLine,
+        maxBytes: LiveFlowHostExecInfo.maxDetailPreviewChars
+      )
+    }
+
     func emitBridgeFlow(
       phase: LiveFlowPhase,
       bytesUp: Int64 = 0,
@@ -290,6 +335,16 @@ final class HostBridgeBroker: Sendable {
       if pathRouter != nil {
         subParts.append("PathNAT ↑\(rewritesIn) ↓\(rewritesOut)")
       }
+      let hostExec = LiveFlowHostExecInfo(
+        command: commandName,
+        arguments: capturedArgs,
+        argumentsTruncated: capturedArgsTruncated,
+        cwd: capturedCwd,
+        hostPath: capturedHostPath,
+        authorization: capturedAuthorization,
+        reason: capturedReason,
+        pathRewrites: capturedPathRewrites
+      )
       LiveFlowClient.shared.emit(
         LiveFlowEvent(
           id: flowId,
@@ -315,7 +370,8 @@ final class HostBridgeBroker: Sendable {
           pathRewritesOut: rewritesOut,
           statusCode: exitCode,
           errorMessage: errorMessage,
-          detail: detail ?? detailPreview
+          detail: detail ?? detailPreview,
+          hostExec: hostExec
         )
       )
     }
@@ -335,15 +391,23 @@ final class HostBridgeBroker: Sendable {
           emitBridgeFlow(phase: .blocked, errorMessage: "Unauthorized host bridge request")
           throw BridgeError("Unauthorized host bridge request")
         }
-        commandName = requested
-        detailPreview = request.arguments.prefix(4).joined(separator: " ")
+        updateCapturedCommand(
+          command: requested,
+          arguments: request.arguments,
+          cwd: request.relativeCwd,
+          reason: request.reason
+        )
         if let existing = findAuthorizedMapping(forCommandName: requested) {
           mapping = existing
+          capturedHostPath = existing.hostCommand
+          capturedAuthorization = state.withLock({ $0.sessionMappings[requested] != nil })
+            ? "cached" : "configured"
         } else {
           guard let resolvedHost = HostCommandResolver.resolve(requested) else {
             emitBridgeFlow(phase: .failed, errorMessage: "Host command '\(requested)' not found")
             throw BridgeError("Host command '\(requested)' was not found")
           }
+          capturedHostPath = resolvedHost
           emitBridgeFlow(phase: .started, detail: "Awaiting approval · \(detailPreview ?? requested)")
           let approvalReq = HostBridgeApprovalRequest(
             id: UUID().uuidString,
@@ -368,15 +432,18 @@ final class HostBridgeBroker: Sendable {
           }
           switch decision {
           case .deny:
+            capturedAuthorization = "deny"
             emitBridgeFlow(phase: .blocked, errorMessage: "Denied by user")
             throw BridgeError("Host command '\(requested)' was denied by user")
           case .once:
+            capturedAuthorization = "once"
             mapping = HostBinaryMapping(
               containerPath: HostCommandResolver.containerSafePath(for: requested),
               hostCommand: resolvedHost,
               forwardArguments: true
             )
           case .session:
+            capturedAuthorization = "session"
             let approved = HostBinaryMapping(
               containerPath: HostCommandResolver.containerSafePath(for: requested),
               hostCommand: resolvedHost,
@@ -386,6 +453,7 @@ final class HostBridgeBroker: Sendable {
             mapping = approved
             emitShimCommand = requested
           case .always:
+            capturedAuthorization = "always"
             let approved = HostBinaryMapping(
               containerPath: HostCommandResolver.containerSafePath(for: requested),
               hostCommand: resolvedHost,
@@ -404,8 +472,14 @@ final class HostBridgeBroker: Sendable {
           throw BridgeError("Unauthorized host bridge launch")
         }
         mapping = configured
-        commandName = URL(fileURLWithPath: configured.hostCommand).lastPathComponent
-        detailPreview = request.arguments.prefix(4).joined(separator: " ")
+        capturedHostPath = configured.hostCommand
+        capturedAuthorization = "configured"
+        updateCapturedCommand(
+          command: URL(fileURLWithPath: configured.hostCommand).lastPathComponent,
+          arguments: request.arguments,
+          cwd: request.relativeCwd,
+          reason: request.reason
+        )
       }
       guard !request.arguments.contains(where: { $0.contains("\0") }),
         mapping.forwardArguments != false || request.arguments.isEmpty
@@ -417,7 +491,19 @@ final class HostBridgeBroker: Sendable {
       if let pathRouter {
         forwardedArguments = request.arguments.map { arg in
           let restored = pathRouter.restoreGuestArgument(arg)
-          if restored != arg { rewritesIn += 1 }
+          if restored != arg {
+            rewritesIn += 1
+            if capturedPathRewrites.count < LiveFlowHostExecInfo.maxPathRewrites {
+              capturedPathRewrites.append(
+                LiveFlowPathRewrite(
+                  from: LiveFlowHostExecInfo.truncateUTF8(
+                    arg, maxBytes: LiveFlowHostExecInfo.maxSingleFieldBytes),
+                  to: LiveFlowHostExecInfo.truncateUTF8(
+                    restored, maxBytes: LiveFlowHostExecInfo.maxSingleFieldBytes)
+                )
+              )
+            }
+          }
           return restored
         }
       } else {
