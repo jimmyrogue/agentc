@@ -165,9 +165,15 @@ enum HostBridgeApprovalStore {
   }
 
   static func touchUIHeartbeat() {
+    let path = heartbeatURL.path
+    #if canImport(Darwin)
+      if utimensat(AT_FDCWD, path, nil, 0) == 0 {
+        return
+      }
+    #endif
     do {
       try ensureDirectory()
-      let data = Data("\(Date().timeIntervalSince1970)\n".utf8)
+      let data = Data("1\n".utf8)
       try data.write(to: heartbeatURL, options: .atomic)
     } catch {}
   }

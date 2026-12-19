@@ -1,6 +1,7 @@
 #if os(macOS) && canImport(SwiftUI) && canImport(AppKit)
   import AgentIsolation
   import AppKit
+  import Darwin
   import Foundation
   import Observation
   import SwiftUI
@@ -8,38 +9,47 @@
 
   enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
-    case agents
-    case vms
-    case monitor
+    case sandboxes
     case routing
-    case projectSettings
+    case monitor
+    case agents
     case proxy
-    case resources
     var id: String { rawValue }
   }
 
-  enum NativeRoutingSection: String, CaseIterable, Identifiable, Hashable {
+  enum NativeMonitorTab: String, CaseIterable, Identifiable, Hashable {
+    case usage
+    case feed
+    case diagnostics
+    var id: String { rawValue }
+  }
+
+  enum NativeRoutingTab: String, CaseIterable, Identifiable, Hashable {
     case live
-    case network
+    case topology
     case pathNAT
     var id: String { rawValue }
   }
 
+  enum NativeAgentsTab: String, CaseIterable, Identifiable, Hashable {
+    case agents
+    case profiles
+    var id: String { rawValue }
+  }
+
   enum NativeProjectSettingsTab: String, CaseIterable, Identifiable, Hashable {
+    case runtime
     case files
-    case persona
-    case advanced
+    case tools
+    case identity
     case json
     var id: String { rawValue }
   }
 
-  enum NativeMonitorSection: String, CaseIterable, Identifiable, Hashable {
-    case overview
-    case extensions
-    case network
-    case otel
-    case errors
-    case events
+  enum NativePreferencesTab: String, CaseIterable, Identifiable, Hashable {
+    case general
+    case images
+    case about
     var id: String { rawValue }
   }
 
@@ -50,15 +60,25 @@
     let tint: Color
 
     static let all: [KnownAgentDescriptor] = [
-      .init(id: "claude", name: "Claude Code", symbol: "sparkle", tint: Color(red: 0.85, green: 0.45, blue: 0.32)),
-      .init(id: "codex", name: "Codex", symbol: "terminal", tint: Color(red: 0.14, green: 0.56, blue: 0.44)),
-      .init(id: "copilot", name: "GitHub Copilot", symbol: "chevron.left.forwardslash.chevron.right", tint: Color(red: 0.38, green: 0.40, blue: 0.92)),
-      .init(id: "agy", name: "Antigravity", symbol: "paperplane.fill", tint: Color(red: 0.24, green: 0.52, blue: 0.96)),
+      .init(id: "claude", name: "Claude Code", symbol: "sparkle", tint: NativePalette.agentClaude),
+      .init(id: "codex", name: "Codex", symbol: "terminal", tint: NativePalette.agentCodex),
+      .init(
+        id: "copilot",
+        name: "GitHub Copilot",
+        symbol: "chevron.left.forwardslash.chevron.right",
+        tint: NativePalette.agentCopilot
+      ),
+      .init(
+        id: "agy",
+        name: "Antigravity",
+        symbol: "paperplane.fill",
+        tint: NativePalette.agentAntigravity
+      ),
     ]
 
     static func descriptor(for id: String) -> KnownAgentDescriptor {
       all.first { $0.id == id }
-        ?? KnownAgentDescriptor(id: id, name: id, symbol: "cpu", tint: .accentColor)
+        ?? KnownAgentDescriptor(id: id, name: id, symbol: "cpu", tint: NativePalette.accent)
     }
   }
 
@@ -77,54 +97,89 @@
     var isChinese: Bool {
       didSet {
         UserDefaults.standard.set(isChinese ? "zh" : "en", forKey: Self.langKey)
+        scheduleDerivedStateRefresh()
+      }
+    }
+
+    var showsDockIcon: Bool = UIWindow.showsDockIcon
+
+    var isMainWindowVisible: Bool = true {
+      didSet {
+        if oldValue != isMainWindowVisible {
+          syncPollingLifecycle()
+        }
+      }
+    }
+
+    var isPopoverVisible: Bool = false {
+      didSet {
+        if oldValue != isPopoverVisible {
+          syncPollingLifecycle()
+        }
       }
     }
 
     var route: NativeRoute = .workspaces {
       didSet {
-        if route == .monitor {
-          startMonitorPolling()
-        } else {
-          stopMonitorPolling()
-        }
-        if route == .vms {
-          startVMPolling()
-        } else {
-          stopVMPolling()
-        }
-        if route == .resources {
-          refreshResourcesIfStale()
-        }
-        if route == .routing {
-          refreshRoutingIfNeeded()
-          syncLiveFlowSnapshot()
-        } else {
-          stopLiveReplay()
+        if oldValue != route {
+          if route == .agents {
+            refreshResourcesIfStale()
+          }
+          if route == .routing {
+            refreshRoutingIfNeeded()
+          } else {
+            stopLiveReplay()
+          }
+          if route == .proxy {
+            proxyStatus = service.getProxyStatus()
+          }
+          syncPollingLifecycle()
         }
       }
     }
 
-    var monitorSection: NativeMonitorSection = .overview
-    var routingSection: NativeRoutingSection = .live {
+    var monitorTab: NativeMonitorTab = .usage {
       didSet {
-        if routingSection == .live {
-          syncLiveFlowSnapshot()
-        } else {
-          stopLiveReplay()
+        if oldValue != monitorTab {
+          syncPollingLifecycle()
         }
       }
     }
+
+    var routingTab: NativeRoutingTab = .live {
+      didSet {
+        if routingTab == .live {
+          syncLiveFlowSnapshot()
+        } else {
+          stopLiveReplay()
+          rebuildRoutingSnapshot()
+        }
+      }
+    }
+
+    var agentsTab: NativeAgentsTab = .agents
+
     var selectedRoutingProfile: String = ""
     var routingWorkspacePath: String = "" {
       didSet {
-        if route == .routing && routingSection == .live {
-          syncLiveFlowSnapshot()
+        if route == .routing {
+          if routingTab == .live {
+            syncLiveFlowSnapshot()
+          } else {
+            rebuildRoutingSnapshot()
+          }
         }
       }
     }
-    var projectSettingsTab: NativeProjectSettingsTab = .files
 
-    // Live Request Routing (Magpie-style Unix Domain Socket in-memory stream)
+    var selectedInspectedProfile: String = "default"
+    var projectSettingsTab: NativeProjectSettingsTab = .runtime
+    var isShowingProjectSettings = false
+    var preferencesTab: NativePreferencesTab = .general
+    var showPreferencesSheet = false
+    var showReadinessGuide = false
+    var isOnboardingCompleted = false
+
     var liveFlowSocketReady = false
     var liveFlowPaused = false
     var liveFlowPrivacyMask = false
@@ -149,12 +204,6 @@
     var liveReplayVirtualTime: TimeInterval = 0
     var liveReplaySpeed: Double = 1.0
 
-    func openProjectSettings(_ tab: NativeProjectSettingsTab = .files) {
-      self.projectSettingsTab = tab
-      self.route = .projectSettings
-    }
-
-    // Domain snapshots
     var overview: OverviewResponse?
     var workspaces: WorkspacesResponse?
     var project: ProjectSettingsResponse?
@@ -176,9 +225,10 @@
     var launchAtLogin: LaunchAtLoginStatus?
     var detectedProxySources: [DetectedProxySource] = []
 
-    // UI transient state
-    var expandedWorkspacePath: String?
-    var showOnboardingSheet = false
+    var cachedPreflightWarnings: [String] = []
+    var cachedRoutingSnapshot: RoutingSnapshot?
+
+    var workspaceSearchQuery: String = ""
     var isRefreshing = false
     var isPreparingSetup = false
     var isImportingProxy = false
@@ -204,7 +254,6 @@
     var pendingHostBridgeRequest: HostBridgeApprovalRequest?
     var bridgeApprovalHistory: [HostBridgeApprovalHistoryEntry] = []
 
-    // Online updater state (notify-only until user clicks Update)
     var availableUpdate: UpdateManifest?
     var dismissedUpdateVersion: String?
     var isCheckingUpdate = false
@@ -217,6 +266,26 @@
       isInstallingUpdate || (availableUpdate != nil && dismissedUpdateVersion != availableUpdate?.version)
     }
 
+    var shouldDisplayReadinessCard: Bool {
+      if showReadinessGuide || !isOnboardingCompleted {
+        return true
+      }
+      if let setup = setupStatus, (!setup.ready || setup.running || setup.error != nil) {
+        return true
+      }
+      return false
+    }
+
+    var runningVMCount: Int {
+      max(
+        vmSnapshot?.running.count ?? 0,
+        max(
+          workspaces?.runningWorkspaces.count ?? 0,
+          monitorData?.totals.runningSessions ?? 0
+        )
+      )
+    }
+
     private var monitorTask: Task<Void, Never>?
     private var monitorRefreshTask: Task<Void, Never>?
     private var monitorActionsAutoRefreshTask: Task<Void, Never>?
@@ -225,7 +294,10 @@
     private var resourcesRefreshTask: Task<Void, Never>?
     private var lastResourcesRefreshAt: Date?
     private var setupPollTask: Task<Void, Never>?
-    private var bridgeApprovalTask: Task<Void, Never>?
+    private var bridgeHeartbeatTask: Task<Void, Never>?
+    private var bridgeDirWatcher: DispatchSourceFileSystemObject?
+    private var bridgeDirFD: Int32 = -1
+    private var derivedStateTask: Task<Void, Never>?
     private var updatePollTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var didAutoStartSetup = false
@@ -242,22 +314,99 @@
       } else {
         self.isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
       }
+      self.isOnboardingCompleted = service.isOnboardingCompleted()
     }
 
     func L(_ zh: String, _ en: String) -> String {
       isChinese ? zh : en
     }
 
+    func openProjectSettings(
+      _ tab: NativeProjectSettingsTab = .runtime,
+      workspacePath: String? = nil
+    ) {
+      if let workspacePath, !workspacePath.isEmpty, workspacePath != activeWorkspacePath {
+        selectWorkspace(path: workspacePath)
+      } else if project == nil, !activeWorkspacePath.isEmpty {
+        reloadActiveProject()
+      }
+      projectSettingsTab = tab
+      isShowingProjectSettings = true
+    }
+
+    func openPreferences(_ tab: NativePreferencesTab = .general) {
+      preferencesTab = tab
+      if tab == .images {
+        refreshResourcesIfStale()
+      }
+      showPreferencesSheet = true
+    }
+
+    func openSandboxes() {
+      route = .sandboxes
+      syncPollingLifecycle()
+    }
+
+    func openMonitor(_ tab: NativeMonitorTab = .usage) {
+      monitorTab = tab
+      route = .monitor
+      syncPollingLifecycle()
+    }
+
+    func openRouting(_ tab: NativeRoutingTab = .live) {
+      routingTab = tab
+      route = .routing
+      if tab == .live {
+        syncLiveFlowSnapshot()
+      } else {
+        rebuildRoutingSnapshot()
+      }
+    }
+
+    func openAgents(_ tab: NativeAgentsTab = .agents, profile: String? = nil) {
+      if let profile, !profile.isEmpty {
+        selectedInspectedProfile = profile
+      }
+      agentsTab = tab
+      route = .agents
+    }
+
+    func openProxy() {
+      route = .proxy
+    }
+
+    func setShowsDockIcon(_ enabled: Bool) {
+      UIWindow.applyDockIconVisibility(enabled)
+      showsDockIcon = UIWindow.showsDockIcon
+    }
+
+    func setMainWindowVisible(_ visible: Bool) {
+      isMainWindowVisible = visible
+      if visible {
+        HostBridgeApprovalStore.touchUIHeartbeat()
+      }
+    }
+
+    func setPopoverVisible(_ visible: Bool) {
+      isPopoverVisible = visible
+      if visible {
+        workspaces = service.listWorkspaces()
+        proxyStatus = service.getProxyStatus()
+        refreshVMs()
+        refreshMonitor()
+      }
+    }
+
     func showToast(_ message: String, isError: Bool = false) {
       toastTask?.cancel()
-      withAnimation(.snappy(duration: 0.22)) {
+      withAnimation(NativeMotion.toast) {
         toast = NativeToast(message: message, isError: isError)
       }
       toastTask = Task { [weak self] in
         try? await Task.sleep(for: .seconds(isError ? 4.2 : 2.4))
         guard !Task.isCancelled else { return }
         await MainActor.run {
-          withAnimation(.easeOut(duration: 0.2)) {
+          withAnimation(NativeMotion.selection) {
             self?.toast = nil
           }
         }
@@ -267,7 +416,7 @@
     func initialLoad() async {
       AppUpdater.cleanupPreviousAppBackup()
       startLiveFlowServer()
-      startHostBridgeApprovalPolling()
+      startHostBridgeApprovalWatcher()
       startPeriodicUpdateCheck()
       refreshBridgeApprovalHistory()
       cliStatus = service.ensureCLILinked()
@@ -287,22 +436,47 @@
         await prepareSetup()
       }
 
-      if !service.isOnboardingCompleted() {
+      isOnboardingCompleted = service.isOnboardingCompleted()
+      if !isOnboardingCompleted {
         let hasWorkspaces = !(workspaces?.workspaces.isEmpty ?? true)
         let setupReady = setupStatus?.ready == true
         if setupReady && hasWorkspaces {
-          // Existing user upgrading to this version: mark onboarded silently.
           service.completeOnboarding()
+          isOnboardingCompleted = true
         } else {
-          showOnboardingSheet = true
+          showReadinessGuide = true
         }
+      }
+    }
+
+    private func syncPollingLifecycle() {
+      let anyVisible = isMainWindowVisible || isPopoverVisible
+      let needsVMPoll = anyVisible && (isPopoverVisible || route == .sandboxes)
+      let needsMonitorPoll = anyVisible && route == .monitor
+      let needsEventsPoll = anyVisible && route == .monitor && monitorTab == .feed
+
+      if needsVMPoll {
+        startVMPolling()
+      } else {
+        stopVMPolling()
+      }
+
+      if needsMonitorPoll {
+        startMonitorPolling()
+      } else {
+        stopMonitorPolling()
+      }
+
+      setMonitorEventsAutoRefresh(needsEventsPoll)
+
+      if !anyVisible {
+        stopLiveReplay()
       }
     }
 
     func startPeriodicUpdateCheck() {
       guard updatePollTask == nil else { return }
       updatePollTask = Task { [weak self] in
-        // Delay slightly after startup so initial UI stays snappy.
         try? await Task.sleep(for: .seconds(4))
         while !Task.isCancelled {
           await self?.checkForUpdates(manual: false)
@@ -415,29 +589,56 @@
       }
     }
 
-    func startHostBridgeApprovalPolling() {
-      guard bridgeApprovalTask == nil else { return }
-      bridgeApprovalTask = Task { [weak self] in
-        var tick = 0
+    private func scanPendingHostBridgeRequests() {
+      let pending = HostBridgeApprovalStore.listPendingRequests()
+      if let current = pendingHostBridgeRequest {
+        if !pending.contains(where: { $0.id == current.id }) {
+          pendingHostBridgeRequest = pending.first
+        }
+      } else if let next = pending.first {
+        pendingHostBridgeRequest = next
+        NSApp.requestUserAttention(.criticalRequest)
+        NSApp.activate(ignoringOtherApps: true)
+      }
+    }
+
+    func startHostBridgeApprovalWatcher() {
+      guard bridgeHeartbeatTask == nil else { return }
+      let dirURL = HostBridgeApprovalStore.directoryURL
+      try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+      HostBridgeApprovalStore.touchUIHeartbeat()
+      scanPendingHostBridgeRequests()
+
+      let fd = Darwin.open(dirURL.path, O_EVTONLY)
+      if fd >= 0 {
+        bridgeDirFD = fd
+        let source = DispatchSource.makeFileSystemObjectSource(
+          fileDescriptor: fd,
+          eventMask: [.write, .rename, .delete, .extend],
+          queue: .main
+        )
+        source.setEventHandler { [weak self] in
+          MainActor.assumeIsolated {
+            self?.scanPendingHostBridgeRequests()
+          }
+        }
+        source.setCancelHandler {
+          Darwin.close(fd)
+        }
+        source.resume()
+        bridgeDirWatcher = source
+      }
+
+      bridgeHeartbeatTask = Task { [weak self] in
         while !Task.isCancelled {
-          if tick % 3 == 0 {
+          try? await Task.sleep(for: .seconds(3))
+          guard let self, !Task.isCancelled else { return }
+          if self.runningVMCount > 0 || self.isMainWindowVisible || self.isPopoverVisible {
             HostBridgeApprovalStore.touchUIHeartbeat()
           }
-          tick += 1
-          let pending = HostBridgeApprovalStore.listPendingRequests()
-          await MainActor.run {
-            guard let self else { return }
-            if let current = self.pendingHostBridgeRequest {
-              if !pending.contains(where: { $0.id == current.id }) {
-                self.pendingHostBridgeRequest = pending.first
-              }
-            } else if let next = pending.first {
-              self.pendingHostBridgeRequest = next
-              NSApp.requestUserAttention(.criticalRequest)
-              NSApp.activate(ignoringOtherApps: true)
-            }
+          if self.bridgeDirWatcher == nil {
+            self.scanPendingHostBridgeRequests()
           }
-          try? await Task.sleep(for: .milliseconds(600))
         }
       }
     }
@@ -449,14 +650,20 @@
       guard let req = pendingHostBridgeRequest else { return }
       if rememberAsDefault {
         try? HostBridgeApprovalStore.saveApprovalPolicy(
-          workspacePath: req.workspacePath, policy: decision.rawValue)
+          workspacePath: req.workspacePath,
+          policy: decision.rawValue
+        )
       }
       do {
         try HostBridgeApprovalStore.submitResponse(request: req, decision: decision)
       } catch {
-        showToast(L("写入授权结果失败：\(error.localizedDescription)", "Failed to submit approval: \(error.localizedDescription)"), isError: true)
+        showToast(
+          L("写入授权结果失败：\(error.localizedDescription)", "Failed to submit approval: \(error.localizedDescription)"),
+          isError: true
+        )
       }
       pendingHostBridgeRequest = nil
+      scanPendingHostBridgeRequests()
       refreshBridgeApprovalHistory()
       if decision == .always || rememberAsDefault {
         Task { [weak self] in
@@ -466,7 +673,7 @@
             self?.reloadActiveProject()
             if rememberAsDefault {
               self?.showToast(
-                self?.L("已记住选择，后续本机命令申请将不再询问", "Choice saved — future requests won't prompt") ?? ""
+                self?.L("已记住选择，后续本机命令申请将不再询问", "Choice saved. Future requests will not prompt.") ?? ""
               )
             } else if decision == .always {
               self?.showToast(
@@ -507,12 +714,13 @@
 
       reloadActiveProject()
       refreshVMs()
-      if route == .monitor {
+      if route == .monitor || isPopoverVisible {
         refreshMonitor()
       }
       if setupStatus?.running == true {
         startSetupPolling()
       }
+      scheduleDerivedStateRefresh()
       if showFeedback {
         showToast(L("已刷新状态", "Refreshed"))
       }
@@ -540,6 +748,9 @@
         self.configs = c
         self.images = i
         self.lastResourcesRefreshAt = Date()
+        if self.route == .routing && self.routingTab != .live {
+          self.rebuildRoutingSnapshot()
+        }
       }
     }
 
@@ -551,9 +762,43 @@
       if monitorData == nil {
         refreshMonitor()
       }
+      if routingTab == .live {
+        syncLiveFlowSnapshot()
+      } else {
+        rebuildRoutingSnapshot()
+      }
     }
 
-    func currentRoutingSnapshot() -> RoutingSnapshot {
+    func scheduleDerivedStateRefresh() {
+      derivedStateTask?.cancel()
+      let wsPath = activeWorkspacePath
+      derivedStateTask = Task { [weak self] in
+        let hasAbsWorktree: Bool = await Task.detached(priority: .utility) {
+          guard !wsPath.isEmpty else { return false }
+          return GitWorktreeResolver.hasAbsoluteHostGitPointer(at: URL(fileURLWithPath: wsPath))
+        }.value
+        guard !Task.isCancelled, let self else { return }
+        self.cachedPreflightWarnings = self.buildPreflightWarnings(hasAbsoluteWorktree: hasAbsWorktree)
+        if self.route == .routing && self.routingTab != .live {
+          self.rebuildRoutingSnapshot()
+        }
+      }
+    }
+
+    func rebuildRoutingSnapshot() {
+      cachedRoutingSnapshot = computeRoutingSnapshot()
+    }
+
+    func routingSnapshotOrBuild() -> RoutingSnapshot {
+      if let cached = cachedRoutingSnapshot {
+        return cached
+      }
+      let built = computeRoutingSnapshot()
+      cachedRoutingSnapshot = built
+      return built
+    }
+
+    private func computeRoutingSnapshot() -> RoutingSnapshot {
       let allWorkspaces = workspaces?.workspaces ?? []
       let effectiveWsPath: String = {
         if !routingWorkspacePath.isEmpty,
@@ -695,6 +940,7 @@
         showToast(error.localizedDescription, isError: true)
       }
       refreshActiveProfileIdentity()
+      scheduleDerivedStateRefresh()
     }
 
     func loadProject(for workspacePath: String) -> ProjectSettingsResponse? {
@@ -715,6 +961,9 @@
     var activeWorkspaceName: String {
       let path = activeWorkspacePath
       if let match = workspaces?.workspaces.first(where: { $0.path == path }) {
+        if let custom = match.customName?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+          return custom
+        }
         return match.name
       }
       return path.isEmpty ? "workspace" : URL(fileURLWithPath: path).lastPathComponent
@@ -746,6 +995,7 @@
         guard let self, let fresh else { return }
         self.profiles = fresh
         self.lastResourcesRefreshAt = Date()
+        self.scheduleDerivedStateRefresh()
       }
       showToast(L("已为账号方案「\(name)」生成新设备指纹", "Reset device identity for \(name)"))
     }
@@ -789,15 +1039,12 @@
       return nil
     }
 
-    /// Lightweight preflight consistency checks across Proxy, Profile bound region, guest TZ, and git worktree paths.
-    var preflightWarnings: [String] {
+    private func buildPreflightWarnings(hasAbsoluteWorktree: Bool) -> [String] {
       var warnings: [String] = []
       let proxyEnabled = proxyStatus?.enabled == true
       let hasCustomSocks = !(project?.settings.agent?.socks5Proxy ?? "").isEmpty
 
-      if !proxyEnabled && !hasCustomSocks {
-        warnings.append(L("未开启网络代理，当前将以本机直连运行。", "Network Proxy and SOCKS5 are off; VM will use direct host network."))
-      } else if proxyEnabled {
+      if proxyEnabled {
         let routeGeo = effectiveRouteGeo(for: activeProfileIdentity)
         if let routeCC = routeGeo?.countryCode?.uppercased(), !routeCC.isEmpty,
           ProxySidecar.unsupportedRegionCodes.contains(routeCC)
@@ -817,7 +1064,7 @@
           warnings.append(
             L(
               "跨区提醒：账号方案「\(activeProfileName)」历史绑定地区为 \(boundCC)，当前出口为 \(routeCC)，建议切回同区节点或新建独立账号。",
-              "Region mismatch: Profile '\(activeProfileName)' was bound to \(boundCC), current route exits in \(routeCC)."
+              "Region mismatch: Profile '\(activeProfileName)' is bound to \(boundCC), while current route exits in \(routeCC)."
             )
           )
         }
@@ -833,16 +1080,23 @@
             )
           )
         }
-      }
-
-      let wsPath = activeWorkspacePath
-      if !wsPath.isEmpty,
-        GitWorktreeResolver.hasAbsoluteHostGitPointer(at: URL(fileURLWithPath: wsPath))
+      } else if !hasCustomSocks,
+        let boundCC = activeProfileIdentity?.boundCountryCode?.uppercased(),
+        !boundCC.isEmpty
       {
         warnings.append(
           L(
-            "Worktree 宿主机路径暴露：当前目录 .git 指向绝对宿主机路径，建议运行 `git worktree repair --relative-paths` 转为相对路径。",
-            "Worktree host path exposure: .git points to an absolute host path; run `git worktree repair --relative-paths`."
+            "账号方案「\(activeProfileName)」已绑定地区 \(boundCC)，当前未开启代理，启动将被保护拦截。",
+            "Profile '\(activeProfileName)' is bound to \(boundCC) while proxy is off. Launch guard is active."
+          )
+        )
+      }
+
+      if hasAbsoluteWorktree {
+        warnings.append(
+          L(
+            "Worktree 宿主机路径暴露：当前目录 .git 指向绝对宿主机路径，建议运行 git worktree repair --relative-paths。",
+            "Worktree host path exposure: .git points to an absolute host path. Run git worktree repair --relative-paths."
           )
         )
       }
@@ -861,7 +1115,7 @@
       {
         return L(
           "账号方案「\(profName)」已绑定地区 \(boundCC)，未开启代理已拦截启动，防止本机 IP 直连。",
-          "Launch blocked: profile '\(profName)' is bound to \(boundCC), enable proxy to prevent direct host IP connection."
+          "Launch blocked: profile '\(profName)' is bound to \(boundCC). Enable proxy to prevent direct host IP exposure."
         )
       }
 
@@ -875,13 +1129,19 @@
       if proxyEnabled {
         let routeGeo = effectiveRouteGeo(for: identity)
         guard let routeCC = routeGeo?.countryCode?.uppercased(), !routeCC.isEmpty else {
-          return L("已开启启动保护：当前线路尚未探测出口地区，请先在「网络代理」检测连通性。", "Launch blocked: exit region not yet verified. Run a connectivity check in Network Proxy first.")
+          return L(
+            "已开启启动保护：当前线路尚未探测出口地区，请先在「网络与路由」检测连通性。",
+            "Launch blocked: exit region not yet verified. Run a connectivity check in Network first."
+          )
         }
         if ProxySidecar.unsupportedRegionCodes.contains(routeCC) {
           return L("已拦截启动：当前出口地区 \(routeCC) 不在支持名单内，请先切换节点。", "Launch blocked: exit region \(routeCC) is unsupported.")
         }
         if let boundCC = identity.boundCountryCode?.uppercased(), !boundCC.isEmpty, boundCC != routeCC {
-          return L("已拦截启动：账号方案「\(profName)」绑定地区为 \(boundCC)，与当前出口 \(routeCC) 不一致。", "Launch blocked: profile '\(profName)' is bound to \(boundCC), current exit is \(routeCC).")
+          return L(
+            "已拦截启动：账号方案「\(profName)」绑定地区为 \(boundCC)，与当前出口 \(routeCC) 不一致。",
+            "Launch blocked: profile '\(profName)' is bound to \(boundCC), current exit is \(routeCC)."
+          )
         }
       }
       return nil
@@ -911,8 +1171,6 @@
     var runningWorkspaceSet: Set<String> {
       Set(workspaces?.runningWorkspaces ?? [])
     }
-
-    // MARK: - Workspace Actions
 
     func selectWorkspace(path: String) {
       do {
@@ -951,7 +1209,6 @@
       do {
         self.workspaces = try service.removeWorkspace(path: path)
         projectCache.removeValue(forKey: path)
-        if expandedWorkspacePath == path { expandedWorkspacePath = nil }
         reloadActiveProject()
       } catch {
         showToast(error.localizedDescription, isError: true)
@@ -971,6 +1228,7 @@
           icon: icon,
           iconColor: iconColor
         )
+        scheduleDerivedStateRefresh()
         showToast(L("项目外观已更新", "Workspace appearance updated"))
       } catch {
         showToast(error.localizedDescription, isError: true)
@@ -991,6 +1249,7 @@
           self.project = saved
         }
         self.workspaces = service.listWorkspaces()
+        scheduleDerivedStateRefresh()
         if let toastMessage {
           showToast(toastMessage)
         }
@@ -1018,7 +1277,7 @@
         showToast(
           L(
             "首次运行环境正在自动准备中，完成后即可启动",
-            "Runtime is preparing automatically — ready to launch shortly"
+            "Runtime is preparing automatically. Ready to launch shortly."
           )
         )
         return
@@ -1045,22 +1304,22 @@
         if res.copyOnly {
           copyText(res.command, toastMessage: L("已复制启动命令", "Copied launch command"))
         } else {
+          let agentName = KnownAgentDescriptor.descriptor(for: agentId ?? "claude").name
           showToast(
             mode == "sh"
               ? L("已打开容器 Shell", "Opened container shell")
-              : L("已启动 \(KnownAgentDescriptor.descriptor(for: agentId ?? "claude").name)", "Launched \(KnownAgentDescriptor.descriptor(for: agentId ?? "claude").name)")
+              : L("已启动 \(agentName)", "Launched \(agentName)")
           )
         }
         try? await Task.sleep(for: .milliseconds(500))
         self.workspaces = service.listWorkspaces()
+        self.refreshVMs()
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {
         showToast(error.localizedDescription, isError: true)
       }
     }
-
-    // MARK: - Setup Actions
 
     func setupStepLabel(_ id: String) -> String {
       switch id {
@@ -1078,15 +1337,18 @@
       startSetupPolling()
     }
 
-    func dismissOnboarding(markCompleted: Bool = true) {
+    func dismissReadinessGuide(markCompleted: Bool = true) {
       if markCompleted {
         service.completeOnboarding()
+        isOnboardingCompleted = true
       }
-      showOnboardingSheet = false
+      showReadinessGuide = false
     }
 
-    func openOnboarding() {
-      showOnboardingSheet = true
+    func reopenReadinessGuide() {
+      showPreferencesSheet = false
+      showReadinessGuide = true
+      route = .workspaces
     }
 
     func installCLILink() {
@@ -1111,7 +1373,7 @@
       do {
         launchAtLogin = try service.setLaunchAtLogin(enabled)
         if launchAtLogin?.requiresApproval == true {
-          showToast(L("请在系统设置 → 登录项中允许 agentc", "Approve agentc in System Settings → Login Items"))
+          showToast(L("请在系统设置中批准 agentc 登录项", "Approve agentc in System Settings Login Items"))
         } else {
           showToast(enabled ? L("已开启开机自启", "Launch at Login enabled") : L("已关闭开机自启", "Launch at Login disabled"))
         }
@@ -1147,8 +1409,6 @@
       }
     }
 
-    // MARK: - Proxy Actions
-
     func updateProxy(
       enabled: Bool? = nil,
       selectedNode: String? = nil,
@@ -1166,6 +1426,7 @@
         )
         self.proxyTestResult = nil
         self.personaDetection = nil
+        scheduleDerivedStateRefresh()
         showToast(L("代理配置已保存", "Proxy settings saved"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
@@ -1189,6 +1450,7 @@
         self.proxyStatus = updated
         self.proxyTestResult = nil
         self.personaDetection = nil
+        scheduleDerivedStateRefresh()
         showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
@@ -1207,6 +1469,7 @@
         if updated.updatedAt != prev {
           self.proxyTestResult = nil
           self.personaDetection = nil
+          scheduleDerivedStateRefresh()
           showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
         }
       } catch let err as UIServiceError {
@@ -1222,6 +1485,7 @@
       let res = await service.testProxyConnectivity()
       self.proxyTestResult = res
       self.proxyStatus = service.getProxyStatus()
+      scheduleDerivedStateRefresh()
       if res.ok {
         showToast(L("代理连通正常 · 出口 \(res.exitIP ?? "-")", "Proxy OK · Exit \(res.exitIP ?? "-")"))
       } else {
@@ -1235,13 +1499,12 @@
       let res = await service.detectPersona(customSocks5: customSocks5)
       self.personaDetection = res
       self.proxyStatus = service.getProxyStatus()
+      scheduleDerivedStateRefresh()
       if !res.ok {
         showToast(res.error ?? L("线路环境检测失败", "Route detection failed"), isError: true)
       }
       return res
     }
-
-    // MARK: - Resources Actions
 
     func updateConfigsRepo() async {
       isUpdatingConfigs = true
@@ -1268,6 +1531,8 @@
         switch result {
         case .success(let updated):
           self.profiles = updated
+          self.selectedInspectedProfile = trimmed
+          self.scheduleDerivedStateRefresh()
           self.showToast(self.L("已创建方案 \(trimmed)", "Created profile \(trimmed)"))
         case .failure(let err as UIServiceError):
           self.showToast(err.message, isError: true)
@@ -1287,6 +1552,10 @@
         switch result {
         case .success(let updated):
           self.profiles = updated
+          if self.selectedInspectedProfile == name {
+            self.selectedInspectedProfile = "default"
+          }
+          self.scheduleDerivedStateRefresh()
           self.showToast(self.L("已删除方案 \(name)", "Deleted profile \(name)"))
         case .failure(let err as UIServiceError):
           self.showToast(err.message, isError: true)
@@ -1307,6 +1576,7 @@
         case .success(let updated):
           self.profiles = updated
           self.refreshActiveProfileIdentity()
+          self.scheduleDerivedStateRefresh()
           self.showToast(self.L("已更新方案专属线路", "Updated profile route"))
         case .failure(let err as UIServiceError):
           self.showToast(err.message, isError: true)
@@ -1480,8 +1750,6 @@
       }
     }
 
-    // MARK: - Monitor Actions
-
     func refreshMonitor() {
       let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
       let window = monitorWindow
@@ -1495,6 +1763,9 @@
         if self.monitorWindow == window && (self.monitorWorkspaceFilter.isEmpty ? nil : self.monitorWorkspaceFilter) == ws {
           self.monitorData = snapshot
           self.monitorActions = snapshot.actions
+          if self.route == .routing && self.routingTab != .live {
+            self.rebuildRoutingSnapshot()
+          }
         }
       }
     }
@@ -1507,7 +1778,10 @@
         while !Task.isCancelled {
           try? await Task.sleep(for: .seconds(3))
           guard !Task.isCancelled, let self else { break }
-          guard self.route == .monitor && self.monitorSection == .events else { break }
+          guard (self.isMainWindowVisible || self.isPopoverVisible)
+            && self.route == .monitor
+            && self.monitorTab == .feed
+          else { break }
           await self.refreshMonitorActionsIncremental()
         }
       }
@@ -1601,8 +1875,6 @@
       }
     }
 
-    // MARK: - VM Runtime Management
-
     func refreshVMs() {
       let svc = service
       vmRefreshTask?.cancel()
@@ -1664,7 +1936,6 @@
 
       if vm.isRunning {
         _ = service.stopSessions(sessionId: vm.sessionId)
-        // Wait up to 4s for clean container & sidecar teardown before relaunching
         for _ in 0..<16 {
           if !TelemetryStore.isProcessAlive(pid: vm.pid) {
             break
@@ -1673,8 +1944,8 @@
         }
       }
 
-      let agentArg: String? = vm.mode == "sh" ? nil : vm.primaryAgent
-      await launch(workspacePath: vm.workspacePath, mode: vm.mode, agentId: agentArg)
+      let agentArg: String? = vm.mode == .sh ? nil : vm.primaryAgent
+      await launch(workspacePath: vm.workspacePath, mode: vm.mode.rawValue, agentId: agentArg)
       try? await Task.sleep(for: .milliseconds(450))
       refreshVMs()
     }
@@ -1682,17 +1953,11 @@
     func inspectVMRouting(_ vm: VMInstanceSnapshot) {
       routingWorkspacePath = vm.workspacePath
       selectedRoutingProfile = vm.profile
-      routingSection = .live
-      withAnimation(.easeOut(duration: 0.14)) {
-        route = .routing
-      }
-      syncLiveFlowSnapshot()
+      openRouting(.live)
     }
 
-    // MARK: - Live Routing Stream (Unix Domain Socket, In-Memory)
-
     private var isLiveFlowUIActive: Bool {
-      (route == .routing && routingSection == .live) || isMenuBarLiveRoutingVisible
+      ((isMainWindowVisible && route == .routing && routingTab == .live) || isMenuBarLiveRoutingVisible)
     }
 
     func setMenuBarLiveRoutingVisible(_ visible: Bool) {
@@ -1740,7 +2005,7 @@
     func syncLiveFlowSnapshot() {
       let runningVMs = vmSnapshot?.running ?? []
       let filter = liveFlowChannelFilter
-      let mainRoutingActive = (route == .routing && routingSection == .live)
+      let mainRoutingActive = (route == .routing && routingTab == .live)
       let wsFilter = mainRoutingActive ? routingWorkspacePath : ""
       let pinned = pinnedLiveFlowID
       let now = Date()
@@ -1756,8 +2021,6 @@
       }
       liveFlowSnapshot = snap
 
-      // If no flows are active anymore but return-trip particles are still flying,
-      // schedule one final cleanup sync after the return animation window so TimelineView unmounts (0% idle CPU).
       liveFlowReturnCleanupTask?.cancel()
       if snap.activeCount == 0 && !snap.animatingRecords.isEmpty && !isLiveReplaying
         && isLiveFlowUIActive
@@ -1810,12 +2073,12 @@
       liveReplayTask = Task { [weak self] in
         var lastTick = Date()
         while !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(16))  // ~60fps smooth replay
+          try? await Task.sleep(for: .milliseconds(80))
           guard let self, !Task.isCancelled, self.isLiveReplaying, let plan = self.liveReplayPlan else {
             return
           }
           let now = Date()
-          let dt = min(0.25, now.timeIntervalSince(lastTick)) * self.liveReplaySpeed
+          let dt = min(0.35, now.timeIntervalSince(lastTick)) * self.liveReplaySpeed
           lastTick = now
           let nextV = self.liveReplayVirtualTime + dt
           if nextV >= plan.totalVirtualDuration {
@@ -1874,12 +2137,13 @@
     }
 
     private func startVMPolling() {
+      guard vmPollTask == nil else { return }
       refreshVMs()
-      vmPollTask?.cancel()
       vmPollTask = Task { [weak self] in
         while !Task.isCancelled {
           try? await Task.sleep(for: .seconds(3))
           guard let self, !Task.isCancelled else { return }
+          guard self.isMainWindowVisible || self.isPopoverVisible else { continue }
           self.refreshVMs()
         }
       }
@@ -1891,12 +2155,13 @@
     }
 
     private func startMonitorPolling() {
+      guard monitorTask == nil else { return }
       refreshMonitor()
-      monitorTask?.cancel()
       monitorTask = Task { [weak self] in
         while !Task.isCancelled {
           try? await Task.sleep(for: .seconds(5))
           guard let self, !Task.isCancelled else { return }
+          guard self.isMainWindowVisible || self.isPopoverVisible else { continue }
           self.refreshMonitor()
         }
       }
@@ -1906,8 +2171,6 @@
       monitorTask?.cancel()
       monitorTask = nil
     }
-
-    // MARK: - System Helpers
 
     func revealPath(_ path: String) {
       Task {

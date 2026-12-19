@@ -131,6 +131,40 @@ public struct ProfileManager: Sendable {
     )
   }
 
+  /// Fast O(1) metadata inspection that resolves `path`, `homeDirectory`, and top-level
+  /// directory modification timestamp without recursively walking thousands of nested files.
+  public func inspectQuick(name: String) throws -> ProfileDetails {
+    let dir = try profileDirectory(for: name)
+    let fm = FileManager.default
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else {
+      throw ProfileManagerError.profileNotFound(name: name)
+    }
+    let home = dir.appendingPathComponent("home", isDirectory: true)
+    var homeIsDir: ObjCBool = false
+    let homeExists = fm.fileExists(atPath: home.path, isDirectory: &homeIsDir) && homeIsDir.boolValue
+    let dirMod = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    let homeMod = homeExists
+      ? (try? home.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+      : nil
+    let latestMod: Date? = {
+      switch (dirMod, homeMod) {
+      case (let a?, let b?): return max(a, b)
+      case (let a?, nil): return a
+      case (nil, let b?): return b
+      case (nil, nil): return nil
+      }
+    }()
+    return ProfileDetails(
+      name: name,
+      path: dir,
+      homeDirectory: home,
+      homeDirectoryExists: homeExists,
+      sizeBytes: 0,
+      lastModified: latestMod
+    )
+  }
+
   /// Delete a profile. Throws ``ProfileManagerError/profileNotFound(name:)`` when
   /// no profile with the given name exists.
   public func delete(name: String) throws {

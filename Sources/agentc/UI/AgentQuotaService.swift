@@ -1036,30 +1036,6 @@ enum AgentQuotaService {
   }
 
   static func parseISO8601Date(_ raw: String?) -> Date? {
-    guard let raw, !raw.isEmpty else { return nil }
-    let frac = ISO8601DateFormatter()
-    frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = frac.date(from: raw) {
-      return date
-    }
-    let basic = ISO8601DateFormatter()
-    basic.formatOptions = [.withInternetDateTime]
-    if let date = basic.date(from: raw) {
-      return date
-    }
-    // Handle nanosecond precision timestamps (e.g. Go's 9 fractional digits like .311264001-05:00)
-    if let dotIdx = raw.firstIndex(of: ".") {
-      let afterDot = raw.index(after: dotIdx)
-      if let tzIdx = raw[afterDot...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" }) {
-        let fracDigits = raw[afterDot..<tzIdx]
-        if fracDigits.count > 3 {
-          let truncated = String(raw[..<afterDot]) + String(fracDigits.prefix(3)) + String(raw[tzIdx...])
-          if let date = frac.date(from: truncated) {
-            return date
-          }
-        }
-      }
-    }
-    return nil
+    FastISO8601.parse(raw)
   }
 }

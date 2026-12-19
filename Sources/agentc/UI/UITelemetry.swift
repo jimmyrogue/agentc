@@ -1,6 +1,12 @@
 import AgentIsolation
 import Synchronization
 
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
+
 #if canImport(FoundationEssentials)
   import FoundationEssentials
 #else
@@ -84,6 +90,11 @@ struct MonitorOTelMark: Codable, Sendable, Equatable {
   let updatedAt: String
 }
 
+struct MonitorOTelHint: Codable, Sendable, Equatable {
+  let key: String
+  let value: String
+}
+
 struct MonitorOTelItem: Codable, Sendable, Equatable, Identifiable {
   let id: String
   let timestamp: String
@@ -97,6 +108,7 @@ struct MonitorOTelItem: Codable, Sendable, Equatable, Identifiable {
   let rawJSON: String
   let markTag: String?
   let markNote: String?
+  var sensitiveHints: [MonitorOTelHint] = []
 }
 
 struct MonitorModelHealth: Codable, Sendable, Equatable {
@@ -137,9 +149,375 @@ struct MonitorResponse: Codable, Sendable, Equatable {
   let otelRecords: [MonitorOTelItem]
 }
 
+enum FastISO8601 {
+  nonisolated(unsafe) private static let fallbackBasic: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime]
+    return f
+  }()
+
+  nonisolated(unsafe) private static let fallbackFrac: ISO8601DateFormatter = {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f
+  }()
+
+  private static let fallbackLock = Mutex(())
+
+  @inline(__always)
+  static func daysFromCivil(year yRaw: Int, month m: Int, day d: Int) -> Int64 {
+    let y = yRaw - (m <= 2 ? 1 : 0)
+    let era = (y >= 0 ? y : y - 399) / 400
+    let yoe = y - era * 400
+    let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return Int64(era) * 146_097 + Int64(doe) - 719_468
+  }
+
+  @inline(__always)
+  static func civilFromDays(_ zRaw: Int64) -> (year: Int, month: Int, day: Int) {
+    let z = zRaw + 719_468
+    let era = (z >= 0 ? z : z - 146_096) / 146_097
+    let doe = Int(z - era * 146_097)
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365
+    let y = Int(era) * 400 + yoe
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = mp + (mp < 10 ? 3 : -9)
+    return (y + (m <= 2 ? 1 : 0), m, d)
+  }
+
+  @inline(__always)
+  private static func digit(_ b: UInt8) -> Int? {
+    guard b >= 0x30 && b <= 0x39 else { return nil }
+    return Int(b - 0x30)
+  }
+
+  @inline(__always)
+  private static func twoDigits(_ bytes: UnsafeBufferPointer<UInt8>, _ idx: Int) -> Int? {
+    guard let a = digit(bytes[idx]), let b = digit(bytes[idx + 1]) else { return nil }
+    return a * 10 + b
+  }
+
+  static func parse(_ raw: String?) -> Date? {
+    guard var str = raw else { return nil }
+    if let parsed = str.withUTF8({ parseUTF8($0) }) {
+      return parsed
+    }
+    guard !str.isEmpty else { return nil }
+    return fallbackLock.withLock { _ in
+      fallbackFrac.date(from: str) ?? fallbackBasic.date(from: str)
+    }
+  }
+
+  private static func parseUTF8(_ buf: UnsafeBufferPointer<UInt8>) -> Date? {
+    var start = 0
+    var end = buf.count
+    while start < end && (buf[start] == 0x20 || buf[start] == 0x09) { start += 1 }
+    while end > start && (buf[end - 1] == 0x20 || buf[end - 1] == 0x09 || buf[end - 1] == 0x0D) {
+      end -= 1
+    }
+    let len = end - start
+    guard len >= 19 else { return nil }
+
+    guard
+      let y0 = digit(buf[start]),
+      let y1 = digit(buf[start + 1]),
+      let y2 = digit(buf[start + 2]),
+      let y3 = digit(buf[start + 3]),
+      buf[start + 4] == 0x2D,
+      let month = twoDigits(buf, start + 5),
+      buf[start + 7] == 0x2D,
+      let day = twoDigits(buf, start + 8),
+      (buf[start + 10] == 0x54 || buf[start + 10] == 0x74 || buf[start + 10] == 0x20),
+      let hour = twoDigits(buf, start + 11),
+      buf[start + 13] == 0x3A,
+      let minute = twoDigits(buf, start + 14),
+      buf[start + 16] == 0x3A,
+      let second = twoDigits(buf, start + 17)
+    else { return nil }
+
+    guard (1...12).contains(month), (1...31).contains(day),
+      hour <= 23, minute <= 59, second <= 60
+    else { return nil }
+
+    let year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+    var cursor = start + 19
+    var fractionalSeconds = 0.0
+
+    if cursor < end && (buf[cursor] == 0x2E || buf[cursor] == 0x2C) {
+      cursor += 1
+      var scale = 0.1
+      var digitsRead = 0
+      while cursor < end, let d = digit(buf[cursor]) {
+        if digitsRead < 9 {
+          fractionalSeconds += Double(d) * scale
+          scale *= 0.1
+        }
+        digitsRead += 1
+        cursor += 1
+      }
+      if digitsRead == 0 { return nil }
+    }
+
+    var tzOffsetSeconds = 0
+    if cursor < end {
+      let tzLead = buf[cursor]
+      if tzLead == 0x5A || tzLead == 0x7A {
+        cursor += 1
+      } else if tzLead == 0x2B || tzLead == 0x2D {
+        let sign = (tzLead == 0x2D) ? -1 : 1
+        cursor += 1
+        guard cursor + 2 <= end, let tzH = twoDigits(buf, cursor) else { return nil }
+        cursor += 2
+        var tzM = 0
+        if cursor < end && buf[cursor] == 0x3A {
+          cursor += 1
+          guard cursor + 2 <= end, let m = twoDigits(buf, cursor) else { return nil }
+          tzM = m
+          cursor += 2
+        } else if cursor + 2 <= end, let m = twoDigits(buf, cursor) {
+          tzM = m
+          cursor += 2
+        }
+        tzOffsetSeconds = sign * (tzH * 3600 + tzM * 60)
+      } else {
+        return nil
+      }
+    }
+    guard cursor == end else { return nil }
+
+    let days = daysFromCivil(year: year, month: month, day: day)
+    let epochSeconds = days * 86_400 + Int64(hour * 3600 + minute * 60 + second - tzOffsetSeconds)
+    return Date(timeIntervalSince1970: Double(epochSeconds) + fractionalSeconds)
+  }
+
+  static func formatBasic(_ date: Date) -> String {
+    let totalSec = Int64(date.timeIntervalSince1970.rounded(.towardZero))
+    var days = totalSec / 86_400
+    var rem = Int(totalSec % 86_400)
+    if rem < 0 {
+      rem += 86_400
+      days -= 1
+    }
+    let (year, month, day) = civilFromDays(days)
+    let hour = rem / 3600
+    let minute = (rem % 3600) / 60
+    let second = rem % 60
+
+    var bytes: [UInt8] = Array(repeating: 0x30, count: 20)
+    let y = max(0, min(9999, year))
+    bytes[0] = UInt8(0x30 + (y / 1000) % 10)
+    bytes[1] = UInt8(0x30 + (y / 100) % 10)
+    bytes[2] = UInt8(0x30 + (y / 10) % 10)
+    bytes[3] = UInt8(0x30 + y % 10)
+    bytes[4] = 0x2D
+    bytes[5] = UInt8(0x30 + (month / 10) % 10)
+    bytes[6] = UInt8(0x30 + month % 10)
+    bytes[7] = 0x2D
+    bytes[8] = UInt8(0x30 + (day / 10) % 10)
+    bytes[9] = UInt8(0x30 + day % 10)
+    bytes[10] = 0x54
+    bytes[11] = UInt8(0x30 + (hour / 10) % 10)
+    bytes[12] = UInt8(0x30 + hour % 10)
+    bytes[13] = 0x3A
+    bytes[14] = UInt8(0x30 + (minute / 10) % 10)
+    bytes[15] = UInt8(0x30 + minute % 10)
+    bytes[16] = 0x3A
+    bytes[17] = UInt8(0x30 + (second / 10) % 10)
+    bytes[18] = UInt8(0x30 + second % 10)
+    bytes[19] = 0x5A
+    return String(decoding: bytes, as: UTF8.self)
+  }
+}
+
+private struct FlexibleInt: Decodable {
+  let value: Int
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.singleValueContainer()
+    if let i = try? c.decode(Int.self) {
+      self.value = i
+    } else if let d = try? c.decode(Double.self) {
+      self.value = Int(d)
+    } else if let s = try? c.decode(String.self), let i = Int(s) {
+      self.value = i
+    } else {
+      self.value = 0
+    }
+  }
+}
+
+private struct FlexibleErrorText: Decodable {
+  let text: String?
+
+  private struct InnerBlock: Decodable {
+    let text: String?
+    let message: String?
+    let error: String?
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.singleValueContainer()
+    if let s = try? c.decode(String.self) {
+      self.text = s
+      return
+    }
+    if let arr = try? c.decode([InnerBlock].self) {
+      let joined = arr.compactMap(\.text).joined(separator: " ")
+      self.text = joined.isEmpty ? nil : joined
+      return
+    }
+    if let obj = try? c.decode(InnerBlock.self) {
+      self.text = obj.message ?? obj.error ?? obj.text
+      return
+    }
+    self.text = nil
+  }
+}
+
+private struct ClaudeUsageDTO: Decodable {
+  let input_tokens: FlexibleInt?
+  let output_tokens: FlexibleInt?
+  let cache_read_input_tokens: FlexibleInt?
+  let cache_creation_input_tokens: FlexibleInt?
+}
+
+private struct ClaudeToolInputLiteDTO: Decodable {
+  let skill: String?
+  let file_path: String?
+  let path: String?
+}
+
+private struct ClaudeBlockLiteDTO: Decodable {
+  let type: String?
+  let thinking: String?
+  let name: String?
+  let input: ClaudeToolInputLiteDTO?
+  let is_error: Bool?
+  let content: FlexibleErrorText?
+}
+
+private enum ClaudeContentLiteDTO: Decodable {
+  case string(String)
+  case blocks([ClaudeBlockLiteDTO])
+  case other
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.singleValueContainer()
+    if let s = try? c.decode(String.self) {
+      self = .string(s)
+    } else if let arr = try? c.decode([ClaudeBlockLiteDTO].self) {
+      self = .blocks(arr)
+    } else {
+      self = .other
+    }
+  }
+}
+
+private struct ClaudeMessageLiteDTO: Decodable {
+  let id: String?
+  let model: String?
+  let usage: ClaudeUsageDTO?
+  let content: ClaudeContentLiteDTO?
+}
+
+private struct ClaudeTranscriptLineDTO: Decodable {
+  let timestamp: String?
+  let cwd: String?
+  let type: String?
+  let error: FlexibleErrorText?
+  let message: ClaudeMessageLiteDTO?
+}
+
+private struct CodexLastUsageDTO: Decodable {
+  let input_tokens: FlexibleInt?
+  let output_tokens: FlexibleInt?
+  let cached_input_tokens: FlexibleInt?
+}
+
+private struct CodexInfoDTO: Decodable {
+  let last_token_usage: CodexLastUsageDTO?
+}
+
+private struct CodexPayloadLiteDTO: Decodable {
+  let cwd: String?
+  let model: String?
+  let type: String?
+  let name: String?
+  let message: FlexibleErrorText?
+  let reason: FlexibleErrorText?
+  let info: CodexInfoDTO?
+}
+
+private struct CodexTranscriptLineDTO: Decodable {
+  let timestamp: String?
+  let type: String?
+  let payload: CodexPayloadLiteDTO?
+}
+
+private struct AntigravityToolArgsLiteDTO: Decodable {
+  let Path: String?
+  let ServerName: String?
+  let ToolName: String?
+}
+
+private struct AntigravityToolCallLiteDTO: Decodable {
+  let name: String?
+  let args: AntigravityToolArgsLiteDTO?
+}
+
+private struct AntigravityTranscriptLineDTO: Decodable {
+  let created_at: String?
+  let type: String?
+  let status: String?
+  let model: String?
+  let content: String?
+  let error: FlexibleErrorText?
+  let input_tokens: FlexibleInt?
+  let output_tokens: FlexibleInt?
+  let cache_read_tokens: FlexibleInt?
+  let tool_calls: [AntigravityToolCallLiteDTO]?
+}
+
+private struct CopilotUsageLiteDTO: Decodable {
+  let input_tokens: FlexibleInt?
+  let prompt_tokens: FlexibleInt?
+  let output_tokens: FlexibleInt?
+  let completion_tokens: FlexibleInt?
+  let cache_read_input_tokens: FlexibleInt?
+  let cached_tokens: FlexibleInt?
+}
+
+private struct CopilotDataLiteDTO: Decodable {
+  let cwd: String?
+  let model: String?
+  let usage: CopilotUsageLiteDTO?
+  let toolName: String?
+  let name: String?
+  let error: FlexibleErrorText?
+  let message: FlexibleErrorText?
+}
+
+private struct CopilotTranscriptLineDTO: Decodable {
+  let timestamp: String?
+  let created_at: String?
+  let type: String?
+  let cwd: String?
+  let model: String?
+  let usage: CopilotUsageLiteDTO?
+  let toolName: String?
+  let name: String?
+  let error: FlexibleErrorText?
+  let message: FlexibleErrorText?
+  let data: CopilotDataLiteDTO?
+}
+
 enum UITelemetry {
   private static let maxLogFilesPerAgent = 40
   private static let maxTailBytesPerFile = 16 * 1024 * 1024
+  private static let maxIncrementalAppendBytes = 8 * 1024 * 1024
 
   private struct SnapshotCacheKey: Hashable, Sendable {
     let telemetryDir: String
@@ -150,13 +528,102 @@ enum UITelemetry {
 
   private struct SnapshotCacheEntry: Sendable {
     let fingerprint: String
+    let cachedAt: TimeInterval
     let response: MonitorResponse
   }
 
+  private enum ToolSampleKind: Sendable {
+    case skill
+    case mcp
+    case tool
+  }
+
+  private struct UsageSample: Sendable {
+    let date: Date
+    let cwd: String?
+    let model: String
+    let input: Int
+    let output: Int
+    let cacheRead: Int
+    let cacheWrite: Int
+    let costUSD: Double
+  }
+
+  private struct ThinkingSample: Sendable {
+    let date: Date
+    let cwd: String?
+    let chars: Int
+  }
+
+  private struct ToolSample: Sendable {
+    let date: Date
+    let cwd: String?
+    let wsLabel: String?
+    let kind: ToolSampleKind
+    let name: String
+    let subtitle: String?
+    let feedTitle: String?
+    let feedDetail: String?
+    var countsAsToolCall: Bool = true
+  }
+
+  private struct ErrorSample: Sendable {
+    let date: Date
+    let cwd: String?
+    let wsLabel: String?
+    let source: String
+    let title: String
+    let detail: String?
+    let feedTitle: String
+    let isRateLimit: Bool
+  }
+
+  private struct IncrementalTelemetryFileState: Sendable {
+    var inode: UInt64
+    var fileSize: UInt64
+    var modifiedAtNs: Int64
+    var byteOffset: UInt64
+    var sessionCwd: String?
+    var currentModel: String
+    var seenMessageIds: Set<String>
+    var usages: [UsageSample]
+    var thinkings: [ThinkingSample]
+    var tools: [ToolSample]
+    var errors: [ErrorSample]
+  }
+
+  private struct CachedOTelRecord: Sendable {
+    let id: String
+    let date: Date
+    let timestamp: String
+    let sessionId: String?
+    let workspacePath: String?
+    let workspaceName: String?
+    let path: String
+    let signalKind: String
+    let eventName: String
+    let summary: String
+    let isError: Bool
+    let prettyJSON: String
+    let sensitiveHints: [MonitorOTelHint]
+  }
+
+  private struct IncrementalOTelFileState: Sendable {
+    var inode: UInt64
+    var fileSize: UInt64
+    var modifiedAtNs: Int64
+    var byteOffset: UInt64
+    var records: [CachedOTelRecord]
+  }
+
   private static let snapshotCache = Mutex<[SnapshotCacheKey: SnapshotCacheEntry]>([:])
+  private static let transcriptFileCache = Mutex<[String: IncrementalTelemetryFileState]>([:])
+  private static let otelFileCache = Mutex<[String: IncrementalOTelFileState]>([:])
 
   static func invalidateSnapshotCache() {
     snapshotCache.withLock { $0.removeAll() }
+    transcriptFileCache.withLock { $0.removeAll() }
+    otelFileCache.withLock { $0.removeAll() }
     invalidateActionFileCache()
   }
 
@@ -217,6 +684,7 @@ enum UITelemetry {
     let normalizedWindow: String
     let windowSince: Date?
     let now = Date()
+    let nowRef = now.timeIntervalSinceReferenceDate
     switch window?.lowercased() {
     case "7d":
       normalizedWindow = "7d"
@@ -231,14 +699,10 @@ enum UITelemetry {
     let clearedSince = store.clearedAt()
     let sinceDate: Date?
     switch (windowSince, clearedSince) {
-    case (let w?, let c?):
-      sinceDate = max(w, c)
-    case (let w?, nil):
-      sinceDate = w
-    case (nil, let c?):
-      sinceDate = c
-    case (nil, nil):
-      sinceDate = nil
+    case (let w?, let c?): sinceDate = max(w, c)
+    case (let w?, nil): sinceDate = w
+    case (nil, let c?): sinceDate = c
+    case (nil, nil): sinceDate = nil
     }
 
     let trimmedFilter = workspaceFilter?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -251,19 +715,43 @@ enum UITelemetry {
     var agyFiles: [URL] = []
     var copilotFiles: [URL] = []
     var fpParts: [String] = [
-      normalizedWindow == "all" ? "all" : "b\(Int(now.timeIntervalSince1970 / 60))",
-      clearedSince.map { "c\(Int($0.timeIntervalSince1970))" } ?? "c0",
+      clearedSince.map { "c\(Int($0.timeIntervalSince1970))" } ?? "c0"
     ]
     appendDirectoryFingerprint(store.baseDirectory, into: &fpParts)
     for home in profileHomes {
-      let cFiles = recentJSONLFiles(in: home.appendingPathComponent(".claude/projects", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fingerprint: &fpParts)
-      claudeFiles.append(contentsOf: cFiles)
-      let xFiles = recentJSONLFiles(in: home.appendingPathComponent(".codex/sessions", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fingerprint: &fpParts)
-      codexFiles.append(contentsOf: xFiles)
-      let aFiles = recentJSONLFiles(in: home.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fileNameFilter: "transcript.jsonl", fingerprint: &fpParts)
-      agyFiles.append(contentsOf: aFiles)
-      let pFiles = recentJSONLFiles(in: home.appendingPathComponent(".copilot/session-state", isDirectory: true), since: sinceDate, limit: maxLogFilesPerAgent, fingerprint: &fpParts)
-      copilotFiles.append(contentsOf: pFiles)
+      claudeFiles.append(
+        contentsOf: recentJSONLFiles(
+          in: home.appendingPathComponent(".claude/projects", isDirectory: true),
+          since: sinceDate,
+          limit: maxLogFilesPerAgent,
+          fingerprint: &fpParts
+        )
+      )
+      codexFiles.append(
+        contentsOf: recentJSONLFiles(
+          in: home.appendingPathComponent(".codex/sessions", isDirectory: true),
+          since: sinceDate,
+          limit: maxLogFilesPerAgent,
+          fingerprint: &fpParts
+        )
+      )
+      agyFiles.append(
+        contentsOf: recentJSONLFiles(
+          in: home.appendingPathComponent(".gemini/antigravity-cli/brain", isDirectory: true),
+          since: sinceDate,
+          limit: maxLogFilesPerAgent,
+          fileNameFilter: "transcript.jsonl",
+          fingerprint: &fpParts
+        )
+      )
+      copilotFiles.append(
+        contentsOf: recentJSONLFiles(
+          in: home.appendingPathComponent(".copilot/session-state", isDirectory: true),
+          since: sinceDate,
+          limit: maxLogFilesPerAgent,
+          fingerprint: &fpParts
+        )
+      )
     }
 
     let cacheKey = SnapshotCacheKey(
@@ -274,15 +762,14 @@ enum UITelemetry {
     )
     let fingerprint = fpParts.joined(separator: "|")
     if let cached = snapshotCache.withLock({ $0[cacheKey] }),
-      cached.fingerprint == fingerprint
+      cached.fingerprint == fingerprint,
+      (normalizedWindow == "all" || (nowRef - cached.cachedAt) < 120.0)
     {
       if cached.response.totals.runningSessions == 0 {
         return cached.response
       }
-      let isoCheck = ISO8601DateFormatter()
-      isoCheck.formatOptions = [.withInternetDateTime]
       let updatedSessions = cached.response.sessions.map { item -> MonitorSessionItem in
-        guard item.status == "running", let started = isoCheck.date(from: item.startedAt) else {
+        guard item.status == "running", let started = FastISO8601.parse(item.startedAt) else {
           return item
         }
         return MonitorSessionItem(
@@ -321,20 +808,6 @@ enum UITelemetry {
       )
     }
 
-    let isoFormatter = ISO8601DateFormatter()
-    isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let isoBasicFormatter = ISO8601DateFormatter()
-    isoBasicFormatter.formatOptions = [.withInternetDateTime]
-
-    func formatDate(_ date: Date) -> String {
-      isoBasicFormatter.string(from: date)
-    }
-
-    func parseDate(_ raw: String?) -> Date? {
-      guard let raw, !raw.isEmpty else { return nil }
-      return isoFormatter.date(from: raw) ?? isoBasicFormatter.date(from: raw)
-    }
-
     func matchesWorkspace(_ path: String?) -> Bool {
       guard let activeFilter else { return true }
       guard let path, !path.isEmpty else { return false }
@@ -348,6 +821,15 @@ enum UITelemetry {
         }
       }
       return false
+    }
+
+    let tzOffsetSec = TimeZone.current.secondsFromGMT(for: now)
+    @inline(__always)
+    func localHour(for date: Date) -> Int {
+      let localSec = Int64(date.timeIntervalSince1970) + Int64(tzOffsetSec)
+      var rem = Int(localSec % 86_400)
+      if rem < 0 { rem += 86_400 }
+      return rem / 3600
     }
 
     var inputTokens = 0
@@ -365,16 +847,6 @@ enum UITelemetry {
     var hourlyNetBytes = Array(repeating: 0, count: 24)
     var hourlySkillCalls = Array(repeating: 0, count: 24)
     var hourlyMCPCalls = Array(repeating: 0, count: 24)
-    let calendar = Calendar.current
-    let recordHourlyExt: (Date, Bool) -> Void = { date, isSkill in
-      let h = calendar.component(.hour, from: date)
-      guard (0..<24).contains(h) else { return }
-      if isSkill {
-        hourlySkillCalls[h] += 1
-      } else {
-        hourlyMCPCalls[h] += 1
-      }
-    }
     let oneHourAgo = now.addingTimeInterval(-3600)
 
     var skillMap: [String: CounterAcc] = [:]
@@ -384,7 +856,6 @@ enum UITelemetry {
     var rawErrors: [RawError] = []
     var rawFeed: [RawFeed] = []
 
-    // 1. VM Sessions from TelemetryStore
     var sessionItems: [MonitorSessionItem] = []
     var runningCount = 0
     for rec in store.loadSessions() {
@@ -415,8 +886,8 @@ enum UITelemetry {
           primaryAgent: rec.primaryAgent,
           image: rec.image,
           runtime: rec.runtime,
-          startedAt: formatDate(rec.startedAt),
-          endedAt: rec.endedAt.map(formatDate),
+          startedAt: FastISO8601.formatBasic(rec.startedAt),
+          endedAt: rec.endedAt.map(FastISO8601.formatBasic),
           durationSeconds: duration,
           exitCode: rec.exitCode,
           errorMessage: rec.errorMessage
@@ -435,7 +906,6 @@ enum UITelemetry {
       }
     }
 
-    // 2. Host telemetry events (MCP proxy + SOCKS network/DNS + session events)
     for event in store.loadEvents(since: sinceDate, limit: 600) {
       if activeFilter != nil, let ws = event.workspacePath, !ws.isEmpty, !matchesWorkspace(ws) {
         continue
@@ -444,17 +914,14 @@ enum UITelemetry {
       switch event.kind {
       case .mcp:
         mcpCalls += 1
-        recordHourlyExt(event.timestamp, false)
+        let h = localHour(for: event.timestamp)
+        hourlyMCPCalls[h] += 1
         let key = event.toolName ?? event.method ?? event.title
         var acc = mcpMap[key] ?? CounterAcc()
         acc.count += 1
         if !event.ok { acc.errorCount += 1 }
         if acc.lastUsed == nil || event.timestamp > acc.lastUsed! { acc.lastUsed = event.timestamp }
-        if let ms = event.durationMs {
-          acc.subtitle = "\(ms)ms · proxy"
-        } else {
-          acc.subtitle = "proxy"
-        }
+        acc.subtitle = event.durationMs.map { "\($0)ms · proxy" } ?? "proxy"
         mcpMap[key] = acc
         rawFeed.append(
           RawFeed(
@@ -481,11 +948,9 @@ enum UITelemetry {
       case .dns, .network:
         networkRequests += 1
         if event.timestamp >= oneHourAgo { recentHourRequests += 1 }
-        let netHour = calendar.component(.hour, from: event.timestamp)
-        if (0..<24).contains(netHour) {
-          hourlyNetRequests[netHour] += 1
-          if let bytes = event.bytes, bytes > 0 { hourlyNetBytes[netHour] += bytes }
-        }
+        let netHour = localHour(for: event.timestamp)
+        hourlyNetRequests[netHour] += 1
+        if let bytes = event.bytes, bytes > 0 { hourlyNetBytes[netHour] += bytes }
         if event.method == "TELEMETRY" || (event.detail?.contains("[TELEMETRY]") == true) {
           telemetryHits += 1
         }
@@ -558,9 +1023,7 @@ enum UITelemetry {
 
       case .error:
         let errDetail = event.errorMessage ?? event.detail ?? ""
-        if isBenignMonitorNoise(errDetail) {
-          continue
-        }
+        if isBenignMonitorNoise(errDetail) { continue }
         rawErrors.append(
           RawError(
             date: event.timestamp,
@@ -583,7 +1046,6 @@ enum UITelemetry {
       }
     }
 
-    // 3. Profile JSONL logs (Claude Code + Codex + Antigravity + Copilot)
     var modelMap: [String: CounterAcc] = [:]
     var assistantTurns = 0
     var thinkingTurns = 0
@@ -592,108 +1054,119 @@ enum UITelemetry {
     var hourlyTokens = Array(repeating: 0, count: 24)
     var hourlyCost = Array(repeating: 0.0, count: 24)
     var hourlyRequests = Array(repeating: 0, count: 24)
-    let recordHourly: (Date, Int, Double) -> Void = { date, tokens, cost in
-      let h = calendar.component(.hour, from: date)
-      guard (0..<24).contains(h) else { return }
-      hourlyTokens[h] += tokens
-      hourlyCost[h] += cost
-      hourlyRequests[h] += 1
+
+    func mergeFileState(_ state: IncrementalTelemetryFileState, trackAssistantModels: Bool) {
+      for u in state.usages {
+        if let sinceDate, u.date < sinceDate { continue }
+        if let cwd = u.cwd, !matchesWorkspace(cwd) { continue }
+        if activeFilter != nil && u.cwd == nil && !trackAssistantModels { continue }
+
+        if trackAssistantModels {
+          assistantTurns += 1
+          var mAcc = modelMap[u.model] ?? CounterAcc()
+          mAcc.count += 1
+          if mAcc.lastUsed == nil || u.date > mAcc.lastUsed! { mAcc.lastUsed = u.date }
+          modelMap[u.model] = mAcc
+        }
+
+        inputTokens += u.input
+        outputTokens += u.output
+        cacheReadTokens += u.cacheRead
+        cacheWriteTokens += u.cacheWrite
+        estimatedCostUSD += u.costUSD
+
+        let h = localHour(for: u.date)
+        hourlyTokens[h] += u.input + u.output + u.cacheRead + u.cacheWrite
+        hourlyCost[h] += u.costUSD
+        hourlyRequests[h] += 1
+      }
+
+      if trackAssistantModels {
+        for th in state.thinkings {
+          if let sinceDate, th.date < sinceDate { continue }
+          if let cwd = th.cwd, !matchesWorkspace(cwd) { continue }
+          thinkingTurns += 1
+          thinkingLengths.append(th.chars)
+        }
+      }
+
+      for t in state.tools {
+        if let sinceDate, t.date < sinceDate { continue }
+        if let cwd = t.cwd, !matchesWorkspace(cwd) { continue }
+        if activeFilter != nil && t.cwd == nil && !trackAssistantModels { continue }
+
+        switch t.kind {
+        case .skill:
+          if t.countsAsToolCall {
+            toolCalls += 1
+          }
+          skillCalls += 1
+          hourlySkillCalls[localHour(for: t.date)] += 1
+          var acc = skillMap[t.name] ?? CounterAcc()
+          acc.count += 1
+          if acc.lastUsed == nil || t.date > acc.lastUsed! { acc.lastUsed = t.date }
+          if let sub = t.subtitle { acc.subtitle = sub }
+          skillMap[t.name] = acc
+          if let fTitle = t.feedTitle {
+            rawFeed.append(
+              RawFeed(date: t.date, kind: "skill", title: fTitle, detail: t.feedDetail, workspace: t.wsLabel, ok: true)
+            )
+          }
+
+        case .mcp:
+          toolCalls += 1
+          mcpCalls += 1
+          hourlyMCPCalls[localHour(for: t.date)] += 1
+          var acc = mcpMap[t.name] ?? CounterAcc()
+          acc.count += 1
+          if acc.lastUsed == nil || t.date > acc.lastUsed! { acc.lastUsed = t.date }
+          if let sub = t.subtitle { acc.subtitle = sub }
+          mcpMap[t.name] = acc
+          if let fTitle = t.feedTitle {
+            rawFeed.append(
+              RawFeed(date: t.date, kind: "mcp", title: fTitle, detail: t.feedDetail, workspace: t.wsLabel, ok: true)
+            )
+          }
+
+        case .tool:
+          toolCalls += 1
+          var acc = toolMap[t.name] ?? CounterAcc()
+          acc.count += 1
+          if acc.lastUsed == nil || t.date > acc.lastUsed! { acc.lastUsed = t.date }
+          toolMap[t.name] = acc
+        }
+      }
+
+      for e in state.errors {
+        if let sinceDate, e.date < sinceDate { continue }
+        if let cwd = e.cwd, !matchesWorkspace(cwd) { continue }
+        if activeFilter != nil && e.cwd == nil && !trackAssistantModels { continue }
+        if e.isRateLimit { rateLimitErrors += 1 }
+        rawErrors.append(
+          RawError(date: e.date, source: e.source, workspace: e.wsLabel, title: e.title, detail: e.detail)
+        )
+        rawFeed.append(
+          RawFeed(date: e.date, kind: "error", title: e.feedTitle, detail: e.detail, workspace: e.wsLabel, ok: false)
+        )
+      }
     }
 
+    let decoder = JSONDecoder()
     for file in claudeFiles {
-      parseClaudeJSONL(
-        file: file,
-        sinceDate: sinceDate,
-        matchesWorkspace: matchesWorkspace,
-        parseDate: parseDate,
-        inputTokens: &inputTokens,
-        outputTokens: &outputTokens,
-        cacheReadTokens: &cacheReadTokens,
-        cacheWriteTokens: &cacheWriteTokens,
-        estimatedCostUSD: &estimatedCostUSD,
-        toolCalls: &toolCalls,
-        skillCalls: &skillCalls,
-        mcpCalls: &mcpCalls,
-        skillMap: &skillMap,
-        mcpMap: &mcpMap,
-        toolMap: &toolMap,
-        modelMap: &modelMap,
-        assistantTurns: &assistantTurns,
-        thinkingTurns: &thinkingTurns,
-        thinkingLengths: &thinkingLengths,
-        rateLimitErrors: &rateLimitErrors,
-        rawErrors: &rawErrors,
-        rawFeed: &rawFeed,
-        recordHourly: recordHourly,
-        recordHourlyExt: recordHourlyExt
-      )
+      let st = syncTranscriptTelemetry(file: file, kind: .claude, decoder: decoder)
+      mergeFileState(st, trackAssistantModels: true)
     }
-
     for file in codexFiles {
-      parseCodexJSONL(
-        file: file,
-        sinceDate: sinceDate,
-        matchesWorkspace: matchesWorkspace,
-        parseDate: parseDate,
-        inputTokens: &inputTokens,
-        outputTokens: &outputTokens,
-        cacheReadTokens: &cacheReadTokens,
-        estimatedCostUSD: &estimatedCostUSD,
-        toolCalls: &toolCalls,
-        skillCalls: &skillCalls,
-        mcpCalls: &mcpCalls,
-        skillMap: &skillMap,
-        mcpMap: &mcpMap,
-        toolMap: &toolMap,
-        rawErrors: &rawErrors,
-        rawFeed: &rawFeed,
-        recordHourly: recordHourly,
-        recordHourlyExt: recordHourlyExt
-      )
+      let st = syncTranscriptTelemetry(file: file, kind: .codex, decoder: decoder)
+      mergeFileState(st, trackAssistantModels: false)
     }
-
     for file in agyFiles {
-      parseAntigravityJSONL(
-        file: file,
-        sinceDate: sinceDate,
-        matchesWorkspace: matchesWorkspace,
-        parseDate: parseDate,
-        inputTokens: &inputTokens,
-        outputTokens: &outputTokens,
-        cacheReadTokens: &cacheReadTokens,
-        estimatedCostUSD: &estimatedCostUSD,
-        toolCalls: &toolCalls,
-        skillCalls: &skillCalls,
-        mcpCalls: &mcpCalls,
-        skillMap: &skillMap,
-        mcpMap: &mcpMap,
-        toolMap: &toolMap,
-        rawErrors: &rawErrors,
-        rawFeed: &rawFeed,
-        recordHourly: recordHourly,
-        recordHourlyExt: recordHourlyExt
-      )
+      let st = syncTranscriptTelemetry(file: file, kind: .antigravity, decoder: decoder)
+      mergeFileState(st, trackAssistantModels: false)
     }
-
     for file in copilotFiles {
-      parseCopilotJSONL(
-        file: file,
-        sinceDate: sinceDate,
-        matchesWorkspace: matchesWorkspace,
-        parseDate: parseDate,
-        inputTokens: &inputTokens,
-        outputTokens: &outputTokens,
-        cacheReadTokens: &cacheReadTokens,
-        estimatedCostUSD: &estimatedCostUSD,
-        toolCalls: &toolCalls,
-        mcpCalls: &mcpCalls,
-        mcpMap: &mcpMap,
-        toolMap: &toolMap,
-        rawErrors: &rawErrors,
-        rawFeed: &rawFeed,
-        recordHourly: recordHourly,
-        recordHourlyExt: recordHourlyExt
-      )
+      let st = syncTranscriptTelemetry(file: file, kind: .copilot, decoder: decoder)
+      mergeFileState(st, trackAssistantModels: false)
     }
 
     let skills = skillMap.map { key, acc in
@@ -701,7 +1174,7 @@ enum UITelemetry {
         name: key,
         count: acc.count,
         errorCount: acc.errorCount,
-        lastUsedAt: acc.lastUsed.map(formatDate),
+        lastUsedAt: acc.lastUsed.map(FastISO8601.formatBasic),
         subtitle: acc.subtitle
       )
     }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
@@ -711,7 +1184,7 @@ enum UITelemetry {
         name: key,
         count: acc.count,
         errorCount: acc.errorCount,
-        lastUsedAt: acc.lastUsed.map(formatDate),
+        lastUsedAt: acc.lastUsed.map(FastISO8601.formatBasic),
         subtitle: acc.subtitle
       )
     }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
@@ -721,7 +1194,7 @@ enum UITelemetry {
         name: key,
         count: acc.count,
         errorCount: acc.errorCount,
-        lastUsedAt: acc.lastUsed.map(formatDate),
+        lastUsedAt: acc.lastUsed.map(FastISO8601.formatBasic),
         subtitle: acc.subtitle
       )
     }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
@@ -749,13 +1222,13 @@ enum UITelemetry {
         count: acc.count,
         errorCount: acc.errorCount,
         totalBytes: acc.totalBytes,
-        lastSeenAt: acc.lastSeen.map(formatDate)
+        lastSeenAt: acc.lastSeen.map(FastISO8601.formatBasic)
       )
     }
 
     let sortedErrors = rawErrors.sorted { $0.date > $1.date }.prefix(80).map { err in
       MonitorErrorItem(
-        timestamp: formatDate(err.date),
+        timestamp: FastISO8601.formatBasic(err.date),
         source: err.source,
         workspace: err.workspace,
         title: err.title,
@@ -765,7 +1238,7 @@ enum UITelemetry {
 
     let sortedFeed = rawFeed.sorted { $0.date > $1.date }.prefix(200).map { item in
       MonitorFeedItem(
-        timestamp: formatDate(item.date),
+        timestamp: FastISO8601.formatBasic(item.date),
         kind: item.kind,
         title: item.title,
         detail: item.detail,
@@ -793,11 +1266,10 @@ enum UITelemetry {
       telemetryHits: telemetryHits
     )
 
-    let otelRecords = loadOTelRecords(
+    let otelRecords = loadOTelRecordsIncremental(
       telemetryDir: store.baseDirectory,
       sinceDate: sinceDate,
-      matchesWorkspace: matchesWorkspace,
-      parseDate: parseDate
+      matchesWorkspace: matchesWorkspace
     )
 
     let sortedThinking = thinkingLengths.sorted()
@@ -809,7 +1281,7 @@ enum UITelemetry {
         name: key,
         count: acc.count,
         errorCount: acc.errorCount,
-        lastUsedAt: acc.lastUsed.map(formatDate),
+        lastUsedAt: acc.lastUsed.map(FastISO8601.formatBasic),
         subtitle: acc.subtitle
       )
     }.sorted { $0.count > $1.count }
@@ -864,9 +1336,701 @@ enum UITelemetry {
     )
     snapshotCache.withLock { cache in
       if cache.count >= 8 { cache.removeAll() }
-      cache[cacheKey] = SnapshotCacheEntry(fingerprint: fingerprint, response: response)
+      cache[cacheKey] = SnapshotCacheEntry(
+        fingerprint: fingerprint,
+        cachedAt: nowRef,
+        response: response
+      )
     }
     return response
+  }
+
+  @inline(__always)
+  static func fileStatInfo(at path: String) -> (inode: UInt64, size: UInt64, mtimeSec: Double, mtimeNs: Int64)? {
+    var st = stat()
+    guard stat(path, &st) == 0, st.st_size >= 0 else { return nil }
+    let inode = UInt64(st.st_ino)
+    let size = UInt64(st.st_size)
+    #if canImport(Darwin)
+      let sec = st.st_mtimespec.tv_sec
+      let nsec = st.st_mtimespec.tv_nsec
+    #else
+      let sec = st.st_mtim.tv_sec
+      let nsec = st.st_mtim.tv_nsec
+    #endif
+    let mtimeSec = Double(sec) + Double(nsec) / 1_000_000_000.0
+    let mtimeNs = Int64(sec) &* 1_000_000_000 &+ Int64(nsec)
+    return (inode, size, mtimeSec, mtimeNs)
+  }
+
+  private static let claudeBuiltinSlashCommands: Set<String> = [
+    "clear", "help", "compact", "exit", "quit", "doctor", "theme", "statusline",
+    "plugin", "reload-plugins", "config", "model", "cost", "login", "logout",
+    "mcp", "memory", "permissions", "resume", "review", "vim", "init", "bug", "rename",
+  ]
+
+  private static func syncTranscriptTelemetry(
+    file: URL,
+    kind: ActionSourceKind,
+    decoder: JSONDecoder
+  ) -> IncrementalTelemetryFileState {
+    let key = file.path
+    guard let info = fileStatInfo(at: key) else {
+      return IncrementalTelemetryFileState(
+        inode: 0, fileSize: 0, modifiedAtNs: 0, byteOffset: 0,
+        sessionCwd: nil, currentModel: "gpt-5", seenMessageIds: [],
+        usages: [], thinkings: [], tools: [], errors: []
+      )
+    }
+
+    if let cached = transcriptFileCache.withLock({ $0[key] }),
+      cached.inode == info.inode && cached.fileSize == info.size && cached.modifiedAtNs == info.mtimeNs
+    {
+      return cached
+    }
+
+    let existing = transcriptFileCache.withLock { $0[key] }
+    var state: IncrementalTelemetryFileState
+    let readStartOffset: UInt64
+    let dropFirstPartialLine: Bool
+
+    if let existing,
+      existing.inode == info.inode,
+      info.size >= existing.byteOffset,
+      (info.size - existing.byteOffset) <= UInt64(maxIncrementalAppendBytes)
+    {
+      state = existing
+      readStartOffset = existing.byteOffset
+      dropFirstPartialLine = false
+    } else {
+      let start = info.size > UInt64(maxTailBytesPerFile)
+        ? info.size - UInt64(maxTailBytesPerFile)
+        : 0
+      state = IncrementalTelemetryFileState(
+        inode: info.inode,
+        fileSize: info.size,
+        modifiedAtNs: info.mtimeNs,
+        byteOffset: start,
+        sessionCwd: nil,
+        currentModel: "gpt-5",
+        seenMessageIds: [],
+        usages: [],
+        thinkings: [],
+        tools: [],
+        errors: []
+      )
+      readStartOffset = start
+      dropFirstPartialLine = start > 0
+    }
+
+    guard let handle = try? FileHandle(forReadingFrom: file) else {
+      return state
+    }
+    defer { try? handle.close() }
+
+    _ = try? handle.seek(toOffset: readStartOffset)
+    guard let chunk = try? handle.readToEnd(), !chunk.isEmpty else {
+      state.fileSize = info.size
+      state.modifiedAtNs = info.mtimeNs
+      storeTranscriptState(key: key, state: state)
+      return state
+    }
+
+    let effectiveEndIndex: Data.Index
+    let nextByteOffset: UInt64
+    if chunk.last == 0x0A {
+      effectiveEndIndex = chunk.endIndex
+      nextByteOffset = readStartOffset + UInt64(chunk.count)
+    } else if chunkEndsWithCompleteJSONObject(chunk) {
+      effectiveEndIndex = chunk.endIndex
+      nextByteOffset = readStartOffset + UInt64(chunk.count)
+    } else if let lastNL = chunk.lastIndex(of: 0x0A) {
+      effectiveEndIndex = chunk.index(after: lastNL)
+      nextByteOffset = readStartOffset + UInt64(chunk.distance(from: chunk.startIndex, to: effectiveEndIndex))
+    } else {
+      return state
+    }
+
+    var cursor = chunk.startIndex
+    if dropFirstPartialLine {
+      if let firstNL = chunk[cursor..<effectiveEndIndex].firstIndex(of: 0x0A) {
+        cursor = chunk.index(after: firstNL)
+      } else {
+        cursor = effectiveEndIndex
+      }
+    }
+
+    let fallbackDate = Date(timeIntervalSince1970: info.mtimeSec)
+    let fallbackWorkspace = file.deletingLastPathComponent().lastPathComponent
+
+    while cursor < effectiveEndIndex {
+      let lineEnd = chunk[cursor..<effectiveEndIndex].firstIndex(of: 0x0A) ?? effectiveEndIndex
+      if lineEnd > cursor {
+        let lineData = chunk[cursor..<lineEnd]
+        switch kind {
+        case .claude:
+          ingestClaudeTelemetryLine(
+            lineData: lineData,
+            fallbackDate: fallbackDate,
+            fallbackWorkspace: fallbackWorkspace,
+            decoder: decoder,
+            state: &state
+          )
+        case .codex:
+          ingestCodexTelemetryLine(
+            lineData: lineData,
+            fallbackDate: fallbackDate,
+            decoder: decoder,
+            state: &state
+          )
+        case .antigravity:
+          ingestAntigravityTelemetryLine(
+            lineData: lineData,
+            fallbackDate: fallbackDate,
+            decoder: decoder,
+            state: &state
+          )
+        case .copilot:
+          ingestCopilotTelemetryLine(
+            lineData: lineData,
+            fallbackDate: fallbackDate,
+            decoder: decoder,
+            state: &state
+          )
+        }
+      }
+      cursor = lineEnd < effectiveEndIndex ? chunk.index(after: lineEnd) : effectiveEndIndex
+    }
+
+    state.byteOffset = nextByteOffset
+    state.fileSize = info.size
+    state.modifiedAtNs = info.mtimeNs
+    storeTranscriptState(key: key, state: state)
+    return state
+  }
+
+  private static func storeTranscriptState(key: String, state: IncrementalTelemetryFileState) {
+    transcriptFileCache.withLock { cache in
+      if cache.count > 200 {
+        let oldest = cache.sorted { $0.value.modifiedAtNs < $1.value.modifiedAtNs }.prefix(50).map(\.key)
+        for k in oldest { cache.removeValue(forKey: k) }
+      }
+      cache[key] = state
+    }
+  }
+
+  private static func ingestClaudeTelemetryLine(
+    lineData: Data.SubSequence,
+    fallbackDate: Date,
+    fallbackWorkspace: String,
+    decoder: JSONDecoder,
+    state: inout IncrementalTelemetryFileState
+  ) {
+    guard let dto = try? decoder.decode(ClaudeTranscriptLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    let ts = FastISO8601.parse(dto.timestamp) ?? fallbackDate
+    if let cwd = dto.cwd, !cwd.isEmpty {
+      state.sessionCwd = cwd
+    }
+    let effectiveCwd = dto.cwd ?? state.sessionCwd
+    let wsLabel = effectiveCwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? fallbackWorkspace
+
+    if dto.type == "error" {
+      let msg = truncateSnippet(dto.error?.text ?? "") ?? "Claude session error"
+      let lowerMsg = msg.lowercased()
+      let isRL = lowerMsg.contains("429") || lowerMsg.contains("529")
+        || lowerMsg.contains("overloaded") || lowerMsg.contains("rate_limit")
+      state.errors.append(
+        ErrorSample(
+          date: ts,
+          cwd: effectiveCwd,
+          wsLabel: wsLabel,
+          source: "Claude",
+          title: "API / Session Error",
+          detail: msg,
+          feedTitle: "Claude error",
+          isRateLimit: isRL
+        )
+      )
+      return
+    }
+
+    guard let message = dto.message else { return }
+    let model = message.model ?? "claude-sonnet"
+
+    if case .string(let contentStr) = message.content,
+      let startRange = contentStr.range(of: "<command-name>"),
+      let endRange = contentStr.range(
+        of: "</command-name>",
+        range: startRange.upperBound..<contentStr.endIndex
+      )
+    {
+      var cmdName = String(contentStr[startRange.upperBound..<endRange.lowerBound])
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if cmdName.hasPrefix("/") { cmdName.removeFirst() }
+      if !cmdName.isEmpty, !claudeBuiltinSlashCommands.contains(cmdName.lowercased()) {
+        state.tools.append(
+          ToolSample(
+            date: ts,
+            cwd: effectiveCwd,
+            wsLabel: wsLabel,
+            kind: .skill,
+            name: cmdName,
+            subtitle: "Slash",
+            feedTitle: "/\(cmdName)",
+            feedDetail: "Skill",
+            countsAsToolCall: false
+          )
+        )
+      }
+    }
+
+    if let usage = message.usage {
+      let msgId = message.id
+      if msgId == nil || state.seenMessageIds.insert(msgId!).inserted {
+        let inp = usage.input_tokens?.value ?? 0
+        let out = usage.output_tokens?.value ?? 0
+        let cRead = usage.cache_read_input_tokens?.value ?? 0
+        let cWrite = usage.cache_creation_input_tokens?.value ?? 0
+        let cost = estimateCost(
+          model: model, input: inp, output: out, cacheRead: cRead, cacheWrite: cWrite
+        )
+        state.usages.append(
+          UsageSample(
+            date: ts,
+            cwd: effectiveCwd,
+            model: model,
+            input: inp,
+            output: out,
+            cacheRead: cRead,
+            cacheWrite: cWrite,
+            costUSD: cost
+          )
+        )
+      }
+    }
+
+    guard case .blocks(let content) = message.content else { return }
+    var turnThinkingChars = 0
+    for block in content {
+      let blockType = block.type
+      if blockType == "thinking", let text = block.thinking {
+        turnThinkingChars += text.count
+      } else if blockType == "tool_use", let name = block.name {
+        if name == "Skill", let skillName = block.input?.skill, !skillName.isEmpty {
+          state.tools.append(
+            ToolSample(
+              date: ts,
+              cwd: effectiveCwd,
+              wsLabel: wsLabel,
+              kind: .skill,
+              name: skillName,
+              subtitle: "Claude Code",
+              feedTitle: skillName,
+              feedDetail: "Skill"
+            )
+          )
+        } else if name == "Read",
+          let fp = block.input?.file_path ?? block.input?.path,
+          fp.contains("/skills/") && fp.contains("SKILL.md")
+        {
+          let parts = fp.split(separator: "/")
+          let skillName = (parts.firstIndex(of: "skills").flatMap {
+            parts.indices.contains($0 + 1) ? String(parts[$0 + 1]) : nil
+          }) ?? "skill"
+          state.tools.append(
+            ToolSample(
+              date: ts,
+              cwd: effectiveCwd,
+              wsLabel: wsLabel,
+              kind: .skill,
+              name: skillName,
+              subtitle: "SKILL.md",
+              feedTitle: skillName,
+              feedDetail: "Skill"
+            )
+          )
+        } else if name.hasPrefix("mcp__") {
+          let formatted = formatMCPToolName(name)
+          state.tools.append(
+            ToolSample(
+              date: ts,
+              cwd: effectiveCwd,
+              wsLabel: wsLabel,
+              kind: .mcp,
+              name: formatted.display,
+              subtitle: formatted.server,
+              feedTitle: formatted.display,
+              feedDetail: formatted.server
+            )
+          )
+        } else {
+          state.tools.append(
+            ToolSample(
+              date: ts,
+              cwd: effectiveCwd,
+              wsLabel: wsLabel,
+              kind: .tool,
+              name: name,
+              subtitle: nil,
+              feedTitle: nil,
+              feedDetail: nil
+            )
+          )
+        }
+      } else if blockType == "tool_result", block.is_error == true {
+        let errText = truncateSnippet(block.content?.text ?? "") ?? "Tool execution failed"
+        if !isBenignMonitorNoise(errText) {
+          state.errors.append(
+            ErrorSample(
+              date: ts,
+              cwd: effectiveCwd,
+              wsLabel: wsLabel,
+              source: "Claude",
+              title: "Tool Error",
+              detail: errText,
+              feedTitle: "Tool error",
+              isRateLimit: false
+            )
+          )
+        }
+      }
+    }
+    if turnThinkingChars > 0 {
+      state.thinkings.append(ThinkingSample(date: ts, cwd: effectiveCwd, chars: turnThinkingChars))
+    }
+  }
+
+  private static func ingestCodexTelemetryLine(
+    lineData: Data.SubSequence,
+    fallbackDate: Date,
+    decoder: JSONDecoder,
+    state: inout IncrementalTelemetryFileState
+  ) {
+    guard let dto = try? decoder.decode(CodexTranscriptLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    let ts = FastISO8601.parse(dto.timestamp) ?? fallbackDate
+    let topType = dto.type ?? ""
+    guard let payload = dto.payload else { return }
+
+    if topType == "session_meta", let cwd = payload.cwd {
+      state.sessionCwd = cwd
+      if let m = payload.model, !m.isEmpty { state.currentModel = m }
+      return
+    }
+    if topType == "turn_context", let m = payload.model, !m.isEmpty {
+      state.currentModel = m
+      return
+    }
+
+    let wsLabel = state.sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+    if topType == "event_msg" {
+      let evtType = payload.type ?? ""
+      if evtType == "token_count", let lastUsage = payload.info?.last_token_usage {
+        let inp = lastUsage.input_tokens?.value ?? 0
+        let out = lastUsage.output_tokens?.value ?? 0
+        let cached = lastUsage.cached_input_tokens?.value ?? 0
+        let cost = estimateCost(
+          model: state.currentModel, input: inp, output: out, cacheRead: cached, cacheWrite: 0
+        )
+        state.usages.append(
+          UsageSample(
+            date: ts,
+            cwd: state.sessionCwd,
+            model: state.currentModel,
+            input: inp,
+            output: out,
+            cacheRead: cached,
+            cacheWrite: 0,
+            costUSD: cost
+          )
+        )
+      } else if evtType == "error" || evtType == "turn_aborted" {
+        let detail = truncateSnippet(payload.message?.text ?? payload.reason?.text ?? "") ?? evtType
+        state.errors.append(
+          ErrorSample(
+            date: ts,
+            cwd: state.sessionCwd,
+            wsLabel: wsLabel,
+            source: "Codex",
+            title: evtType,
+            detail: detail,
+            feedTitle: "Codex \(evtType)",
+            isRateLimit: false
+          )
+        )
+      }
+    } else if topType == "response_item" {
+      let itemType = payload.type ?? ""
+      if (itemType == "function_call" || itemType == "custom_tool_call"), let name = payload.name {
+        if name.hasPrefix("mcp__") {
+          let formatted = formatMCPToolName(name)
+          state.tools.append(
+            ToolSample(
+              date: ts,
+              cwd: state.sessionCwd,
+              wsLabel: wsLabel,
+              kind: .mcp,
+              name: formatted.display,
+              subtitle: formatted.server,
+              feedTitle: formatted.display,
+              feedDetail: formatted.server
+            )
+          )
+        } else {
+          state.tools.append(
+            ToolSample(
+              date: ts,
+              cwd: state.sessionCwd,
+              wsLabel: wsLabel,
+              kind: .tool,
+              name: name,
+              subtitle: nil,
+              feedTitle: nil,
+              feedDetail: nil
+            )
+          )
+        }
+      }
+    }
+  }
+
+  private static func ingestAntigravityTelemetryLine(
+    lineData: Data.SubSequence,
+    fallbackDate: Date,
+    decoder: JSONDecoder,
+    state: inout IncrementalTelemetryFileState
+  ) {
+    guard let dto = try? decoder.decode(AntigravityTranscriptLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    if state.sessionCwd == nil, let content = dto.content,
+      let range = content.range(of: "/workspace/")
+    {
+      let tail = content[range.lowerBound...]
+      let end = tail.firstIndex(where: { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "<" }) ?? tail.endIndex
+      state.sessionCwd = String(tail[..<end])
+    }
+
+    let ts = FastISO8601.parse(dto.created_at) ?? fallbackDate
+    let wsLabel = state.sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+    let stepType = dto.type ?? ""
+    let status = dto.status ?? ""
+
+    if stepType == "PLANNER_RESPONSE" {
+      let model = dto.model ?? "gemini"
+      let inTok = dto.input_tokens?.value ?? 0
+      let outTok = dto.output_tokens?.value ?? 0
+      let cacheRead = dto.cache_read_tokens?.value ?? 0
+      if inTok > 0 || outTok > 0 || cacheRead > 0 {
+        let cost = estimateCost(
+          model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
+        )
+        state.usages.append(
+          UsageSample(
+            date: ts,
+            cwd: state.sessionCwd,
+            model: model,
+            input: inTok,
+            output: outTok,
+            cacheRead: cacheRead,
+            cacheWrite: 0,
+            costUSD: cost
+          )
+        )
+      }
+
+      if let calls = dto.tool_calls {
+        for call in calls {
+          guard let name = call.name, !name.isEmpty else { continue }
+          if name == "read_file", let rawPath = call.args?.Path,
+            rawPath.contains("/skills/") && rawPath.contains("SKILL.md")
+          {
+            let cleaned = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            let parts = cleaned.split(separator: "/")
+            let skillName = (parts.firstIndex(of: "skills").flatMap {
+              parts.indices.contains($0 + 1) ? String(parts[$0 + 1]) : nil
+            }) ?? "skill"
+            state.tools.append(
+              ToolSample(
+                date: ts,
+                cwd: state.sessionCwd,
+                wsLabel: wsLabel,
+                kind: .skill,
+                name: skillName,
+                subtitle: "Antigravity",
+                feedTitle: skillName,
+                feedDetail: "Antigravity"
+              )
+            )
+          } else if name.hasPrefix("mcp_") || name == "call_mcp_tool" {
+            let formatted: (server: String, display: String)
+            if name == "call_mcp_tool",
+              let server = call.args?.ServerName?.trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")),
+              let tool = call.args?.ToolName?.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            {
+              formatted = (server, "\(server) · \(tool)")
+            } else {
+              formatted = formatMCPToolName(name)
+            }
+            state.tools.append(
+              ToolSample(
+                date: ts,
+                cwd: state.sessionCwd,
+                wsLabel: wsLabel,
+                kind: .mcp,
+                name: formatted.display,
+                subtitle: formatted.server,
+                feedTitle: formatted.display,
+                feedDetail: formatted.server
+              )
+            )
+          } else {
+            state.tools.append(
+              ToolSample(
+                date: ts,
+                cwd: state.sessionCwd,
+                wsLabel: wsLabel,
+                kind: .tool,
+                name: name,
+                subtitle: nil,
+                feedTitle: nil,
+                feedDetail: nil
+              )
+            )
+          }
+        }
+      }
+    }
+
+    if status == "ERROR" || status == "FAILED" || stepType == "ERROR" {
+      let snippet = truncateSnippet(dto.error?.text ?? dto.content ?? "") ?? "Antigravity step failed"
+      state.errors.append(
+        ErrorSample(
+          date: ts,
+          cwd: state.sessionCwd,
+          wsLabel: wsLabel,
+          source: "Antigravity",
+          title: stepType,
+          detail: snippet,
+          feedTitle: "Antigravity · \(stepType)",
+          isRateLimit: false
+        )
+      )
+    } else if stepType == "GENERIC", let content = dto.content,
+      content.contains("Command failed") || content.contains("Exit code:"),
+      let snippet = truncateSnippet(content)
+    {
+      state.errors.append(
+        ErrorSample(
+          date: ts,
+          cwd: state.sessionCwd,
+          wsLabel: wsLabel,
+          source: "Antigravity",
+          title: "Tool Error",
+          detail: snippet,
+          feedTitle: "Antigravity · Tool",
+          isRateLimit: false
+        )
+      )
+    }
+  }
+
+  private static func ingestCopilotTelemetryLine(
+    lineData: Data.SubSequence,
+    fallbackDate: Date,
+    decoder: JSONDecoder,
+    state: inout IncrementalTelemetryFileState
+  ) {
+    guard let dto = try? decoder.decode(CopilotTranscriptLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    if state.sessionCwd == nil, let cwd = dto.data?.cwd ?? dto.cwd, !cwd.isEmpty {
+      state.sessionCwd = cwd
+    }
+    let ts = FastISO8601.parse(dto.timestamp ?? dto.created_at) ?? fallbackDate
+    let wsLabel = state.sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
+    let eventType = (dto.type ?? "").lowercased()
+    let usage = dto.data?.usage ?? dto.usage
+
+    if let usage {
+      let inTok = (usage.input_tokens ?? usage.prompt_tokens)?.value ?? 0
+      let outTok = (usage.output_tokens ?? usage.completion_tokens)?.value ?? 0
+      let cacheRead = (usage.cache_read_input_tokens ?? usage.cached_tokens)?.value ?? 0
+      if inTok > 0 || outTok > 0 {
+        let model = dto.data?.model ?? dto.model ?? "copilot"
+        let cost = estimateCost(
+          model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
+        )
+        state.usages.append(
+          UsageSample(
+            date: ts,
+            cwd: state.sessionCwd,
+            model: model,
+            input: inTok,
+            output: outTok,
+            cacheRead: cacheRead,
+            cacheWrite: 0,
+            costUSD: cost
+          )
+        )
+      }
+    }
+
+    if eventType.contains("tool")
+      && (eventType.contains("call") || eventType.contains("start") || eventType.contains("execution")),
+      let name = (dto.data?.toolName ?? dto.data?.name ?? dto.toolName ?? dto.name),
+      !name.isEmpty
+    {
+      if name.hasPrefix("mcp__") || name.hasPrefix("mcp_") {
+        let formatted = formatMCPToolName(name)
+        state.tools.append(
+          ToolSample(
+            date: ts,
+            cwd: state.sessionCwd,
+            wsLabel: wsLabel,
+            kind: .mcp,
+            name: formatted.display,
+            subtitle: formatted.server,
+            feedTitle: formatted.display,
+            feedDetail: formatted.server
+          )
+        )
+      } else {
+        state.tools.append(
+          ToolSample(
+            date: ts,
+            cwd: state.sessionCwd,
+            wsLabel: wsLabel,
+            kind: .tool,
+            name: name,
+            subtitle: nil,
+            feedTitle: nil,
+            feedDetail: nil
+          )
+        )
+      }
+    }
+
+    let errObj = dto.data?.error ?? dto.error
+    if eventType.contains("error") || errObj != nil {
+      let msgObj = dto.data?.message ?? dto.message
+      let snippet = truncateSnippet(errObj?.text ?? msgObj?.text ?? "") ?? "Copilot error"
+      state.errors.append(
+        ErrorSample(
+          date: ts,
+          cwd: state.sessionCwd,
+          wsLabel: wsLabel,
+          source: "Copilot",
+          title: eventType.isEmpty ? "Error" : eventType,
+          detail: snippet,
+          feedTitle: "Copilot",
+          isRateLimit: false
+        )
+      )
+    }
   }
 
   private static func discoverProfileHomes(profilesDir: URL) -> [URL] {
@@ -909,6 +2073,70 @@ enum UITelemetry {
     }
   }
 
+  @inline(__always)
+  static func chunkEndsWithCompleteJSONObject(_ chunk: Data) -> Bool {
+    var idx = chunk.endIndex
+    while idx > chunk.startIndex {
+      idx = chunk.index(before: idx)
+      let b = chunk[idx]
+      if b == 0x20 || b == 0x09 || b == 0x0D || b == 0x0A {
+        continue
+      }
+      return b == 0x7D
+    }
+    return false
+  }
+
+  static func scanRecentJSONLFilesFast(
+    rootPath: String,
+    sinceSec: Double?,
+    limit: Int,
+    fileNameFilter: String? = nil
+  ) -> [(path: String, fileName: String, size: UInt64, mtimeSec: Double)] {
+    var matches: [(path: String, fileName: String, size: UInt64, mtimeSec: Double)] = []
+
+    func walk(_ dirPath: String, depth: Int) {
+      guard depth <= 8, let dp = opendir(dirPath) else { return }
+      defer { closedir(dp) }
+      while let ep = readdir(dp) {
+        let dType = ep.pointee.d_type
+        let name: String = withUnsafePointer(to: ep.pointee.d_name) { ptr in
+          ptr.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) {
+            String(cString: $0)
+          }
+        }
+        if name.isEmpty || name == "." || name == ".." { continue }
+        let fullPath = dirPath + "/" + name
+        if dType == DT_DIR {
+          walk(fullPath, depth: depth + 1)
+        } else if dType == DT_REG || dType == DT_UNKNOWN || dType == DT_LNK {
+          let matchesName = fileNameFilter.map { name == $0 } ?? name.hasSuffix(".jsonl")
+          guard matchesName else {
+            if dType == DT_UNKNOWN {
+              var st = stat()
+              if stat(fullPath, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR {
+                walk(fullPath, depth: depth + 1)
+              }
+            }
+            continue
+          }
+          guard let info = fileStatInfo(at: fullPath) else { continue }
+          if let sinceSec, info.mtimeSec < sinceSec { continue }
+          matches.append((fullPath, name, info.size, info.mtimeSec))
+        }
+      }
+    }
+
+    walk(rootPath, depth: 0)
+    if matches.count > 1 {
+      matches.sort { $0.mtimeSec > $1.mtimeSec }
+    }
+    if matches.count > limit {
+      return Array(matches.prefix(limit))
+    }
+    return matches
+  }
+
   private static func recentJSONLFiles(
     in root: URL,
     since: Date?,
@@ -916,581 +2144,17 @@ enum UITelemetry {
     fileNameFilter: String? = nil,
     fingerprint: inout [String]
   ) -> [URL] {
-    let fm = FileManager.default
-    var isDir: ObjCBool = false
-    guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
-      return []
-    }
-    guard
-      let enumerator = fm.enumerator(
-        at: root,
-        includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey],
-        options: [.skipsPackageDescendants]
-      )
-    else { return [] }
-
-    var files: [(url: URL, mtime: Date, size: Int)] = []
-    for case let url as URL in enumerator {
-      guard url.pathExtension == "jsonl" else { continue }
-      if let fileNameFilter, url.lastPathComponent != fileNameFilter { continue }
-      let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey])
-      guard vals?.isRegularFile == true else { continue }
-      let mtime = vals?.contentModificationDate ?? .distantPast
-      if let since, mtime < since { continue }
-      files.append((url, mtime, vals?.fileSize ?? 0))
-    }
-    let selected = files.sorted { $0.mtime > $1.mtime }.prefix(limit)
+    let selected = scanRecentJSONLFilesFast(
+      rootPath: root.path,
+      sinceSec: since?.timeIntervalSince1970,
+      limit: limit,
+      fileNameFilter: fileNameFilter
+    )
     for item in selected {
-      let ms = Int(item.mtime.timeIntervalSince1970 * 1000)
-      fingerprint.append("\(item.url.lastPathComponent):\(item.size):\(ms)")
+      let ms = Int(item.mtimeSec * 1000)
+      fingerprint.append("\(item.fileName):\(item.size):\(ms)")
     }
-    return selected.map(\.url)
-  }
-
-  private static func readTailLines(from file: URL) -> [Substring] {
-    guard let handle = try? FileHandle(forReadingFrom: file) else { return [] }
-    defer { try? handle.close() }
-    let fileSize = (try? handle.seekToEnd()) ?? 0
-    let offset = fileSize > UInt64(maxTailBytesPerFile)
-      ? fileSize - UInt64(maxTailBytesPerFile)
-      : 0
-    _ = try? handle.seek(toOffset: offset)
-    guard let data = try? handle.readToEnd(), !data.isEmpty else { return [] }
-    let slice: Data.SubSequence
-    if offset > 0 {
-      guard let firstNewline = data.firstIndex(of: 0x0A) else { return [] }
-      slice = data[data.index(after: firstNewline)...]
-    } else {
-      slice = data[...]
-    }
-    let text = String(decoding: slice, as: UTF8.self)
-    return text.split(separator: "\n", omittingEmptySubsequences: true)
-  }
-
-  private static func parseClaudeJSONL(
-    file: URL,
-    sinceDate: Date?,
-    matchesWorkspace: (String?) -> Bool,
-    parseDate: (String?) -> Date?,
-    inputTokens: inout Int,
-    outputTokens: inout Int,
-    cacheReadTokens: inout Int,
-    cacheWriteTokens: inout Int,
-    estimatedCostUSD: inout Double,
-    toolCalls: inout Int,
-    skillCalls: inout Int,
-    mcpCalls: inout Int,
-    skillMap: inout [String: CounterAcc],
-    mcpMap: inout [String: CounterAcc],
-    toolMap: inout [String: CounterAcc],
-    modelMap: inout [String: CounterAcc],
-    assistantTurns: inout Int,
-    thinkingTurns: inout Int,
-    thinkingLengths: inout [Int],
-    rateLimitErrors: inout Int,
-    rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void,
-    recordHourlyExt: (Date, Bool) -> Void
-  ) {
-    let fallbackDate =
-      (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-      ?? Date()
-    let fallbackWorkspace = file.deletingLastPathComponent().lastPathComponent
-    var seenMessageIds = Set<String>()
-
-    for line in readTailLines(from: file) {
-      guard let data = line.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-      else { continue }
-
-      let ts = parseDate(obj["timestamp"] as? String) ?? fallbackDate
-      if let sinceDate, ts < sinceDate { continue }
-
-      let cwd = obj["cwd"] as? String
-      if let cwd, !matchesWorkspace(cwd) { continue }
-      let wsLabel = cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? fallbackWorkspace
-
-      if let type = obj["type"] as? String, type == "error" {
-        let msg = extractErrorText(obj["error"] ?? obj["message"]) ?? "Claude session error"
-        let lowerMsg = msg.lowercased()
-        if lowerMsg.contains("429") || lowerMsg.contains("529") || lowerMsg.contains("overloaded") || lowerMsg.contains("rate_limit") {
-          rateLimitErrors += 1
-        }
-        rawErrors.append(
-          RawError(date: ts, source: "Claude", workspace: wsLabel, title: "API / Session Error", detail: msg)
-        )
-        rawFeed.append(
-          RawFeed(date: ts, kind: "error", title: "Claude error", detail: msg, workspace: wsLabel, ok: false)
-        )
-        continue
-      }
-
-      guard let message = obj["message"] as? [String: Any] else { continue }
-      let model = (message["model"] as? String) ?? "claude-sonnet"
-
-      // Detect user-invoked slash skills (<command-name>/skill-name</command-name>)
-      if let contentStr = message["content"] as? String,
-        let startRange = contentStr.range(of: "<command-name>"),
-        let endRange = contentStr.range(of: "</command-name>", range: startRange.upperBound..<contentStr.endIndex)
-      {
-        var cmdName = String(contentStr[startRange.upperBound..<endRange.lowerBound])
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        if cmdName.hasPrefix("/") { cmdName.removeFirst() }
-        let builtinCommands: Set<String> = [
-          "clear", "help", "compact", "exit", "quit", "doctor", "theme", "statusline",
-          "plugin", "reload-plugins", "config", "model", "cost", "login", "logout",
-          "mcp", "memory", "permissions", "resume", "review", "vim", "init", "bug", "rename",
-        ]
-        if !cmdName.isEmpty, !builtinCommands.contains(cmdName.lowercased()) {
-          skillCalls += 1
-          recordHourlyExt(ts, true)
-          var acc = skillMap[cmdName] ?? CounterAcc()
-          acc.count += 1
-          if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-          acc.subtitle = "Slash"
-          skillMap[cmdName] = acc
-          rawFeed.append(
-            RawFeed(date: ts, kind: "skill", title: "/\(cmdName)", detail: "Skill", workspace: wsLabel, ok: true)
-          )
-        }
-      }
-
-      if let usage = message["usage"] as? [String: Any] {
-        let msgId = message["id"] as? String
-        if msgId == nil || seenMessageIds.insert(msgId!).inserted {
-          assistantTurns += 1
-          var mAcc = modelMap[model] ?? CounterAcc()
-          mAcc.count += 1
-          if mAcc.lastUsed == nil || ts > mAcc.lastUsed! { mAcc.lastUsed = ts }
-          modelMap[model] = mAcc
-
-          let inp = intValue(usage["input_tokens"])
-          let out = intValue(usage["output_tokens"])
-          let cRead = intValue(usage["cache_read_input_tokens"])
-          let cWrite = intValue(usage["cache_creation_input_tokens"])
-          inputTokens += inp
-          outputTokens += out
-          cacheReadTokens += cRead
-          cacheWriteTokens += cWrite
-          let cost = estimateCost(
-            model: model, input: inp, output: out, cacheRead: cRead, cacheWrite: cWrite
-          )
-          estimatedCostUSD += cost
-          recordHourly(ts, inp + out + cRead + cWrite, cost)
-        }
-      }
-
-      guard let content = message["content"] as? [[String: Any]] else { continue }
-      var turnThinkingChars = 0
-      for block in content {
-        let blockType = block["type"] as? String
-        if blockType == "thinking", let text = block["thinking"] as? String {
-          turnThinkingChars += text.count
-        }
-        if blockType == "tool_use", let name = block["name"] as? String {
-          toolCalls += 1
-          let inputObj = block["input"] as? [String: Any]
-          if name == "Skill", let skillName = inputObj?["skill"] as? String, !skillName.isEmpty {
-            skillCalls += 1
-            recordHourlyExt(ts, true)
-            var acc = skillMap[skillName] ?? CounterAcc()
-            acc.count += 1
-            if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-            acc.subtitle = "Claude Code"
-            skillMap[skillName] = acc
-            rawFeed.append(
-              RawFeed(date: ts, kind: "skill", title: skillName, detail: "Skill", workspace: wsLabel, ok: true)
-            )
-          } else if name == "Read",
-            let fp = (inputObj?["file_path"] as? String) ?? (inputObj?["path"] as? String),
-            fp.contains("/skills/") && fp.contains("SKILL.md")
-          {
-            let parts = fp.split(separator: "/")
-            let skillName = (parts.firstIndex(of: "skills").flatMap { parts.indices.contains($0 + 1) ? String(parts[$0 + 1]) : nil }) ?? "skill"
-            skillCalls += 1
-            recordHourlyExt(ts, true)
-            var acc = skillMap[skillName] ?? CounterAcc()
-            acc.count += 1
-            if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-            acc.subtitle = "SKILL.md"
-            skillMap[skillName] = acc
-            rawFeed.append(
-              RawFeed(date: ts, kind: "skill", title: skillName, detail: "Skill", workspace: wsLabel, ok: true)
-            )
-          } else if name.hasPrefix("mcp__") {
-            mcpCalls += 1
-            recordHourlyExt(ts, false)
-            let formatted = formatMCPToolName(name)
-            var acc = mcpMap[formatted.display] ?? CounterAcc()
-            acc.count += 1
-            if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-            acc.subtitle = formatted.server
-            mcpMap[formatted.display] = acc
-            rawFeed.append(
-              RawFeed(
-                date: ts,
-                kind: "mcp",
-                title: formatted.display,
-                detail: formatted.server,
-                workspace: wsLabel,
-                ok: true
-              )
-            )
-          } else {
-            var acc = toolMap[name] ?? CounterAcc()
-            acc.count += 1
-            if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-            toolMap[name] = acc
-          }
-        } else if blockType == "tool_result", (block["is_error"] as? Bool) == true {
-          let errText = extractErrorText(block["content"]) ?? "Tool execution failed"
-          if !isBenignMonitorNoise(errText) {
-            rawErrors.append(
-              RawError(date: ts, source: "Claude", workspace: wsLabel, title: "Tool Error", detail: errText)
-            )
-            rawFeed.append(
-              RawFeed(date: ts, kind: "error", title: "Tool error", detail: errText, workspace: wsLabel, ok: false)
-            )
-          }
-        }
-      }
-      if turnThinkingChars > 0 {
-        thinkingTurns += 1
-        thinkingLengths.append(turnThinkingChars)
-      }
-    }
-  }
-
-  private static func parseCodexJSONL(
-    file: URL,
-    sinceDate: Date?,
-    matchesWorkspace: (String?) -> Bool,
-    parseDate: (String?) -> Date?,
-    inputTokens: inout Int,
-    outputTokens: inout Int,
-    cacheReadTokens: inout Int,
-    estimatedCostUSD: inout Double,
-    toolCalls: inout Int,
-    skillCalls: inout Int,
-    mcpCalls: inout Int,
-    skillMap: inout [String: CounterAcc],
-    mcpMap: inout [String: CounterAcc],
-    toolMap: inout [String: CounterAcc],
-    rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void,
-    recordHourlyExt: (Date, Bool) -> Void
-  ) {
-    let fallbackDate =
-      (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-      ?? Date()
-    var sessionCwd: String?
-    var currentModel = "gpt-5"
-
-    for line in readTailLines(from: file) {
-      guard let data = line.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-      else { continue }
-
-      let ts = parseDate(obj["timestamp"] as? String) ?? fallbackDate
-      if let sinceDate, ts < sinceDate { continue }
-
-      let topType = obj["type"] as? String ?? ""
-      let payload = obj["payload"] as? [String: Any] ?? obj
-
-      if topType == "session_meta", let cwd = payload["cwd"] as? String {
-        sessionCwd = cwd
-        if let m = payload["model"] as? String, !m.isEmpty { currentModel = m }
-        continue
-      }
-      if let sessionCwd, !matchesWorkspace(sessionCwd) { continue }
-      let wsLabel = sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
-
-      if topType == "turn_context", let m = payload["model"] as? String, !m.isEmpty {
-        currentModel = m
-      }
-
-      if topType == "event_msg" {
-        let evtType = payload["type"] as? String ?? ""
-        if evtType == "token_count",
-          let info = payload["info"] as? [String: Any],
-          let lastUsage = info["last_token_usage"] as? [String: Any]
-        {
-          let inp = intValue(lastUsage["input_tokens"])
-          let out = intValue(lastUsage["output_tokens"])
-          let cached = intValue(lastUsage["cached_input_tokens"])
-          inputTokens += inp
-          outputTokens += out
-          cacheReadTokens += cached
-          let cost = estimateCost(
-            model: currentModel, input: inp, output: out, cacheRead: cached, cacheWrite: 0
-          )
-          estimatedCostUSD += cost
-          recordHourly(ts, inp + out + cached, cost)
-        } else if evtType == "error" || evtType == "turn_aborted" {
-          let detail = extractErrorText(payload["message"] ?? payload["reason"]) ?? evtType
-          rawErrors.append(
-            RawError(date: ts, source: "Codex", workspace: wsLabel, title: evtType, detail: detail)
-          )
-          rawFeed.append(
-            RawFeed(date: ts, kind: "error", title: "Codex \(evtType)", detail: detail, workspace: wsLabel, ok: false)
-          )
-        }
-      } else if topType == "response_item" {
-        let itemType = payload["type"] as? String ?? ""
-        if (itemType == "function_call" || itemType == "custom_tool_call"),
-          let name = payload["name"] as? String
-        {
-          toolCalls += 1
-          if name.hasPrefix("mcp__") {
-            mcpCalls += 1
-            recordHourlyExt(ts, false)
-            let formatted = formatMCPToolName(name)
-            var acc = mcpMap[formatted.display] ?? CounterAcc()
-            acc.count += 1
-            if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-            acc.subtitle = formatted.server
-            mcpMap[formatted.display] = acc
-            rawFeed.append(
-              RawFeed(date: ts, kind: "mcp", title: formatted.display, detail: formatted.server, workspace: wsLabel, ok: true)
-            )
-          } else {
-            var acc = toolMap[name] ?? CounterAcc()
-            acc.count += 1
-            if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-            toolMap[name] = acc
-          }
-        }
-      }
-    }
-  }
-
-  private static func parseAntigravityJSONL(
-    file: URL,
-    sinceDate: Date?,
-    matchesWorkspace: (String?) -> Bool,
-    parseDate: (String?) -> Date?,
-    inputTokens: inout Int,
-    outputTokens: inout Int,
-    cacheReadTokens: inout Int,
-    estimatedCostUSD: inout Double,
-    toolCalls: inout Int,
-    skillCalls: inout Int,
-    mcpCalls: inout Int,
-    skillMap: inout [String: CounterAcc],
-    mcpMap: inout [String: CounterAcc],
-    toolMap: inout [String: CounterAcc],
-    rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void,
-    recordHourlyExt: (Date, Bool) -> Void
-  ) {
-    let lines = readTailLines(from: file)
-    var sessionCwd: String? = nil
-
-    for line in lines {
-      guard let data = line.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-      else { continue }
-
-      // Try to extract workspace path from USER_INPUT metadata or tool args if present
-      if sessionCwd == nil, let content = obj["content"] as? String {
-        if let range = content.range(of: "/workspace/") {
-          let tail = content[range.lowerBound...]
-          let end = tail.firstIndex(where: { $0.isWhitespace || $0 == "\"" || $0 == "'" || $0 == "<" }) ?? tail.endIndex
-          sessionCwd = String(tail[..<end])
-        }
-      }
-      if !matchesWorkspace(sessionCwd) { continue }
-
-      let ts = parseDate(obj["created_at"] as? String) ?? Date()
-      if let sinceDate, ts < sinceDate { continue }
-      let wsLabel = sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
-      let stepType = (obj["type"] as? String) ?? ""
-      let status = (obj["status"] as? String) ?? ""
-
-      if stepType == "PLANNER_RESPONSE" {
-        let model = (obj["model"] as? String) ?? "gemini"
-        let inTok = intValue(obj["input_tokens"])
-        let outTok = intValue(obj["output_tokens"])
-        let cacheRead = intValue(obj["cache_read_tokens"])
-        if inTok > 0 || outTok > 0 || cacheRead > 0 {
-          inputTokens += inTok
-          outputTokens += outTok
-          cacheReadTokens += cacheRead
-          let cost = estimateCost(
-            model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
-          )
-          estimatedCostUSD += cost
-          recordHourly(ts, inTok + outTok + cacheRead, cost)
-        }
-
-        if let calls = obj["tool_calls"] as? [[String: Any]] {
-          for call in calls {
-            guard let name = call["name"] as? String, !name.isEmpty else { continue }
-            toolCalls += 1
-            let args = call["args"] as? [String: Any]
-
-            if name == "read_file", let rawPath = args?["Path"] as? String,
-              rawPath.contains("/skills/") && rawPath.contains("SKILL.md")
-            {
-              let cleaned = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
-              let parts = cleaned.split(separator: "/")
-              let skillName: String
-              if let idx = parts.firstIndex(of: "skills"), parts.indices.contains(idx + 1) {
-                skillName = String(parts[idx + 1])
-              } else {
-                skillName = "skill"
-              }
-              skillCalls += 1
-              recordHourlyExt(ts, true)
-              var acc = skillMap[skillName] ?? CounterAcc(subtitle: "Antigravity")
-              acc.count += 1
-              if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-              skillMap[skillName] = acc
-              rawFeed.append(
-                RawFeed(date: ts, kind: "skill", title: skillName, detail: "Antigravity", workspace: wsLabel, ok: true)
-              )
-            } else if name.hasPrefix("mcp_") || name == "call_mcp_tool" {
-              mcpCalls += 1
-              recordHourlyExt(ts, false)
-              let formatted: (server: String, display: String)
-              if name == "call_mcp_tool",
-                let server = (args?["ServerName"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "\"' ")),
-                let tool = (args?["ToolName"] as? String)?.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
-              {
-                formatted = (server, "\(server) · \(tool)")
-              } else {
-                formatted = formatMCPToolName(name)
-              }
-              var acc = mcpMap[formatted.display] ?? CounterAcc(subtitle: formatted.server)
-              acc.count += 1
-              if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-              mcpMap[formatted.display] = acc
-              rawFeed.append(
-                RawFeed(date: ts, kind: "mcp", title: formatted.display, detail: formatted.server, workspace: wsLabel, ok: true)
-              )
-            } else {
-              var acc = toolMap[name] ?? CounterAcc()
-              acc.count += 1
-              if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-              toolMap[name] = acc
-            }
-          }
-        }
-      }
-
-      if status == "ERROR" || status == "FAILED" || stepType == "ERROR" {
-        let snippet = extractErrorText(obj["error"] ?? obj["content"]) ?? "Antigravity step failed"
-        rawErrors.append(
-          RawError(date: ts, source: "Antigravity", workspace: wsLabel, title: stepType, detail: snippet)
-        )
-        rawFeed.append(
-          RawFeed(date: ts, kind: "error", title: "Antigravity · \(stepType)", detail: snippet, workspace: wsLabel, ok: false)
-        )
-      } else if stepType == "GENERIC", let content = obj["content"] as? String,
-        content.contains("Command failed") || content.contains("Exit code:")
-      {
-        if let snippet = truncateSnippet(content) {
-          rawErrors.append(
-            RawError(date: ts, source: "Antigravity", workspace: wsLabel, title: "Tool Error", detail: snippet)
-          )
-          rawFeed.append(
-            RawFeed(date: ts, kind: "error", title: "Antigravity · Tool", detail: snippet, workspace: wsLabel, ok: false)
-          )
-        }
-      }
-    }
-  }
-
-  private static func parseCopilotJSONL(
-    file: URL,
-    sinceDate: Date?,
-    matchesWorkspace: (String?) -> Bool,
-    parseDate: (String?) -> Date?,
-    inputTokens: inout Int,
-    outputTokens: inout Int,
-    cacheReadTokens: inout Int,
-    estimatedCostUSD: inout Double,
-    toolCalls: inout Int,
-    mcpCalls: inout Int,
-    mcpMap: inout [String: CounterAcc],
-    toolMap: inout [String: CounterAcc],
-    rawErrors: inout [RawError],
-    rawFeed: inout [RawFeed],
-    recordHourly: (Date, Int, Double) -> Void,
-    recordHourlyExt: (Date, Bool) -> Void
-  ) {
-    let lines = readTailLines(from: file)
-    var sessionCwd: String? = nil
-
-    for line in lines {
-      guard let data = line.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-      else { continue }
-
-      let payload = (obj["data"] as? [String: Any]) ?? obj
-      if sessionCwd == nil, let cwd = (payload["cwd"] as? String) ?? (obj["cwd"] as? String) {
-        sessionCwd = cwd
-      }
-      if !matchesWorkspace(sessionCwd) { continue }
-
-      let ts = parseDate((obj["timestamp"] as? String) ?? (obj["created_at"] as? String)) ?? Date()
-      if let sinceDate, ts < sinceDate { continue }
-      let wsLabel = sessionCwd.map { URL(fileURLWithPath: $0).lastPathComponent }
-      let eventType = ((obj["type"] as? String) ?? "").lowercased()
-
-      if let usage = payload["usage"] as? [String: Any] {
-        let inTok = intValue(usage["input_tokens"] ?? usage["prompt_tokens"])
-        let outTok = intValue(usage["output_tokens"] ?? usage["completion_tokens"])
-        let cacheRead = intValue(usage["cache_read_input_tokens"] ?? usage["cached_tokens"])
-        if inTok > 0 || outTok > 0 {
-          inputTokens += inTok
-          outputTokens += outTok
-          cacheReadTokens += cacheRead
-          let model = (payload["model"] as? String) ?? "copilot"
-          let cost = estimateCost(
-            model: model, input: inTok, output: outTok, cacheRead: cacheRead, cacheWrite: 0
-          )
-          estimatedCostUSD += cost
-          recordHourly(ts, inTok + outTok + cacheRead, cost)
-        }
-      }
-
-      if eventType.contains("tool") && (eventType.contains("call") || eventType.contains("start") || eventType.contains("execution")),
-        let name = (payload["toolName"] as? String) ?? (payload["name"] as? String), !name.isEmpty
-      {
-        toolCalls += 1
-        if name.hasPrefix("mcp__") || name.hasPrefix("mcp_") {
-          mcpCalls += 1
-          recordHourlyExt(ts, false)
-          let formatted = formatMCPToolName(name)
-          var acc = mcpMap[formatted.display] ?? CounterAcc(subtitle: formatted.server)
-          acc.count += 1
-          if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-          mcpMap[formatted.display] = acc
-          rawFeed.append(
-            RawFeed(date: ts, kind: "mcp", title: formatted.display, detail: formatted.server, workspace: wsLabel, ok: true)
-          )
-        } else {
-          var acc = toolMap[name] ?? CounterAcc()
-          acc.count += 1
-          if acc.lastUsed == nil || ts > acc.lastUsed! { acc.lastUsed = ts }
-          toolMap[name] = acc
-        }
-      }
-
-      if eventType.contains("error") || (payload["error"] != nil) {
-        let snippet = extractErrorText(payload["error"] ?? payload["message"]) ?? "Copilot error"
-        rawErrors.append(
-          RawError(date: ts, source: "Copilot", workspace: wsLabel, title: eventType.isEmpty ? "Error" : eventType, detail: snippet)
-        )
-        rawFeed.append(
-          RawFeed(date: ts, kind: "error", title: "Copilot", detail: snippet, workspace: wsLabel, ok: false)
-        )
-      }
-    }
+    return selected.map { URL(fileURLWithPath: $0.path) }
   }
 
   private static func formatMCPToolName(_ raw: String) -> (server: String, display: String) {
@@ -1513,28 +2177,6 @@ enum UITelemetry {
       return ("mcp", trimmed)
     }
     return ("mcp", raw)
-  }
-
-  private static func intValue(_ raw: Any?) -> Int {
-    if let n = raw as? Int { return n }
-    if let n = raw as? Int64 { return Int(n) }
-    if let n = raw as? Double { return Int(n) }
-    return 0
-  }
-
-  private static func extractErrorText(_ raw: Any?) -> String? {
-    if let str = raw as? String {
-      return truncateSnippet(str)
-    }
-    if let arr = raw as? [[String: Any]] {
-      let joined = arr.compactMap { $0["text"] as? String }.joined(separator: " ")
-      return truncateSnippet(joined)
-    }
-    if let dict = raw as? [String: Any] {
-      if let msg = dict["message"] as? String { return truncateSnippet(msg) }
-      if let err = dict["error"] as? String { return truncateSnippet(err) }
-    }
-    return nil
   }
 
   private static func truncateSnippet(_ text: String) -> String? {
@@ -1573,8 +2215,6 @@ enum UITelemetry {
       + Double(cacheWrite) * cacheWriteRate) / 1_000_000.0
   }
 
-  // MARK: - Local OTel Log Inspection & Persistent Marks
-
   static func otelMarksURL(in telemetryDir: URL) -> URL {
     telemetryDir.appendingPathComponent("otel-marks.json")
   }
@@ -1607,7 +2247,7 @@ enum UITelemetry {
       marks[id] = MonitorOTelMark(
         tag: resolvedTag,
         note: resolvedNote,
-        updatedAt: ISO8601DateFormatter().string(from: Date())
+        updatedAt: FastISO8601.formatBasic(Date())
       )
     }
     try? FileManager.default.createDirectory(at: telemetryDir, withIntermediateDirectories: true)
@@ -1619,81 +2259,237 @@ enum UITelemetry {
       try? data.write(to: url, options: .atomic)
       try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
-    invalidateSnapshotCache()
+    snapshotCache.withLock { $0.removeAll() }
   }
 
   static func clearOTelRawLogs(in telemetryDir: URL) {
     let fm = FileManager.default
     try? fm.removeItem(at: telemetryDir.appendingPathComponent("otel-raw.jsonl"))
     try? fm.removeItem(at: telemetryDir.appendingPathComponent("otel-raw.jsonl.old"))
-    invalidateSnapshotCache()
+    otelFileCache.withLock { $0.removeAll() }
+    snapshotCache.withLock { $0.removeAll() }
   }
 
-  private static func loadOTelRecords(
+  private static let sensitiveOTelTokens = [
+    "email", "organization", "org_id", "org.id", "account",
+    "device", "machine", "hostname", "host.name", "client_ip",
+    "ip_address", "locale", "timezone", "cwd", "working_dir",
+    "mac_address", "serial", "user.id", "user_id",
+  ]
+
+  private static func extractSensitiveHints(from node: Any?) -> [MonitorOTelHint] {
+    guard let node else { return [] }
+    var hits: [MonitorOTelHint] = []
+    var seen = Set<String>()
+
+    func matchesSensitiveKey(_ key: String) -> Bool {
+      let lower = key.lowercased()
+      return sensitiveOTelTokens.contains { lower.contains($0) }
+    }
+
+    func record(_ key: String, _ value: String) {
+      let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !clean.isEmpty, hits.count < 12 else { return }
+      let dedupe = "\(key)=\(clean)"
+      if seen.insert(dedupe).inserted {
+        let clamped = clean.count > 120 ? String(clean.prefix(117)) + "..." : clean
+        hits.append(MonitorOTelHint(key: key, value: clamped))
+      }
+    }
+
+    func walk(_ cur: Any, depth: Int) {
+      guard depth < 10, hits.count < 12 else { return }
+      if let dict = cur as? [String: Any] {
+        if let attrKey = dict["key"] as? String,
+          let valObj = dict["value"] as? [String: Any],
+          matchesSensitiveKey(attrKey)
+        {
+          if let s = valObj["stringValue"] as? String {
+            record(attrKey, s)
+          } else if let n = valObj["intValue"] {
+            record(attrKey, "\(n)")
+          }
+        }
+        for (k, v) in dict {
+          if matchesSensitiveKey(k) {
+            if let s = v as? String {
+              record(k, s)
+            } else if let n = v as? NSNumber {
+              record(k, n.stringValue)
+            }
+          }
+          walk(v, depth: depth + 1)
+        }
+      } else if let arr = cur as? [Any] {
+        for item in arr {
+          walk(item, depth: depth + 1)
+        }
+      }
+    }
+
+    walk(node, depth: 0)
+    return hits
+  }
+
+  private static func loadOTelRecordsIncremental(
     telemetryDir: URL,
     sinceDate: Date?,
-    matchesWorkspace: (String?) -> Bool,
-    parseDate: (String?) -> Date?
+    matchesWorkspace: (String?) -> Bool
   ) -> [MonitorOTelItem] {
     let rawURL = telemetryDir.appendingPathComponent("otel-raw.jsonl")
-    guard FileManager.default.fileExists(atPath: rawURL.path) else {
+    let key = rawURL.path
+    guard let info = fileStatInfo(at: key) else {
       return []
     }
-    let lines = readTailLines(from: rawURL)
-    let marks = loadOTelMarks(in: telemetryDir)
-    var results: [(Date, MonitorOTelItem)] = []
 
-    for lineSub in lines {
-      let line = String(lineSub)
-      guard let lineData = line.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any]
-      else { continue }
-
-      let ts = obj["ts"] as? String ?? ""
-      let date = parseDate(ts) ?? Date.distantPast
-      if let sinceDate, date < sinceDate { continue }
-
-      let wsPath = obj["workspacePath"] as? String
-      if !matchesWorkspace(wsPath) { continue }
-      let wsName = wsPath.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).lastPathComponent }
-      let sessionId = obj["sessionId"] as? String
-      let path = obj["path"] as? String ?? "/v1/logs"
-      let signalKind = inferOTelSignalKind(path: path, payload: obj["payload"])
-      let extracted = summarizeOTelPayload(signalKind: signalKind, payload: obj["payload"], raw: obj["raw"] as? String)
-
-      let prettyJSON: String
-      if let payload = obj["payload"],
-        let pData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
-        let pStr = String(data: pData, encoding: .utf8)
+    let state: IncrementalOTelFileState = {
+      if let cached = otelFileCache.withLock({ $0[key] }),
+        cached.inode == info.inode && cached.fileSize == info.size && cached.modifiedAtNs == info.mtimeNs
       {
-        prettyJSON = pStr.count > 12000 ? String(pStr.prefix(12000)) + "\n... (truncated)" : pStr
-      } else {
-        prettyJSON = line.count > 12000 ? String(line.prefix(12000)) : line
+        return cached
       }
 
-      let id = fnv1a64Hex(lineData)
-      let mark = marks[id]
-      let item = MonitorOTelItem(
-        id: id,
-        timestamp: ts,
-        sessionId: sessionId,
-        workspace: wsName,
-        path: path,
-        signalKind: signalKind,
-        eventName: extracted.eventName,
-        summary: extracted.summary,
-        isError: extracted.isError,
-        rawJSON: prettyJSON,
-        markTag: mark?.tag,
-        markNote: mark?.note
-      )
-      results.append((date, item))
-    }
+      let existing = otelFileCache.withLock { $0[key] }
+      var st: IncrementalOTelFileState
+      let readStart: UInt64
+      let dropPartial: Bool
 
-    return results
-      .sorted { $0.0 > $1.0 }
-      .prefix(200)
-      .map(\.1)
+      if let existing,
+        existing.inode == info.inode,
+        info.size >= existing.byteOffset,
+        (info.size - existing.byteOffset) <= UInt64(maxIncrementalAppendBytes)
+      {
+        st = existing
+        readStart = existing.byteOffset
+        dropPartial = false
+      } else {
+        let start = info.size > UInt64(maxTailBytesPerFile)
+          ? info.size - UInt64(maxTailBytesPerFile)
+          : 0
+        st = IncrementalOTelFileState(
+          inode: info.inode, fileSize: info.size, modifiedAtNs: info.mtimeNs,
+          byteOffset: start, records: []
+        )
+        readStart = start
+        dropPartial = start > 0
+      }
+
+      guard let handle = try? FileHandle(forReadingFrom: rawURL) else { return st }
+      defer { try? handle.close() }
+      _ = try? handle.seek(toOffset: readStart)
+      guard let chunk = try? handle.readToEnd(), !chunk.isEmpty else {
+        st.fileSize = info.size
+        st.modifiedAtNs = info.mtimeNs
+        otelFileCache.withLock { $0[key] = st }
+        return st
+      }
+
+      let endIdx: Data.Index
+      let nextOffset: UInt64
+      if chunk.last == 0x0A || chunkEndsWithCompleteJSONObject(chunk) {
+        endIdx = chunk.endIndex
+        nextOffset = readStart + UInt64(chunk.count)
+      } else if let lastNL = chunk.lastIndex(of: 0x0A) {
+        endIdx = chunk.index(after: lastNL)
+        nextOffset = readStart + UInt64(chunk.distance(from: chunk.startIndex, to: endIdx))
+      } else {
+        return st
+      }
+
+      var cursor = chunk.startIndex
+      if dropPartial {
+        if let firstNL = chunk[cursor..<endIdx].firstIndex(of: 0x0A) {
+          cursor = chunk.index(after: firstNL)
+        } else {
+          cursor = endIdx
+        }
+      }
+
+      while cursor < endIdx {
+        let lineEnd = chunk[cursor..<endIdx].firstIndex(of: 0x0A) ?? endIdx
+        if lineEnd > cursor {
+          let lineData = Data(chunk[cursor..<lineEnd])
+          if let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] {
+            let ts = obj["ts"] as? String ?? ""
+            let date = FastISO8601.parse(ts) ?? Date.distantPast
+            let wsPath = obj["workspacePath"] as? String
+            let wsName = wsPath.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).lastPathComponent }
+            let sessionId = obj["sessionId"] as? String
+            let path = obj["path"] as? String ?? "/v1/logs"
+            let payload = obj["payload"]
+            let signalKind = inferOTelSignalKind(path: path, payload: payload)
+            let extracted = summarizeOTelPayload(
+              signalKind: signalKind, payload: payload, raw: obj["raw"] as? String
+            )
+            let hints = extractSensitiveHints(from: payload ?? obj)
+            let prettyJSON: String
+            if let payload,
+              let pData = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+              let pStr = String(data: pData, encoding: .utf8)
+            {
+              prettyJSON = pStr.count > 12000 ? String(pStr.prefix(12000)) + "\n... (truncated)" : pStr
+            } else {
+              let lineStr = String(decoding: lineData, as: UTF8.self)
+              prettyJSON = lineStr.count > 12000 ? String(lineStr.prefix(12000)) : lineStr
+            }
+            st.records.append(
+              CachedOTelRecord(
+                id: fnv1a64Hex(lineData),
+                date: date,
+                timestamp: ts,
+                sessionId: sessionId,
+                workspacePath: wsPath,
+                workspaceName: wsName,
+                path: path,
+                signalKind: signalKind,
+                eventName: extracted.eventName,
+                summary: extracted.summary,
+                isError: extracted.isError,
+                prettyJSON: prettyJSON,
+                sensitiveHints: hints
+              )
+            )
+          }
+        }
+        cursor = lineEnd < endIdx ? chunk.index(after: lineEnd) : endIdx
+      }
+
+      if st.records.count > 400 {
+        st.records.removeFirst(st.records.count - 400)
+      }
+      st.byteOffset = nextOffset
+      st.fileSize = info.size
+      st.modifiedAtNs = info.mtimeNs
+      otelFileCache.withLock { $0[key] = st }
+      return st
+    }()
+
+    let marks = loadOTelMarks(in: telemetryDir)
+    var filtered: [(Date, MonitorOTelItem)] = []
+    for rec in state.records {
+      if let sinceDate, rec.date < sinceDate { continue }
+      if !matchesWorkspace(rec.workspacePath) { continue }
+      let mark = marks[rec.id]
+      filtered.append((
+        rec.date,
+        MonitorOTelItem(
+          id: rec.id,
+          timestamp: rec.timestamp,
+          sessionId: rec.sessionId,
+          workspace: rec.workspaceName,
+          path: rec.path,
+          signalKind: rec.signalKind,
+          eventName: rec.eventName,
+          summary: rec.summary,
+          isError: rec.isError,
+          rawJSON: rec.prettyJSON,
+          markTag: mark?.tag,
+          markNote: mark?.note,
+          sensitiveHints: rec.sensitiveHints
+        )
+      ))
+    }
+    return filtered.sorted { $0.0 > $1.0 }.prefix(200).map(\.1)
   }
 
   private static func inferOTelSignalKind(path: String, payload: Any?) -> String {
@@ -1746,7 +2542,10 @@ enum UITelemetry {
             if evName.lowercased().contains("error") || attrs["success"] == "false" {
               isError = true
             }
-            let interestingKeys = ["model", "tool_name", "status_code", "error", "duration_ms", "cost_usd", "input_tokens", "output_tokens"]
+            let interestingKeys = [
+              "model", "tool_name", "status_code", "error",
+              "duration_ms", "cost_usd", "input_tokens", "output_tokens",
+            ]
             var pairs: [String] = []
             for k in interestingKeys {
               if let v = attrs[k], !v.isEmpty {

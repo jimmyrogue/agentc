@@ -1932,6 +1932,63 @@ final class UIService: Sendable {
     #endif
   }
 
+  private struct CachedProfileDirectorySize: Sendable {
+    let dirModTime: TimeInterval
+    let homeModTime: TimeInterval
+    let computedAt: TimeInterval
+    let sizeBytes: Int64
+    let lastModified: Date?
+  }
+
+  private static let profileDirectorySizeCache = Mutex<[String: CachedProfileDirectorySize]>([:])
+
+  static func invalidateProfileSizeCache(for path: String? = nil) {
+    profileDirectorySizeCache.withLock { cache in
+      if let path {
+        cache.removeValue(forKey: path)
+      } else {
+        cache.removeAll()
+      }
+    }
+  }
+
+  private static func resolveCachedProfileSize(
+    manager: ProfileManager,
+    quick: ProfileDetails
+  ) -> (sizeBytes: Int64, lastModified: Date?) {
+    let fm = FileManager.default
+    let dirMod = ((try? fm.attributesOfItem(atPath: quick.path.path)[.modificationDate]) as? Date)?
+      .timeIntervalSince1970 ?? 0
+    let homeMod = quick.homeDirectoryExists
+      ? (((try? fm.attributesOfItem(atPath: quick.homeDirectory.path)[.modificationDate]) as? Date)?
+        .timeIntervalSince1970 ?? 0)
+      : 0
+    let now = Date().timeIntervalSinceReferenceDate
+    let key = quick.path.path
+
+    if let cached = profileDirectorySizeCache.withLock({ $0[key] }),
+      cached.dirModTime == dirMod,
+      cached.homeModTime == homeMod,
+      (now - cached.computedAt) < 45.0
+    {
+      return (cached.sizeBytes, cached.lastModified)
+    }
+
+    let full = try? manager.inspect(name: quick.name)
+    let size = full?.sizeBytes ?? 0
+    let lastMod = full?.lastModified ?? quick.lastModified
+    profileDirectorySizeCache.withLock { cache in
+      cache[key] = CachedProfileDirectorySize(
+        dirModTime: dirMod,
+        homeModTime: homeMod,
+        computedAt: now,
+        sizeBytes: size,
+        lastModified: lastMod
+      )
+    }
+    return (size, lastMod)
+  }
+
   func listProfiles() throws -> ProfilesResponse {
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     let infos: [ProfileInfo]
@@ -1947,7 +2004,8 @@ final class UIService: Sendable {
     var items: [ProfileItem] = []
     items.reserveCapacity(infos.count)
     for info in infos {
-      if let details = try? manager.inspect(name: info.name) {
+      if let details = try? manager.inspectQuick(name: info.name) {
+        let (sizeBytes, lastModified) = Self.resolveCachedProfileSize(manager: manager, quick: details)
         let identity = ProfileIdentityStore.loadOrCreate(in: details.path)
         let agents = detectLoggedInAgents(homeDir: details.homeDirectory, fm: fm)
         let agentDetails = detectAgentDetails(
@@ -1962,9 +2020,9 @@ final class UIService: Sendable {
             path: details.path.path,
             homeDirectory: details.homeDirectory.path,
             homeDirectoryExists: details.homeDirectoryExists,
-            sizeBytes: details.sizeBytes,
-            sizeFormatted: ProfilesCommand.formatSize(details.sizeBytes),
-            lastModified: details.lastModified.map(ProfilesCommand.formatDate),
+            sizeBytes: sizeBytes,
+            sizeFormatted: ProfilesCommand.formatSize(sizeBytes),
+            lastModified: lastModified.map(ProfilesCommand.formatDate),
             boundCountryCode: identity.boundCountryCode,
             boundTimezone: identity.boundTimezone,
             lastExitIP: identity.lastExitIP,
@@ -2344,7 +2402,7 @@ final class UIService: Sendable {
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     let details: ProfileDetails
     do {
-      details = try manager.inspect(name: trimmedProfile)
+      details = try manager.inspectQuick(name: trimmedProfile)
     } catch let error as ProfileManagerError {
       throw mapProfileError(error)
     }
@@ -2459,7 +2517,7 @@ final class UIService: Sendable {
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     let details: ProfileDetails
     do {
-      details = try manager.inspect(name: trimmedProfile)
+      details = try manager.inspectQuick(name: trimmedProfile)
     } catch let error as ProfileManagerError {
       throw mapProfileError(error)
     }
@@ -2520,13 +2578,16 @@ final class UIService: Sendable {
     return try listProfiles()
   }
 
+  private static let versionRegex: NSRegularExpression? = try? NSRegularExpression(
+    pattern: #"\bv?(\d+\.\d+(?:\.\d+)?)\b"#
+  )
+
   /// Extract the leading `major.minor.patch` numeric components from version strings
   /// like `"2.1.348 (Claude Code)"`, `"v1.0.127"`, or `"codex-cli 0.175.0"`.
   static func normalizeVersionString(_ raw: String) -> String? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return nil }
-    guard
-      let regex = try? NSRegularExpression(pattern: #"\bv?(\d+\.\d+(?:\.\d+)?)\b"#),
+    guard !trimmed.isEmpty,
+      let regex = versionRegex,
       let match = regex.firstMatch(
         in: trimmed,
         range: NSRange(trimmed.startIndex..., in: trimmed)
@@ -2584,7 +2645,7 @@ final class UIService: Sendable {
     let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedProfile.isEmpty else { return [:] }
     let manager = ProfileManager(storageDirectory: config.profilesDir)
-    guard let details = try? manager.inspect(name: trimmedProfile) else {
+    guard let details = try? manager.inspectQuick(name: trimmedProfile) else {
       return [:]
     }
     let cfg = VMProxyStore.load(from: config.proxyConfigFile)
@@ -2707,9 +2768,11 @@ final class UIService: Sendable {
   }
 
   func deleteProfile(name: String) throws -> ProfilesResponse {
+    let targetPath = config.profilesDir.appendingPathComponent(name, isDirectory: true).path
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     do {
       try manager.delete(name: name)
+      Self.invalidateProfileSizeCache(for: targetPath)
     } catch let error as ProfileManagerError {
       throw mapProfileError(error)
     }

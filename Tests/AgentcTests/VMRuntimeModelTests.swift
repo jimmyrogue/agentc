@@ -169,7 +169,7 @@ struct VMRuntimeModelTests {
 
     #expect(snapshot.recent.count == 1)
     #expect(snapshot.recent[0].sessionId == "exited-err")
-    #expect(snapshot.recent[0].status == "error")
+    #expect(snapshot.recent[0].status == .error)
     #expect(snapshot.recent[0].durationSeconds == 300)
   }
 

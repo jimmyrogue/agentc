@@ -2,8 +2,6 @@
   import AgentIsolation
   import SwiftUI
 
-  // MARK: - Anchor Preference & Unified Minimalist Bezier Canvas
-
   private struct RoutingAnchorKey: PreferenceKey {
     static var defaultValue: [String: Anchor<CGRect>] { [:] }
 
@@ -92,7 +90,6 @@
             }
           }
 
-          // Precision port dots matching LiveRoutingParticleCanvas
           for entry in portColors.values {
             let r: CGFloat = 2.0
             let rect = CGRect(x: entry.point.x - r, y: entry.point.y - r, width: r * 2, height: r * 2)
@@ -104,97 +101,88 @@
     }
   }
 
-  // MARK: - Main Routing Page
-
   struct NativeRoutingView: View {
     @Bindable var model: NativeAppModel
 
+    private var proxyActive: Bool {
+      model.proxyStatus?.enabled == true
+    }
+
     var body: some View {
-      let snapshot = model.currentRoutingSnapshot()
-      let workspaceOptions = buildWorkspaceOptions(snapshot: snapshot)
+      let workspaceOptions = buildWorkspaceOptions()
 
-      NativePageScaffold(
-        title: model.L("路由", "Routing"),
-        scopeBadge: snapshot.workspaceName,
-        scopeIsGlobal: false
-      ) {
-        HStack(spacing: 6) {
-          Button {
-            withAnimation(.easeOut(duration: 0.14)) {
-              model.route = .proxy
-            }
-          } label: {
-            Label(model.L("网络代理", "Proxy"), systemImage: "network")
-          }
-          .buttonStyle(NativeSecondaryButtonStyle())
-
-          Button {
-            Task { await model.refreshAll(showFeedback: true) }
-          } label: {
-            Image(systemName: "arrow.clockwise")
-          }
-          .buttonStyle(NativeIconButtonStyle())
-          .disabled(model.isRefreshing)
-          .help(model.L("刷新", "Refresh"))
-        }
-      } content: {
-        let sectionTabs = NativeSegmentedControl(
-          selection: $model.routingSection,
-          options: [
-            .init(value: .live, title: model.L("实时路由", "Live")),
-            .init(value: .network, title: model.L("网络与账号", "Network")),
-            .init(value: .pathNAT, title: model.L("路径 NAT", "Path NAT")),
-          ]
-        )
-
-        let workspaceBinding = Binding<String>(
-          get: {
-            if !model.routingWorkspacePath.isEmpty,
-              workspaceOptions.contains(where: { $0.value == model.routingWorkspacePath })
-            {
-              return model.routingWorkspacePath
-            }
-            return snapshot.workspacePath
-          },
-          set: { newValue in
-            model.routingWorkspacePath = newValue
-          }
-        )
-
-        HStack(spacing: 10) {
-          sectionTabs
-          Spacer(minLength: 8)
+      NativePageScaffold(title: model.L("路由", "Routing")) {
+        HStack(spacing: 8) {
           if workspaceOptions.count > 1 {
             NativeDropdown(
-              selection: workspaceBinding,
+              selection: Binding(
+                get: {
+                  if !model.routingWorkspacePath.isEmpty,
+                    workspaceOptions.contains(where: { $0.value == model.routingWorkspacePath })
+                  {
+                    return model.routingWorkspacePath
+                  }
+                  return model.activeWorkspacePath
+                },
+                set: { newValue in
+                  model.routingWorkspacePath = newValue
+                }
+              ),
               options: workspaceOptions,
               leadingIcon: "folder",
-              placeholder: snapshot.workspaceName
+              placeholder: model.activeWorkspaceName
             )
-            .frame(width: 172)
+            .frame(width: 168)
           }
+
+          Button {
+            model.openProxy()
+          } label: {
+            HStack(spacing: 5) {
+              NativeStatusDot(
+                color: proxyActive ? NativePalette.success : NativePalette.textTertiary,
+                size: 6
+              )
+              Text(proxyActive ? model.L("代理已开", "Proxy On") : model.L("代理关闭", "Proxy Off"))
+            }
+          }
+          .buttonStyle(NativeSecondaryButtonStyle())
+        }
+      } content: {
+        HStack {
+          NativeSegmentedControl(
+            selection: $model.routingTab,
+            options: [
+              .init(
+                value: .live,
+                title: model.L("实时流量", "Live Traffic"),
+                badgeCount: model.liveFlowSnapshot.activeCount,
+                badgeColor: NativePalette.accent
+              ),
+              .init(value: .topology, title: model.L("出口拓扑", "Exit Topology")),
+              .init(value: .pathNAT, title: model.L("路径 NAT", "Path NAT")),
+            ]
+          )
+          Spacer()
         }
 
         Group {
-          switch model.routingSection {
+          switch model.routingTab {
           case .live:
             LiveRoutingMapPane(model: model)
-          case .network:
-            NetworkRoutingMapPane(model: model, snapshot: snapshot)
+          case .topology:
+            NetworkRoutingMapPane(model: model, snapshot: model.routingSnapshotOrBuild())
           case .pathNAT:
-            PathNATRoutingMapPane(model: model, snapshot: snapshot)
+            PathNATRoutingMapPane(model: model, snapshot: model.routingSnapshotOrBuild())
           }
         }
-        .id(model.routingSection)
-        .transition(.opacity)
       }
       .onAppear {
         model.refreshRoutingIfNeeded()
-        model.syncLiveFlowSnapshot()
       }
     }
 
-    private func buildWorkspaceOptions(snapshot: RoutingSnapshot) -> [NativeDropdown<String>.Option] {
+    private func buildWorkspaceOptions() -> [NativeDropdown<String>.Option] {
       var opts: [NativeDropdown<String>.Option] = []
       var seen = Set<String>()
       for ws in model.workspaces?.workspaces ?? [] {
@@ -202,19 +190,19 @@
         let title = (ws.customName?.isEmpty == false) ? ws.customName! : ws.name
         opts.append(.init(value: ws.path, title: title))
       }
-      if !snapshot.workspacePath.isEmpty, seen.insert(snapshot.workspacePath).inserted {
-        opts.insert(.init(value: snapshot.workspacePath, title: snapshot.workspaceName), at: 0)
+      let active = model.activeWorkspacePath
+      if !active.isEmpty, seen.insert(active).inserted {
+        opts.insert(.init(value: active, title: model.activeWorkspaceName), at: 0)
       }
       return opts
     }
   }
 
-  // MARK: - Tab 2: Network & Profile Routing (Unified Minimalist Style)
-
   private struct NetworkRoutingMapPane: View {
     @Bindable var model: NativeAppModel
     let snapshot: RoutingSnapshot
     @State private var hoveredProfile: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selectedRoute: NetworkProfileRouteSnapshot? {
       if !model.selectedRoutingProfile.isEmpty,
@@ -258,7 +246,6 @@
       }.count
 
       return VStack(alignment: .leading, spacing: 14) {
-        // Unified compact header
         HStack(spacing: 8) {
           Text(display.profileName)
             .font(.system(size: 13.5, weight: .semibold))
@@ -272,9 +259,7 @@
           Spacer(minLength: 8)
 
           HStack(spacing: 5) {
-            Circle()
-              .fill(healthColor(display))
-              .frame(width: 6, height: 6)
+            NativeStatusDot(color: healthColor(display), size: 6)
             Text(
               display.runningSessions > 0
                 ? model.L("\(display.runningSessions) 运行中", "\(display.runningSessions) active")
@@ -285,9 +270,7 @@
           }
         }
 
-        // 3-column minimalist stage matching Live Routing proportions
         HStack(alignment: .center, spacing: 0) {
-          // Left: Profile tiles
           VStack(spacing: 6) {
             ForEach(snapshot.networkRoutes) { route in
               profileTile(
@@ -299,15 +282,13 @@
           }
           .frame(width: 164)
 
-          Spacer(minLength: 52)
+          Spacer(minLength: 44)
 
-          // Center: Unified minimalist Hub
           networkCenterHub(route: display)
             .frame(width: 96)
 
-          Spacer(minLength: 52)
+          Spacer(minLength: 44)
 
-          // Right: Clean single-line route target bars
           VStack(spacing: 6) {
             if let transit = display.primaryNodeName {
               RoutingStageRow(
@@ -387,7 +368,6 @@
 
         Divider().opacity(0.35)
 
-        // Unified footer: single-line summary + 3 inline stats
         HStack(spacing: 12) {
           Text(footerTakeaway(display))
             .font(.system(size: 12))
@@ -409,9 +389,12 @@
         }
       }
       .padding(18)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
           .stroke(NativePalette.border, lineWidth: 1)
       )
     }
@@ -445,9 +428,12 @@
       .padding(.horizontal, 14)
       .padding(.vertical, 11)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           .stroke(NativePalette.border, lineWidth: 1)
       )
     }
@@ -468,14 +454,12 @@
       }()
 
       return Button {
-        withAnimation(.easeOut(duration: 0.14)) {
+        NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
           model.selectedRoutingProfile = route.profileName
         }
       } label: {
         HStack(spacing: 8) {
-          Circle()
-            .fill(color)
-            .frame(width: 6, height: 6)
+          NativeStatusDot(color: color, size: 6)
 
           VStack(alignment: .leading, spacing: 1.5) {
             Text(route.profileName)
@@ -495,10 +479,10 @@
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           NativePalette.surfaceSubtle.opacity(0.75),
-          in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+          in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
         )
         .overlay(
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
             .stroke(
               isSelected
                 ? NativePalette.accent.opacity(0.45)
@@ -506,7 +490,7 @@
               lineWidth: isSelected ? 1.0 : 0.75
             )
         )
-        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
         .anchorPreference(key: RoutingAnchorKey.self, value: .bounds) {
           ["net-profile-\(route.profileName)": $0]
         }
@@ -658,8 +642,8 @@
         )
       case .blockedDirectNAT:
         return model.L(
-          "已拦截直连：请先在「网络代理」开启代理后再启动该账号。",
-          "Direct NAT blocked: enable proxy before starting this bound profile."
+          "已拦截直连，请先在「代理配置」开启代理后再启动该账号。",
+          "Direct NAT blocked. Enable proxy in Proxy Setup before starting this bound profile."
         )
       case .regionMismatch:
         return model.L(
@@ -673,13 +657,13 @@
         )
       case .unverified:
         return model.L(
-          "代理已开启，建议在「网络代理」检测一次出口地区。",
-          "Proxy active. Run an exit check in Proxy settings to verify region."
+          "代理已开启，建议在「代理配置」检测一次出口地区。",
+          "Proxy active. Run an exit check in Proxy Setup to verify region."
         )
       case .directUnbound:
         return model.L(
           "未绑定地区且代理关闭，当前经本机网络直连。",
-          "Unbound profile with proxy off; exiting via host network."
+          "Unbound profile with proxy off. Exiting via host network."
         )
       }
     }
@@ -705,8 +689,6 @@
     }
   }
 
-  // MARK: - Tab 3: Path NAT Routing (Unified Minimalist Style)
-
   private struct PathNATRoutingMapPane: View {
     @Bindable var model: NativeAppModel
     let snapshot: RoutingSnapshot
@@ -716,6 +698,7 @@
     @State private var hoveredChannelID: String?
     @State private var simDirection: PathNATSimulationDirection = .hostToGuest
     @State private var simInput: String = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct NATChannel: Identifiable {
       let id: String
@@ -793,7 +776,20 @@
     var body: some View {
       VStack(alignment: .leading, spacing: 14) {
         if snapshot.hasAbsoluteWorktreePointer {
-          compactWorktreeNotice
+          NativeCalloutBanner(
+            icon: "exclamationmark.triangle.fill",
+            tone: NativePalette.warning,
+            message: model.L(
+              "工作区 .git 含宿主绝对路径，建议执行 git worktree repair --relative-paths。",
+              "Workspace .git points to an absolute host path. Run git worktree repair --relative-paths."
+            ),
+            actionTitle: model.L("复制命令", "Copy")
+          ) {
+            model.copyText(
+              "git worktree repair --relative-paths",
+              toastMessage: model.L("已复制命令", "Copied")
+            )
+          }
         }
 
         pathNATStageCard
@@ -806,45 +802,6 @@
       }
     }
 
-    private var compactWorktreeNotice: some View {
-      HStack(spacing: 10) {
-        Image(systemName: "exclamationmark.triangle")
-          .font(.system(size: 12, weight: .medium))
-          .foregroundStyle(NativePalette.warning)
-
-        Text(
-          model.L(
-            "工作区 .git 含宿主绝对路径，建议执行 git worktree repair --relative-paths。",
-            "Workspace .git points to an absolute host path. Run git worktree repair --relative-paths."
-          )
-        )
-        .font(.system(size: 12))
-        .foregroundStyle(NativePalette.textPrimary)
-        .lineLimit(1)
-        .truncationMode(.tail)
-
-        Spacer(minLength: 6)
-
-        Button(model.L("复制", "Copy")) {
-          model.copyText(
-            "git worktree repair --relative-paths",
-            toastMessage: model.L("已复制命令", "Copied")
-          )
-        }
-        .buttonStyle(NativeSecondaryButtonStyle())
-      }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
-      .background(
-        NativePalette.warning.opacity(0.08),
-        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .stroke(NativePalette.warning.opacity(0.28), lineWidth: 1)
-      )
-    }
-
     private var pathNATStageCard: some View {
       let focused = highlightedRuleIDs
       let edges = buildPathNATEdges(focused: focused)
@@ -854,16 +811,15 @@
       let natCount = snapshot.pathEntries.count - mountCount
 
       return VStack(alignment: .leading, spacing: 14) {
-        // Unified compact header
         HStack(spacing: 8) {
-          Text(model.L("路径映射", "Path Mapping"))
+          Text(model.L("宿主机路径脱敏映射", "Host Path NAT Rules"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(NativePalette.textPrimary)
 
           Text(
             model.L(
-              "· \(snapshot.pathEntries.count) 条规则 · \(snapshot.mountPathScheme == .workspace ? "工作区隔离" : "宿主路径")",
-              "· \(snapshot.pathEntries.count) rules · \(snapshot.mountPathScheme == .workspace ? "Workspace isolated" : "Host path")"
+              "· \(snapshot.pathEntries.count) 条规则 · \(snapshot.mountPathScheme == .workspace ? "工作区隔离 (/workspace)" : "宿主原路径")",
+              "· \(snapshot.pathEntries.count) rules · \(snapshot.mountPathScheme == .workspace ? "Isolated (/workspace)" : "Host path")"
             )
           )
           .font(.system(size: 12))
@@ -873,22 +829,21 @@
           Spacer(minLength: 8)
 
           HStack(spacing: 5) {
-            Circle()
-              .fill(snapshot.hostBridgeEnabled ? NativePalette.success : NativePalette.textTertiary.opacity(0.5))
-              .frame(width: 6, height: 6)
+            NativeStatusDot(
+              color: snapshot.hostBridgeEnabled ? NativePalette.success : NativePalette.textTertiary.opacity(0.5),
+              size: 6
+            )
             Text(
               snapshot.hostBridgeEnabled
-                ? model.L("桥接已开启", "Bridge on")
-                : model.L("桥接未开启", "Bridge off")
+                ? model.L("本机桥接已开启", "Bridge on")
+                : model.L("本机桥接关闭", "Bridge off")
             )
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(NativePalette.textSecondary)
           }
         }
 
-        // 3-column minimalist stage matching Live & Network proportions
         HStack(alignment: .center, spacing: 0) {
-          // Left: Protected entry channels
           VStack(spacing: 6) {
             ForEach(channels) { channel in
               channelTile(channel: channel, focusedRules: focused)
@@ -896,9 +851,8 @@
           }
           .frame(width: 164)
 
-          Spacer(minLength: 52)
+          Spacer(minLength: 44)
 
-          // Center: Unified minimalist Hub
           RoutingStageHub(
             anchorID: "nat-hub",
             icon: "arrow.left.arrow.right",
@@ -909,14 +863,13 @@
           )
           .frame(width: 96)
 
-          Spacer(minLength: 52)
+          Spacer(minLength: 44)
 
-          // Right: Clean single-line rule rows
           VStack(spacing: 6) {
             ForEach(snapshot.pathEntries) { entry in
               let isHit = focused.contains(entry.id)
               Button {
-                withAnimation(.easeOut(duration: 0.14)) {
+                NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
                   selectedRuleID = (selectedRuleID == entry.id) ? nil : entry.id
                 }
               } label: {
@@ -950,7 +903,6 @@
 
         Divider().opacity(0.35)
 
-        // Unified footer: focused host -> guest mapping + 2 inline stats
         HStack(spacing: 12) {
           if let focusedEntry = focusedRuleEntry {
             HStack(spacing: 6) {
@@ -980,9 +932,12 @@
         }
       }
       .padding(18)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
           .stroke(NativePalette.border, lineWidth: 1)
       )
     }
@@ -992,9 +947,10 @@
       let isActive = isHovered || channelApplies(channel, to: focusedRules)
 
       return HStack(spacing: 8) {
-        Circle()
-          .fill(isActive ? NativePalette.accent : NativePalette.textTertiary.opacity(0.45))
-          .frame(width: 6, height: 6)
+        NativeStatusDot(
+          color: isActive ? NativePalette.accent : NativePalette.textTertiary.opacity(0.45),
+          size: 6
+        )
 
         VStack(alignment: .leading, spacing: 1.5) {
           Text(model.isChinese ? channel.titleZh : channel.titleEn)
@@ -1014,16 +970,16 @@
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
         NativePalette.surfaceSubtle.opacity(0.75),
-        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
       )
       .overlay(
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .stroke(
             isHovered ? NativePalette.accent.opacity(0.45) : NativePalette.border,
             lineWidth: isHovered ? 1.0 : 0.75
           )
       )
-      .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
       .onHover { hovering in
         hoveredChannelID = hovering ? channel.id : (hoveredChannelID == channel.id ? nil : hoveredChannelID)
       }
@@ -1076,39 +1032,24 @@
       return edges
     }
 
-    // MARK: - Inline Path Verification Card
-
     private var compactTesterCard: some View {
       let result = activeSimulation
       let clean = simDirection == .guestToHost || !hasPotentialHostLeak(result: result)
 
       return VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
-          Text(model.L("路径验证", "Verify Path"))
+          Text(model.L("路径改写实时验证", "Path Rewrite Simulator"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NativePalette.textPrimary)
 
           ForEach(quickPresets(), id: \.title) { preset in
-            let selected = simInput == preset.value
-            Button {
+            NativeFilterChip(
+              title: preset.title,
+              isSelected: simInput == preset.value
+            ) {
               simInput = preset.value
               selectedRuleID = nil
-            } label: {
-              Text(preset.title)
-                .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                  selected ? NativePalette.surfaceSubtle : Color.clear,
-                  in: Capsule()
-                )
-                .overlay(
-                  Capsule()
-                    .stroke(selected ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: 0.75)
-                )
             }
-            .buttonStyle(.plain)
           }
 
           Spacer(minLength: 6)
@@ -1129,28 +1070,15 @@
               systemImage: "arrow.left.arrow.right"
             )
           }
-          .buttonStyle(NativeSecondaryButtonStyle())
+          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         }
 
-        TextField(
-          model.L("输入路径或命令输出，实时查看改写结果…", "Enter a path or output to preview rewrite…"),
-          text: $simInput
-        )
-        .textFieldStyle(.plain)
-        .font(.system(size: 12, design: .monospaced))
-        .foregroundStyle(NativePalette.textPrimary)
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(
-          NativePalette.surfaceSubtle.opacity(0.75),
-          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .stroke(NativePalette.border, lineWidth: 0.75)
+        NativeTextField(
+          model.L("输入任意宿主机路径或输出，实时预览沙箱内可见文本…", "Enter any host path or command output to preview sandbox rewrite…"),
+          text: $simInput,
+          monospaced: true
         )
 
-        // Single-line output
         HStack(spacing: 8) {
           Text(
             result.changed
@@ -1165,13 +1093,16 @@
           )
           .padding(.horizontal, 6)
           .padding(.vertical, 2)
-          .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+          .background(
+            NativePalette.surface,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+          )
           .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
-              .stroke(NativePalette.border, lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              .stroke(NativePalette.border, lineWidth: 0.75)
           )
 
-          Text(result.textOutput.isEmpty ? "—" : result.textOutput)
+          Text(result.textOutput.isEmpty ? "-" : result.textOutput)
             .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(NativePalette.textPrimary)
             .textSelection(.enabled)
@@ -1184,8 +1115,8 @@
               .foregroundStyle(clean ? NativePalette.success : NativePalette.warning)
               .help(
                 clean
-                  ? model.L("无宿主标识泄露", "Clean: no host identifier leak")
-                  : model.L("检测到未脱敏宿主标识", "Host identifier still present")
+                  ? model.L("未检测到宿主机用户名或机器名泄露", "Clean: no host identifier leak detected")
+                  : model.L("输出仍含宿主机标识", "Host identifier still present in output")
               )
           }
 
@@ -1202,18 +1133,21 @@
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-          NativePalette.canvas,
-          in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+          NativePalette.surfaceCode,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
         )
         .overlay(
-          RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .stroke(NativePalette.border, lineWidth: 0.75)
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            .stroke(NativePalette.border, lineWidth: 1)
         )
       }
       .padding(14)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           .stroke(NativePalette.border, lineWidth: 1)
       )
     }
@@ -1290,8 +1224,6 @@
     }
   }
 
-  // MARK: - Shared Unified Routing Primitives (Consistent Across Live / Network / Path NAT)
-
   private struct RoutingStageHub: View {
     let anchorID: String
     let icon: String
@@ -1303,7 +1235,7 @@
     var body: some View {
       VStack(spacing: 5) {
         ZStack {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
             .fill(
               isDanger
                 ? NativePalette.danger.opacity(0.14)
@@ -1311,7 +1243,7 @@
             )
             .frame(width: 28, height: 28)
             .overlay(
-              RoundedRectangle(cornerRadius: 8, style: .continuous)
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                 .stroke(
                   isDanger
                     ? NativePalette.danger.opacity(0.4)
@@ -1343,10 +1275,10 @@
       .frame(maxWidth: .infinity)
       .background(
         NativePalette.surfaceSubtle.opacity(0.85),
-        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
       )
       .overlay(
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           .stroke(
             isDanger
               ? NativePalette.danger.opacity(0.50)
@@ -1373,18 +1305,19 @@
 
     var body: some View {
       HStack(spacing: 7) {
-        Circle()
-          .fill(dotColor)
-          .frame(width: 5.5, height: 5.5)
+        NativeStatusDot(color: dotColor, size: 5.5)
 
         Text(tag)
           .font(.system(size: 9, weight: .semibold, design: .monospaced))
           .foregroundStyle(NativePalette.textSecondary)
           .padding(.horizontal, 4.5)
           .padding(.vertical, 1.5)
-          .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+          .background(
+            NativePalette.surface,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+          )
           .overlay(
-            RoundedRectangle(cornerRadius: 4, style: .continuous)
+            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
               .stroke(NativePalette.border, lineWidth: 0.6)
           )
           .fixedSize(horizontal: true, vertical: false)
@@ -1412,10 +1345,10 @@
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
         NativePalette.surfaceSubtle.opacity(0.75),
-        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
       )
       .overlay(
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .stroke(
             isDanger
               ? NativePalette.danger.opacity(0.50)
@@ -1423,7 +1356,7 @@
             lineWidth: isFocused || isDanger ? 1.0 : 0.75
           )
       )
-      .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
       .anchorPreference(key: RoutingAnchorKey.self, value: .bounds) {
         [id: $0]
       }
@@ -1455,9 +1388,7 @@
     var body: some View {
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 5) {
-          Circle()
-            .fill(dotColor)
-            .frame(width: 5, height: 5)
+          NativeStatusDot(color: dotColor, size: 5)
           Text(label)
             .font(.system(size: 10.5, weight: .medium))
             .foregroundStyle(NativePalette.textTertiary)

@@ -16,16 +16,180 @@ import Synchronization
 struct MonitorActionItem: Codable, Sendable, Equatable, Identifiable {
   let id: String
   let timestamp: String
-  let agent: String        // "Claude" | "Codex" | "Antigravity" | "Copilot"
-  let category: String     // "shell" | "file" | "search" | "mcp" | "skill" | "web" | "agent" | "tool"
-  let tool: String         // e.g. "Bash", "Edit", "Read", "Grep", "exec_command", "run_command"
-  let summary: String      // compact single-line primary text
-  let detail: String?      // full command / args / path (clamped <= 4 KB)
-  let note: String?        // optional description / hint
-  let cwd: String?         // working directory if known
-  let workspace: String?   // workspace display name
+  let agent: String
+  let category: String
+  let tool: String
+  let summary: String
+  let detail: String?
+  let note: String?
+  let cwd: String?
+  let workspace: String?
   let ok: Bool
   let errorPreview: String?
+}
+
+private enum ActionJSONValue: Decodable, Sendable {
+  case string(String)
+  case int(Int)
+  case double(Double)
+  case bool(Bool)
+  case array([ActionJSONValue])
+  case object([String: ActionJSONValue])
+  case null
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.singleValueContainer()
+    if c.decodeNil() {
+      self = .null
+    } else if let b = try? c.decode(Bool.self) {
+      self = .bool(b)
+    } else if let i = try? c.decode(Int.self) {
+      self = .int(i)
+    } else if let d = try? c.decode(Double.self) {
+      self = .double(d)
+    } else if let s = try? c.decode(String.self) {
+      self = .string(s)
+    } else if let arr = try? c.decode([ActionJSONValue].self) {
+      self = .array(arr)
+    } else if let obj = try? c.decode([String: ActionJSONValue].self) {
+      self = .object(obj)
+    } else {
+      self = .null
+    }
+  }
+
+  var stringValue: String? {
+    if case .string(let s) = self { return s }
+    return nil
+  }
+
+  var intValue: Int? {
+    switch self {
+    case .int(let i): return i
+    case .double(let d): return Int(d)
+    case .string(let s): return Int(s)
+    default: return nil
+    }
+  }
+
+  var stringArrayValue: [String]? {
+    guard case .array(let items) = self else { return nil }
+    let strs = items.compactMap(\.stringValue)
+    return strs.count == items.count ? strs : nil
+  }
+
+  var objectValue: [String: ActionJSONValue]? {
+    if case .object(let d) = self { return d }
+    return nil
+  }
+
+  func compactString() -> String {
+    switch self {
+    case .string(let s):
+      return s
+    case .int(let i):
+      return String(i)
+    case .double(let d):
+      return String(d)
+    case .bool(let b):
+      return b ? "true" : "false"
+    case .null:
+      return "null"
+    case .array(let items):
+      if let strs = stringArrayValue {
+        return strs.prefix(6).joined(separator: ", ") + (strs.count > 6 ? " …" : "")
+      }
+      return "[" + items.prefix(6).map { $0.compactString() }.joined(separator: ", ") + "]"
+    case .object(let dict):
+      let pairs = dict.keys.sorted().prefix(6).compactMap { k -> String? in
+        guard let v = dict[k] else { return nil }
+        return "\(k):\(v.compactString())"
+      }
+      return "{" + pairs.joined(separator: ", ") + "}"
+    }
+  }
+}
+
+private struct ClaudeActionBlockDTO: Decodable {
+  let type: String?
+  let id: String?
+  let name: String?
+  let input: [String: ActionJSONValue]?
+  let tool_use_id: String?
+  let is_error: Bool?
+  let content: ActionJSONValue?
+}
+
+private enum ClaudeActionContentDTO: Decodable {
+  case blocks([ClaudeActionBlockDTO])
+  case other
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.singleValueContainer()
+    if let arr = try? c.decode([ClaudeActionBlockDTO].self) {
+      self = .blocks(arr)
+    } else {
+      self = .other
+    }
+  }
+}
+
+private struct ClaudeActionMessageDTO: Decodable {
+  let content: ClaudeActionContentDTO?
+}
+
+private struct ClaudeActionLineDTO: Decodable {
+  let timestamp: String?
+  let cwd: String?
+  let message: ClaudeActionMessageDTO?
+}
+
+private struct CodexActionPayloadDTO: Decodable {
+  let cwd: String?
+  let type: String?
+  let name: String?
+  let call_id: String?
+  let arguments: ActionJSONValue?
+  let input: ActionJSONValue?
+  let output: String?
+}
+
+private struct CodexActionLineDTO: Decodable {
+  let timestamp: String?
+  let type: String?
+  let payload: CodexActionPayloadDTO?
+}
+
+private struct AntigravityActionCallDTO: Decodable {
+  let name: String?
+  let args: [String: ActionJSONValue]?
+}
+
+private struct AntigravityActionLineDTO: Decodable {
+  let created_at: String?
+  let type: String?
+  let content: String?
+  let tool_calls: [AntigravityActionCallDTO]?
+}
+
+private struct CopilotActionDataDTO: Decodable {
+  let cwd: String?
+  let toolName: String?
+  let name: String?
+  let arguments: [String: ActionJSONValue]?
+  let input: [String: ActionJSONValue]?
+}
+
+private struct CopilotActionLineDTO: Decodable {
+  let timestamp: String?
+  let created_at: String?
+  let type: String?
+  let cwd: String?
+  let toolName: String?
+  let name: String?
+  let arguments: [String: ActionJSONValue]?
+  let input: [String: ActionJSONValue]?
+  let data: CopilotActionDataDTO?
 }
 
 extension UITelemetry {
@@ -62,8 +226,9 @@ extension UITelemetry {
   }
 
   private struct IncrementalActionFileState: Sendable {
+    var inode: UInt64
     var fileSize: UInt64
-    var modifiedAtMs: Int
+    var modifiedAtNs: Int64
     var byteOffset: UInt64
     var sessionCwd: String?
     var seq: Int
@@ -77,8 +242,6 @@ extension UITelemetry {
     actionFileCache.withLock { $0.removeAll() }
   }
 
-  /// Fast incremental action scan across all profile agent JSONL files.
-  /// Unchanged files do zero disk reads; growing files seek directly to the last complete line offset.
   static func collectActionsIncremental(
     profilesDir: URL,
     store: TelemetryStore,
@@ -165,16 +328,6 @@ extension UITelemetry {
     workspaceFilter: String?,
     limit: Int = 250
   ) -> [MonitorActionItem] {
-    let isoFormatter = ISO8601DateFormatter()
-    isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let isoBasicFormatter = ISO8601DateFormatter()
-    isoBasicFormatter.formatOptions = [.withInternetDateTime]
-
-    func parseDate(_ raw: String?) -> Date? {
-      guard let raw, !raw.isEmpty else { return nil }
-      return isoFormatter.date(from: raw) ?? isoBasicFormatter.date(from: raw)
-    }
-
     let filterName = workspaceFilter.map { URL(fileURLWithPath: $0).lastPathComponent.lowercased() }
     func matchesWorkspace(path: String?, label: String?) -> Bool {
       guard let workspaceFilter else { return true }
@@ -203,6 +356,7 @@ extension UITelemetry {
       return false
     }
 
+    let decoder = JSONDecoder()
     var allRaw: [RawAgentAction] = []
     let sources: [([URL], ActionSourceKind)] = [
       (claudeFiles, .claude),
@@ -213,7 +367,7 @@ extension UITelemetry {
 
     for (files, kind) in sources {
       for file in files {
-        let items = syncFileActions(file: file, kind: kind, parseDate: parseDate)
+        let items = syncFileActions(file: file, kind: kind, decoder: decoder)
         for item in items {
           if let sinceDate, item.date < sinceDate { continue }
           if !matchesWorkspace(path: item.workspacePath, label: item.workspaceLabel) { continue }
@@ -230,7 +384,7 @@ extension UITelemetry {
     return allRaw.prefix(limit).map { raw in
       MonitorActionItem(
         id: raw.id,
-        timestamp: isoBasicFormatter.string(from: raw.date),
+        timestamp: FastISO8601.formatBasic(raw.date),
         agent: raw.agent,
         category: raw.category,
         tool: raw.tool,
@@ -245,28 +399,16 @@ extension UITelemetry {
     }
   }
 
-  // MARK: - Incremental Byte-Offset Sync
-
   private static func syncFileActions(
     file: URL,
     kind: ActionSourceKind,
-    parseDate: (String?) -> Date?
+    decoder: JSONDecoder
   ) -> [RawAgentAction] {
-    var st = stat()
-    guard stat(file.path, &st) == 0, st.st_size >= 0 else { return [] }
-
-    let fileSize = UInt64(st.st_size)
-    #if canImport(Darwin)
-      let mtimeSec = Double(st.st_mtimespec.tv_sec) + Double(st.st_mtimespec.tv_nsec) / 1_000_000_000.0
-    #else
-      let mtimeSec = Double(st.st_mtim.tv_sec) + Double(st.st_mtim.tv_nsec) / 1_000_000_000.0
-    #endif
-    let fallbackDate = Date(timeIntervalSince1970: mtimeSec)
-    let modifiedAtMs = Int(mtimeSec * 1000)
     let key = file.path
+    guard let info = fileStatInfo(at: key) else { return [] }
 
     if let cached = actionFileCache.withLock({ $0[key] }),
-      cached.fileSize == fileSize && cached.modifiedAtMs == modifiedAtMs
+      cached.inode == info.inode && cached.fileSize == info.size && cached.modifiedAtNs == info.mtimeNs
     {
       return cached.actions
     }
@@ -277,21 +419,21 @@ extension UITelemetry {
     let dropFirstPartialLine: Bool
 
     if let existing,
-      fileSize >= existing.byteOffset,
-      (fileSize - existing.byteOffset) <= UInt64(maxActionIncrementalReadBytes)
+      existing.inode == info.inode,
+      info.size >= existing.byteOffset,
+      (info.size - existing.byteOffset) <= UInt64(maxActionIncrementalReadBytes)
     {
-      // True incremental append read from previous complete-line byteOffset
       state = existing
       readStartOffset = existing.byteOffset
       dropFirstPartialLine = false
     } else {
-      // Cold file or truncated/rotated file: read bounded tail
-      let start = fileSize > UInt64(maxActionTailBytesPerFile)
-        ? fileSize - UInt64(maxActionTailBytesPerFile)
+      let start = info.size > UInt64(maxActionTailBytesPerFile)
+        ? info.size - UInt64(maxActionTailBytesPerFile)
         : 0
       state = IncrementalActionFileState(
-        fileSize: fileSize,
-        modifiedAtMs: modifiedAtMs,
+        inode: info.inode,
+        fileSize: info.size,
+        modifiedAtNs: info.mtimeNs,
         byteOffset: start,
         sessionCwd: nil,
         seq: 0,
@@ -309,81 +451,86 @@ extension UITelemetry {
 
     _ = try? handle.seek(toOffset: readStartOffset)
     guard let chunk = try? handle.readToEnd(), !chunk.isEmpty else {
-      state.fileSize = fileSize
-      state.modifiedAtMs = modifiedAtMs
+      state.fileSize = info.size
+      state.modifiedAtNs = info.mtimeNs
       storeActionFileState(key: key, state: state)
       return state.actions
     }
 
-    // Only consume through the last newline so half-written lines at EOF stay for the next tick
-    guard let lastNewline = chunk.lastIndex(of: 0x0A) else {
-      state.fileSize = fileSize
-      state.modifiedAtMs = modifiedAtMs
+    let endIdx: Data.Index
+    if chunk.last == 0x0A || chunkEndsWithCompleteJSONObject(chunk) {
+      endIdx = chunk.endIndex
+    } else if let lastNewline = chunk.lastIndex(of: 0x0A) {
+      endIdx = chunk.index(after: lastNewline)
+    } else {
+      state.fileSize = info.size
+      state.modifiedAtNs = info.mtimeNs
       storeActionFileState(key: key, state: state)
       return state.actions
     }
 
-    let consumedBytes = chunk.distance(from: chunk.startIndex, to: lastNewline) + 1
-    var slice: Data.SubSequence = chunk[chunk.startIndex...lastNewline]
+    let consumedBytes = chunk.distance(from: chunk.startIndex, to: endIdx)
+    var cursor = chunk.startIndex
     if dropFirstPartialLine {
-      if let firstNL = slice.firstIndex(of: 0x0A), firstNL < lastNewline {
-        slice = slice[slice.index(after: firstNL)...lastNewline]
+      if let firstNL = chunk[cursor..<endIdx].firstIndex(of: 0x0A), chunk.index(after: firstNL) < endIdx {
+        cursor = chunk.index(after: firstNL)
       } else {
         state.byteOffset = readStartOffset + UInt64(consumedBytes)
-        state.fileSize = fileSize
-        state.modifiedAtMs = modifiedAtMs
+        state.fileSize = info.size
+        state.modifiedAtNs = info.mtimeNs
         storeActionFileState(key: key, state: state)
         return state.actions
       }
     }
 
-    let text = String(decoding: slice, as: UTF8.self)
-    let fileKeyPrefix = stableShortHash(file.path)
+    let fallbackDate = Date(timeIntervalSince1970: info.mtimeSec)
+    let fileKeyPrefix = stableShortHash(key)
     let fallbackWorkspace = fallbackWorkspaceName(for: file, kind: kind)
 
-    for rawLine in text.split(separator: "\n", omittingEmptySubsequences: true) {
-      guard let data = rawLine.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-      else { continue }
-
-      switch kind {
-      case .claude:
-        ingestClaudeActionLine(
-          obj: obj,
-          filePrefix: fileKeyPrefix,
-          fallbackDate: fallbackDate,
-          fallbackWorkspace: fallbackWorkspace,
-          parseDate: parseDate,
-          state: &state
-        )
-      case .codex:
-        ingestCodexActionLine(
-          obj: obj,
-          filePrefix: fileKeyPrefix,
-          fallbackDate: fallbackDate,
-          fallbackWorkspace: fallbackWorkspace,
-          parseDate: parseDate,
-          state: &state
-        )
-      case .antigravity:
-        ingestAntigravityActionLine(
-          obj: obj,
-          filePrefix: fileKeyPrefix,
-          fallbackDate: fallbackDate,
-          fallbackWorkspace: fallbackWorkspace,
-          parseDate: parseDate,
-          state: &state
-        )
-      case .copilot:
-        ingestCopilotActionLine(
-          obj: obj,
-          filePrefix: fileKeyPrefix,
-          fallbackDate: fallbackDate,
-          fallbackWorkspace: fallbackWorkspace,
-          parseDate: parseDate,
-          state: &state
-        )
+    while cursor < endIdx {
+      let lineEnd = chunk[cursor..<endIdx].firstIndex(of: 0x0A) ?? endIdx
+      if lineEnd > cursor {
+        let lineSlice = chunk[cursor..<lineEnd]
+        switch kind {
+        case .claude:
+          ingestClaudeActionLine(
+            lineData: lineSlice,
+            filePrefix: fileKeyPrefix,
+            fallbackDate: fallbackDate,
+            fallbackWorkspace: fallbackWorkspace,
+            decoder: decoder,
+            state: &state
+          )
+        case .codex:
+          ingestCodexActionLine(
+            lineData: lineSlice,
+            filePrefix: fileKeyPrefix,
+            fallbackDate: fallbackDate,
+            fallbackWorkspace: fallbackWorkspace,
+            decoder: decoder,
+            state: &state
+          )
+        case .antigravity:
+          ingestAntigravityActionLine(
+            lineData: lineSlice,
+            filePrefix: fileKeyPrefix,
+            fallbackDate: fallbackDate,
+            fallbackWorkspace: fallbackWorkspace,
+            decoder: decoder,
+            state: &state
+          )
+        case .copilot:
+          ingestCopilotActionLine(
+            lineData: lineSlice,
+            filePrefix: fileKeyPrefix,
+            fallbackDate: fallbackDate,
+            fallbackWorkspace: fallbackWorkspace,
+            decoder: decoder,
+            state: &state
+          )
+        }
       }
+      cursor = lineEnd < endIdx ? chunk.index(after: lineEnd) : endIdx
     }
 
     if state.actions.count > maxActionsPerFile {
@@ -396,8 +543,8 @@ extension UITelemetry {
     }
 
     state.byteOffset = readStartOffset + UInt64(consumedBytes)
-    state.fileSize = fileSize
-    state.modifiedAtMs = modifiedAtMs
+    state.fileSize = info.size
+    state.modifiedAtNs = info.mtimeNs
     storeActionFileState(key: key, state: state)
     return state.actions
   }
@@ -405,7 +552,7 @@ extension UITelemetry {
   private static func storeActionFileState(key: String, state: IncrementalActionFileState) {
     actionFileCache.withLock { cache in
       if cache.count > 160 {
-        let sortedKeys = cache.sorted { $0.value.modifiedAtMs < $1.value.modifiedAtMs }.map(\.key)
+        let sortedKeys = cache.sorted { $0.value.modifiedAtNs < $1.value.modifiedAtNs }.map(\.key)
         for oldKey in sortedKeys.prefix(40) {
           cache.removeValue(forKey: oldKey)
         }
@@ -414,32 +561,30 @@ extension UITelemetry {
     }
   }
 
-  // MARK: - Per-Agent Action Extractors
-
   private static func ingestClaudeActionLine(
-    obj: [String: Any],
+    lineData: Data.SubSequence,
     filePrefix: String,
     fallbackDate: Date,
     fallbackWorkspace: String?,
-    parseDate: (String?) -> Date?,
+    decoder: JSONDecoder,
     state: inout IncrementalActionFileState
   ) {
-    if let cwd = obj["cwd"] as? String, !cwd.isEmpty {
+    guard let dto = try? decoder.decode(ClaudeActionLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    if let cwd = dto.cwd, !cwd.isEmpty {
       state.sessionCwd = cwd
     }
-    let ts = parseDate(obj["timestamp"] as? String) ?? fallbackDate
-    let cwd = (obj["cwd"] as? String) ?? state.sessionCwd
+    guard case .blocks(let content) = dto.message?.content else { return }
+    let ts = FastISO8601.parse(dto.timestamp) ?? fallbackDate
+    let cwd = dto.cwd ?? state.sessionCwd
     let wsLabel = cwd.map(cleanWorkspaceLabel) ?? fallbackWorkspace
 
-    guard let message = obj["message"] as? [String: Any],
-      let content = message["content"] as? [[String: Any]]
-    else { return }
-
     for block in content {
-      guard let blockType = block["type"] as? String else { continue }
-      if blockType == "tool_use", let name = block["name"] as? String, !name.isEmpty {
-        let input = block["input"] as? [String: Any] ?? [:]
-        let callId = block["id"] as? String
+      guard let blockType = block.type else { continue }
+      if blockType == "tool_use", let name = block.name, !name.isEmpty {
+        let input = block.input ?? [:]
+        let callId = block.id
         let extracted = extractClaudeTool(name: name, input: input)
         state.seq += 1
         let actionId = "cl-\(filePrefix)-\(callId ?? String(state.seq))"
@@ -463,24 +608,24 @@ extension UITelemetry {
           state.callIdToActionId[callId] = actionId
         }
       } else if blockType == "tool_result",
-        (block["is_error"] as? Bool) == true,
-        let toolUseId = block["tool_use_id"] as? String,
+        block.is_error == true,
+        let toolUseId = block.tool_use_id,
         let actionId = state.callIdToActionId[toolUseId],
         let idx = state.actions.lastIndex(where: { $0.id == actionId })
       {
         state.actions[idx].ok = false
-        state.actions[idx].errorPreview = extractActionErrorPreview(block["content"])
+        state.actions[idx].errorPreview = extractActionErrorPreview(block.content)
       }
     }
   }
 
   private static func extractClaudeTool(
     name: String,
-    input: [String: Any]
+    input: [String: ActionJSONValue]
   ) -> (category: String, tool: String, summary: String, detail: String?, note: String?) {
     if name == "Bash" {
-      let cmd = (input["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      let desc = (input["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let cmd = input["command"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let desc = input["description"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
       let safeCmd = cmd.isEmpty ? "Bash" : cmd
       return (
         "shell",
@@ -492,7 +637,7 @@ extension UITelemetry {
     }
 
     if name == "Read" {
-      let fp = (input["file_path"] as? String) ?? (input["path"] as? String) ?? ""
+      let fp = input["file_path"]?.stringValue ?? input["path"]?.stringValue ?? ""
       if fp.contains("/skills/") && fp.contains("SKILL.md") {
         let parts = fp.split(separator: "/")
         let skillName = parts.firstIndex(of: "skills")
@@ -500,8 +645,8 @@ extension UITelemetry {
         return ("skill", "Skill", skillName, clampChars(fp, maxChars: maxActionDetailChars), "SKILL.md")
       }
       var rangeHint: String? = nil
-      if let offset = input["offset"] as? Int {
-        if let limit = input["limit"] as? Int {
+      if let offset = input["offset"]?.intValue {
+        if let limit = input["limit"]?.intValue {
           rangeHint = "L\(offset)-\(offset + max(0, limit - 1))"
         } else {
           rangeHint = "L\(offset)+"
@@ -509,19 +654,28 @@ extension UITelemetry {
       }
       let short = fp.isEmpty ? "Read" : shortenActionPath(fp)
       let summary = rangeHint.map { "\(short) (\($0))" } ?? short
-      return ("file", "Read", singleLinePreview(summary, maxChars: maxActionSummaryChars), fp.isEmpty ? nil : clampChars(fp, maxChars: maxActionDetailChars), nil)
+      return (
+        "file",
+        "Read",
+        singleLinePreview(summary, maxChars: maxActionSummaryChars),
+        fp.isEmpty ? nil : clampChars(fp, maxChars: maxActionDetailChars),
+        nil
+      )
     }
 
     if name == "Edit" || name == "MultiEdit" || name == "Write" || name == "NotebookEdit" {
-      let fp = (input["file_path"] as? String) ?? (input["notebook_path"] as? String) ?? (input["path"] as? String) ?? ""
+      let fp = input["file_path"]?.stringValue
+        ?? input["notebook_path"]?.stringValue
+        ?? input["path"]?.stringValue
+        ?? ""
       let short = fp.isEmpty ? name : shortenActionPath(fp)
       var detailParts: [String] = []
       if !fp.isEmpty { detailParts.append(fp) }
-      if let oldStr = input["old_string"] as? String, let newStr = input["new_string"] as? String {
+      if let oldStr = input["old_string"]?.stringValue, let newStr = input["new_string"]?.stringValue {
         let oldLines = oldStr.split(separator: "\n", omittingEmptySubsequences: false).count
         let newLines = newStr.split(separator: "\n", omittingEmptySubsequences: false).count
         detailParts.append("-\(oldLines) / +\(newLines) lines")
-      } else if let content = input["content"] as? String {
+      } else if let content = input["content"]?.stringValue {
         let lines = content.split(separator: "\n", omittingEmptySubsequences: false).count
         detailParts.append("\(lines) lines (\(content.utf8.count) B)")
       }
@@ -536,9 +690,9 @@ extension UITelemetry {
     }
 
     if name == "Grep" || name == "Glob" {
-      let pattern = (input["pattern"] as? String) ?? ""
-      let path = (input["path"] as? String) ?? ""
-      let glob = (input["glob"] as? String) ?? ""
+      let pattern = input["pattern"]?.stringValue ?? ""
+      let path = input["path"]?.stringValue ?? ""
+      let glob = input["glob"]?.stringValue ?? ""
       var summary = pattern.isEmpty ? name : pattern
       if !path.isEmpty {
         summary += "  in \(shortenActionPath(path))"
@@ -557,8 +711,8 @@ extension UITelemetry {
     }
 
     if name == "WebFetch" || name == "WebSearch" {
-      let target = (input["url"] as? String) ?? (input["query"] as? String) ?? name
-      let prompt = (input["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let target = input["url"]?.stringValue ?? input["query"]?.stringValue ?? name
+      let prompt = input["prompt"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
       return (
         "web",
         name,
@@ -569,9 +723,9 @@ extension UITelemetry {
     }
 
     if name == "Agent" || name == "Task" {
-      let desc = (input["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let subType = (input["subagent_type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let prompt = (input["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let desc = input["description"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let subType = input["subagent_type"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let prompt = input["prompt"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
       let summary = (desc?.isEmpty == false ? desc! : nil) ?? subType ?? name
       return (
         "agent",
@@ -583,8 +737,8 @@ extension UITelemetry {
     }
 
     if name == "Skill" {
-      let skillName = (input["skill"] as? String) ?? name
-      let args = (input["args"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let skillName = input["skill"]?.stringValue ?? name
+      let args = input["args"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
       return (
         "skill",
         "Skill",
@@ -612,34 +766,37 @@ extension UITelemetry {
   }
 
   private static func ingestCodexActionLine(
-    obj: [String: Any],
+    lineData: Data.SubSequence,
     filePrefix: String,
     fallbackDate: Date,
     fallbackWorkspace: String?,
-    parseDate: (String?) -> Date?,
+    decoder: JSONDecoder,
     state: inout IncrementalActionFileState
   ) {
-    let ts = parseDate(obj["timestamp"] as? String) ?? fallbackDate
-    let topType = obj["type"] as? String ?? ""
-    let payload = obj["payload"] as? [String: Any] ?? obj
+    guard let dto = try? decoder.decode(CodexActionLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    let ts = FastISO8601.parse(dto.timestamp) ?? fallbackDate
+    let topType = dto.type ?? ""
+    guard let payload = dto.payload else { return }
 
-    if topType == "session_meta", let cwd = payload["cwd"] as? String, !cwd.isEmpty {
+    if topType == "session_meta", let cwd = payload.cwd, !cwd.isEmpty {
       state.sessionCwd = cwd
       return
     }
     guard topType == "response_item" else { return }
-    let itemType = payload["type"] as? String ?? ""
+    let itemType = payload.type ?? ""
     let wsLabel = state.sessionCwd.map(cleanWorkspaceLabel) ?? fallbackWorkspace
 
     if (itemType == "function_call" || itemType == "custom_tool_call"),
-      let name = payload["name"] as? String, !name.isEmpty
+      let name = payload.name, !name.isEmpty
     {
-      let callId = payload["call_id"] as? String
-      let rawArgsStr = (payload["arguments"] as? String) ?? (payload["input"] as? String)
-      let argsDict: [String: Any] = {
-        if let d = payload["arguments"] as? [String: Any] { return d }
-        if let s = rawArgsStr, let data = s.data(using: .utf8),
-          let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+      let callId = payload.call_id
+      let rawArgsStr = payload.arguments?.stringValue ?? payload.input?.stringValue
+      let argsDict: [String: ActionJSONValue] = {
+        if let d = payload.arguments?.objectValue { return d }
+        if let s = rawArgsStr,
+          let d = try? decoder.decode([String: ActionJSONValue].self, from: Data(s.utf8))
         {
           return d
         }
@@ -647,7 +804,7 @@ extension UITelemetry {
       }()
 
       let extracted = extractCodexTool(name: name, args: argsDict, rawInput: rawArgsStr)
-      let cwd = (argsDict["workdir"] as? String) ?? (argsDict["cwd"] as? String) ?? state.sessionCwd
+      let cwd = argsDict["workdir"]?.stringValue ?? argsDict["cwd"]?.stringValue ?? state.sessionCwd
       state.seq += 1
       let actionId = "cx-\(filePrefix)-\(callId ?? String(state.seq))"
       state.actions.append(
@@ -671,12 +828,12 @@ extension UITelemetry {
         state.callIdToActionId[callId] = actionId
       }
     } else if (itemType == "function_call_output" || itemType == "custom_tool_call_output"),
-      let callId = payload["call_id"] as? String,
+      let callId = payload.call_id,
       let actionId = state.callIdToActionId[callId],
       let idx = state.actions.lastIndex(where: { $0.id == actionId }),
-      let output = payload["output"] as? String
+      let output = payload.output
     {
-      if let err = detectCodexFailure(output) {
+      if let err = detectCodexFailure(output, decoder: decoder) {
         state.actions[idx].ok = false
         state.actions[idx].errorPreview = err
       }
@@ -685,15 +842,15 @@ extension UITelemetry {
 
   private static func extractCodexTool(
     name: String,
-    args: [String: Any],
+    args: [String: ActionJSONValue],
     rawInput: String?
   ) -> (category: String, tool: String, summary: String, detail: String?, note: String?) {
     let lower = name.lowercased()
     if lower == "exec_command" || lower == "shell_command" || lower == "shell" || lower == "local_shell" {
       let cmd: String = {
-        if let s = args["cmd"] as? String, !s.isEmpty { return s }
-        if let s = args["command"] as? String, !s.isEmpty { return s }
-        if let arr = args["command"] as? [String], !arr.isEmpty { return arr.joined(separator: " ") }
+        if let s = args["cmd"]?.stringValue, !s.isEmpty { return s }
+        if let s = args["command"]?.stringValue, !s.isEmpty { return s }
+        if let arr = args["command"]?.stringArrayValue, !arr.isEmpty { return arr.joined(separator: " ") }
         return rawInput ?? name
       }()
       let trimmed = cmd.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -707,7 +864,7 @@ extension UITelemetry {
     }
 
     if lower == "apply_patch" {
-      let patchText = (args["patch"] as? String) ?? (args["input"] as? String) ?? rawInput ?? ""
+      let patchText = args["patch"]?.stringValue ?? args["input"]?.stringValue ?? rawInput ?? ""
       var files: [String] = []
       for line in patchText.split(separator: "\n") {
         for prefix in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] {
@@ -716,7 +873,9 @@ extension UITelemetry {
           }
         }
       }
-      let summary = files.isEmpty ? "apply_patch" : files.prefix(3).joined(separator: ", ") + (files.count > 3 ? " (+\(files.count - 3))" : "")
+      let summary = files.isEmpty
+        ? "apply_patch"
+        : files.prefix(3).joined(separator: ", ") + (files.count > 3 ? " (+\(files.count - 3))" : "")
       return (
         "file",
         "apply_patch",
@@ -743,7 +902,13 @@ extension UITelemetry {
     return (category, name, singleLinePreview(headline, maxChars: maxActionSummaryChars), detail, nil)
   }
 
-  private static func detectCodexFailure(_ output: String) -> String? {
+  private struct CodexExitEnvelopeDTO: Decodable {
+    struct Meta: Decodable { let exit_code: Int? }
+    let metadata: Meta?
+    let output: String?
+  }
+
+  private static func detectCodexFailure(_ output: String, decoder: JSONDecoder) -> String? {
     if let range = output.range(of: "Process exited with code ") {
       let rest = output[range.upperBound...]
       let digits = rest.prefix { $0.isNumber || $0 == "-" }
@@ -751,28 +916,28 @@ extension UITelemetry {
         return singleLinePreview("Exit \(code) · \(output)", maxChars: maxActionErrorChars)
       }
     }
-    if output.contains("\"exit_code\":") {
-      if let data = output.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let meta = obj["metadata"] as? [String: Any],
-        let code = meta["exit_code"] as? Int, code != 0
-      {
-        let body = (obj["output"] as? String) ?? ""
-        return singleLinePreview("Exit \(code) · \(body)", maxChars: maxActionErrorChars)
-      }
+    if output.contains("\"exit_code\":"),
+      let env = try? decoder.decode(CodexExitEnvelopeDTO.self, from: Data(output.utf8)),
+      let code = env.metadata?.exit_code, code != 0
+    {
+      let body = env.output ?? ""
+      return singleLinePreview("Exit \(code) · \(body)", maxChars: maxActionErrorChars)
     }
     return nil
   }
 
   private static func ingestAntigravityActionLine(
-    obj: [String: Any],
+    lineData: Data.SubSequence,
     filePrefix: String,
     fallbackDate: Date,
     fallbackWorkspace: String?,
-    parseDate: (String?) -> Date?,
+    decoder: JSONDecoder,
     state: inout IncrementalActionFileState
   ) {
-    if state.sessionCwd == nil, let content = obj["content"] as? String,
+    guard let dto = try? decoder.decode(AntigravityActionLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    if state.sessionCwd == nil, let content = dto.content,
       let range = content.range(of: "/workspace/")
     {
       let tail = content[range.lowerBound...]
@@ -780,16 +945,14 @@ extension UITelemetry {
       state.sessionCwd = String(tail[..<end])
     }
 
-    guard (obj["type"] as? String) == "PLANNER_RESPONSE",
-      let calls = obj["tool_calls"] as? [[String: Any]]
-    else { return }
+    guard dto.type == "PLANNER_RESPONSE", let calls = dto.tool_calls else { return }
 
-    let ts = parseDate(obj["created_at"] as? String) ?? fallbackDate
+    let ts = FastISO8601.parse(dto.created_at) ?? fallbackDate
     let wsLabel = state.sessionCwd.map(cleanWorkspaceLabel) ?? fallbackWorkspace
 
     for call in calls {
-      guard let name = call["name"] as? String, !name.isEmpty else { continue }
-      let args = call["args"] as? [String: Any] ?? [:]
+      guard let name = call.name, !name.isEmpty else { continue }
+      let args = call.args ?? [:]
       let extracted = extractAntigravityTool(name: name, args: args)
       state.seq += 1
       let actionId = "ag-\(filePrefix)-\(state.seq)"
@@ -815,11 +978,11 @@ extension UITelemetry {
 
   private static func extractAntigravityTool(
     name: String,
-    args: [String: Any]
+    args: [String: ActionJSONValue]
   ) -> (category: String, tool: String, summary: String, detail: String?, note: String?) {
     if name == "run_command" {
-      let cmd = (args["CommandLine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? name
-      let summaryNote = (args["toolSummary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let cmd = args["CommandLine"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? name
+      let summaryNote = args["toolSummary"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
       return (
         "shell",
         "run_command",
@@ -829,7 +992,7 @@ extension UITelemetry {
       )
     }
     if name == "read_file" || name == "write_file" || name == "edit_file" {
-      let path = (args["Path"] as? String) ?? ""
+      let path = args["Path"]?.stringValue ?? ""
       if name == "read_file", path.contains("/skills/") && path.contains("SKILL.md") {
         let parts = path.split(separator: "/")
         let skillName = parts.firstIndex(of: "skills")
@@ -845,20 +1008,26 @@ extension UITelemetry {
       )
     }
     if name == "search_web" {
-      let q = (args["query"] as? String) ?? name
+      let q = args["query"]?.stringValue ?? name
       return ("web", name, singleLinePreview(q, maxChars: maxActionSummaryChars), clampChars(q, maxChars: maxActionDetailChars), nil)
     }
     if name == "invoke_subagent" {
-      let role = (args["Role"] as? String) ?? (args["TypeName"] as? String) ?? name
-      let prompt = args["Prompt"] as? String
-      return ("agent", name, singleLinePreview(role, maxChars: maxActionSummaryChars), prompt.map { clampChars($0, maxChars: 1024) }, args["TypeName"] as? String)
+      let role = args["Role"]?.stringValue ?? args["TypeName"]?.stringValue ?? name
+      let prompt = args["Prompt"]?.stringValue
+      return (
+        "agent",
+        name,
+        singleLinePreview(role, maxChars: maxActionSummaryChars),
+        prompt.map { clampChars($0, maxChars: 1024) },
+        args["TypeName"]?.stringValue
+      )
     }
     if name.hasPrefix("mcp_") || name == "call_mcp_tool" {
       let display: String
       let server: String
       if name == "call_mcp_tool",
-        let s = args["ServerName"] as? String,
-        let t = args["ToolName"] as? String
+        let s = args["ServerName"]?.stringValue,
+        let t = args["ToolName"]?.stringValue
       {
         server = s
         display = "\(s) · \(t)"
@@ -867,7 +1036,13 @@ extension UITelemetry {
         server = f.server
         display = f.display
       }
-      return ("mcp", server, singleLinePreview(display, maxChars: maxActionSummaryChars), compactDictPreview(args, maxChars: 1024), args["toolSummary"] as? String)
+      return (
+        "mcp",
+        server,
+        singleLinePreview(display, maxChars: maxActionSummaryChars),
+        compactDictPreview(args, maxChars: 1024),
+        args["toolSummary"]?.stringValue
+      )
     }
     let category = inferGenericToolCategory(name)
     let headline = compactGenericHeadline(tool: name, input: args)
@@ -875,34 +1050,44 @@ extension UITelemetry {
   }
 
   private static func ingestCopilotActionLine(
-    obj: [String: Any],
+    lineData: Data.SubSequence,
     filePrefix: String,
     fallbackDate: Date,
     fallbackWorkspace: String?,
-    parseDate: (String?) -> Date?,
+    decoder: JSONDecoder,
     state: inout IncrementalActionFileState
   ) {
-    let payload = (obj["data"] as? [String: Any]) ?? obj
-    if state.sessionCwd == nil, let cwd = (payload["cwd"] as? String) ?? (obj["cwd"] as? String), !cwd.isEmpty {
+    guard let dto = try? decoder.decode(CopilotActionLineDTO.self, from: Data(lineData)) else {
+      return
+    }
+    if state.sessionCwd == nil, let cwd = dto.data?.cwd ?? dto.cwd, !cwd.isEmpty {
       state.sessionCwd = cwd
     }
-    let eventType = ((obj["type"] as? String) ?? "").lowercased()
-    guard eventType.contains("tool") && (eventType.contains("call") || eventType.contains("start") || eventType.contains("execution")),
-      let name = (payload["toolName"] as? String) ?? (payload["name"] as? String), !name.isEmpty
+    let eventType = (dto.type ?? "").lowercased()
+    guard eventType.contains("tool")
+      && (eventType.contains("call") || eventType.contains("start") || eventType.contains("execution")),
+      let name = (dto.data?.toolName ?? dto.data?.name ?? dto.toolName ?? dto.name),
+      !name.isEmpty
     else { return }
 
-    let ts = parseDate((obj["timestamp"] as? String) ?? (obj["created_at"] as? String)) ?? fallbackDate
+    let ts = FastISO8601.parse(dto.timestamp ?? dto.created_at) ?? fallbackDate
     let wsLabel = state.sessionCwd.map(cleanWorkspaceLabel) ?? fallbackWorkspace
-    let args = (payload["arguments"] as? [String: Any]) ?? (payload["input"] as? [String: Any]) ?? [:]
+    let args = dto.data?.arguments ?? dto.data?.input ?? dto.arguments ?? dto.input ?? [:]
     let category = inferGenericToolCategory(name)
     let cmdOrHeadline: String = {
-      if category == "shell", let cmd = (args["command"] as? String) ?? (args["cmd"] as? String), !cmd.isEmpty {
+      if category == "shell",
+        let cmd = args["command"]?.stringValue ?? args["cmd"]?.stringValue,
+        !cmd.isEmpty
+      {
         return cmd
       }
       return compactGenericHeadline(tool: name, input: args)
     }()
     let detail: String? = {
-      if category == "shell", let cmd = (args["command"] as? String) ?? (args["cmd"] as? String), !cmd.isEmpty {
+      if category == "shell",
+        let cmd = args["command"]?.stringValue ?? args["cmd"]?.stringValue,
+        !cmd.isEmpty
+      {
         return clampChars(cmd, maxChars: maxActionDetailChars)
       }
       return compactDictPreview(args, maxChars: 1024)
@@ -928,8 +1113,6 @@ extension UITelemetry {
     )
   }
 
-  // MARK: - Formatting & Discovery Helpers
-
   private static func discoverProfileHomesForActions(profilesDir: URL) -> [URL] {
     let fm = FileManager.default
     guard
@@ -952,27 +1135,12 @@ extension UITelemetry {
     limit: Int,
     fileNameFilter: String? = nil
   ) -> [URL] {
-    let fm = FileManager.default
-    var isDir: ObjCBool = false
-    guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else { return [] }
-    guard
-      let enumerator = fm.enumerator(
-        at: root,
-        includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
-        options: [.skipsPackageDescendants]
-      )
-    else { return [] }
-    var files: [(url: URL, mtime: Date)] = []
-    for case let url as URL in enumerator {
-      guard url.pathExtension == "jsonl" else { continue }
-      if let fileNameFilter, url.lastPathComponent != fileNameFilter { continue }
-      let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey])
-      guard vals?.isRegularFile == true else { continue }
-      let mtime = vals?.contentModificationDate ?? .distantPast
-      if let since, mtime < since { continue }
-      files.append((url, mtime))
-    }
-    return files.sorted { $0.mtime > $1.mtime }.prefix(limit).map(\.url)
+    scanRecentJSONLFilesFast(
+      rootPath: root.path,
+      sinceSec: since?.timeIntervalSince1970,
+      limit: limit,
+      fileNameFilter: fileNameFilter
+    ).map { URL(fileURLWithPath: $0.path) }
   }
 
   private static func fallbackWorkspaceName(for file: URL, kind: ActionSourceKind) -> String? {
@@ -997,7 +1165,6 @@ extension UITelemetry {
     if name.hasPrefix("-workspace-") {
       name = String(name.dropFirst("-workspace-".count))
     }
-    // Strip trailing 10-hex hash suffix from hashed workspace mounts (e.g. Time_sentinel_monorepo-f52001293f)
     if let dash = name.lastIndex(of: "-") {
       let suffix = name[name.index(after: dash)...]
       if suffix.count == 10 && suffix.allSatisfy({ $0.isHexDigit }) {
@@ -1069,9 +1236,9 @@ extension UITelemetry {
     return ("MCP", raw)
   }
 
-  private static func compactGenericHeadline(tool: String, input: [String: Any]) -> String {
+  private static func compactGenericHeadline(tool: String, input: [String: ActionJSONValue]) -> String {
     for key in ["command", "cmd", "file_path", "path", "Path", "pattern", "query", "url", "description", "toolSummary"] {
-      if let val = input[key] as? String {
+      if let val = input[key]?.stringValue {
         let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
           return key.lowercased().contains("path") ? shortenActionPath(trimmed) : trimmed
@@ -1081,48 +1248,37 @@ extension UITelemetry {
     return tool
   }
 
-  private static func compactDictPreview(_ dict: [String: Any], maxChars: Int) -> String? {
+  private static func compactDictPreview(_ dict: [String: ActionJSONValue], maxChars: Int) -> String? {
     guard !dict.isEmpty else { return nil }
     var lines: [String] = []
     for key in dict.keys.sorted().prefix(8) {
       guard let val = dict[key] else { continue }
-      let rendered: String
-      if let s = val as? String {
-        rendered = singleLinePreview(s, maxChars: 240)
-      } else if let n = val as? NSNumber {
-        rendered = n.stringValue
-      } else if let arr = val as? [String] {
-        rendered = arr.prefix(6).joined(separator: ", ") + (arr.count > 6 ? " …" : "")
-      } else if JSONSerialization.isValidJSONObject(val),
-        let data = try? JSONSerialization.data(withJSONObject: val),
-        let str = String(data: data, encoding: .utf8)
-      {
-        rendered = singleLinePreview(str, maxChars: 240)
-      } else {
-        rendered = singleLinePreview(String(describing: val), maxChars: 160)
-      }
+      let rendered = singleLinePreview(val.compactString(), maxChars: 240)
       lines.append("\(key): \(rendered)")
     }
     guard !lines.isEmpty else { return nil }
     return clampChars(lines.joined(separator: "\n"), maxChars: maxChars)
   }
 
-  private static func extractActionErrorPreview(_ value: Any?) -> String? {
-    if let s = value as? String {
+  private static func extractActionErrorPreview(_ value: ActionJSONValue?) -> String? {
+    guard let value else { return nil }
+    switch value {
+    case .string(let s):
       let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
       return trimmed.isEmpty ? nil : singleLinePreview(trimmed, maxChars: maxActionErrorChars)
-    }
-    if let arr = value as? [[String: Any]] {
+    case .array(let arr):
       for item in arr {
-        if let text = item["text"] as? String {
+        if let text = item.objectValue?["text"]?.stringValue {
           let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
           if !trimmed.isEmpty {
             return singleLinePreview(trimmed, maxChars: maxActionErrorChars)
           }
         }
       }
+      return nil
+    default:
+      return nil
     }
-    return nil
   }
 
   private static func singleLinePreview(_ raw: String, maxChars: Int) -> String {

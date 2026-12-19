@@ -5,20 +5,42 @@
   struct NativeHomeView: View {
     @Bindable var model: NativeAppModel
 
+    private var allWorkspaces: [WorkspaceSummary] {
+      model.workspaces?.workspaces ?? []
+    }
+
+    private var filteredWorkspaces: [WorkspaceSummary] {
+      let query = model.workspaceSearchQuery
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      guard !query.isEmpty else { return allWorkspaces }
+      return allWorkspaces.filter { ws in
+        let display = (ws.customName?.isEmpty == false ? ws.customName! : ws.name).lowercased()
+        return display.contains(query)
+          || ws.path.lowercased().contains(query)
+          || ws.profile.lowercased().contains(query)
+          || ws.defaultAgent.lowercased().contains(query)
+      }
+    }
+
     var body: some View {
-      NativePageScaffold(
-        title: model.L("工作区", "Workspaces"),
-        scopeBadge: "\(workspaceItems.count)",
-        scopeIsGlobal: false
-      ) {
+      NativePageScaffold(title: model.L("工作区", "Workspaces")) {
         HStack(spacing: 8) {
+          if allWorkspaces.count >= 4 {
+            NativeSearchField(
+              placeholder: model.L("搜索项目…", "Search…"),
+              text: $model.workspaceSearchQuery
+            )
+            .frame(width: 190)
+          }
+
           if let proxy = model.proxyStatus, proxy.enabled {
             Button {
-              model.route = .proxy
+              model.openProxy()
             } label: {
               HStack(spacing: 6) {
-                Circle().fill(.green).frame(width: 6, height: 6)
-                Text(proxy.selectedNode ?? model.L("全局代理", "Global Proxy"))
+                NativeStatusDot(color: NativePalette.success, size: 6)
+                Text(proxyBadgeTitle(proxy))
                   .lineLimit(1)
               }
             }
@@ -30,93 +52,56 @@
           } label: {
             Label(model.L("添加项目", "Add Project"), systemImage: "plus")
           }
-          .buttonStyle(NativePrimaryButtonStyle())
-        }
-      } content: {
-        if let setup = model.setupStatus, (!setup.ready || setup.running || setup.error != nil) {
-          SetupBannerCard(model: model, setup: setup)
-        }
-
-        let preflight = model.preflightWarnings
-        if !preflight.isEmpty {
-          HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-              .foregroundStyle(NativePalette.warning)
-              .font(.system(size: 13.5))
-            Text(preflight.first ?? "")
-              .font(.caption)
-              .foregroundStyle(NativePalette.textPrimary)
-              .lineLimit(2)
-            Spacer(minLength: 8)
-            Button(model.L("去处理", "Review")) {
-              model.openProjectSettings(.persona)
-            }
-            .buttonStyle(NativeSecondaryButtonStyle())
-          }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 9)
-          .background(NativePalette.warning.opacity(0.09), in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-              .strokeBorder(NativePalette.warning.opacity(0.28), lineWidth: 1)
+          .buttonStyle(
+            allWorkspaces.isEmpty
+              ? AnyButtonStyle(NativePrimaryButtonStyle())
+              : AnyButtonStyle(NativeSecondaryButtonStyle())
           )
         }
+      } content: {
+        if model.shouldDisplayReadinessCard {
+          NativeReadinessCard(model: model)
+        }
 
-        NativeSection(model.L("项目列表", "Projects")) {
-          if workspaceItems.isEmpty {
-            VStack(spacing: 12) {
-              Image(systemName: "folder.badge.plus")
-                .font(.system(size: 28))
-                .foregroundStyle(.secondary)
-              Text(model.L("还没有添加项目", "No Projects Yet"))
-                .font(.headline)
-              Text(
-                model.L(
-                  "添加一个项目文件夹，或一键创建体验沙箱即可在隔离 Linux 虚拟机中启动 AI 助手。（网络代理为可选项）",
-                  "Add a project folder or create a sandbox playground to launch AI agents inside an isolated Linux VM. Network proxy is optional."
-                )
-              )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-              HStack(spacing: 10) {
-                Button(model.L("添加项目", "Add Project")) {
-                  Task { await model.pickAndAddWorkspace() }
-                }
-                .buttonStyle(NativePrimaryButtonStyle())
+        if let firstWarning = model.cachedPreflightWarnings.first {
+          NativeCalloutBanner(
+            icon: "exclamationmark.triangle.fill",
+            tone: NativePalette.warning,
+            message: firstWarning,
+            actionTitle: model.L("查看", "Review")
+          ) {
+            model.openProjectSettings(.identity)
+          }
+        }
 
-                Button {
-                  Task { await model.createPlaygroundWorkspace() }
-                } label: {
-                  Label(model.L("创建体验沙箱", "Create Playground"), systemImage: "sparkles")
-                }
-                .buttonStyle(NativeSecondaryButtonStyle())
-              }
-              .padding(.top, 2)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 34)
+        NativeSection {
+          if allWorkspaces.isEmpty {
+            NativeEmptyState(
+              icon: "folder.badge.plus",
+              title: model.L("暂无项目", "No Projects"),
+              subtitle: model.L(
+                "添加本地项目目录或创建体验沙箱即可启动隔离环境。",
+                "Add a folder or create a playground to start an isolated sandbox."
+              ),
+              primaryTitle: model.L("添加项目…", "Add Project…"),
+              primaryAction: { Task { await model.pickAndAddWorkspace() } },
+              secondaryTitle: model.L("创建体验沙箱", "Create Playground"),
+              secondaryIcon: "sparkles",
+              secondaryAction: { Task { await model.createPlaygroundWorkspace() } }
+            )
+          } else if filteredWorkspaces.isEmpty {
+            NativeEmptyCardRow(
+              text: model.L("无匹配项目", "No matching workspaces")
+            )
           } else {
-            ForEach(Array(workspaceItems.enumerated()), id: \.element.path) { index, ws in
+            ForEach(Array(filteredWorkspaces.enumerated()), id: \.element.path) { index, ws in
               if index > 0 {
-                Divider().padding(.leading, 56)
+                Divider().padding(.leading, 58)
               }
               WorkspaceRowView(
                 model: model,
                 workspace: ws,
-                isRunning: model.runningWorkspaceSet.contains(ws.path),
-                isExpanded: model.expandedWorkspacePath == ws.path,
-                onToggleExpand: {
-                  withAnimation(.easeInOut(duration: 0.16)) {
-                    if model.expandedWorkspacePath == ws.path {
-                      model.expandedWorkspacePath = nil
-                    } else {
-                      model.expandedWorkspacePath = ws.path
-                      _ = model.loadProject(for: ws.path)
-                    }
-                  }
-                }
+                isRunning: model.runningWorkspaceSet.contains(ws.path)
               )
             }
           }
@@ -124,104 +109,11 @@
       }
     }
 
-    private var workspaceItems: [WorkspaceSummary] {
-      model.workspaces?.workspaces ?? []
-    }
-  }
-
-  private struct SetupBannerCard: View {
-    @Bindable var model: NativeAppModel
-    let setup: SetupStatusResponse
-
-    private var isRunning: Bool {
-      setup.running || model.isPreparingSetup
-    }
-
-    var body: some View {
-      NativeSection(model.L("首次准备", "First-Run Setup")) {
-        VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Label {
-              if isRunning {
-                let stepName = setup.currentStep.map { model.setupStepLabel($0) }
-                Text(
-                  stepName.map {
-                    model.L("正在自动准备：\($0)…", "Preparing automatically: \($0)…")
-                  } ?? model.L("正在自动准备运行环境…", "Preparing runtime automatically…")
-                )
-                .font(.body.weight(.medium))
-              } else if setup.error != nil {
-                Text(model.L("部分运行文件准备失败，可重试或配置网络代理。", "Runtime setup failed. Retry or configure Network Proxy."))
-                  .font(.body.weight(.medium))
-              } else {
-                Text(model.L("还差几个运行文件，正在等待自动安装。", "A few runtime files are needed."))
-                  .font(.body.weight(.medium))
-              }
-            } icon: {
-              if isRunning {
-                ProgressView().controlSize(.small)
-              } else {
-                Image(systemName: setup.error != nil ? "exclamationmark.triangle.fill" : "sparkles")
-                  .foregroundStyle(setup.error != nil ? .red : .orange)
-              }
-            }
-            Spacer()
-            if setup.error != nil {
-              Button(model.L("网络代理", "Network Proxy")) {
-                model.route = .proxy
-              }
-              .buttonStyle(NativeSecondaryButtonStyle())
-            }
-            Button {
-              Task { await model.prepareSetup() }
-            } label: {
-              if isRunning {
-                Text(model.L("准备中…", "Preparing…"))
-              } else if setup.error != nil {
-                Text(model.L("重试", "Retry"))
-              } else {
-                Text(model.L("一键准备", "Prepare Now"))
-              }
-            }
-            .buttonStyle(NativePrimaryButtonStyle())
-            .disabled(isRunning)
-          }
-
-          HStack(spacing: 8) {
-            ForEach(setup.items, id: \.id) { item in
-              let isCurrent = isRunning && setup.currentStep == item.id && !item.installed
-              HStack(spacing: 5) {
-                if item.installed {
-                  Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(.caption)
-                } else if isCurrent {
-                  ProgressView()
-                    .controlSize(.mini)
-                } else {
-                  Image(systemName: "circle.dashed")
-                    .foregroundStyle(.secondary)
-                    .font(.caption)
-                }
-                Text(model.setupStepLabel(item.id))
-                  .font(.caption)
-                  .foregroundStyle(item.installed || isCurrent ? .primary : .secondary)
-              }
-              .padding(.horizontal, 8)
-              .padding(.vertical, 3)
-              .background(.quaternary.opacity(0.6), in: Capsule())
-            }
-          }
-
-          if let err = setup.error, !err.isEmpty {
-            Text(err)
-              .font(.caption)
-              .foregroundStyle(.red)
-          }
-        }
-        .padding(.horizontal, NativeMetrics.rowPadH)
-        .padding(.vertical, NativeMetrics.rowPadV)
+    private func proxyBadgeTitle(_ proxy: VMProxyStatusResponse) -> String {
+      if let cc = proxy.cachedRouteCountryCode, !cc.isEmpty {
+        return "\(cc.uppercased()) · \(proxy.selectedNode ?? "Proxy")"
       }
+      return proxy.selectedNode ?? model.L("代理已开", "Proxy On")
     }
   }
 
@@ -229,189 +121,181 @@
     @Bindable var model: NativeAppModel
     let workspace: WorkspaceSummary
     let isRunning: Bool
-    let isExpanded: Bool
-    let onToggleExpand: () -> Void
 
     @State private var selectedAgentId: String = "claude"
     @State private var showAppearanceSheet = false
+    @State private var hovered = false
+
+    private var effectiveAgent: KnownAgentDescriptor {
+      KnownAgentDescriptor.descriptor(for: selectedAgentId)
+    }
+
+    private var effectiveProfileName: String {
+      let cached = model.projectCache[workspace.path]?.settings.agent?.profile?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      if let cached, !cached.isEmpty { return cached }
+      let summaryProfile = workspace.profile.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !summaryProfile.isEmpty {
+        return summaryProfile
+      }
+      return "default"
+    }
+
+    private var shortAgentLabel: String {
+      switch effectiveAgent.id {
+      case "claude": return "Claude"
+      case "codex": return "Codex"
+      case "copilot": return "Copilot"
+      case "agy": return "AGY"
+      default: return effectiveAgent.name
+      }
+    }
 
     var body: some View {
-      VStack(spacing: 0) {
-        HStack(spacing: 12) {
-          Button {
-            showAppearanceSheet = true
-          } label: {
-            ZStack(alignment: .bottomTrailing) {
-              WorkspaceIconBadge(icon: workspace.icon, colorToken: workspace.iconColor, size: 34)
-              if isRunning {
-                Circle()
-                  .fill(.green)
-                  .frame(width: 9, height: 9)
-                  .overlay(Circle().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 1.5))
-                  .offset(x: 2, y: 2)
-              }
-            }
-          }
-          .buttonStyle(.plain)
-          .focusEffectDisabled()
-          .help(model.L("点击修改项目名称与图标", "Click to edit name & icon"))
-
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-              Text(workspace.name)
-                .font(.body.weight(.medium))
-                .lineLimit(1)
-              if isRunning {
-                NativeBadge(text: model.L("运行中", "Running"), color: .green)
-              }
-              if workspace.issueCount > 0 {
-                NativeBadge(text: model.L("\(workspace.issueCount) 警告", "\(workspace.issueCount) issues"), color: .orange)
-              }
-            }
-            Text(model.shortenPath(workspace.path))
-              .font(.caption.monospaced())
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-          }
-
-          Spacer(minLength: 8)
-
-          HStack(spacing: 6) {
+      HStack(spacing: 12) {
+        Button {
+          showAppearanceSheet = true
+        } label: {
+          ZStack(alignment: .bottomTrailing) {
+            WorkspaceIconBadge(icon: workspace.icon, colorToken: workspace.iconColor, size: 34)
             if isRunning {
-              Button {
-                model.stopWorkspaceSessions(workspacePath: workspace.path)
-              } label: {
-                Image(systemName: "stop.fill")
-                  .font(.system(size: 10.5, weight: .semibold))
-              }
-              .buttonStyle(NativeDestructiveButtonStyle())
-              .focusEffectDisabled()
-              .help(model.L("停止运行中的虚拟机", "Stop running VM"))
+              Circle()
+                .fill(NativePalette.success)
+                .frame(width: 9, height: 9)
+                .overlay(Circle().stroke(NativePalette.surface, lineWidth: 1.5))
+                .offset(x: 2, y: 2)
             }
-
-            HStack(spacing: 0) {
-              Button {
-                Task { await model.launch(workspacePath: workspace.path, mode: "run", agentId: effectiveAgent.id) }
-              } label: {
-                HStack(spacing: 6) {
-                  AgentBrandBadge(agentId: effectiveAgent.id, size: 17)
-                  Text(model.L("启动", "Launch"))
-                    .font(.callout.weight(.medium))
-                }
-                .padding(.horizontal, 10)
-                .frame(height: NativeMetrics.controlHeight)
-              }
-              .buttonStyle(.plain)
-              .focusEffectDisabled()
-
-              Divider().frame(height: 16)
-
-              Menu {
-                ForEach(model.orderedAgents) { agent in
-                  Button {
-                    selectedAgentId = agent.id
-                    saveDefaultAgent(agent.id)
-                    Task { await model.launch(workspacePath: workspace.path, mode: "run", agentId: agent.id) }
-                  } label: {
-                    Label {
-                      Text(agent.name)
-                    } icon: {
-                      Image(nsImage: AgentBrandIcon.nsImage(for: agent.id, size: 15))
-                        .renderingMode(.original)
-                    }
-                  }
-                }
-                Divider()
-                Button {
-                  Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
-                } label: {
-                  Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
-                }
-              } label: {
-                Image(systemName: "chevron.down")
-                  .font(.system(size: 9.5, weight: .semibold))
-                  .foregroundStyle(NativePalette.textSecondary)
-                  .frame(width: 24, height: NativeMetrics.controlHeight)
-              }
-              .menuStyle(.borderlessButton)
-              .menuIndicator(.hidden)
-              .focusEffectDisabled()
-              .fixedSize()
-            }
-            .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                .strokeBorder(NativePalette.border, lineWidth: 1)
-            )
-            .shadow(color: .black.opacity(0.04), radius: 1, y: 0.5)
-
-            Button(action: onToggleExpand) {
-              Image(systemName: "slider.horizontal.3")
-            }
-            .buttonStyle(NativeIconButtonStyle(isActive: isExpanded))
-            .focusEffectDisabled()
-            .help(model.L("运行参数", "Launch parameters"))
           }
         }
-        .padding(.horizontal, NativeMetrics.rowPadH)
-        .padding(.vertical, NativeMetrics.rowPadV)
-        .contentShape(Rectangle())
-        .contextMenu {
-          Button {
-            showAppearanceSheet = true
-          } label: {
-            Label(model.L("重命名与更换图标…", "Rename & Change Icon…"), systemImage: "pencil")
-          }
-          Divider()
-          Button {
-            Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
-          } label: {
-            Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
-          }
-          if UIService.agentUpdaterSpecs[selectedAgentId] != nil {
-            let wsProfile = {
-              let raw = model.projectCache[workspace.path]?.settings.agent?.profile?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-              return raw.isEmpty ? "default" : raw
-            }()
-            Button {
-              Task {
-                await model.updateProfileAgents(
-                  profileName: wsProfile,
-                  agentId: selectedAgentId
-                )
-              }
-            } label: {
-              Label(
-                model.L("更新 \(effectiveAgent.name)", "Update \(effectiveAgent.name)"),
-                systemImage: "arrow.down.circle"
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .help(model.L("修改名称与图标", "Edit name & icon"))
+
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 6) {
+            Text(workspace.name)
+              .font(.system(size: 13.5, weight: .medium))
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(1)
+
+            if isRunning {
+              NativeBadge(text: model.L("运行中", "Running"), color: NativePalette.success)
+            }
+
+            if effectiveProfileName != "default" {
+              NativeBadge(text: effectiveProfileName, color: NativePalette.accent)
+            }
+
+            if workspace.issueCount > 0 {
+              NativeBadge(
+                text: model.L("\(workspace.issueCount) 提醒", "\(workspace.issueCount) notice"),
+                color: NativePalette.warning
               )
             }
-            .disabled(model.updatingAgentProfiles.contains(wsProfile))
           }
-          Button {
-            model.selectWorkspace(path: workspace.path)
-            model.openProjectSettings(.files)
-          } label: {
-            Label(model.L("项目设置…", "Project Settings…"), systemImage: "gearshape")
-          }
-          Button {
-            model.revealPath(workspace.path)
-          } label: {
-            Label(model.L("在访达中显示", "Reveal in Finder"), systemImage: "folder")
-          }
-          Divider()
-          Button(role: .destructive) {
-            model.removeWorkspace(path: workspace.path)
-          } label: {
-            Label(model.L("从列表移除", "Remove from List"), systemImage: "trash")
-          }
+
+          Text(model.shortenPath(workspace.path))
+            .font(.system(size: 11.5, design: .monospaced))
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
         }
 
-        if isExpanded {
-          WorkspaceParamsDrawer(model: model, workspace: workspace)
-            .transition(.opacity)
+        Spacer(minLength: 8)
+
+        HStack(spacing: 6) {
+          if isRunning {
+            Button("Shell") {
+              Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+            .focusEffectDisabled()
+
+            Button(model.L("停止", "Stop")) {
+              model.stopWorkspaceSessions(workspacePath: workspace.path)
+            }
+            .buttonStyle(NativeDestructiveButtonStyle())
+            .focusEffectDisabled()
+          }
+
+          NativeMenuButton(entries: buildAgentMenuEntries) {
+            HStack(spacing: 5) {
+              AgentBrandBadge(agentId: effectiveAgent.id, size: 16)
+              Text(shortAgentLabel)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(NativePalette.textPrimary)
+              Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(NativePalette.textSecondary)
+            }
+          }
+
+          Button(model.L("启动", "Launch")) {
+            Task {
+              await model.launch(
+                workspacePath: workspace.path,
+                mode: "run",
+                agentId: effectiveAgent.id
+              )
+            }
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .focusEffectDisabled()
+
+          Button {
+            model.openProjectSettings(.runtime, workspacePath: workspace.path)
+          } label: {
+            Image(systemName: "slider.horizontal.3")
+          }
+          .buttonStyle(NativeIconButtonStyle(bordered: true))
+          .focusEffectDisabled()
+          .help(model.L("项目配置", "Configure"))
+        }
+      }
+      .padding(.horizontal, NativeMetrics.rowPadH)
+      .padding(.vertical, 10)
+      .background(hovered ? NativePalette.surfaceSubtle.opacity(0.35) : Color.clear)
+      .contentShape(Rectangle())
+      .onHover { hovered = $0 }
+      .contextMenu {
+        Button {
+          Task { await model.launch(workspacePath: workspace.path, mode: "run", agentId: effectiveAgent.id) }
+        } label: {
+          Label(model.L("启动 \(effectiveAgent.name)", "Launch \(effectiveAgent.name)"), systemImage: "play.fill")
+        }
+
+        Button {
+          Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
+        } label: {
+          Label(model.L("打开容器 Shell", "Open Shell"), systemImage: "apple.terminal")
+        }
+
+        Divider()
+
+        Button {
+          model.openProjectSettings(.runtime, workspacePath: workspace.path)
+        } label: {
+          Label(model.L("项目配置…", "Configure…"), systemImage: "slider.horizontal.3")
+        }
+
+        Button {
+          showAppearanceSheet = true
+        } label: {
+          Label(model.L("修改名称与图标…", "Rename & Icon…"), systemImage: "pencil")
+        }
+
+        Button {
+          model.revealPath(workspace.path)
+        } label: {
+          Label(model.L("在访达中显示", "Reveal in Finder"), systemImage: "folder")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+          model.removeWorkspace(path: workspace.path)
+        } label: {
+          Label(model.L("移除", "Remove"), systemImage: "trash")
         }
       }
       .onAppear {
@@ -425,8 +309,34 @@
       }
     }
 
-    private var effectiveAgent: KnownAgentDescriptor {
-      KnownAgentDescriptor.descriptor(for: selectedAgentId)
+    @MainActor
+    private func buildAgentMenuEntries() -> [NativeMenuEntry] {
+      var list: [NativeMenuEntry] = [
+        .header(model.L("默认助手", "Default Agent"))
+      ]
+      for agent in model.orderedAgents {
+        let icon = AgentBrandIcon.nsImage(for: agent.id, size: 14)
+        list.append(
+          .item(
+            agent.name,
+            checked: agent.id == selectedAgentId,
+            image: icon
+          ) {
+            selectedAgentId = agent.id
+            saveDefaultAgent(agent.id)
+          }
+        )
+      }
+      list.append(.divider)
+      list.append(
+        .item(
+          model.L("打开容器 Shell", "Open Container Shell"),
+          systemImage: "terminal"
+        ) {
+          Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
+        }
+      )
+      return list
     }
 
     private func saveDefaultAgent(_ agentId: String) {
@@ -439,26 +349,13 @@
     }
   }
 
-  private struct WorkspaceIconBadge: View {
+  struct WorkspaceIconBadge: View {
     let icon: String?
     let colorToken: String?
     var size: CGFloat = 34
 
-    private static let colorMap: [String: Color] = [
-      "blue": .blue,
-      "indigo": .indigo,
-      "purple": .purple,
-      "pink": .pink,
-      "red": .red,
-      "orange": .orange,
-      "yellow": .yellow,
-      "green": .green,
-      "teal": .teal,
-    ]
-
     private var tintColor: Color? {
-      guard let token = colorToken, !token.isEmpty, token != "gray" else { return nil }
-      return Self.colorMap[token]
+      NativePalette.workspaceTint(for: colorToken)
     }
 
     private var trimmedIcon: String {
@@ -473,18 +370,18 @@
     }
 
     var body: some View {
-      let radius = max(7, size * 0.24)
-      RoundedRectangle(cornerRadius: radius, style: .continuous)
-        .fill(tintColor.map { $0.opacity(0.14) } ?? Color.secondary.opacity(0.12))
+      let radius = max(5, size * 0.20)
+      RoundedRectangle(cornerRadius: radius)
+        .fill(tintColor.map { $0.opacity(0.13) } ?? NativePalette.surfaceSubtle)
         .frame(width: size, height: size)
         .overlay {
           if isEmojiIcon {
             Text(String(trimmedIcon.prefix(2)))
-              .font(.system(size: size * 0.52))
+              .font(.system(size: size * 0.50))
           } else {
             Image(systemName: trimmedIcon.isEmpty ? "folder.fill" : trimmedIcon)
-              .font(.system(size: size * 0.44, weight: .medium))
-              .foregroundStyle(tintColor ?? .secondary)
+              .font(.system(size: size * 0.42, weight: .medium))
+              .foregroundStyle(tintColor ?? NativePalette.textSecondary)
           }
         }
     }
@@ -527,19 +424,6 @@
       "antenna.radiowaves.left.and.right",
     ]
 
-    private static let colorOptions: [(id: String, color: Color)] = [
-      ("gray", .secondary),
-      ("blue", .blue),
-      ("indigo", .indigo),
-      ("purple", .purple),
-      ("pink", .pink),
-      ("red", .red),
-      ("orange", .orange),
-      ("yellow", .yellow),
-      ("green", .green),
-      ("teal", .teal),
-    ]
-
     init(model: NativeAppModel, workspace: WorkspaceSummary) {
       self.model = model
       self.workspace = workspace
@@ -572,12 +456,13 @@
     }
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 16) {
+      VStack(alignment: .leading, spacing: 14) {
         HStack(spacing: 12) {
-          WorkspaceIconBadge(icon: effectiveIcon, colorToken: effectiveColor, size: 44)
+          WorkspaceIconBadge(icon: effectiveIcon, colorToken: effectiveColor, size: 40)
           VStack(alignment: .leading, spacing: 2) {
             Text(previewName)
               .font(.headline)
+              .foregroundStyle(NativePalette.textPrimary)
               .lineLimit(1)
             Text(model.shortenPath(workspace.path))
               .font(.caption.monospaced())
@@ -588,36 +473,40 @@
           Spacer()
         }
         .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            .strokeBorder(NativePalette.border, lineWidth: 1)
+        )
 
         VStack(alignment: .leading, spacing: 6) {
           Text(model.L("显示名称", "Display Name"))
             .font(.caption.weight(.medium))
             .foregroundStyle(NativePalette.textSecondary)
-          TextField(defaultFolderName, text: $nameDraft)
-            .textFieldStyle(.roundedBorder)
-            .onSubmit { saveAndDismiss() }
-          Text(model.L("只改这里显示的名字，不会改你电脑里的文件夹。", "Changes the display name here only. Your folder on disk stays untouched."))
-            .font(.caption2)
-            .foregroundStyle(NativePalette.textTertiary)
+          NativeTextField(defaultFolderName, text: $nameDraft) {
+            saveAndDismiss()
+          }
         }
 
         VStack(alignment: .leading, spacing: 8) {
-          Text(model.L("图标颜色", "Icon Color"))
+          Text(model.L("颜色", "Color"))
             .font(.caption.weight(.medium))
             .foregroundStyle(NativePalette.textSecondary)
           HStack(spacing: 10) {
-            ForEach(Self.colorOptions, id: \.id) { opt in
+            ForEach(NativePalette.workspaceColorTokens, id: \.id) { opt in
               let isSelected = selectedColor == opt.id
               Button {
                 selectedColor = opt.id
               } label: {
                 Circle()
                   .fill(opt.color)
-                  .frame(width: 20, height: 20)
+                  .frame(width: 18, height: 18)
                   .overlay(
                     Circle()
-                      .strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: isSelected ? 2 : 0)
+                      .strokeBorder(NativePalette.canvas, lineWidth: isSelected ? 2 : 0)
                       .padding(2)
                   )
                   .overlay(
@@ -634,18 +523,16 @@
 
         VStack(alignment: .leading, spacing: 8) {
           HStack {
-            Text(model.L("选择图标", "Choose Icon"))
+            Text(model.L("图标", "Icon"))
               .font(.caption.weight(.medium))
               .foregroundStyle(NativePalette.textSecondary)
             Spacer()
             HStack(spacing: 6) {
-              Text(model.L("或 Emoji", "or Emoji"))
+              Text("Emoji")
                 .font(.caption2)
                 .foregroundStyle(NativePalette.textTertiary)
-              TextField("🚀", text: $customEmoji)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 56)
-                .multilineTextAlignment(.center)
+              NativeTextField("🚀", text: $customEmoji, alignment: .center)
+                .frame(width: 54)
                 .onChange(of: customEmoji) { _, newValue in
                   if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     selectedIcon = ""
@@ -654,7 +541,7 @@
             }
           }
 
-          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+          LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 8), spacing: 6) {
             ForEach(Self.presetIcons, id: \.self) { symbol in
               let isSelected = customEmoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && (selectedIcon == symbol || (selectedIcon.isEmpty && symbol == "folder.fill"))
@@ -662,17 +549,20 @@
                 customEmoji = ""
                 selectedIcon = symbol
               } label: {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                  .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.08))
-                  .frame(height: 34)
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                  .fill(isSelected ? NativePalette.accentSubtle : NativePalette.surface)
+                  .frame(height: 32)
                   .overlay(
                     Image(systemName: symbol)
-                      .font(.system(size: 14, weight: .medium))
-                      .foregroundStyle(isSelected ? Color.accentColor : NativePalette.textPrimary)
+                      .font(.system(size: 13.5, weight: .medium))
+                      .foregroundStyle(isSelected ? NativePalette.accent : NativePalette.textPrimary)
                   )
                   .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                      .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                      .strokeBorder(
+                        isSelected ? NativePalette.accent.opacity(0.6) : NativePalette.border,
+                        lineWidth: 1
+                      )
                   )
               }
               .buttonStyle(.plain)
@@ -684,28 +574,32 @@
         Divider()
 
         HStack {
-          Button(model.L("恢复默认", "Reset")) {
+          Button(model.L("重置", "Reset")) {
             nameDraft = ""
             selectedIcon = "folder.fill"
             customEmoji = ""
             selectedColor = "gray"
           }
-          .buttonStyle(.plain)
-          .foregroundStyle(NativePalette.textSecondary)
+          .buttonStyle(NativeSecondaryButtonStyle())
+
           Spacer()
+
           Button(model.L("取消", "Cancel")) {
             dismiss()
           }
+          .buttonStyle(NativeSecondaryButtonStyle())
           .keyboardShortcut(.cancelAction)
+
           Button(model.L("保存", "Save")) {
             saveAndDismiss()
           }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(NativePrimaryButtonStyle())
           .keyboardShortcut(.defaultAction)
         }
       }
       .padding(20)
-      .frame(width: 420)
+      .frame(width: 416)
+      .background(NativePalette.canvas)
     }
 
     private func saveAndDismiss() {
@@ -716,383 +610,6 @@
         iconColor: effectiveColor
       )
       dismiss()
-    }
-  }
-
-  private struct WorkspaceParamsDrawer: View {
-    @Bindable var model: NativeAppModel
-    let workspace: WorkspaceSummary
-    @State private var showCustomImageSheet = false
-    @State private var customImageDraft = ""
-
-    private static let customImageSentinel = "__custom_image__"
-
-    private struct PresetImage {
-      let ref: String
-      let zhTitle: String
-      let enTitle: String
-    }
-
-    private static let recommendedImages: [PresetImage] = [
-      PresetImage(
-        ref: "ghcr.io/jimmyrogue/agentc-dev:latest",
-        zhTitle: "全能开发版 (agentc-dev · 推荐)",
-        enTitle: "Full Dev (agentc-dev · Recommended)"
-      ),
-      PresetImage(
-        ref: "ubuntu:24.04",
-        zhTitle: "Ubuntu 24.04 LTS (官方标准)",
-        enTitle: "Ubuntu 24.04 LTS (Official)"
-      ),
-      PresetImage(
-        ref: "debian:bookworm",
-        zhTitle: "Debian 12 Bookworm (官方标准)",
-        enTitle: "Debian 12 Bookworm (Official)"
-      ),
-      PresetImage(
-        ref: "node:24-bookworm",
-        zhTitle: "Node.js 24 LTS (Debian)",
-        enTitle: "Node.js 24 LTS (Debian)"
-      ),
-      PresetImage(
-        ref: "python:3.12-bookworm",
-        zhTitle: "Python 3.12 (Debian)",
-        enTitle: "Python 3.12 (Debian)"
-      ),
-      PresetImage(
-        ref: "golang:1.24-bookworm",
-        zhTitle: "Go 1.24 (Debian)",
-        enTitle: "Go 1.24 (Debian)"
-      ),
-      PresetImage(
-        ref: "rust:1-bookworm",
-        zhTitle: "Rust Stable (Debian)",
-        enTitle: "Rust Stable (Debian)"
-      ),
-    ]
-
-    private var currentSettings: ProjectSettings {
-      model.projectCache[workspace.path]?.settings ?? ProjectSettings()
-    }
-
-    private var currentAgent: ProjectSettings.AgentSettings {
-      currentSettings.agent ?? ProjectSettings.AgentSettings()
-    }
-
-    var body: some View {
-      VStack(alignment: .leading, spacing: 10) {
-        Divider()
-
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 9) {
-          GridRow {
-            Text(model.L("系统镜像", "Image"))
-              .font(.caption.weight(.medium))
-              .foregroundStyle(NativePalette.textSecondary)
-              .frame(width: 72, alignment: .leading)
-            NativeDropdown(
-              selection: imageBinding,
-              options: imageDropdownOptions
-            )
-            .frame(maxWidth: 360, alignment: .leading)
-          }
-
-          GridRow {
-            Text(model.L("电脑配置", "Resources"))
-              .font(.caption.weight(.medium))
-              .foregroundStyle(NativePalette.textSecondary)
-            HStack(spacing: 8) {
-              NativeDropdown(
-                selection: cpuBinding,
-                options: cpuDropdownOptions
-              )
-              .frame(width: 100)
-
-              NativeDropdown(
-                selection: memBinding,
-                options: memDropdownOptions
-              )
-              .frame(width: 100)
-            }
-          }
-
-          GridRow {
-            Text(model.L("终端和账号", "Terminal & Profile"))
-              .font(.caption.weight(.medium))
-              .foregroundStyle(NativePalette.textSecondary)
-            HStack(spacing: 8) {
-              NativeDropdown(
-                selection: terminalBinding,
-                options: terminalDropdownOptions,
-                leadingIcon: "apple.terminal"
-              )
-              .frame(width: 156)
-
-              NativeDropdown(
-                selection: profileBinding,
-                options: profileDropdownOptions,
-                leadingIcon: "person.crop.circle"
-              )
-              .frame(width: 148)
-            }
-          }
-        }
-
-        HStack {
-          Spacer()
-          Button {
-            model.selectWorkspace(path: workspace.path)
-            model.openProjectSettings(.files)
-          } label: {
-            Label(model.L("更多设置…", "More Settings…"), systemImage: "gearshape")
-              .font(.caption)
-          }
-          .buttonStyle(.link)
-        }
-      }
-      .padding(.horizontal, NativeMetrics.rowPadH)
-      .padding(.bottom, 12)
-      .background(.quaternary.opacity(0.25))
-      .sheet(isPresented: $showCustomImageSheet) {
-        VStack(alignment: .leading, spacing: 14) {
-          Text(model.L("自定义容器镜像", "Custom Container Image"))
-            .font(.headline)
-          Text(
-            model.L(
-              "输入任意镜像地址（支持 arm64 Linux），启动时自动下载。",
-              "Enter any arm64 Linux image reference. Pulled automatically on launch."
-            )
-          )
-          .font(.caption)
-          .foregroundStyle(NativePalette.textSecondary)
-          .fixedSize(horizontal: false, vertical: true)
-
-          TextField(
-            model.L("例如 ghcr.io/your-org/dev:latest 或 ubuntu:24.04", "e.g. ghcr.io/your-org/dev:latest or ubuntu:24.04"),
-            text: $customImageDraft
-          )
-          .textFieldStyle(.roundedBorder)
-          .font(.system(.body, design: .monospaced))
-          .onSubmit {
-            commitCustomImage()
-          }
-
-          HStack {
-            Spacer()
-            Button(model.L("取消", "Cancel")) {
-              showCustomImageSheet = false
-            }
-            .keyboardShortcut(.cancelAction)
-            Button(model.L("保存镜像", "Save Image")) {
-              commitCustomImage()
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(customImageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          }
-        }
-        .padding(20)
-        .frame(width: 440)
-      }
-    }
-
-    private func commitCustomImage() {
-      let trimmed = customImageDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !trimmed.isEmpty else { return }
-      var s = currentSettings
-      var a = s.agent ?? ProjectSettings.AgentSettings()
-      a.image = trimmed == SharedOptions.defaultImage ? nil : trimmed
-      s.agent = a
-      model.saveProjectSettings(s, workspacePath: workspace.path, toastMessage: model.L("镜像已更新", "Image updated"))
-      showCustomImageSheet = false
-    }
-
-    private var imageDropdownOptions: [NativeDropdown<String>.Option] {
-      let localRefs = Set(
-        (model.images?.images ?? [])
-          .filter { !$0.isSystemImage }
-          .map(\.reference)
-      )
-      let downloadedSuffix = model.L(" · 已下载", " · Local")
-      var options: [NativeDropdown<String>.Option] = []
-      var seen: Set<String> = ["", SharedOptions.defaultImage]
-
-      let defaultHasLocal = localRefs.contains(SharedOptions.defaultImage)
-      options.append(
-        .init(
-          value: "",
-          title: model.L("精简默认版 (agentc)", "Minimal Default (agentc)")
-            + (defaultHasLocal ? downloadedSuffix : "")
-        )
-      )
-
-      for preset in Self.recommendedImages {
-        seen.insert(preset.ref)
-        let label = model.L(preset.zhTitle, preset.enTitle)
-        let suffix = localRefs.contains(preset.ref) ? downloadedSuffix : ""
-        options.append(.init(value: preset.ref, title: label + suffix))
-      }
-
-      // Include any other user-downloaded non-system images not in presets.
-      for ref in localRefs.sorted() where !seen.contains(ref) {
-        seen.insert(ref)
-        options.append(.init(value: ref, title: ref + downloadedSuffix))
-      }
-
-      // Preserve current custom image if not yet downloaded or in presets.
-      if let cur = currentAgent.image, !cur.isEmpty, !seen.contains(cur) {
-        seen.insert(cur)
-        options.append(.init(value: cur, title: cur + model.L(" (自定义)", " (Custom)")))
-      }
-
-      options.append(
-        .init(
-          value: Self.customImageSentinel,
-          title: model.L("自定义镜像…", "Custom Image…")
-        )
-      )
-      return options
-    }
-
-    private var imageBinding: Binding<String> {
-      Binding(
-        get: {
-          let raw = currentAgent.image ?? ""
-          return raw == SharedOptions.defaultImage ? "" : raw
-        },
-        set: { newValue in
-          if newValue == Self.customImageSentinel {
-            customImageDraft = currentAgent.image ?? ""
-            showCustomImageSheet = true
-            return
-          }
-          var s = currentSettings
-          var a = s.agent ?? ProjectSettings.AgentSettings()
-          a.image = newValue.isEmpty ? nil : newValue
-          s.agent = a
-          model.saveProjectSettings(s, workspacePath: workspace.path, toastMessage: model.L("镜像已更新", "Image updated"))
-        }
-      )
-    }
-
-    private var cpuBinding: Binding<Int> {
-      Binding(
-        get: { currentAgent.cpus ?? workspace.cpus ?? 4 },
-        set: { newValue in
-          var s = currentSettings
-          var a = s.agent ?? ProjectSettings.AgentSettings()
-          a.cpus = newValue
-          s.agent = a
-          model.saveProjectSettings(s, workspacePath: workspace.path)
-        }
-      )
-    }
-
-    private var memBinding: Binding<Int> {
-      Binding(
-        get: { currentAgent.memoryMiB ?? workspace.memoryMiB ?? 4096 },
-        set: { newValue in
-          var s = currentSettings
-          var a = s.agent ?? ProjectSettings.AgentSettings()
-          a.memoryMiB = newValue
-          s.agent = a
-          model.saveProjectSettings(s, workspacePath: workspace.path)
-        }
-      )
-    }
-
-    private var terminalBinding: Binding<String> {
-      Binding(
-        get: { model.terminals?.selectedTerminal ?? "terminal" },
-        set: { model.selectTerminal(id: $0) }
-      )
-    }
-
-    private var cpuDropdownOptions: [NativeDropdown<Int>.Option] {
-      let cur = cpuBinding.wrappedValue
-      var vals = [2, 4, 6, 8]
-      if !vals.contains(cur) { vals.append(cur); vals.sort() }
-      return vals.map { .init(value: $0, title: "\($0) CPU") }
-    }
-
-    private var memDropdownOptions: [NativeDropdown<Int>.Option] {
-      let cur = memBinding.wrappedValue
-      var vals = [2048, 4096, 8192, 16384]
-      if !vals.contains(cur) { vals.append(cur); vals.sort() }
-      return vals.map { mib in
-        let title = mib % 1024 == 0 ? "\(mib / 1024) GB" : "\(mib) MB"
-        return .init(value: mib, title: title)
-      }
-    }
-
-    private var terminalDropdownOptions: [NativeDropdown<String>.Option] {
-      var opts: [NativeDropdown<String>.Option] = []
-      var hasCopy = false
-      for t in model.terminals?.terminals ?? [] where t.installed {
-        if t.id == "copy" {
-          hasCopy = true
-          opts.append(.init(value: "copy", title: model.L("仅复制命令", "Copy Command")))
-        } else {
-          opts.append(.init(value: t.id, title: t.name))
-        }
-      }
-      if !hasCopy {
-        opts.append(.init(value: "copy", title: model.L("仅复制命令", "Copy Command")))
-      }
-      return opts
-    }
-
-    private var isolatedProfileSlug: String {
-      let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-      let cleaned = workspace.name.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
-      let slug = String(cleaned).trimmingCharacters(in: CharacterSet(charactersIn: "-")).lowercased()
-      return slug.isEmpty ? "workspace" : String(slug.prefix(32))
-    }
-
-    private var profileDropdownOptions: [NativeDropdown<String>.Option] {
-      var existing = (model.profiles?.profiles.map(\.name) ?? []).filter { $0 != "default" }
-      if let cur = currentAgent.profile, !cur.isEmpty, cur != "default", !existing.contains(cur) {
-        existing.append(cur)
-      }
-      var opts: [NativeDropdown<String>.Option] = [.init(value: "", title: "default")]
-      opts += existing.map { .init(value: $0, title: $0) }
-      let slug = isolatedProfileSlug
-      if !existing.contains(slug) {
-        opts.append(
-          .init(
-            value: "__create_isolated__",
-            title: model.L("＋ 新建独立账号 (\(slug))", "+ New Profile (\(slug))")
-          )
-        )
-      }
-      return opts
-    }
-
-    private var profileBinding: Binding<String> {
-      Binding(
-        get: {
-          let p = currentAgent.profile ?? ""
-          return p == "default" ? "" : p
-        },
-        set: { newValue in
-          var s = currentSettings
-          var a = s.agent ?? ProjectSettings.AgentSettings()
-          if newValue == "__create_isolated__" {
-            let slug = isolatedProfileSlug
-            model.createProfile(name: slug)
-            a.profile = slug
-          } else {
-            a.profile = newValue.isEmpty ? nil : newValue
-          }
-          s.agent = a
-          model.saveProjectSettings(
-            s,
-            workspacePath: workspace.path,
-            toastMessage: newValue == "__create_isolated__"
-              ? model.L("已创建并绑定独立账号 \(isolatedProfileSlug)", "Created and bound profile \(isolatedProfileSlug)")
-              : nil
-          )
-        }
-      )
     }
   }
 #endif

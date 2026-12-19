@@ -8,8 +8,8 @@
 
   enum MenuBarPopoverTab: String, CaseIterable, Identifiable {
     case monitor
-    case routing
     case workspaces
+    case routing
     case network
     var id: String { rawValue }
   }
@@ -30,6 +30,7 @@
   struct NativeMenuBarPopoverView: View {
     @Bindable var model: NativeAppModel
     let onOpenMainWindow: (NativeRoute?) -> Void
+    let onOpenPreferences: () -> Void
     let onPickWorkspace: () -> Void
     let onLaunchWorkspace: (String, String, String?) -> Void
     let onRestart: () -> Void
@@ -46,22 +47,27 @@
       model.monitorData?.totals
     }
 
-    private var runningSessions: [MonitorSessionItem] {
-      (model.monitorData?.sessions ?? []).filter { $0.status == "running" }
+    private var runningVMs: [VMInstanceSnapshot] {
+      model.vmSnapshot?.running ?? []
     }
 
-    private var orderedWorkspaces: [String] {
-      var list: [String] = []
-      if let current = model.workspaces?.currentWorkspace, !current.isEmpty {
-        list.append(current)
+    private var workspaceSummaries: [WorkspaceSummary] {
+      let all = model.workspaces?.workspaces ?? []
+      let current = model.workspaces?.currentWorkspace ?? ""
+      var ordered: [WorkspaceSummary] = []
+      if let curMatch = all.first(where: { $0.path == current }) {
+        ordered.append(curMatch)
       }
-      for ws in model.workspaces?.recentWorkspaces ?? [] where !list.contains(ws) {
-        list.append(ws)
+      for item in all where !ordered.contains(where: { $0.path == item.path }) {
+        ordered.append(item)
       }
-      return Array(list.prefix(6))
+      return Array(ordered.prefix(6))
     }
 
     private var proxyCountryCode: String? {
+      if let cc = model.proxyStatus?.cachedRouteCountryCode, !cc.isEmpty {
+        return cc.uppercased()
+      }
       if let cc = model.personaDetection?.countryCode, !cc.isEmpty {
         return cc.uppercased()
       }
@@ -81,7 +87,7 @@
       if let prof = model.project?.settings.agent?.profile, !prof.isEmpty {
         return prof
       }
-      return "default"
+      return model.activeProfileName
     }
 
     private var activeProfileQuotas: [String: AgentQuotaSnapshot] {
@@ -110,40 +116,42 @@
           .padding(.bottom, 10)
 
         if model.shouldShowUpdateBanner {
-          popoverUpdateStrip
+          updateStrip
             .padding(.horizontal, 14)
-            .padding(.bottom, 8)
+            .padding(.bottom, 9)
         }
 
         tabPicker
           .padding(.horizontal, 14)
           .padding(.bottom, 10)
 
+        Divider()
+
         ScrollView(.vertical, showsIndicators: false) {
-          VStack(spacing: 10) {
+          VStack(alignment: .leading, spacing: 10) {
             switch tab {
             case .monitor:
               monitorTabContent
-            case .routing:
-              routingTabContent
             case .workspaces:
               workspacesTabContent
+            case .routing:
+              routingTabContent
             case .network:
               networkTabContent
             }
           }
           .padding(.horizontal, 14)
-          .padding(.bottom, 12)
+          .padding(.vertical, 11)
         }
-        .frame(maxHeight: 430)
+        .frame(maxHeight: 440)
 
         Divider()
 
         footerBar
           .padding(.horizontal, 14)
-          .padding(.vertical, 9)
+          .padding(.vertical, 8)
       }
-      .frame(width: 360)
+      .frame(width: 376)
       .background(NativePalette.canvas)
       .onAppear {
         model.refreshMonitor()
@@ -151,7 +159,9 @@
         model.proxyStatus = model.service.getProxyStatus()
         model.syncLiveFlowSnapshot()
         model.setMenuBarLiveRoutingVisible(tab == .routing)
-        Task { await model.refreshAgentQuotas(profileName: activeQuotaProfileName) }
+        Task {
+          await model.refreshAgentQuotas(profileName: activeQuotaProfileName)
+        }
       }
       .onDisappear {
         model.setMenuBarLiveRoutingVisible(false)
@@ -161,84 +171,17 @@
       }
     }
 
-    // MARK: - Header
-
-    @ViewBuilder
-    private var popoverUpdateStrip: some View {
-      HStack(spacing: 8) {
-        if model.isInstallingUpdate {
-          ProgressView()
-            .controlSize(.mini)
-          Text(model.updateStageLabel())
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(NativePalette.textPrimary)
-            .lineLimit(1)
-          Spacer()
-        } else if let update = model.availableUpdate {
-          Image(systemName: "arrow.down.circle.fill")
-            .font(.system(size: 12))
-            .foregroundStyle(NativePalette.accent)
-          Text(model.L("新版本 \(update.displayVersion)", "Update \(update.displayVersion)"))
-            .font(.caption.weight(.medium))
-            .foregroundStyle(NativePalette.textPrimary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-          Spacer(minLength: 4)
-          Button(model.L("更新", "Update")) {
-            Task { await model.installAvailableUpdate() }
-          }
-          .buttonStyle(NativePrimaryButtonStyle())
-          .controlSize(.small)
-        }
-      }
-      .padding(.horizontal, 10)
-      .padding(.vertical, 6)
-      .background(NativePalette.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-      .overlay(
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-          .strokeBorder(NativePalette.accent.opacity(0.24), lineWidth: 1)
-      )
-    }
-
     private var headerBar: some View {
       HStack(spacing: 8) {
-        Text("ac")
-          .font(.system(size: 10, weight: .bold, design: .monospaced))
-          .foregroundStyle(.white)
-          .frame(width: 21, height: 21)
-          .background(
-            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-              .fill(Color(red: 0.13, green: 0.13, blue: 0.15))
-          )
-
+        AppMonogramBadge(size: 20)
         Text("agentc")
-          .font(.system(size: 14, weight: .semibold))
+          .font(.system(size: 13.5, weight: .semibold))
           .foregroundStyle(NativePalette.textPrimary)
+          .fixedSize()
 
-        if let running = totals?.runningSessions, running > 0 {
-          HStack(spacing: 4) {
-            Circle()
-              .fill(NativePalette.success)
-              .frame(width: 6, height: 6)
-            Text("\(running) VM")
-              .font(.caption2.monospacedDigit().weight(.semibold))
-              .foregroundStyle(NativePalette.success)
-          }
-          .padding(.horizontal, 6)
-          .padding(.vertical, 2)
-          .background(NativePalette.success.opacity(0.12), in: Capsule())
-        }
+        proxyStatusButton
 
-        if let cc = proxyCountryCode {
-          Text(cc)
-            .font(.caption2.monospaced().weight(.semibold))
-            .foregroundStyle(NativePalette.accent)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 2)
-            .background(NativePalette.accent.opacity(0.12), in: Capsule())
-        }
-
-        Spacer()
+        Spacer(minLength: 4)
 
         Button {
           model.refreshMonitor()
@@ -248,84 +191,197 @@
           }
         } label: {
           Image(systemName: "arrow.clockwise")
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(NativePalette.textTertiary)
-            .frame(width: 24, height: 24)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
+        .buttonStyle(NativeIconButtonStyle(compact: true))
         .help(model.L("刷新", "Refresh"))
 
         Button {
           onOpenMainWindow(nil)
         } label: {
-          Image(systemName: "arrow.up.forward.square")
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(NativePalette.textSecondary)
-            .frame(width: 24, height: 24)
-            .contentShape(Rectangle())
+          Image(systemName: "macwindow")
         }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .help(model.L("打开主窗口", "Open main window"))
+        .buttonStyle(NativeIconButtonStyle(compact: true))
+        .help(model.L("打开主窗口", "Open Main Window"))
+
+        Button {
+          onOpenPreferences()
+        } label: {
+          Image(systemName: "gearshape")
+        }
+        .buttonStyle(NativeIconButtonStyle(compact: true))
+        .help(model.L("设置 (⌘,)", "Settings (⌘,)"))
       }
     }
 
-    // MARK: - Segmented Tabs
+    private var proxyStatusButton: some View {
+      let enabled = model.proxyStatus?.enabled == true
+      let hasNodes = !(model.proxyStatus?.nodes.isEmpty ?? true)
+      let nodeName = model.proxyStatus?.selectedNode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let statusLabel: String = {
+        guard enabled else { return model.L("直连", "Direct") }
+        if let cc = proxyCountryCode, !nodeName.isEmpty {
+          return "\(cc) · \(nodeName)"
+        }
+        if let cc = proxyCountryCode {
+          return "\(cc) · Proxy"
+        }
+        if !nodeName.isEmpty {
+          return nodeName
+        }
+        return model.L("代理已开", "Proxy On")
+      }()
+
+      return Button {
+        if hasNodes {
+          model.updateProxy(enabled: !enabled)
+        } else {
+          onOpenMainWindow(.proxy)
+        }
+      } label: {
+        HStack(spacing: 4.5) {
+          NativeStatusDot(
+            color: enabled ? NativePalette.success : NativePalette.textTertiary,
+            size: 5.5
+          )
+          Text(statusLabel)
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .foregroundStyle(enabled ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: NativeMetrics.controlHeightSmall)
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            .strokeBorder(NativePalette.border, lineWidth: 1)
+        )
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+      .help(
+        hasNodes
+          ? model.L("点击快速开关全局代理", "Toggle global proxy")
+          : model.L("配置全局代理", "Configure global proxy")
+      )
+    }
+
+    @ViewBuilder
+    private var updateStrip: some View {
+      HStack(spacing: 8) {
+        if model.isInstallingUpdate {
+          ProgressView().controlSize(.mini)
+          Text(model.updateStageLabel())
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+          Spacer()
+        } else if let update = model.availableUpdate {
+          Image(systemName: "arrow.down.circle.fill")
+            .font(.caption)
+            .foregroundStyle(NativePalette.accent)
+          Text(model.L("新版本 \(update.displayVersion)", "Update \(update.displayVersion)"))
+            .font(.caption.weight(.medium))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+          Spacer()
+          Button(model.L("更新", "Update")) {
+            Task { await model.installAvailableUpdate() }
+          }
+          .buttonStyle(NativePrimaryButtonStyle(compact: true))
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 7)
+      .background(
+        NativePalette.accentSubtle,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+          .strokeBorder(NativePalette.accent.opacity(0.28), lineWidth: 1)
+      )
+    }
 
     private var tabPicker: some View {
-      HStack(spacing: 3) {
-        tabButton(.monitor, title: model.L("监控", "Monitor"))
-        tabButton(
+      HStack(spacing: 2) {
+        popoverTabButton(.monitor, title: model.L("监控", "Monitor"))
+        popoverTabButton(
+          .workspaces,
+          title: model.L("工作区", "Spaces"),
+          badgeCount: runningVMs.count,
+          badgeTint: NativePalette.success
+        )
+        popoverTabButton(
           .routing,
           title: model.L("路由", "Routing"),
           showLiveDot: model.liveFlowSnapshot.activeCount > 0
         )
-        tabButton(.workspaces, title: model.L("工作区", "Spaces"))
-        tabButton(.network, title: model.L("网络", "Network"))
+        popoverTabButton(.network, title: model.L("网络", "Network"))
       }
-      .padding(3)
-      .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+      .padding(2)
+      .frame(height: NativeMetrics.controlHeight)
+      .background(
+        NativePalette.surfaceSubtle,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
     }
 
-    private func tabButton(
+    private func popoverTabButton(
       _ target: MenuBarPopoverTab,
       title: String,
+      badgeCount: Int = 0,
+      badgeTint: Color = NativePalette.accent,
       showLiveDot: Bool = false
     ) -> some View {
       let selected = tab == target
       return Button {
-        withAnimation(.snappy(duration: 0.16)) {
+        NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
           tab = target
         }
       } label: {
         HStack(spacing: 4) {
           if showLiveDot {
-            Circle()
-              .fill(NativePalette.success)
-              .frame(width: 5, height: 5)
+            NativeStatusDot(color: NativePalette.success, size: 5)
           }
           Text(title)
             .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
             .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
             .lineLimit(1)
-            .minimumScaleFactor(0.85)
+          if badgeCount > 0 {
+            Text("\(badgeCount)")
+              .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+              .foregroundStyle(badgeTint)
+              .padding(.horizontal, 4)
+              .padding(.vertical, 0.5)
+              .background(
+                badgeTint.opacity(0.14),
+                in: RoundedRectangle(cornerRadius: 3)
+              )
+          }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 5)
+        .frame(height: NativeMetrics.controlHeight - 4)
         .background(
-          selected ? NativePalette.surface : Color.clear,
-          in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+          RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            .fill(selected ? NativePalette.surface : Color.clear)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
         )
         .contentShape(Rectangle())
-        .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
       }
       .buttonStyle(.plain)
       .focusEffectDisabled()
     }
-
-    // MARK: - Monitor Tab
 
     @ViewBuilder
     private var monitorTabContent: some View {
@@ -333,7 +389,6 @@
       let errCount = max(t?.errorCount ?? 0, model.monitorData?.errors.count ?? 0)
       let cachePct = Int(((model.monitorData?.modelHealth.cacheHitRatio ?? 0) * 100).rounded())
 
-      // Card 1: Single unified 3-column metrics strip
       popoverCard {
         HStack(spacing: 0) {
           metricCell(
@@ -342,7 +397,7 @@
             subtitle: formatCost(t?.estimatedCostUSD ?? 0),
             accent: NativePalette.textPrimary
           ) {
-            model.monitorSection = .overview
+            model.monitorTab = .usage
             onOpenMainWindow(.monitor)
           }
 
@@ -354,7 +409,7 @@
             subtitle: model.L("\(t?.toolCalls ?? 0) 工具", "\(t?.toolCalls ?? 0) tools"),
             accent: NativePalette.textPrimary
           ) {
-            model.monitorSection = .overview
+            model.monitorTab = .usage
             onOpenMainWindow(.monitor)
           }
 
@@ -366,17 +421,15 @@
             subtitle: errCount > 0 ? model.L("查看详情 ›", "Inspect ›") : model.L("正常", "Clean"),
             accent: errCount > 0 ? NativePalette.danger : NativePalette.success
           ) {
-            model.monitorSection = errCount > 0 ? .errors : .overview
+            model.monitorTab = errCount > 0 ? .diagnostics : .usage
             onOpenMainWindow(.monitor)
           }
         }
         .padding(.vertical, 10)
       }
 
-      // Card 2: Agent 5h / 7d remaining quotas
       agentQuotasCard
 
-      // Card 3: Magpie-style 24h usage bar chart
       #if canImport(Charts)
         usageChartCard
       #endif
@@ -387,16 +440,17 @@
       let isLoading = model.loadingQuotaProfiles.contains(activeQuotaProfileName)
       if !visibleQuotaSnapshots.isEmpty || isLoading {
         popoverCard {
-          VStack(alignment: .leading, spacing: 6) {
+          VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
               Text(model.L("剩余额度", "Quotas"))
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(NativePalette.textSecondary)
 
               if activeQuotaProfileName != "default" {
                 Text("· \(activeQuotaProfileName)")
-                  .font(.system(size: 10))
+                  .font(.system(size: 10, design: .monospaced))
                   .foregroundStyle(NativePalette.textTertiary)
+                  .lineLimit(1)
               }
 
               Spacer()
@@ -405,8 +459,7 @@
                 Task { await model.refreshAgentQuotas(profileName: activeQuotaProfileName, force: true) }
               } label: {
                 if isLoading {
-                  ProgressView()
-                    .controlSize(.mini)
+                  ProgressView().controlSize(.mini)
                 } else {
                   Image(systemName: "arrow.clockwise")
                     .font(.system(size: 10, weight: .medium))
@@ -421,14 +474,13 @@
 
             if visibleQuotaSnapshots.isEmpty {
               HStack(spacing: 5) {
-                ProgressView()
-                  .controlSize(.mini)
+                ProgressView().controlSize(.mini)
                 Text(model.L("查询中…", "Fetching…"))
                   .font(.system(size: 10.5))
                   .foregroundStyle(NativePalette.textTertiary)
               }
             } else {
-              VStack(spacing: 6) {
+              VStack(spacing: 7) {
                 ForEach(Array(visibleQuotaSnapshots.enumerated()), id: \.element.agentId) { idx, snap in
                   if idx > 0 { Divider().opacity(0.6) }
                   popoverQuotaAgentRow(snap)
@@ -436,8 +488,8 @@
               }
             }
           }
-          .padding(.horizontal, 11)
-          .padding(.vertical, 8)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 9)
         }
       }
     }
@@ -445,18 +497,17 @@
     private func popoverQuotaAgentRow(_ snap: AgentQuotaSnapshot) -> some View {
       let desc = KnownAgentDescriptor.descriptor(for: snap.agentId)
       return Button {
+        model.agentsTab = .agents
         onOpenMainWindow(.agents)
       } label: {
         VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 5) {
-            AgentBrandBadge(agentId: snap.agentId, size: 13)
+          HStack(spacing: 6) {
+            AgentBrandBadge(agentId: snap.agentId, size: 14)
             Text(desc.name)
               .font(.system(size: 11.5, weight: .medium))
               .foregroundStyle(NativePalette.textPrimary)
             if let plan = snap.planLabel, !plan.isEmpty {
-              Text(plan)
-                .font(.system(size: 10))
-                .foregroundStyle(NativePalette.textTertiary)
+              NativeBadge(text: plan, color: NativePalette.textSecondary)
             }
             Spacer()
             if snap.status == .proxyRequired {
@@ -483,10 +534,10 @@
               ForEach(snap.windows) { win in
                 let tint = quotaTint(for: win.remainingPercent)
                 let pctInt = Int(win.remainingPercent.rounded())
-                VStack(alignment: .leading, spacing: 2.5) {
-                  HStack(spacing: 3.5) {
+                VStack(alignment: .leading, spacing: 3) {
+                  HStack(spacing: 4) {
                     Text(win.label)
-                      .font(.system(size: 10, weight: .medium))
+                      .font(.system(size: 10, weight: .medium, design: .monospaced))
                       .foregroundStyle(NativePalette.textSecondary)
                     Text("\(pctInt)%")
                       .font(.system(size: 10, weight: .semibold).monospacedDigit())
@@ -508,14 +559,14 @@
 
                   GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                      Capsule()
-                        .fill(NativePalette.border.opacity(0.65))
-                      Capsule()
+                      RoundedRectangle(cornerRadius: 1.5)
+                        .fill(NativePalette.track)
+                      RoundedRectangle(cornerRadius: 1.5)
                         .fill(tint)
                         .frame(width: max(2.5, geo.size.width * CGFloat(win.remainingPercent / 100.0)))
                     }
                   }
-                  .frame(height: 2.5)
+                  .frame(height: 3)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
               }
@@ -531,8 +582,8 @@
     #if canImport(Charts)
       private var chartBarTint: Color {
         switch chartMetric {
-        case .tokens: return Color(red: 0.86, green: 0.45, blue: 0.06)
-        case .cost: return Color(red: 0.14, green: 0.62, blue: 0.36)
+        case .tokens: return NativePalette.seriesTokens
+        case .cost: return NativePalette.success
         case .requests: return NativePalette.accent
         }
       }
@@ -563,7 +614,16 @@
 
       private var usageChartCard: some View {
         let buckets = model.monitorData?.hourlyUsage ?? (0..<24).map {
-          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0, skillCalls: 0, mcpCalls: 0)
+          MonitorHourlyBucket(
+            hour: $0,
+            tokens: 0,
+            costUSD: 0,
+            requests: 0,
+            networkRequests: 0,
+            networkBytes: 0,
+            skillCalls: 0,
+            mcpCalls: 0
+          )
         }
         let maxVal = buckets.map(chartMetricValue).max() ?? 0
         let topModel = model.monitorData?.modelHealth.models.first
@@ -575,8 +635,8 @@
               chartMetricPill(.cost, label: model.L("费用", "Cost"))
               chartMetricPill(.requests, label: model.L("请求", "Reqs"))
               Spacer()
-              Text(model.L("近 24h", "24h"))
-                .font(.caption2)
+              Text("24h")
+                .font(.caption2.monospaced())
                 .foregroundStyle(NativePalette.textTertiary)
             }
 
@@ -586,21 +646,21 @@
                 BarMark(
                   x: .value("Hour", bucket.hour),
                   y: .value("Value", chartMetricValue(for: bucket)),
-                  width: .fixed(7)
+                  width: .fixed(7.5)
                 )
                 .foregroundStyle(
                   hoveredHour == nil || isHovered
                     ? chartBarTint
-                    : chartBarTint.opacity(0.35)
+                    : chartBarTint.opacity(0.32)
                 )
-                .cornerRadius(2.5)
+                .cornerRadius(2)
               }
 
               if let h = hoveredHour,
                 let bucket = buckets.first(where: { $0.hour == h })
               {
                 RuleMark(x: .value("Hovered", h))
-                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .foregroundStyle(NativePalette.borderStrong)
                   .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
                   .annotation(
                     position: .top,
@@ -627,7 +687,7 @@
             .chartYAxis {
               AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-                  .foregroundStyle(NativePalette.border.opacity(0.7))
+                  .foregroundStyle(NativePalette.border)
                 AxisValueLabel {
                   if let v = value.as(Double.self) {
                     Text(formatChartAxisValue(v))
@@ -662,16 +722,16 @@
                   }
               }
             }
-            .frame(height: 108)
+            .frame(height: 112)
 
             if let topModel {
               VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                  RoundedRectangle(cornerRadius: 2, style: .continuous)
+                  RoundedRectangle(cornerRadius: 2)
                     .fill(chartBarTint)
                     .frame(width: 7, height: 7)
                   Text(topModel.name)
-                    .font(.caption.weight(.medium))
+                    .font(.caption.monospaced())
                     .foregroundStyle(NativePalette.textPrimary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -686,9 +746,9 @@
                   .font(.caption.monospacedDigit().weight(.semibold))
                   .foregroundStyle(NativePalette.textPrimary)
                 }
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                RoundedRectangle(cornerRadius: 1.5)
                   .fill(chartBarTint)
-                  .frame(height: 3.5)
+                  .frame(height: 3)
               }
             }
           }
@@ -706,14 +766,14 @@
           primaryLabel = "Token"
           primaryValue = formatTokens(bucket.tokens)
           secondarySummary = model.L(
-            "\(formatCost(bucket.costUSD)) · \(bucket.requests) 次请求",
+            "\(formatCost(bucket.costUSD)) · \(bucket.requests) 次",
             "\(formatCost(bucket.costUSD)) · \(bucket.requests) reqs"
           )
         case .cost:
           primaryLabel = model.L("费用", "Cost")
           primaryValue = formatCost(bucket.costUSD)
           secondarySummary = model.L(
-            "\(formatTokens(bucket.tokens)) · \(bucket.requests) 次请求",
+            "\(formatTokens(bucket.tokens)) · \(bucket.requests) 次",
             "\(formatTokens(bucket.tokens)) · \(bucket.requests) reqs"
           )
         case .requests:
@@ -723,12 +783,12 @@
         }
 
         return VStack(alignment: .leading, spacing: 5) {
-          Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+          Text(String(format: "%02d:00 - %02d:59", bucket.hour, bucket.hour))
             .font(.caption2.weight(.semibold).monospacedDigit())
             .foregroundStyle(NativePalette.textPrimary)
 
           HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
+            RoundedRectangle(cornerRadius: 1.5)
               .fill(chartBarTint)
               .frame(width: 6, height: 6)
             Text(primaryLabel)
@@ -754,19 +814,22 @@
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .frame(minWidth: 158)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 0.6)
+        .frame(minWidth: 156)
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
         )
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            .strokeBorder(NativePalette.borderStrong, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
       }
 
       private func chartMetricPill(_ metric: PopoverChartMetric, label: String) -> some View {
         let selected = chartMetric == metric
         return Button {
-          withAnimation(.snappy(duration: 0.14)) {
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
             chartMetric = metric
           }
         } label: {
@@ -777,11 +840,11 @@
             .padding(.vertical, 3)
             .background(
               selected ? NativePalette.surfaceSubtle : Color.clear,
-              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
             )
             .overlay(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
             )
             .contentShape(Rectangle())
         }
@@ -790,7 +853,209 @@
       }
     #endif
 
-    // MARK: - Live Routing Tab
+    @ViewBuilder
+    private var workspacesTabContent: some View {
+      if !runningVMs.isEmpty {
+        runningSandboxesSection
+      }
+      workspacesQuickLaunchSection
+    }
+
+    private func workspaceDisplayName(for wsPath: String, fallback: String) -> String {
+      let norm = URL(fileURLWithPath: wsPath).standardizedFileURL.path
+      if let match = model.workspaces?.workspaces.first(where: {
+        URL(fileURLWithPath: $0.path).standardizedFileURL.path == norm
+      }), !match.name.isEmpty {
+        return match.name
+      }
+      return fallback
+    }
+
+    private var runningSandboxesSection: some View {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text(model.L("沙箱", "Sandboxes"))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(NativePalette.textSecondary)
+          Spacer()
+          Button(model.L("详情", "Inspect")) {
+            onOpenMainWindow(.sandboxes)
+          }
+          .buttonStyle(.plain)
+          .font(.caption2.weight(.medium))
+          .foregroundStyle(NativePalette.accent)
+        }
+
+        popoverCard {
+          VStack(spacing: 0) {
+            ForEach(Array(runningVMs.enumerated()), id: \.element.sessionId) { idx, vm in
+              if idx > 0 { Divider().padding(.leading, 43) }
+              HStack(spacing: 9) {
+                ZStack(alignment: .bottomTrailing) {
+                  AgentBrandBadge(agentId: vm.primaryAgent, size: 24)
+                  NativeStatusDot(
+                    color: vm.staleReason != nil ? NativePalette.warning : NativePalette.success,
+                    size: 6
+                  )
+                  .background(
+                    Circle()
+                      .fill(NativePalette.surface)
+                      .frame(width: 9, height: 9)
+                  )
+                  .offset(x: 2, y: 2)
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                  Text(workspaceDisplayName(for: vm.workspacePath, fallback: vm.workspaceName))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(NativePalette.textPrimary)
+                    .lineLimit(1)
+                  Text(compactVMMeta(vm))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button("Shell") {
+                  onLaunchWorkspace(vm.workspacePath, "sh", nil)
+                }
+                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+                .fixedSize(horizontal: true, vertical: false)
+
+                Button(model.L("停止", "Stop")) {
+                  model.stopVM(sessionId: vm.sessionId)
+                }
+                .buttonStyle(NativeDestructiveButtonStyle(compact: true))
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(model.stoppingSessionIDs.contains(vm.sessionId))
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 8)
+            }
+          }
+        }
+      }
+    }
+
+    private var workspacesQuickLaunchSection: some View {
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text(model.L("工作区", "Workspaces"))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(NativePalette.textSecondary)
+          Spacer()
+          Button {
+            onPickWorkspace()
+          } label: {
+            HStack(spacing: 3) {
+              Image(systemName: "plus")
+                .font(.system(size: 9.5, weight: .bold))
+              Text(model.L("添加项目…", "Add Folder…"))
+                .font(.caption2.weight(.medium))
+            }
+            .foregroundStyle(NativePalette.accent)
+          }
+          .buttonStyle(.plain)
+        }
+
+        popoverCard {
+          VStack(spacing: 0) {
+            if workspaceSummaries.isEmpty {
+              VStack(spacing: 8) {
+                Text(model.L("尚未添加项目目录", "No workspaces added"))
+                  .font(.caption)
+                  .foregroundStyle(NativePalette.textSecondary)
+                Button(model.L("添加项目…", "Choose Folder…")) {
+                  onPickWorkspace()
+                }
+                .buttonStyle(NativePrimaryButtonStyle(compact: true))
+              }
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 18)
+            } else {
+              ForEach(Array(workspaceSummaries.enumerated()), id: \.element.path) { idx, ws in
+                if idx > 0 { Divider().padding(.leading, 43) }
+                popoverWorkspaceRow(ws)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    private func popoverWorkspaceRow(_ ws: WorkspaceSummary) -> some View {
+      let normPath = URL(fileURLWithPath: ws.path).standardizedFileURL.path
+      let isRunning = model.runningWorkspaceSet.contains(normPath) || model.runningWorkspaceSet.contains(ws.path)
+      let defaultAgent = ws.defaultAgent
+
+      return HStack(spacing: 9) {
+        ZStack(alignment: .bottomTrailing) {
+          WorkspaceIconBadge(icon: ws.icon, colorToken: ws.iconColor, size: 24)
+          if isRunning {
+            NativeStatusDot(color: NativePalette.success, size: 6)
+              .background(
+                Circle()
+                  .fill(NativePalette.surface)
+                  .frame(width: 9, height: 9)
+              )
+              .offset(x: 2, y: 2)
+          }
+        }
+
+        VStack(alignment: .leading, spacing: 1.5) {
+          Text(ws.name)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+          Text(model.shortenPath(ws.path))
+            .font(.system(size: 10, design: .monospaced))
+            .foregroundStyle(NativePalette.textTertiary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+        }
+
+        Spacer(minLength: 4)
+
+        NativeMenuButton(compact: true) {
+          var entries: [NativeMenuEntry] = model.orderedAgents.map { agent in
+            .item(
+              model.L("启动 \(agent.name)", "Launch \(agent.name)"),
+              checked: agent.id == defaultAgent,
+              image: AgentBrandIcon.nsImage(for: agent.id, size: 14)
+            ) {
+              onLaunchWorkspace(ws.path, "run", agent.id)
+            }
+          }
+          entries.append(.divider)
+          entries.append(
+            .item(
+              model.L("打开容器 Shell", "Open Container Shell"),
+              systemImage: "apple.terminal"
+            ) {
+              onLaunchWorkspace(ws.path, "sh", nil)
+            }
+          )
+          return entries
+        } label: {
+          HStack(spacing: 4) {
+            AgentBrandBadge(agentId: defaultAgent, size: 14)
+            Image(systemName: "chevron.down")
+              .font(.system(size: 8.5, weight: .semibold))
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+        }
+
+        Button(model.L("启动", "Launch")) {
+          onLaunchWorkspace(ws.path, "run", defaultAgent)
+        }
+        .buttonStyle(NativePrimaryButtonStyle(compact: true))
+        .fixedSize(horizontal: true, vertical: false)
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 8)
+    }
 
     @ViewBuilder
     private var routingTabContent: some View {
@@ -820,19 +1085,19 @@
 
       return popoverCard {
         VStack(alignment: .leading, spacing: 8) {
-          // Header controls
           HStack(spacing: 6) {
-            HStack(spacing: 4) {
-              Circle()
-                .fill(statusColor)
-                .frame(width: 6, height: 6)
+            HStack(spacing: 4.5) {
+              NativeStatusDot(color: statusColor, size: 5.5)
               Text(statusText)
                 .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(NativePalette.textPrimary)
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(NativePalette.surfaceSubtle, in: Capsule())
+            .background(
+              NativePalette.surfaceSubtle,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            )
 
             Spacer(minLength: 4)
 
@@ -842,13 +1107,9 @@
               Image(systemName: model.liveFlowPaused ? "play.fill" : "pause.fill")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(model.liveFlowPaused ? NativePalette.accent : NativePalette.textSecondary)
-                .frame(width: 22, height: 22)
-                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .help(model.liveFlowPaused ? model.L("恢复实时流", "Resume live stream") : model.L("暂停实时流", "Pause live stream"))
+            .buttonStyle(NativeIconButtonStyle(bordered: true, compact: true))
+            .help(model.liveFlowPaused ? model.L("恢复实时流", "Resume") : model.L("暂停实时流", "Pause"))
 
             Button {
               model.liveFlowPrivacyMask.toggle()
@@ -856,31 +1117,22 @@
               Image(systemName: model.liveFlowPrivacyMask ? "eye.slash.fill" : "eye")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(model.liveFlowPrivacyMask ? NativePalette.accent : NativePalette.textSecondary)
-                .frame(width: 22, height: 22)
-                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .buttonStyle(NativeIconButtonStyle(bordered: true, compact: true))
             .help(model.L("隐私脱敏", "Privacy mask"))
 
             Button {
-              model.routingSection = .live
+              model.routingTab = .live
               onOpenMainWindow(.routing)
             } label: {
               Image(systemName: "arrow.up.forward.square")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(NativePalette.textSecondary)
-                .frame(width: 22, height: 22)
-                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
-            .help(model.L("在主窗口展开实时路由", "Open full live routing"))
+            .buttonStyle(NativeIconButtonStyle(bordered: true, compact: true))
+            .help(model.L("在主窗口展开", "Open in main window"))
           }
 
-          // Compact channel filter strip
           HStack(spacing: 4) {
             popoverLiveChannelPill(.all, label: model.L("全部", "All"))
             popoverLiveChannelPill(.networkAndDNS, label: model.L("网络·DNS", "Net·DNS"))
@@ -889,38 +1141,32 @@
             Spacer()
           }
 
-          // Mini 3-column minimalist stage
           HStack(alignment: .center, spacing: 0) {
-            // Left: Sources
             VStack(spacing: 5) {
               if visibleSources.isEmpty {
                 popoverMiniEmptyNode(model.L("等待会话", "No VM"))
               } else {
                 ForEach(visibleSources) { src in
-                  popoverMiniSourceNode(
-                    src,
-                    isFocused: focused?.sourceKey == src.id
-                  )
+                  popoverMiniSourceNode(src, isFocused: focused?.sourceKey == src.id)
                 }
               }
             }
-            .frame(width: 82)
+            .frame(width: 90)
 
-            Spacer(minLength: 18)
+            Spacer(minLength: 16)
 
-            // Center: Sleek compact Hub pill
             VStack(spacing: 3) {
               Text("ac")
                 .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                 .foregroundStyle(snap.activeCount > 0 ? NativePalette.primaryFg : NativePalette.textPrimary)
                 .frame(width: 22, height: 22)
                 .background(
-                  RoundedRectangle(cornerRadius: 6, style: .continuous)
+                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                     .fill(snap.activeCount > 0 ? NativePalette.primaryBg : NativePalette.surface)
                 )
                 .overlay(
-                  RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(snap.activeCount > 0 ? Color.clear : NativePalette.borderStrong, lineWidth: 0.6)
+                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                    .strokeBorder(snap.activeCount > 0 ? Color.clear : NativePalette.borderStrong, lineWidth: 0.75)
                 )
               Text(snap.activeCount > 0 ? "\(snap.activeCount)" : "Hub")
                 .font(.system(size: 9, weight: .semibold).monospacedDigit())
@@ -929,37 +1175,43 @@
             .padding(.horizontal, 6)
             .padding(.vertical, 7)
             .frame(width: 44)
-            .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(
+              NativePalette.surface,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            )
             .overlay(
-              RoundedRectangle(cornerRadius: 9, style: .continuous)
+              RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
                 .strokeBorder(
                   snap.activeCount > 0 ? NativePalette.accent.opacity(0.45) : NativePalette.border,
-                  lineWidth: snap.activeCount > 0 ? 1.0 : 0.6
+                  lineWidth: snap.activeCount > 0 ? 1.0 : 0.75
                 )
             )
             .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { ["live-hub": $0] }
 
-            Spacer(minLength: 18)
+            Spacer(minLength: 16)
 
-            // Right: Targets
             VStack(spacing: 5) {
               if visibleTargets.isEmpty {
                 popoverMiniEmptyNode(model.L("等待目标", "No target"))
               } else {
                 ForEach(visibleTargets) { target in
-                  popoverMiniTargetNode(
-                    target,
-                    isFocused: focused?.targetKey == target.id
-                  )
+                  popoverMiniTargetNode(target, isFocused: focused?.targetKey == target.id)
                 }
               }
             }
-            .frame(width: 98)
+            .frame(width: 108)
           }
           .padding(.vertical, 10)
           .padding(.horizontal, 6)
-          .frame(minHeight: 114)
-          .background(NativePalette.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+          .frame(minHeight: 116)
+          .background(
+            NativePalette.canvas.opacity(0.75),
+            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+              .strokeBorder(NativePalette.border, lineWidth: 0.75)
+          )
           .overlayPreferenceValue(LiveRoutingAnchorKey.self) { anchors in
             LiveRoutingParticleCanvas(
               anchors: anchors,
@@ -972,10 +1224,9 @@
             )
           }
 
-          // Live narration + 3 compact counters
           VStack(alignment: .leading, spacing: 5) {
             let rawCaption = snap.caption.isEmpty
-              ? model.L("等待新请求流进入实时舞台…", "Waiting for live requests…")
+              ? model.L("等待新请求进入实时路由…", "Waiting for live requests…")
               : snap.caption
             let displayCaption = model.liveFlowPrivacyMask
               ? LiveFlowPrivacyMask.maskText(rawCaption)
@@ -987,7 +1238,7 @@
               .lineLimit(1)
               .truncationMode(.middle)
 
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
               popoverLiveMiniStat(
                 value: "\(snap.totalRequests)",
                 label: model.L("请求", "Total"),
@@ -1039,7 +1290,7 @@
               .focusEffectDisabled()
             }
             Button {
-              model.routingSection = .live
+              model.routingTab = .live
               onOpenMainWindow(.routing)
             } label: {
               Text(model.L("完整视图 ›", "Full View ›"))
@@ -1059,7 +1310,7 @@
               Image(systemName: "waveform.path.ecg")
                 .font(.system(size: 11))
                 .foregroundStyle(NativePalette.textTertiary)
-              Text(model.L("新启动的沙箱请求会实时出现在这里", "Requests from new sandboxes will stream here live"))
+              Text(model.L("暂无实时请求", "No live flows yet"))
                 .font(.system(size: 11))
                 .foregroundStyle(NativePalette.textTertiary)
               Spacer()
@@ -1097,31 +1348,31 @@
 
       return VStack(alignment: .leading, spacing: 5) {
         Button {
-          withAnimation(.snappy(duration: 0.14)) {
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
             model.pinnedLiveFlowID = isPinned ? nil : rec.id
             model.syncLiveFlowSnapshot()
           }
         } label: {
           HStack(spacing: 6) {
-            Circle()
-              .fill(pColor)
-              .frame(width: 5.5, height: 5.5)
+            NativeStatusDot(color: pColor, size: 5.5)
 
             Text(popoverChannelShortLabel(rec.channel))
               .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
               .foregroundStyle(NativePalette.textSecondary)
-              .padding(.horizontal, 4)
+              .frame(width: 34)
               .padding(.vertical, 1.5)
-              .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                  .stroke(NativePalette.border, lineWidth: 0.5)
+              .background(
+                NativePalette.surfaceSubtle,
+                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
               )
-              .frame(width: 32)
+              .overlay(
+                RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                  .strokeBorder(NativePalette.border, lineWidth: 0.75)
+              )
 
             VStack(alignment: .leading, spacing: 1) {
               Text(displayTarget)
-                .font(.system(size: 11, weight: .medium).monospaced())
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
                 .foregroundStyle(NativePalette.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1154,6 +1405,7 @@
               .font(.system(size: 10, weight: .semibold).monospacedDigit())
               .foregroundStyle(rec.isFailedOrBlocked ? NativePalette.danger : NativePalette.textSecondary)
               .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
           }
           .contentShape(Rectangle())
         }
@@ -1162,7 +1414,6 @@
 
         if isPinned {
           VStack(alignment: .leading, spacing: 5) {
-            // Hop-by-hop mini path
             ScrollView(.horizontal, showsIndicators: false) {
               HStack(spacing: 4) {
                 popoverMiniHopChip(rec.sourceLabel, tint: NativePalette.accent)
@@ -1214,7 +1465,10 @@
               }
               .padding(.horizontal, 7)
               .padding(.vertical, 5)
-              .background(NativePalette.surfaceSubtle.opacity(0.8), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+              .background(
+                NativePalette.surfaceCode,
+                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              )
             }
 
             HStack(spacing: 8) {
@@ -1231,7 +1485,7 @@
               Spacer()
               if !rec.isActive {
                 Button {
-                  model.routingSection = .live
+                  model.routingTab = .live
                   onOpenMainWindow(.routing)
                   model.startLiveReplay(from: rec)
                 } label: {
@@ -1244,7 +1498,10 @@
                   .foregroundStyle(NativePalette.accent)
                   .padding(.horizontal, 7)
                   .padding(.vertical, 2.5)
-                  .background(NativePalette.accent.opacity(0.11), in: Capsule())
+                  .background(
+                    NativePalette.accentSubtle,
+                    in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                  )
                 }
                 .buttonStyle(.plain)
                 .focusEffectDisabled()
@@ -1257,7 +1514,7 @@
       }
       .padding(.horizontal, 11)
       .padding(.vertical, 7)
-      .background(isPinned ? NativePalette.accent.opacity(0.05) : Color.clear)
+      .background(isPinned ? NativePalette.accentSubtle.opacity(0.55) : Color.clear)
     }
 
     private func popoverLiveChannelPill(_ filter: LiveFlowChannelFilter, label: String) -> some View {
@@ -1272,11 +1529,11 @@
           .padding(.vertical, 2.5)
           .background(
             selected ? NativePalette.surfaceSubtle : Color.clear,
-            in: RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
           )
           .overlay(
-            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-              .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
           )
           .contentShape(Rectangle())
       }
@@ -1289,9 +1546,7 @@
         ? NativePalette.accent
         : (src.isRunningVM ? NativePalette.success : NativePalette.textTertiary.opacity(0.45))
       return HStack(spacing: 5) {
-        Circle()
-          .fill(dotColor)
-          .frame(width: 5, height: 5)
+        NativeStatusDot(color: dotColor, size: 5)
         Text(src.label)
           .font(.system(size: 10, weight: isFocused ? .semibold : .medium))
           .foregroundStyle(NativePalette.textPrimary)
@@ -1302,10 +1557,16 @@
       .padding(.horizontal, 6)
       .padding(.vertical, 5)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-          .strokeBorder(isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: isFocused ? 0.9 : 0.6)
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+          .strokeBorder(
+            isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border,
+            lineWidth: isFocused ? 1.0 : 0.75
+          )
       )
       .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [src.id: $0] }
     }
@@ -1323,11 +1584,9 @@
         return NativePalette.textTertiary.opacity(0.4)
       }()
       return HStack(spacing: 4.5) {
-        Circle()
-          .fill(dotColor)
-          .frame(width: 4.5, height: 4.5)
+        NativeStatusDot(color: dotColor, size: 4.5)
         Text(displayLabel)
-          .font(.system(size: 9.5, weight: isFocused ? .semibold : .medium).monospaced())
+          .font(.system(size: 9.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(1)
           .truncationMode(.middle)
@@ -1336,10 +1595,16 @@
       .padding(.horizontal, 6)
       .padding(.vertical, 4.5)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-          .strokeBorder(isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: isFocused ? 0.9 : 0.6)
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+          .strokeBorder(
+            isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border,
+            lineWidth: isFocused ? 1.0 : 0.75
+          )
       )
       .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [target.id: $0] }
     }
@@ -1351,10 +1616,13 @@
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
-        .background(NativePalette.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        .background(
+          NativePalette.surface.opacity(0.6),
+          in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+        )
         .overlay(
-          RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-            .strokeBorder(NativePalette.border, style: StrokeStyle(lineWidth: 0.6, dash: [3, 2]))
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            .strokeBorder(NativePalette.border, style: StrokeStyle(lineWidth: 0.75, dash: [3, 2]))
         )
     }
 
@@ -1375,7 +1643,10 @@
         .foregroundStyle(tint)
         .padding(.horizontal, 5)
         .padding(.vertical, 2)
-        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .background(
+          tint.opacity(0.11),
+          in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+        )
     }
 
     private func popoverChannelShortLabel(_ channel: LiveFlowChannel) -> String {
@@ -1387,15 +1658,6 @@
       }
     }
 
-    private func popoverChannelColor(_ channel: LiveFlowChannel) -> Color {
-      switch channel {
-      case .network: return NativePalette.accent
-      case .dns: return Color(nsColor: .systemTeal)
-      case .mcp: return Color(nsColor: .systemIndigo)
-      case .hostBridge: return Color(nsColor: .systemOrange)
-      }
-    }
-
     private func popoverPhaseColor(_ phase: LiveFlowPhase) -> Color {
       switch phase {
       case .started, .forwarding: return NativePalette.accent
@@ -1403,167 +1665,6 @@
       case .blocked, .failed: return NativePalette.danger
       }
     }
-
-    private func popoverSourceAccent(_ idx: Int) -> Color {
-      let palette: [Color] = [
-        NativePalette.accent,
-        Color(nsColor: .systemIndigo),
-        Color(nsColor: .systemTeal),
-        Color(nsColor: .systemOrange),
-        Color(nsColor: .systemPurple),
-        Color(nsColor: .systemPink),
-      ]
-      return palette[idx % palette.count]
-    }
-
-    // MARK: - Workspaces Tab
-
-    private func workspaceDisplayName(for wsPath: String) -> String {
-      if let item = model.workspaces?.workspaces.first(where: { $0.path == wsPath }),
-        !item.name.isEmpty
-      {
-        return item.name
-      }
-      return URL(fileURLWithPath: wsPath).lastPathComponent
-    }
-
-    private func workspaceDefaultAgentId(for wsPath: String) -> String {
-      let cachedConfigs = model.projectCache[wsPath]?.settings.agent?.configurations
-      let activeConfigs = model.project?.workspacePath == wsPath ? model.project?.settings.agent?.configurations : nil
-      let configs = cachedConfigs ?? activeConfigs ?? []
-      let knownIds = Set(model.orderedAgents.map(\.id))
-      return configs.last(where: { knownIds.contains($0) }) ?? model.orderedAgents.first?.id ?? "claude"
-    }
-
-    @ViewBuilder
-    private var workspacesTabContent: some View {
-      popoverCard {
-        VStack(spacing: 0) {
-          if orderedWorkspaces.isEmpty {
-            HStack {
-              Text(model.L("暂无工作区", "No workspaces yet"))
-                .font(.caption)
-                .foregroundStyle(NativePalette.textSecondary)
-              Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-          } else {
-            ForEach(Array(orderedWorkspaces.enumerated()), id: \.element) { idx, wsPath in
-              if idx > 0 { Divider().padding(.leading, 12) }
-              let name = workspaceDisplayName(for: wsPath)
-              let isRunning = model.runningWorkspaceSet.contains(
-                URL(fileURLWithPath: wsPath).standardizedFileURL.path)
-              let defaultAgentId = workspaceDefaultAgentId(for: wsPath)
-              HStack(spacing: 8) {
-                Circle()
-                  .fill(isRunning ? NativePalette.success : NativePalette.textTertiary.opacity(0.45))
-                  .frame(width: 7, height: 7)
-
-                Text(name)
-                  .font(.callout.weight(.medium))
-                  .foregroundStyle(NativePalette.textPrimary)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-
-                if isRunning {
-                  Text(model.L("运行中", "Running"))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(NativePalette.success)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(NativePalette.success.opacity(0.1), in: Capsule())
-                }
-
-                Spacer(minLength: 6)
-
-                HStack(spacing: 0) {
-                  Button {
-                    onLaunchWorkspace(wsPath, "run", defaultAgentId)
-                  } label: {
-                    HStack(spacing: 5) {
-                      AgentBrandBadge(agentId: defaultAgentId, size: 15)
-                      Text(model.L("启动", "Launch"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(NativePalette.textPrimary)
-                    }
-                    .padding(.horizontal, 9)
-                    .frame(height: 26)
-                    .contentShape(Rectangle())
-                  }
-                  .buttonStyle(.plain)
-                  .focusEffectDisabled()
-
-                  Divider().frame(height: 14)
-
-                  Menu {
-                    ForEach(model.orderedAgents) { agent in
-                      Button {
-                        onLaunchWorkspace(wsPath, "run", agent.id)
-                      } label: {
-                        Label {
-                          Text(agent.name)
-                        } icon: {
-                          Image(nsImage: AgentBrandIcon.nsImage(for: agent.id, size: 15))
-                            .renderingMode(.original)
-                        }
-                      }
-                    }
-                    Divider()
-                    Button {
-                      onLaunchWorkspace(wsPath, "sh", nil)
-                    } label: {
-                      Label(model.L("打开终端", "Open Shell"), systemImage: "apple.terminal")
-                    }
-                  } label: {
-                    Image(systemName: "chevron.down")
-                      .font(.system(size: 9, weight: .semibold))
-                      .foregroundStyle(NativePalette.textSecondary)
-                      .frame(width: 22, height: 26)
-                      .contentShape(Rectangle())
-                  }
-                  .menuStyle(.borderlessButton)
-                  .menuIndicator(.hidden)
-                  .focusEffectDisabled()
-                  .fixedSize()
-                }
-                .background(NativePalette.surfaceSubtle, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                  RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(NativePalette.border, lineWidth: 0.8)
-                )
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 9)
-              .help(wsPath)
-            }
-          }
-
-          Divider()
-
-          Button {
-            onPickWorkspace()
-          } label: {
-            HStack(spacing: 6) {
-              Image(systemName: "plus")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(NativePalette.textSecondary)
-              Text(model.L("选择其他目录…", "Choose Folder…"))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(NativePalette.textSecondary)
-              Spacer()
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .focusEffectDisabled()
-        }
-      }
-    }
-
-    // MARK: - Network Tab
 
     private struct MergedDomainStat: Identifiable {
       let host: String
@@ -1591,61 +1692,69 @@
         }
     }
 
-    private func formatCompactBytes(_ bytes: Int) -> String {
-      if bytes >= 1_073_741_824 {
-        return String(format: "%.1f GB", Double(bytes) / 1_073_741_824)
-      }
-      if bytes >= 1_048_576 {
-        return String(format: "%.1f MB", Double(bytes) / 1_048_576)
-      }
-      if bytes >= 1_024 {
-        return String(format: "%.0f KB", Double(bytes) / 1_024)
-      }
-      return "\(bytes) B"
-    }
-
     @ViewBuilder
     private var networkTabContent: some View {
       let proxyOn = model.proxyStatus?.enabled == true
+      let hasNodes = !(model.proxyStatus?.nodes.isEmpty ?? true)
 
-      // Card 1: Clickable proxy status card (opens Network Proxy settings)
-      Button {
-        onOpenMainWindow(.proxy)
-      } label: {
-        popoverCard {
-          HStack(spacing: 10) {
-            Circle()
-              .fill(proxyOn ? NativePalette.success : NativePalette.textTertiary)
-              .frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 2) {
-              Text(proxyOn ? model.L("全局网络代理已开启", "Global Proxy Enabled") : model.L("全局网络代理未开启", "Global Proxy Disabled"))
-                .font(.callout.weight(.medium))
+      popoverCard {
+        HStack(spacing: 10) {
+          NativeStatusDot(
+            color: proxyOn ? NativePalette.success : NativePalette.textTertiary,
+            size: 7
+          )
+
+          VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+              Text(model.L("全局代理", "Global Proxy"))
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(NativePalette.textPrimary)
-              if proxyOn, let node = model.proxyStatus?.selectedNode, !node.isEmpty {
-                let landing = model.proxyStatus?.landingProxy ?? ""
-                Text(landing.isEmpty ? node : "\(node) → \(landing)")
-                  .font(.caption2)
-                  .foregroundStyle(NativePalette.textSecondary)
-                  .lineLimit(1)
+              if let cc = proxyCountryCode {
+                NativeBadge(text: cc, color: proxyOn ? NativePalette.accent : NativePalette.textSecondary)
               }
             }
-            Spacer()
-            if let cc = proxyCountryCode {
-              NativeBadge(text: cc, color: NativePalette.accent)
+            if proxyOn, let node = model.proxyStatus?.selectedNode, !node.isEmpty {
+              let landing = model.proxyStatus?.landingProxy ?? ""
+              Text(landing.isEmpty ? node : "\(node) → \(landing)")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(NativePalette.textSecondary)
+                .lineLimit(1)
+            } else {
+              Text(
+                hasNodes
+                  ? model.L("已关闭 · 直连", "Off · Direct")
+                  : model.L("未导入节点", "No nodes configured")
+              )
+              .font(.system(size: 10.5))
+              .foregroundStyle(NativePalette.textSecondary)
             }
-            Image(systemName: "chevron.right")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(NativePalette.textTertiary)
           }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 10)
-          .contentShape(Rectangle())
-        }
-      }
-      .buttonStyle(.plain)
-      .focusEffectDisabled()
 
-      // Card 2: 24h network activity chart + top 3 deduplicated domains
+          Spacer(minLength: 6)
+
+          Button(model.L("配置", "Configure")) {
+            onOpenMainWindow(.proxy)
+          }
+          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+          .fixedSize(horizontal: true, vertical: false)
+
+          if hasNodes {
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { proxyOn },
+                set: { model.updateProxy(enabled: $0) }
+              )
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+          }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+      }
+
       #if canImport(Charts)
         networkChartCard
       #endif
@@ -1655,7 +1764,7 @@
       private var networkBarTint: Color {
         switch networkMetric {
         case .requests: return NativePalette.accent
-        case .bytes: return Color(red: 0.08, green: 0.56, blue: 0.68)
+        case .bytes: return NativePalette.info
         }
       }
 
@@ -1680,7 +1789,16 @@
 
       private var networkChartCard: some View {
         let buckets = model.monitorData?.hourlyUsage ?? (0..<24).map {
-          MonitorHourlyBucket(hour: $0, tokens: 0, costUSD: 0, requests: 0, networkRequests: 0, networkBytes: 0, skillCalls: 0, mcpCalls: 0)
+          MonitorHourlyBucket(
+            hour: $0,
+            tokens: 0,
+            costUSD: 0,
+            requests: 0,
+            networkRequests: 0,
+            networkBytes: 0,
+            skillCalls: 0,
+            mcpCalls: 0
+          )
         }
         let maxVal = buckets.map(networkMetricValue).max() ?? 0
         let totalReqs = buckets.reduce(0) { $0 + $1.networkRequests }
@@ -1711,21 +1829,21 @@
                 BarMark(
                   x: .value("Hour", bucket.hour),
                   y: .value("Value", networkMetricValue(for: bucket)),
-                  width: .fixed(7)
+                  width: .fixed(7.5)
                 )
                 .foregroundStyle(
                   hoveredNetworkHour == nil || isHovered
                     ? networkBarTint
-                    : networkBarTint.opacity(0.35)
+                    : networkBarTint.opacity(0.32)
                 )
-                .cornerRadius(2.5)
+                .cornerRadius(2)
               }
 
               if let h = hoveredNetworkHour,
                 let bucket = buckets.first(where: { $0.hour == h })
               {
                 RuleMark(x: .value("Hovered", h))
-                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .foregroundStyle(NativePalette.borderStrong)
                   .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
                   .annotation(
                     position: .top,
@@ -1752,7 +1870,7 @@
             .chartYAxis {
               AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-                  .foregroundStyle(NativePalette.border.opacity(0.7))
+                  .foregroundStyle(NativePalette.border)
                 AxisValueLabel {
                   if let v = value.as(Double.self) {
                     Text(formatNetworkAxisValue(v))
@@ -1787,7 +1905,7 @@
                   }
               }
             }
-            .frame(height: 98)
+            .frame(height: 102)
 
             if !topDomains.isEmpty {
               VStack(alignment: .leading, spacing: 6) {
@@ -1796,7 +1914,7 @@
                   let ratio = max(0.04, min(1.0, maxDomainMetric > 0 ? val / maxDomainMetric : 0))
                   VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                      RoundedRectangle(cornerRadius: 2, style: .continuous)
+                      RoundedRectangle(cornerRadius: 1.5)
                         .fill(networkBarTint)
                         .frame(width: 6, height: 6)
                       Text(dom.host)
@@ -1815,14 +1933,14 @@
                     }
                     GeometryReader { barGeo in
                       ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                          .fill(NativePalette.surfaceSubtle)
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                          .fill(networkBarTint.opacity(0.85))
+                        RoundedRectangle(cornerRadius: 1.5)
+                          .fill(NativePalette.track)
+                        RoundedRectangle(cornerRadius: 1.5)
+                          .fill(networkBarTint.opacity(0.88))
                           .frame(width: max(4, barGeo.size.width * ratio))
                       }
                     }
-                    .frame(height: 3.5)
+                    .frame(height: 3)
                   }
                 }
               }
@@ -1835,12 +1953,12 @@
 
       private func networkTooltipCard(for bucket: MonitorHourlyBucket) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-          Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+          Text(String(format: "%02d:00 - %02d:59", bucket.hour, bucket.hour))
             .font(.caption2.weight(.semibold).monospacedDigit())
             .foregroundStyle(NativePalette.textPrimary)
 
           HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
+            RoundedRectangle(cornerRadius: 1.5)
               .fill(networkBarTint)
               .frame(width: 6, height: 6)
             Text(networkMetric == .bytes ? model.L("流量", "Traffic") : model.L("请求", "Requests"))
@@ -1876,18 +1994,21 @@
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
         .frame(minWidth: 152)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 0.6)
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
         )
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            .strokeBorder(NativePalette.borderStrong, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
       }
 
       private func networkMetricPill(_ metric: PopoverNetworkMetric, label: String) -> some View {
         let selected = networkMetric == metric
         return Button {
-          withAnimation(.snappy(duration: 0.14)) {
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
             networkMetric = metric
           }
         } label: {
@@ -1898,11 +2019,11 @@
             .padding(.vertical, 3)
             .background(
               selected ? NativePalette.surfaceSubtle : Color.clear,
-              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
             )
             .overlay(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
+              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
             )
             .contentShape(Rectangle())
         }
@@ -1911,10 +2032,8 @@
       }
     #endif
 
-    // MARK: - Footer
-
     private var footerBar: some View {
-      HStack(spacing: 12) {
+      HStack(spacing: 10) {
         if let ver = model.overview?.version, !ver.isEmpty {
           let shortVer = ver.split(separator: "+").first.map(String.init) ?? ver
           Text(shortVer.hasPrefix("v") ? shortVer : "v\(shortVer)")
@@ -1924,38 +2043,34 @@
             .help(ver)
         }
 
+        if !runningVMs.isEmpty {
+          Button {
+            onOpenMainWindow(.sandboxes)
+          } label: {
+            HStack(spacing: 4) {
+              NativeStatusDot(color: NativePalette.success, size: 5)
+              Text(model.L("\(runningVMs.count) 沙箱运行中", "\(runningVMs.count) running"))
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(NativePalette.textSecondary)
+            }
+          }
+          .buttonStyle(.plain)
+          .focusEffectDisabled()
+        }
+
         Spacer()
 
-        Button {
-          onRestart()
-        } label: {
-          HStack(spacing: 3) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-              .font(.caption2)
-            Text(model.L("重启", "Restart"))
-              .font(.caption.weight(.medium))
-          }
+        Button(model.L("重启", "Restart"), action: onRestart)
+          .buttonStyle(.plain)
+          .font(.caption)
           .foregroundStyle(NativePalette.textSecondary)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-        .help(model.L("重新启动 agentc", "Restart agentc"))
 
-        Button {
-          onQuit()
-        } label: {
-          Text(model.L("退出", "Quit"))
-            .font(.caption.weight(.medium))
-            .foregroundStyle(NativePalette.textSecondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
+        Button(model.L("退出", "Quit"), action: onQuit)
+          .buttonStyle(.plain)
+          .font(.caption)
+          .foregroundStyle(NativePalette.textSecondary)
       }
     }
-
-    // MARK: - Helpers
 
     private func metricCell(
       title: String,
@@ -1965,17 +2080,18 @@
       action: @escaping () -> Void
     ) -> some View {
       Button(action: action) {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2.5) {
           Text(title)
             .font(.caption2)
             .foregroundStyle(NativePalette.textSecondary)
             .lineLimit(1)
           Text(value)
-            .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
+            .font(.system(size: 15.5, weight: .semibold).monospacedDigit())
             .foregroundStyle(accent)
             .lineLimit(1)
+            .minimumScaleFactor(0.8)
           Text(subtitle)
-            .font(.caption2)
+            .font(.caption2.monospacedDigit())
             .foregroundStyle(NativePalette.textTertiary)
             .lineLimit(1)
         }
@@ -1989,12 +2105,30 @@
 
     private func popoverCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
       content()
-        .frame(maxWidth: .infinity)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 0.5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
         )
+        .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            .strokeBorder(NativePalette.border, lineWidth: 1)
+        )
+    }
+
+    private func compactVMMeta(_ vm: VMInstanceSnapshot) -> String {
+      var parts: [String] = []
+      if let mem = vm.memoryMB {
+        parts.append("\(Int(mem.rounded()))MB")
+      }
+      if let cc = vm.exitCountryCode {
+        parts.append(cc)
+      }
+      let s = vm.durationSeconds
+      let dur = s < 60 ? "\(s)s" : (s < 3600 ? "\(s / 60)m" : "\(s / 3600)h")
+      parts.append(dur)
+      return parts.joined(separator: " · ")
     }
 
     private func formatTokens(_ count: Int) -> String {
@@ -2013,21 +2147,17 @@
       return String(format: "$%.2f", usd)
     }
 
-    private func formatDuration(_ seconds: Int) -> String {
-      if seconds < 60 { return "\(seconds)s" }
-      let mins = seconds / 60
-      if mins < 60 { return "\(mins)m" }
-      let hours = mins / 60
-      let rem = mins % 60
-      return rem == 0 ? "\(hours)h" : "\(hours)h \(rem)m"
-    }
-
-    private func abbreviatedPath(_ path: String) -> String {
-      let home = FileManager.default.homeDirectoryForCurrentUser.path
-      if path.hasPrefix(home) {
-        return "~" + path.dropFirst(home.count)
+    private func formatCompactBytes(_ bytes: Int) -> String {
+      if bytes >= 1_073_741_824 {
+        return String(format: "%.1f GB", Double(bytes) / 1_073_741_824)
       }
-      return path
+      if bytes >= 1_048_576 {
+        return String(format: "%.1f MB", Double(bytes) / 1_048_576)
+      }
+      if bytes >= 1_024 {
+        return String(format: "%.0f KB", Double(bytes) / 1_024)
+      }
+      return "\(bytes) B"
     }
   }
 #endif

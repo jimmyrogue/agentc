@@ -7,19 +7,24 @@
     @State private var showRecentExited = false
     @State private var confirmStopAll = false
     @State private var pendingForceKillVM: VMInstanceSnapshot?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       let snapshot = model.vmSnapshot
       let running = snapshot?.running ?? []
       let recent = snapshot?.recent ?? []
-      let runtimeLabel = snapshot?.runtimeName ?? model.overview?.runtime ?? "apple-container"
 
-      NativePageScaffold(
-        title: model.L("虚拟机", "VMs"),
-        scopeBadge: runtimeLabel,
-        scopeIsGlobal: true
-      ) {
-        HStack(spacing: 6) {
+      NativePageScaffold(title: model.L("沙箱", "Sandboxes")) {
+        HStack(spacing: 8) {
+          if let snapshot, !running.isEmpty {
+            let memLabel = snapshot.totalMemoryMB >= 1024
+              ? String(format: "%.1f GB", snapshot.totalMemoryMB / 1024.0)
+              : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
+            Text("\(running.count) \(model.L("运行中", "active")) · \(memLabel)")
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+
           if running.count > 1 {
             Button(model.L("全部停止", "Stop All")) {
               confirmStopAll = true
@@ -32,31 +37,56 @@
           } label: {
             Image(systemName: "arrow.clockwise")
           }
-          .buttonStyle(NativeIconButtonStyle())
-          .help(model.L("立即刷新", "Refresh"))
+          .buttonStyle(NativeIconButtonStyle(bordered: true))
+          .help(model.L("刷新", "Refresh"))
         }
       } content: {
         if let snapshot {
-          runningVMsCard(snapshot: snapshot)
+          if let staleCount = Optional(snapshot.staleRunningCount), staleCount > 0 {
+            NativeCalloutBanner(
+              icon: "arrow.triangle.2.circlepath",
+              tone: NativePalette.warning,
+              message: model.L(
+                "\(staleCount) 台沙箱配置已更新，重启后生效。",
+                "\(staleCount) sandbox(es) need a restart to apply updated config."
+              )
+            )
+          }
+
+          NativeSection(model.L("运行中", "Running")) {
+            if running.isEmpty {
+              NativeEmptyState(
+                icon: "terminal",
+                title: model.L("暂无运行中的沙箱", "No Running Sandboxes"),
+                subtitle: model.L("在工作区选择项目即可启动隔离沙箱。", "Launch a project from Workspaces to start a sandbox."),
+                primaryTitle: model.L("前往工作区", "Open Workspaces"),
+                primaryAction: { model.route = .workspaces }
+              )
+            } else {
+              ForEach(Array(running.enumerated()), id: \.element.sessionId) { idx, vm in
+                if idx > 0 { Divider() }
+                runningVMRow(vm)
+              }
+            }
+          }
 
           if !recent.isEmpty {
             recentVMsCard(recent: recent)
           }
         } else {
           VStack(spacing: 10) {
-            ProgressView()
-              .controlSize(.small)
-            Text(model.L("正在读取运行中的虚拟机...", "Loading running VMs..."))
+            ProgressView().controlSize(.small)
+            Text(model.L("加载中…", "Loading…"))
               .font(.caption)
               .foregroundStyle(NativePalette.textSecondary)
           }
           .frame(maxWidth: .infinity, minHeight: 160)
           .background(
             NativePalette.surface,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           )
           .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
               .strokeBorder(NativePalette.border, lineWidth: 1)
           )
         }
@@ -65,7 +95,7 @@
         model.refreshVMs()
       }
       .alert(
-        model.L("停止全部 \(running.count) 台虚拟机？", "Stop all \(running.count) running VMs?"),
+        model.L("停止全部 \(running.count) 台沙箱？", "Stop all \(running.count) sandboxes?"),
         isPresented: $confirmStopAll
       ) {
         Button(model.L("取消", "Cancel"), role: .cancel) {}
@@ -73,15 +103,10 @@
           model.stopAllVMs()
         }
       } message: {
-        Text(
-          model.L(
-            "将向所有运行中的 agentc 沙箱发送 SIGTERM 信号，优雅关闭容器与代理进程。",
-            "Sends SIGTERM to every running agentc sandbox to cleanly stop containers and proxy sidecars."
-          )
-        )
+        Text(model.L("将优雅关闭所有运行中的容器与代理进程。", "Cleanly stops all active containers and proxy sidecars."))
       }
       .alert(
-        model.L("强制结束虚拟机？", "Force kill VM?"),
+        model.L("强制结束沙箱？", "Force kill sandbox?"),
         isPresented: Binding(
           get: { pendingForceKillVM != nil },
           set: { if !$0 { pendingForceKillVM = nil } }
@@ -96,156 +121,8 @@
           pendingForceKillVM = nil
         }
       } message: { vm in
-        Text(
-          model.L(
-            "将向 \(vm.workspaceName) (PID \(vm.pid)) 发送 SIGKILL，仅在普通停止无响应时使用。",
-            "Sends SIGKILL to \(vm.workspaceName) (PID \(vm.pid)). Use only if graceful Stop does not respond."
-          )
-        )
+        Text("PID \(vm.pid) · \(vm.workspaceName)")
       }
-    }
-
-    // MARK: - Running VMs Card (Magpie Minimalist Style)
-
-    private func runningVMsCard(snapshot: VMRuntimeSnapshot) -> some View {
-      let running = snapshot.running
-      let memLabel = snapshot.totalMemoryMB >= 1024
-        ? String(format: "%.1f GB", snapshot.totalMemoryMB / 1024.0)
-        : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
-
-      return VStack(alignment: .leading, spacing: 16) {
-        // Minimal 2-line header
-        VStack(alignment: .leading, spacing: 4) {
-          HStack(spacing: 6) {
-            Text(model.L("运行中", "Running"))
-              .font(.system(size: 14, weight: .semibold))
-              .foregroundStyle(NativePalette.textPrimary)
-
-            Text(
-              model.L(
-                "· \(running.count) 台虚拟机 · 每 3 秒同步",
-                "· \(running.count) active · syncs every 3s"
-              )
-            )
-            .font(.system(size: 13))
-            .foregroundStyle(NativePalette.textSecondary)
-
-            Spacer(minLength: 8)
-
-            if snapshot.staleRunningCount > 0 {
-              HStack(spacing: 5) {
-                Circle()
-                  .fill(NativePalette.warning)
-                  .frame(width: 6, height: 6)
-                Text(
-                  model.L(
-                    "\(snapshot.staleRunningCount) 台需重启生效",
-                    "\(snapshot.staleRunningCount) restart recommended"
-                  )
-                )
-                .font(.caption.weight(.medium))
-                .foregroundStyle(NativePalette.warning)
-              }
-            }
-          }
-
-          Text(
-            running.isEmpty
-              ? model.L(
-                "当前没有运行中的沙箱实例，可在工作区一键启动。",
-                "No sandbox VMs are currently running. Launch one from Workspaces."
-              )
-              : model.L(
-                "点击任意实例可展开网络身份与镜像信息，支持单台优雅停止或重启。",
-                "Click any instance to inspect guest identity and image details, or stop/restart individually."
-              )
-          )
-          .font(.caption)
-          .foregroundStyle(NativePalette.textSecondary)
-        }
-
-        if running.isEmpty {
-          HStack(spacing: 12) {
-            Image(systemName: "desktopcomputer")
-              .font(.system(size: 15, weight: .medium))
-              .foregroundStyle(NativePalette.textTertiary)
-            Text(model.L("暂无运行中的虚拟机", "No running VMs"))
-              .font(.callout)
-              .foregroundStyle(NativePalette.textSecondary)
-            Spacer()
-            Button(model.L("前往工作区", "Open Workspaces")) {
-              withAnimation(.easeOut(duration: 0.14)) {
-                model.route = .workspaces
-              }
-            }
-            .buttonStyle(NativeSecondaryButtonStyle())
-          }
-          .padding(.horizontal, 14)
-          .padding(.vertical, 14)
-          .background(
-            NativePalette.surfaceSubtle.opacity(0.6),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-              .strokeBorder(NativePalette.border, lineWidth: 1)
-          )
-        } else {
-          VStack(spacing: 8) {
-            ForEach(running) { vm in
-              runningVMRow(vm)
-            }
-          }
-        }
-
-        Divider()
-
-        // Quiet bottom summary + 3 Magpie tabular stats
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-          Text(
-            snapshot.staleRunningCount > 0
-              ? model.L(
-                "检测到应用、引导程序或代理配置已更新，重启对应虚拟机即可生效。",
-                "App, bootstrap, or proxy config changed after boot. Restart marked VMs to apply."
-              )
-              : model.L(
-                "停止会向沙箱发送 SIGTERM，同步回收容器、路径桥接与代理进程。",
-                "Stopping sends SIGTERM to cleanly tear down the container, host bridge, and proxy sidecar."
-              )
-          )
-          .font(.system(size: 12))
-          .foregroundStyle(NativePalette.textSecondary)
-          .lineLimit(2)
-
-          Spacer(minLength: 10)
-
-          HStack(spacing: 20) {
-            vmQuietStat(
-              value: "\(running.count)",
-              label: model.L("运行中", "running"),
-              tint: running.isEmpty ? NativePalette.textPrimary : NativePalette.success
-            )
-            vmQuietStat(
-              value: memLabel,
-              label: model.L("进程内存", "host RSS")
-            )
-            vmQuietStat(
-              value: "\(snapshot.staleRunningCount)",
-              label: model.L("待重启", "stale"),
-              tint: snapshot.staleRunningCount > 0 ? NativePalette.warning : NativePalette.textPrimary
-            )
-          }
-        }
-      }
-      .padding(18)
-      .background(
-        NativePalette.surface,
-        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-          .strokeBorder(NativePalette.border, lineWidth: 1)
-      )
     }
 
     private func runningVMRow(_ vm: VMInstanceSnapshot) -> some View {
@@ -257,49 +134,34 @@
       return VStack(spacing: 0) {
         HStack(spacing: 10) {
           Button {
-            withAnimation(.easeOut(duration: 0.14)) {
+            NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
               expandedSessionID = isExpanded ? nil : vm.sessionId
             }
           } label: {
-            HStack(spacing: 9) {
-              Circle()
-                .fill(vm.staleReason != nil ? NativePalette.warning : NativePalette.success)
-                .frame(width: 6.5, height: 6.5)
+            HStack(spacing: 10) {
+              NativeStatusDot(
+                color: vm.staleReason != nil ? NativePalette.warning : NativePalette.success,
+                size: 6.5
+              )
 
-              AgentBrandBadge(agentId: vm.primaryAgent, size: 18)
+              AgentBrandBadge(agentId: vm.primaryAgent, size: 20)
 
-              VStack(alignment: .leading, spacing: 3) {
+              VStack(alignment: .leading, spacing: 2.5) {
                 HStack(spacing: 6) {
                   Text(vm.workspaceName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(NativePalette.textPrimary)
                     .lineLimit(1)
 
-                  Text(vm.profile)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(NativePalette.textSecondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                      NativePalette.surfaceSubtle,
-                      in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    )
+                  NativeBadge(text: vm.profile, color: NativePalette.textSecondary)
 
                   if let reason = vm.staleReason {
-                    Text(staleShortLabel(reason))
-                      .font(.system(size: 10, weight: .medium))
-                      .foregroundStyle(NativePalette.warning)
-                      .padding(.horizontal, 6)
-                      .padding(.vertical, 1.5)
-                      .background(
-                        NativePalette.warning.opacity(0.12),
-                        in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                      )
+                    NativeBadge(text: staleShortLabel(reason), color: NativePalette.warning)
                   }
                 }
 
                 Text(runningMetaLine(vm))
-                  .font(.system(size: 11, design: .monospaced))
+                  .font(.system(size: 11.5, design: .monospaced))
                   .foregroundStyle(NativePalette.textSecondary)
                   .lineLimit(1)
               }
@@ -311,22 +173,19 @@
           .buttonStyle(.plain)
           .focusEffectDisabled()
 
-          // Action buttons (fixed height, zero layout shift)
           HStack(spacing: 6) {
+            Button("Shell") {
+              Task { await model.launch(workspacePath: vm.workspacePath, mode: "sh") }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+            .disabled(busy)
+
             Button {
               Task { await model.restartVM(vm) }
             } label: {
-              if isRestarting {
-                HStack(spacing: 5) {
-                  ProgressView()
-                    .controlSize(.mini)
-                  Text(model.L("重启中", "Restarting"))
-                }
-              } else {
-                Text(model.L("重启", "Restart"))
-              }
+              Text(isRestarting ? model.L("重启中", "Restarting") : model.L("重启", "Restart"))
             }
-            .buttonStyle(NativeSecondaryButtonStyle())
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
             .disabled(busy)
 
             Button {
@@ -334,74 +193,40 @@
             } label: {
               Text(isStopping ? model.L("停止中", "Stopping") : model.L("停止", "Stop"))
             }
-            .buttonStyle(NativeDestructiveButtonStyle())
+            .buttonStyle(NativeDestructiveButtonStyle(compact: true))
             .disabled(busy)
 
-            Menu {
-              Button {
-                model.inspectVMRouting(vm)
-              } label: {
-                Label(model.L("查看路由图", "View Routing"), systemImage: "point.3.connected.trianglepath.dotted")
-              }
-
-              Button {
-                model.revealPath(vm.workspacePath)
-              } label: {
-                Label(model.L("在 Finder 中显示", "Reveal Workspace"), systemImage: "folder")
-              }
-
-              Button {
-                copyVMDetail(vm)
-              } label: {
-                Label(model.L("复制实例信息", "Copy Details"), systemImage: "doc.on.doc")
-              }
-
-              Divider()
-
-              Button(role: .destructive) {
-                pendingForceKillVM = vm
-              } label: {
-                Label(model.L("强制结束 (SIGKILL)", "Force Kill (SIGKILL)"), systemImage: "xmark.octagon")
-              }
-            } label: {
+            NativeMenuButton(compact: true, iconOnly: true, entries: {
+              [
+                .item(model.L("查看实时流量", "View Live Traffic"), systemImage: "point.3.connected.trianglepath.dotted") {
+                  model.inspectVMRouting(vm)
+                },
+                .item(model.L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
+                  model.revealPath(vm.workspacePath)
+                },
+                .item(model.L("复制实例信息", "Copy Details"), systemImage: "doc.on.doc") {
+                  copyVMDetail(vm)
+                },
+                .divider,
+                .item(model.L("强制结束 (SIGKILL)", "Force Kill (SIGKILL)"), destructive: true, systemImage: "xmark.octagon") {
+                  pendingForceKillVM = vm
+                },
+              ]
+            }) {
               Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(NativePalette.textSecondary)
-                .frame(width: 28, height: NativeMetrics.controlHeight)
-                .background(
-                  NativePalette.surface,
-                  in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                )
-                .overlay(
-                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                    .strokeBorder(NativePalette.border, lineWidth: 1)
-                )
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .focusEffectDisabled()
-            .fixedSize()
           }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .padding(.vertical, 10.5)
 
         if isExpanded {
           Divider()
           vmDetailStrip(vm)
         }
       }
-      .background(
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .fill(NativePalette.surface)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .strokeBorder(
-            isExpanded ? NativePalette.textPrimary : NativePalette.border,
-            lineWidth: isExpanded ? 1.2 : 1
-          )
-      )
     }
 
     private func vmDetailStrip(_ vm: VMInstanceSnapshot) -> some View {
@@ -412,32 +237,32 @@
         if let cc = vm.exitCountryCode {
           return cc
         }
-        return vm.usesDoH443 ? "DoH 443" : model.L("本机直连", "Direct")
+        return vm.usesDoH443 ? "DoH 443" : model.L("直连", "Direct")
       }()
 
       return VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 16) {
+        HStack(spacing: 18) {
           detailKV(model.L("主机名", "Host"), vm.guestHostname)
-          detailKV(model.L("私网 IP", "LAN IP"), vm.guestIP)
+          detailKV("IP", vm.guestIP)
           detailKV(model.L("出口", "Exit"), exitText)
         }
-        HStack(spacing: 16) {
+        HStack(spacing: 18) {
           detailKV(model.L("镜像", "Image"), vm.image)
-          detailKV(model.L("启动时间", "Started"), formatTime(vm.startedAt))
-          detailKV(model.L("会话 ID", "Session"), String(vm.sessionId.prefix(8)))
+          detailKV(model.L("启动", "Started"), Self.timeFormatter.string(from: vm.startedAt))
+          detailKV("ID", String(vm.sessionId.prefix(8)))
         }
-        detailKV(model.L("工作区", "Workspace"), model.shortenPath(vm.workspacePath))
+        detailKV(model.L("路径", "Path"), model.shortenPath(vm.workspacePath))
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, NativeMetrics.rowPadH)
       .padding(.vertical, 10)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(NativePalette.surfaceSubtle.opacity(0.65))
+      .background(NativePalette.surfaceSubtle.opacity(0.55))
     }
 
     private func detailKV(_ label: String, _ value: String) -> some View {
       HStack(spacing: 5) {
         Text(label)
-          .font(.system(size: 10.5, weight: .medium))
+          .font(.system(size: 11, weight: .medium))
           .foregroundStyle(NativePalette.textTertiary)
         Text(value)
           .font(.system(size: 11, design: .monospaced))
@@ -448,20 +273,18 @@
       }
     }
 
-    // MARK: - Recent Exited Sessions (Collapsed by Default)
-
     private func recentVMsCard(recent: [VMInstanceSnapshot]) -> some View {
-      let errorCount = recent.filter { $0.status == "error" }.count
+      let errorCount = recent.filter { $0.status == .error }.count
 
-      return VStack(alignment: .leading, spacing: 8) {
+      return VStack(alignment: .leading, spacing: 6) {
         Button {
-          withAnimation(.easeOut(duration: 0.14)) {
+          NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
             showRecentExited.toggle()
           }
         } label: {
           HStack(spacing: 6) {
-            Text(model.L("最近结束", "Recent"))
-              .font(.system(size: 12, weight: .medium))
+            Text(model.L("最近退出", "Recent"))
+              .font(.system(size: 12, weight: .semibold))
               .foregroundStyle(NativePalette.textSecondary)
 
             Text("\(recent.count)")
@@ -480,14 +303,14 @@
               .font(.system(size: 10, weight: .semibold))
               .foregroundStyle(NativePalette.textTertiary)
           }
-          .padding(.horizontal, 12)
+          .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 9)
           .background(
             NativePalette.surface,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           )
           .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
               .strokeBorder(NativePalette.border, lineWidth: 1)
           )
           .contentShape(Rectangle())
@@ -496,47 +319,34 @@
         .focusEffectDisabled()
 
         if showRecentExited {
-          VStack(spacing: 0) {
+          NativeSection {
             ForEach(Array(recent.enumerated()), id: \.element.id) { idx, vm in
-              if idx > 0 { Divider().opacity(0.6) }
+              if idx > 0 { Divider() }
               recentVMRow(vm)
             }
           }
-          .background(
-            NativePalette.surface,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-              .strokeBorder(NativePalette.border, lineWidth: 1)
-          )
         }
       }
     }
 
     private func recentVMRow(_ vm: VMInstanceSnapshot) -> some View {
-      let isError = vm.status == "error"
+      let isError = vm.status == .error
       let isLaunching = model.restartingSessionIDs.contains(vm.sessionId)
 
-      return HStack(spacing: 9) {
-        Circle()
-          .fill(isError ? NativePalette.danger : NativePalette.textTertiary.opacity(0.55))
-          .frame(width: 6, height: 6)
+      return HStack(spacing: 10) {
+        NativeStatusDot(
+          color: isError ? NativePalette.danger : NativePalette.textTertiary.opacity(0.55),
+          size: 6
+        )
+
+        AgentBrandBadge(agentId: vm.primaryAgent, size: 18, dimmed: true)
 
         Text(vm.workspaceName)
           .font(.system(size: 12.5, weight: .medium))
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(1)
 
-        Text("\(vm.primaryAgent) · \(vm.profile)")
-          .font(.system(size: 11, design: .monospaced))
-          .foregroundStyle(NativePalette.textSecondary)
-          .padding(.horizontal, 6)
-          .padding(.vertical, 2)
-          .background(
-            NativePalette.surfaceSubtle,
-            in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-          )
+        NativeBadge(text: vm.profile, color: NativePalette.textSecondary)
 
         if let err = vm.errorMessage, !err.isEmpty {
           Text(err)
@@ -556,16 +366,14 @@
         Button {
           Task { await model.restartVM(vm) }
         } label: {
-          Text(isLaunching ? model.L("启动中", "Starting") : model.L("重新启动", "Relaunch"))
+          Text(isLaunching ? model.L("启动中", "Starting") : model.L("启动", "Relaunch"))
         }
-        .buttonStyle(NativeSecondaryButtonStyle())
+        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         .disabled(isLaunching)
       }
-      .padding(.horizontal, 12)
+      .padding(.horizontal, NativeMetrics.rowPadH)
       .padding(.vertical, 9)
     }
-
-    // MARK: - Formatting Helpers
 
     private func runningMetaLine(_ vm: VMInstanceSnapshot) -> String {
       var parts: [String] = ["PID \(vm.pid)"]
@@ -584,7 +392,7 @@
 
     private func recentStatusText(_ vm: VMInstanceSnapshot) -> String {
       let dur = formatDuration(vm.durationSeconds)
-      if vm.status == "error" {
+      if vm.status == .error {
         let code = vm.exitCode.map { "exit \($0)" } ?? model.L("异常", "error")
         return "\(code) · \(dur)"
       }
@@ -594,7 +402,7 @@
     private func staleShortLabel(_ reason: VMStaleReason) -> String {
       switch reason {
       case .appBinaryUpdated:
-        return model.L("新版本需重启", "App updated")
+        return model.L("应用已更新", "App updated")
       case .bootstrapUpdated:
         return model.L("引导已更新", "Bootstrap updated")
       case .proxyConfigUpdated:
@@ -611,11 +419,11 @@
       return remM > 0 ? "\(h)h \(remM)m" : "\(h)h"
     }
 
-    private func formatTime(_ date: Date) -> String {
+    private static let timeFormatter: DateFormatter = {
       let f = DateFormatter()
       f.dateFormat = "HH:mm:ss"
-      return f.string(from: date)
-    }
+      return f
+    }()
 
     private func copyVMDetail(_ vm: VMInstanceSnapshot) {
       let lines = [
@@ -623,32 +431,15 @@
         "pid=\(vm.pid)",
         "workspace=\(vm.workspacePath)",
         "profile=\(vm.profile)",
-        "agent=\(vm.primaryAgent) (\(vm.mode))",
+        "agent=\(vm.primaryAgent) (\(vm.mode.rawValue))",
         "image=\(vm.image)",
         "runtime=\(vm.runtime)",
         "guest=\(vm.guestHostname) (\(vm.guestIP))",
       ]
       model.copyText(
         lines.joined(separator: "\n"),
-        toastMessage: model.L("已复制虚拟机信息", "Copied VM details")
+        toastMessage: model.L("已复制", "Copied")
       )
-    }
-
-    private func vmQuietStat(
-      value: String,
-      label: String,
-      tint: Color = NativePalette.textPrimary
-    ) -> some View {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(value)
-          .font(.system(size: 16, weight: .semibold).monospacedDigit())
-          .foregroundStyle(tint)
-          .lineLimit(1)
-        Text(label)
-          .font(.system(size: 10.5))
-          .foregroundStyle(NativePalette.textTertiary)
-          .lineLimit(1)
-      }
     }
   }
 #endif

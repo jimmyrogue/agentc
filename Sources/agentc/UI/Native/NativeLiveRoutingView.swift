@@ -2,8 +2,6 @@
   import AgentIsolation
   import SwiftUI
 
-  // MARK: - Anchor Preference for Live Routing Stage
-
   struct LiveRoutingAnchorKey: PreferenceKey {
     static var defaultValue: [String: Anchor<CGRect>] { [:] }
 
@@ -14,8 +12,6 @@
       value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
   }
-
-  // MARK: - Cubic Bezier Math (Zero-Allocation Path Evaluation for 15fps Canvas)
 
   private struct CubicCurve {
     let p0: CGPoint
@@ -35,21 +31,6 @@
       return CGPoint(x: x, y: y)
     }
 
-    func tangentAngle(at rawT: CGFloat, reversed: Bool = false) -> CGFloat {
-      let t = max(0.001, min(0.999, rawT))
-      let u = 1 - t
-      let dx =
-        3 * u * u * (p1.x - p0.x)
-        + 6 * u * t * (p2.x - p1.x)
-        + 3 * t * t * (p3.x - p2.x)
-      let dy =
-        3 * u * u * (p1.y - p0.y)
-        + 6 * u * t * (p2.y - p1.y)
-        + 3 * t * t * (p3.y - p2.y)
-      let angle = atan2(dy, dx)
-      return reversed ? angle + .pi : angle
-    }
-
     func path() -> Path {
       var p = Path()
       p.move(to: p0)
@@ -57,8 +38,6 @@
       return p
     }
   }
-
-  // MARK: - 60fps Minimalist Hairline & Luminous Comet Canvas
 
   struct LiveRoutingParticleCanvas: View {
     let anchors: [String: Anchor<CGRect>]
@@ -73,10 +52,24 @@
       !reduceMotion && !isPaused && (!snapshot.animatingRecords.isEmpty || isReplaying)
     }
 
+    private var frameInterval: TimeInterval {
+      if isReplaying { return 1.0 / 60.0 }
+      let now = Date()
+      let hasFastComet = snapshot.animatingRecords.contains { rec in
+        switch rec.phase {
+        case .started, .forwarding:
+          return now.timeIntervalSince(rec.startedAt) < 0.65
+        case .responding, .done, .blocked, .failed:
+          return true
+        }
+      }
+      return hasFastComet ? (1.0 / 60.0) : (1.0 / 12.0)
+    }
+
     var body: some View {
       GeometryReader { proxy in
         if needsAnimation {
-          TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+          TimelineView(.animation(minimumInterval: frameInterval)) { timeline in
             canvasView(proxy: proxy, now: timeline.date)
           }
         } else {
@@ -94,7 +87,6 @@
 
         let focused = snapshot.focusedRecord
 
-        // Precompute per-wire semantic state from currently animating records
         var activeSourceTone: [String: Color] = [:]
         var activeTargetTone: [String: Color] = [:]
         for rec in snapshot.animatingRecords {
@@ -110,7 +102,6 @@
         var hubLeftLit: Color? = nil
         var hubRightLit: Color? = nil
 
-        // 1. Clean hairline S-curves (Sources -> Hub)
         for src in snapshot.sources {
           guard let a = anchors[src.id] else { continue }
           let rect = proxy[a]
@@ -146,7 +137,6 @@
           }
         }
 
-        // 2. Clean hairline S-curves (Hub -> Targets)
         for target in snapshot.targets {
           guard let a = anchors[target.id] else { continue }
           let rect = proxy[a]
@@ -182,7 +172,6 @@
           }
         }
 
-        // Hub entry & exit port terminals
         if !snapshot.sources.isEmpty {
           drawPortDot(
             context: &context,
@@ -198,7 +187,6 @@
           )
         }
 
-        // 3. Minimalist luminous comets gliding cleanly through Hub (no roof-jump, no chevron clutter)
         for rec in snapshot.animatingRecords {
           guard let srcAnchor = anchors[rec.sourceKey] else { continue }
           let srcRect = proxy[srcAnchor]
@@ -227,7 +215,6 @@
                 color: NativePalette.accent
               )
             } else {
-              // Calm breathing beacon at target port while waiting for upstream response
               let wave = (sin(now.timeIntervalSinceReferenceDate * (.pi * 2 / 1.4)) + 1) * 0.5
               drawBreathingNode(
                 context: &context,
@@ -264,7 +251,6 @@
             guard let legOut, let ended = rec.endedAt, !reduceMotion else { continue }
             let totalDuration = max(0, ended.timeIntervalSince(rec.startedAt))
             if totalDuration < 0.32 {
-              // Fast request (e.g. 0ms DNS cache or quick local call): play crisp continuous out -> back round-trip
               let elapsed = max(0, now.timeIntervalSince(rec.startedAt))
               let outDur: TimeInterval = rec.cacheHit ? 0.28 : 0.34
               let retDur: TimeInterval = rec.cacheHit ? 0.38 : 0.48
@@ -305,7 +291,6 @@
             }
 
           case .blocked:
-            // Blocked at Isolation Hub: rose comet bounces directly back from Hub -> Source
             guard let ended = rec.endedAt, !reduceMotion else { continue }
             let sinceEnd = max(0, now.timeIntervalSince(ended))
             let dur: TimeInterval = 0.72
@@ -395,8 +380,6 @@
       return max(0, min(fadeIn, fadeOut))
     }
 
-    /// Passes a luminous comet cleanly through the Hub:
-    /// Leg A -> smooth dissolve into Hub port -> brief subtle Hub port glow -> Leg B.
     private func drawThroughHubJourney(
       context: inout GraphicsContext,
       legIn: CubicCurve,
@@ -424,7 +407,6 @@
         )
       }
 
-      // Subtle Hub port transit glow while passing inside the Hub
       if p >= 0.40 && p <= 0.60 {
         let mid = 1.0 - abs(Double(p) - 0.50) / 0.10
         let entryPt = CGPoint(x: reversed ? hubRect.maxX : hubRect.minX, y: hubRect.midY)
@@ -448,7 +430,6 @@
       }
     }
 
-    /// Minimalist tapered luminous comet along the exact Bezier curve.
     private func drawComet(
       context: inout GraphicsContext,
       curve: CubicCurve,
@@ -498,7 +479,7 @@
       let innerR = coreR * 0.42
       context.fill(
         Path(ellipseIn: CGRect(x: head.x - innerR, y: head.y - innerR, width: innerR * 2, height: innerR * 2)),
-        with: .color(Color.white.opacity(0.85 * alpha))
+        with: .color(NativePalette.monogramFg.opacity(0.85 * alpha))
       )
     }
 
@@ -533,8 +514,6 @@
     }
   }
 
-  // MARK: - Main Live Routing View (Magpie-Style Live Stage + Story + Stream)
-
   struct LiveRoutingMapPane: View {
     @Bindable var model: NativeAppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -567,48 +546,89 @@
       }
     }
 
-    // MARK: Top Controls Bar
-
     private var controlsBar: some View {
-      HStack(spacing: 8) {
-        // Live status indicator (pulses ONLY when flows are active)
-        HStack(spacing: 6) {
-          Circle()
-            .fill(
-              model.isLiveReplaying
-                ? NativePalette.warning
-                : (model.liveFlowPaused
-                  ? NativePalette.textTertiary
-                  : (snapshot.activeCount > 0 ? NativePalette.success : NativePalette.accent))
-            )
-            .frame(width: 7, height: 7)
-          Text(
-            model.isLiveReplaying
-              ? model.L("回放中", "Replay")
-              : (model.liveFlowPaused
-                ? model.L("已暂停", "Paused")
-                : (snapshot.activeCount > 0
-                  ? model.L("\(snapshot.activeCount) 在途", "\(snapshot.activeCount) active")
-                  : model.L("监听中", "Live")))
-          )
-          .font(.system(size: 11.5, weight: .semibold))
-          .foregroundStyle(NativePalette.textPrimary)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) {
+          statusPill
+          channelFilterChips
+          Spacer(minLength: 8)
+          actionButtons
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(NativePalette.surfaceSubtle, in: Capsule())
-
-        // Channel filter pills
-        HStack(spacing: 4) {
-          filterPill(.all, title: model.L("全部", "All"))
-          filterPill(.networkAndDNS, title: model.L("网络 · DNS", "Net · DNS"))
-          filterPill(.mcp, title: "MCP")
-          filterPill(.hostBridge, title: model.L("宿主机", "Host"))
+        VStack(alignment: .leading, spacing: 8) {
+          HStack(spacing: 8) {
+            statusPill
+            channelFilterChips
+            Spacer()
+          }
+          HStack(spacing: 8) {
+            Spacer()
+            actionButtons
+          }
         }
+      }
+    }
 
-        Spacer(minLength: 8)
+    private var statusPill: some View {
+      HStack(spacing: 5) {
+        NativeStatusDot(
+          color: model.isLiveReplaying
+            ? NativePalette.warning
+            : (model.liveFlowPaused
+              ? NativePalette.textTertiary
+              : (snapshot.activeCount > 0 ? NativePalette.success : NativePalette.accent)),
+          size: 6
+        )
+        Text(
+          model.isLiveReplaying
+            ? model.L("回放", "Replay")
+            : (model.liveFlowPaused
+              ? model.L("暂停", "Paused")
+              : (snapshot.activeCount > 0
+                ? model.L("\(snapshot.activeCount) 在途", "\(snapshot.activeCount) active")
+                : model.L("监听", "Live")))
+        )
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(NativePalette.textSecondary)
+      }
+      .padding(.horizontal, 8)
+      .frame(height: NativeMetrics.controlHeightSmall)
+      .background(
+        NativePalette.surfaceSubtle,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+      )
+    }
 
-        // Pause / Resume
+    private var channelFilterChips: some View {
+      HStack(spacing: 5) {
+        NativeFilterChip(
+          title: model.L("全部", "All"),
+          isSelected: model.liveFlowChannelFilter == .all
+        ) {
+          model.setLiveFlowChannelFilter(.all)
+        }
+        NativeFilterChip(
+          title: model.L("网络 · DNS", "Net · DNS"),
+          isSelected: model.liveFlowChannelFilter == .networkAndDNS
+        ) {
+          model.setLiveFlowChannelFilter(.networkAndDNS)
+        }
+        NativeFilterChip(
+          title: "MCP",
+          isSelected: model.liveFlowChannelFilter == .mcp
+        ) {
+          model.setLiveFlowChannelFilter(.mcp)
+        }
+        NativeFilterChip(
+          title: model.L("宿主机", "Host"),
+          isSelected: model.liveFlowChannelFilter == .hostBridge
+        ) {
+          model.setLiveFlowChannelFilter(.hostBridge)
+        }
+      }
+    }
+
+    private var actionButtons: some View {
+      HStack(spacing: 6) {
         Button {
           model.toggleLiveFlowPause()
         } label: {
@@ -617,20 +637,17 @@
             systemImage: model.liveFlowPaused ? "play.fill" : "pause.fill"
           )
         }
-        .buttonStyle(NativeSecondaryButtonStyle())
+        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         .disabled(model.isLiveReplaying)
 
-        // Privacy mask
         Button {
           model.liveFlowPrivacyMask.toggle()
         } label: {
           Image(systemName: masked ? "eye.slash" : "eye")
-            .foregroundStyle(masked ? NativePalette.accent : NativePalette.textSecondary)
         }
-        .buttonStyle(NativeIconButtonStyle())
+        .buttonStyle(NativeIconButtonStyle(isActive: masked))
         .help(model.L("隐私遮罩（隐藏域名与路径）", "Privacy mask (redact domains & paths)"))
 
-        // Replay recent completed flows
         Button {
           if model.isLiveReplaying {
             model.stopLiveReplay()
@@ -643,10 +660,9 @@
             systemImage: model.isLiveReplaying ? "stop.fill" : "arrow.counterclockwise"
           )
         }
-        .buttonStyle(NativeSecondaryButtonStyle())
+        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         .disabled(!model.isLiveReplaying && snapshot.records.filter { !$0.isActive }.isEmpty)
 
-        // Clear memory ring
         Button {
           model.clearLiveFlows()
         } label: {
@@ -658,30 +674,6 @@
       }
     }
 
-    private func filterPill(_ filter: LiveFlowChannelFilter, title: String) -> some View {
-      let selected = model.liveFlowChannelFilter == filter
-      return Button {
-        model.setLiveFlowChannelFilter(filter)
-      } label: {
-        Text(title)
-          .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-          .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
-          .padding(.horizontal, 9)
-          .padding(.vertical, 4.5)
-          .background(
-            selected ? NativePalette.accent.opacity(0.14) : Color.clear,
-            in: Capsule()
-          )
-          .overlay(
-            Capsule()
-              .stroke(selected ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: 1)
-          )
-      }
-      .buttonStyle(.plain)
-    }
-
-    // MARK: Replay Bar (Magpie-Style Silence-Compressed Scrubbing)
-
     private var replayBar: some View {
       let plan = model.liveReplayPlan
       let total = max(0.1, plan?.totalVirtualDuration ?? 1.0)
@@ -689,12 +681,7 @@
 
       return VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
-          Text(model.L("时间轴回放", "Replay"))
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(NativePalette.warning)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(NativePalette.warning.opacity(0.14), in: Capsule())
+          NativeBadge(text: model.L("时间轴回放", "Replay"), color: NativePalette.warning)
 
           Text(String(format: "%.1fs / %.1fs", model.liveReplayVirtualTime, total))
             .font(.system(size: 11.5).monospacedDigit())
@@ -712,24 +699,20 @@
             model.cycleLiveReplaySpeed()
           } label: {
             Text("\(Int(model.liveReplaySpeed))×")
-              .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+              .monospacedDigit()
           }
-          .buttonStyle(NativeSecondaryButtonStyle())
+          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
 
-          Button {
+          Button(model.L("退出回放", "Exit Replay")) {
             model.stopLiveReplay()
-          } label: {
-            Text(model.L("退出回放", "Exit replay"))
-              .font(.system(size: 11.5, weight: .medium))
           }
-          .buttonStyle(NativeSecondaryButtonStyle())
+          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         }
 
-        // Scrubbable progress bar with flow markers
         GeometryReader { geo in
           ZStack(alignment: .leading) {
             Capsule()
-              .fill(NativePalette.border)
+              .fill(NativePalette.track)
               .frame(height: 5)
             Capsule()
               .fill(NativePalette.warning)
@@ -757,20 +740,20 @@
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 10)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           .stroke(NativePalette.warning.opacity(0.45), lineWidth: 1)
       )
     }
 
-    // MARK: Core 3-Column Magpie Stage Card
-
     private var stageCard: some View {
       VStack(alignment: .leading, spacing: 14) {
-        // Unified compact header
         HStack(spacing: 8) {
-          Text(model.L("实时流量", "Live Traffic"))
+          Text(model.L("实时出站与桥接流", "Live Outbound & Bridge Stream"))
             .font(.system(size: 13.5, weight: .semibold))
             .foregroundStyle(NativePalette.textPrimary)
 
@@ -789,22 +772,19 @@
               model.pinnedLiveFlowID = nil
               model.syncLiveFlowSnapshot()
             } label: {
-              Label(model.L("回到实时", "Live"), systemImage: "arrow.uturn.backward")
-                .font(.system(size: 11.5, weight: .medium))
+              Label(model.L("回到实时", "Follow Live"), systemImage: "arrow.uturn.backward")
             }
-            .buttonStyle(NativeSecondaryButtonStyle())
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
           }
         }
 
-        // 3-column live stage with clean hairline curves & luminous comets
         HStack(alignment: .center, spacing: 0) {
-          // Left Column: Active VMs / Agents
           VStack(spacing: 6) {
             if snapshot.sources.isEmpty {
               emptyStageSlot(
                 icon: "terminal",
                 title: model.L("暂无活跃沙箱", "No active sandboxes"),
-                subtitle: model.L("启动 agentc run 自动接入", "Starts with agentc run")
+                subtitle: model.L("启动工作区后自动接入", "Connects on workspace launch")
               )
             } else {
               ForEach(snapshot.sources) { src in
@@ -812,17 +792,15 @@
               }
             }
           }
-          .frame(width: 164)
+          .frame(minWidth: 214, maxWidth: 256)
 
-          Spacer(minLength: 52)
+          Spacer(minLength: 18)
 
-          // Center Hub: Compact minimalist Gateway pill
           liveCenterHub
-            .frame(width: 96)
+            .frame(width: 88)
 
-          Spacer(minLength: 52)
+          Spacer(minLength: 18)
 
-          // Right Column: Dynamic Targets (stable vertical slots)
           VStack(spacing: 6) {
             if snapshot.targets.isEmpty {
               emptyStageSlot(
@@ -836,7 +814,7 @@
               }
             }
           }
-          .frame(minWidth: 236, maxWidth: 312)
+          .frame(minWidth: 256, maxWidth: 340)
         }
         .padding(.vertical, 14)
         .padding(.horizontal, 6)
@@ -854,7 +832,6 @@
 
         Divider().opacity(0.35)
 
-        // Footer: Single-line narration + 3 unified inline stats
         HStack(spacing: 12) {
           Text(
             snapshot.caption.isEmpty
@@ -867,7 +844,7 @@
           .font(.system(size: 12))
           .foregroundStyle(NativePalette.textSecondary)
           .lineLimit(1)
-          .truncationMode(.middle)
+          .truncationMode(.tail)
 
           Spacer(minLength: 8)
 
@@ -893,9 +870,12 @@
         }
       }
       .padding(18)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
           .stroke(NativePalette.border, lineWidth: 1)
       )
     }
@@ -908,9 +888,7 @@
         : (src.isRunningVM ? NativePalette.success : NativePalette.textTertiary.opacity(0.6))
 
       return HStack(spacing: 8) {
-        Circle()
-          .fill(dotColor)
-          .frame(width: 6, height: 6)
+        NativeStatusDot(color: dotColor, size: 6)
 
         VStack(alignment: .leading, spacing: 1.5) {
           Text(masked ? LiveFlowPrivacyMask.maskText(src.label) : src.label)
@@ -931,7 +909,10 @@
             .foregroundStyle(NativePalette.accent)
             .padding(.horizontal, 5.5)
             .padding(.vertical, 1.5)
-            .background(NativePalette.accent.opacity(0.11), in: Capsule())
+            .background(
+              NativePalette.accentSubtle,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            )
         } else if src.totalCount > 0 {
           Text("\(src.totalCount)")
             .font(.system(size: 10).monospacedDigit())
@@ -941,9 +922,12 @@
       .padding(.horizontal, 10)
       .padding(.vertical, 8)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(NativePalette.surfaceSubtle.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .background(
+        NativePalette.surfaceSubtle.opacity(0.75),
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .stroke(
             isFocused ? NativePalette.accent.opacity(0.45) : NativePalette.border,
             lineWidth: isFocused ? 1.0 : 0.75
@@ -956,11 +940,11 @@
       let active = snapshot.activeCount
       return VStack(spacing: 5) {
         ZStack {
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
             .fill(active > 0 ? NativePalette.primaryBg : NativePalette.surface)
             .frame(width: 28, height: 28)
             .overlay(
-              RoundedRectangle(cornerRadius: 8, style: .continuous)
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                 .stroke(active > 0 ? Color.clear : NativePalette.borderStrong, lineWidth: 0.75)
             )
           Text("ac")
@@ -978,7 +962,10 @@
             .foregroundStyle(NativePalette.accent)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
-            .background(NativePalette.accent.opacity(0.11), in: Capsule())
+            .background(
+              NativePalette.accentSubtle,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            )
         } else {
           Text("agentc")
             .font(.system(size: 9.5))
@@ -988,9 +975,12 @@
       .padding(.horizontal, 10)
       .padding(.vertical, 12)
       .frame(maxWidth: .infinity)
-      .background(NativePalette.surfaceSubtle.opacity(0.85), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .background(
+        NativePalette.surfaceSubtle.opacity(0.85),
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           .stroke(
             active > 0 ? NativePalette.accent.opacity(0.42) : NativePalette.borderStrong,
             lineWidth: active > 0 ? 1.0 : 0.75
@@ -1019,9 +1009,7 @@
         }
       } label: {
         HStack(spacing: 7) {
-          Circle()
-            .fill(statusDot)
-            .frame(width: 5.5, height: 5.5)
+          NativeStatusDot(color: statusDot, size: 5.5)
 
           channelBadge(target.channel)
 
@@ -1029,7 +1017,7 @@
             .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
-            .truncationMode(.middle)
+            .truncationMode(.tail)
 
           Spacer(minLength: 6)
 
@@ -1054,9 +1042,12 @@
         .padding(.horizontal, 10)
         .padding(.vertical, 7.5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(NativePalette.surfaceSubtle.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(
+          NativePalette.surfaceSubtle.opacity(0.75),
+          in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+        )
         .overlay(
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
             .stroke(
               recentError
                 ? NativePalette.danger.opacity(0.50)
@@ -1085,14 +1076,15 @@
       .padding(.horizontal, 10)
       .padding(.vertical, 14)
       .frame(maxWidth: .infinity)
-      .background(NativePalette.surfaceSubtle.opacity(0.6), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+      .background(
+        NativePalette.surfaceSubtle.opacity(0.6),
+        in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .stroke(NativePalette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
       )
     }
-
-    // MARK: Request Path Card (Clean 2-Row Summary + Breadcrumb)
 
     private func storyCard(_ rec: LiveFlowRecord) -> some View {
       let isPinned = model.pinnedLiveFlowID == rec.id
@@ -1100,7 +1092,6 @@
       let pColor = phaseColor(rec.phase)
 
       return VStack(alignment: .leading, spacing: 10) {
-        // Row 1: Target identity + compact inline metrics + actions
         HStack(spacing: 8) {
           channelBadge(rec.channel)
 
@@ -1111,22 +1102,14 @@
             .truncationMode(.middle)
 
           if isPinned {
-            Text(model.L("已固定", "Pinned"))
-              .font(.system(size: 9.5, weight: .medium))
-              .foregroundStyle(NativePalette.accent)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 1.5)
-              .background(NativePalette.accent.opacity(0.11), in: Capsule())
+            NativeBadge(text: model.L("已固定", "Pinned"), color: NativePalette.accent)
           }
 
           Spacer(minLength: 8)
 
-          // Quiet inline metrics (zero duplication)
           HStack(spacing: 12) {
             HStack(spacing: 4.5) {
-              Circle()
-                .fill(pColor)
-                .frame(width: 5.5, height: 5.5)
+              NativeStatusDot(color: pColor, size: 5.5)
               Text(phaseLabel(rec.phase))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(pColor)
@@ -1191,7 +1174,6 @@
 
         Divider().opacity(0.35)
 
-        // Row 2: Clean uniform hop breadcrumbs
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 6) {
             hopChip(
@@ -1225,9 +1207,7 @@
 
         if rec.isFailedOrBlocked, let err = rec.errorMessage, !err.isEmpty {
           HStack(spacing: 6) {
-            Circle()
-              .fill(NativePalette.danger)
-              .frame(width: 5, height: 5)
+            NativeStatusDot(color: NativePalette.danger, size: 5)
             Text(masked ? LiveFlowPrivacyMask.maskText(err) : err)
               .font(.system(size: 11))
               .foregroundStyle(NativePalette.danger)
@@ -1238,19 +1218,20 @@
       }
       .padding(.horizontal, 14)
       .padding(.vertical, 12)
-      .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           .stroke(isPinned ? NativePalette.accent.opacity(0.45) : NativePalette.border, lineWidth: 1)
       )
     }
 
-    // MARK: Live Request List (Laser-Aligned Fixed-Column Table)
-
     private var requestListSection: some View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text(model.L("最近请求", "Recent Requests"))
+          Text(model.L("最近请求明细", "Recent Requests"))
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(NativePalette.textSecondary)
           Spacer()
@@ -1262,22 +1243,26 @@
         if snapshot.records.isEmpty {
           NativeEmptyCardRow(
             text: model.L(
-              "暂无请求记录，在沙箱中发起网络、MCP 或宿主机命令后将实时显示。",
-              "No flows yet. Run any network, MCP, or host command in a sandbox."
+              "暂无请求记录，沙箱发起联网、MCP 或宿主机命令后将实时流式显示。",
+              "No flows yet. Network, MCP, and host-exec requests will stream here live."
             )
           )
         } else {
-          VStack(spacing: 0) {
-            ForEach(Array(snapshot.records.prefix(60).enumerated()), id: \.element.id) { idx, rec in
+          let visibleRecords = Array(snapshot.records.prefix(60))
+          LazyVStack(spacing: 0) {
+            ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { idx, rec in
               requestRow(rec)
-              if idx < min(snapshot.records.count, 60) - 1 {
+              if idx < visibleRecords.count - 1 {
                 Divider().opacity(0.28).padding(.leading, 12)
               }
             }
           }
-          .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+          .background(
+            NativePalette.surface,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          )
           .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
               .stroke(NativePalette.border, lineWidth: 1)
           )
         }
@@ -1285,7 +1270,8 @@
     }
 
     private func requestRow(_ rec: LiveFlowRecord) -> some View {
-      let isSelected = model.pinnedLiveFlowID == rec.id || (model.pinnedLiveFlowID == nil && snapshot.focusedRecord?.id == rec.id)
+      let isSelected = model.pinnedLiveFlowID == rec.id
+        || (model.pinnedLiveFlowID == nil && snapshot.focusedRecord?.id == rec.id)
       let displayTitle = LiveFlowPrivacyMask.displayTitle(for: rec, masked: masked)
       let displayRoute = compactRowSubtitle(for: rec)
       let pColor = phaseColor(rec.phase)
@@ -1294,48 +1280,42 @@
         model.pinnedLiveFlowID = (model.pinnedLiveFlowID == rec.id) ? nil : rec.id
         model.syncLiveFlowSnapshot()
       } label: {
-        HStack(spacing: 10) {
-          // Col 1: Timestamp (fixed)
+        HStack(spacing: 8) {
           Text(Self.timeFormatter.string(from: rec.startedAt))
             .font(.system(size: 10.5, design: .monospaced))
             .foregroundStyle(NativePalette.textTertiary)
-            .frame(width: 54, alignment: .leading)
+            .frame(width: 52, alignment: .leading)
 
-          // Col 2: Channel tag (fixed)
           channelBadge(rec.channel)
             .frame(width: 36, alignment: .leading)
 
-          // Col 3: Target / Command (fixed)
           Text(displayTitle)
             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(width: 168, alignment: .leading)
+            .truncationMode(.tail)
+            .frame(minWidth: 150, idealWidth: 210, maxWidth: 260, alignment: .leading)
 
-          // Col 4: Route / PathNAT note (flexible, left-aligned consistently)
           Text(displayRoute)
             .font(.system(size: 11))
             .foregroundStyle(NativePalette.textSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 120, maxWidth: .infinity, alignment: .leading)
 
-          // Col 5: Traffic (fixed slot so Col 4 never shifts!)
           Group {
             if rec.bytesUp > 0 || rec.bytesDown > 0 {
-              Text("↑\(LiveFlowStore.formatBytesCompact(rec.bytesUp)) ↓\(LiveFlowStore.formatBytesCompact(rec.bytesDown))")
+              Text("↓\(LiveFlowStore.formatBytesCompact(rec.bytesDown + rec.bytesUp))")
                 .foregroundStyle(NativePalette.textTertiary)
             } else {
-              Text("—")
+              Text("-")
                 .foregroundStyle(NativePalette.textTertiary.opacity(0.4))
             }
           }
           .font(.system(size: 10.5, design: .monospaced))
           .lineLimit(1)
-          .frame(width: 112, alignment: .trailing)
+          .frame(width: 66, alignment: .trailing)
 
-          // Col 6: Latency (fixed)
           Group {
             if rec.cacheHit {
               Text("0ms")
@@ -1349,20 +1329,21 @@
             }
           }
           .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-          .frame(width: 48, alignment: .trailing)
+          .frame(width: 44, alignment: .trailing)
 
-          // Col 7: Status pill (fixed)
           Text(phaseLabel(rec.phase))
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(pColor)
-            .padding(.horizontal, 7)
+            .frame(width: 44)
             .padding(.vertical, 2)
-            .background(pColor.opacity(0.11), in: Capsule())
-            .frame(width: 48, alignment: .trailing)
+            .background(
+              pColor.opacity(0.11),
+              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            )
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7.5)
-        .background(isSelected ? NativePalette.accent.opacity(0.06) : Color.clear)
+        .background(isSelected ? NativePalette.accentSubtle.opacity(0.55) : Color.clear)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
@@ -1385,7 +1366,6 @@
       let showMetaRow = hasCwd || hasAuth || isTruncated || hasExtra || isLegacyEvent
 
       VStack(alignment: .leading, spacing: 6) {
-        // Minimal monospace command bar (2 lines default, expandable, copyable)
         HStack(alignment: .top, spacing: 8) {
           Text(displayCommand)
             .font(.system(size: 11, design: .monospaced))
@@ -1396,7 +1376,7 @@
             .contentShape(Rectangle())
             .onTapGesture {
               if canExpandCmd {
-                withAnimation(.snappy(duration: 0.14)) {
+                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
                   expandedCommandID = isCmdExpanded ? nil : rec.id
                 }
               }
@@ -1405,7 +1385,7 @@
           HStack(spacing: 4) {
             if canExpandCmd {
               Button {
-                withAnimation(.snappy(duration: 0.14)) {
+                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
                   expandedCommandID = isCmdExpanded ? nil : rec.id
                 }
               } label: {
@@ -1431,13 +1411,15 @@
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(NativePalette.surfaceSubtle.opacity(0.8), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(
+          NativePalette.surfaceCode,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+        )
         .overlay(
-          RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .stroke(NativePalette.border, lineWidth: 0.6)
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            .stroke(NativePalette.border, lineWidth: 0.75)
         )
 
-        // Quiet single-line metadata + optional collapsed disclosure
         if showMetaRow {
           HStack(spacing: 10) {
             if let cwd = info?.cwd, !cwd.isEmpty {
@@ -1458,7 +1440,7 @@
                 .font(.system(size: 10.5))
                 .foregroundStyle(auth == "deny" ? NativePalette.danger : NativePalette.textTertiary)
             } else if isLegacyEvent {
-              Text(model.L("旧会话未上报详细参数，重启会话后生效", "Legacy session event · restart session for full args"))
+              Text(model.L("旧会话未上报完整参数，重启会话后生效", "Legacy session event. Restart session for full args."))
                 .font(.system(size: 10))
                 .foregroundStyle(NativePalette.textTertiary)
             }
@@ -1473,7 +1455,7 @@
 
             if hasExtra {
               Button {
-                withAnimation(.snappy(duration: 0.14)) {
+                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
                   expandedHostDetailID = isMetaExpanded ? nil : rec.id
                 }
               } label: {
@@ -1537,7 +1519,10 @@
           .padding(.horizontal, 10)
           .padding(.vertical, 7)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .background(NativePalette.surfaceSubtle.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+          .background(
+            NativePalette.surfaceSubtle.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+          )
         }
       }
     }
@@ -1613,7 +1598,7 @@
       if let lastHop = rec.hops.last, !lastHop.label.isEmpty {
         return masked ? LiveFlowPrivacyMask.maskText(lastHop.label) : lastHop.label
       }
-      return "—"
+      return "-"
     }
 
     private func formatLatency(_ ms: Int) -> String {
@@ -1622,8 +1607,6 @@
       }
       return "\(ms)ms"
     }
-
-    // MARK: Small UI Helpers
 
     private func channelBadge(_ channel: LiveFlowChannel) -> some View {
       let text: String = {
@@ -1639,9 +1622,12 @@
         .foregroundStyle(NativePalette.textSecondary)
         .padding(.horizontal, 4.5)
         .padding(.vertical, 1.5)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+        )
         .overlay(
-          RoundedRectangle(cornerRadius: 4, style: .continuous)
+          RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
             .stroke(NativePalette.border, lineWidth: 0.6)
         )
         .frame(width: 34)
@@ -1655,34 +1641,12 @@
         .padding(.vertical, 3)
         .background(
           (tint?.opacity(0.09) ?? NativePalette.surfaceSubtle),
-          in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+          in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
         )
         .overlay(
-          RoundedRectangle(cornerRadius: 6, style: .continuous)
+          RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
             .stroke(tint?.opacity(0.28) ?? NativePalette.border, lineWidth: 0.6)
         )
-    }
-
-    private func metricKV(_ key: String, _ value: String, tint: Color) -> some View {
-      HStack(spacing: 4) {
-        Text(key)
-          .font(.system(size: 11))
-          .foregroundStyle(NativePalette.textTertiary)
-        Text(value)
-          .font(.system(size: 11, weight: .semibold).monospacedDigit())
-          .foregroundStyle(tint)
-      }
-    }
-
-    private func liveStatPill(value: String, label: String, tint: Color) -> some View {
-      HStack(spacing: 4) {
-        Text(value)
-          .font(.system(size: 12, weight: .semibold).monospacedDigit())
-          .foregroundStyle(tint)
-        Text(label)
-          .font(.system(size: 11))
-          .foregroundStyle(NativePalette.textTertiary)
-      }
     }
 
     private func phaseLabel(_ phase: LiveFlowPhase) -> String {
@@ -1707,22 +1671,10 @@
     private func channelColor(_ channel: LiveFlowChannel) -> Color {
       switch channel {
       case .network: return NativePalette.accent
-      case .dns: return Color(nsColor: .systemTeal)
-      case .mcp: return Color(nsColor: .systemIndigo)
-      case .hostBridge: return Color(nsColor: .systemOrange)
+      case .dns: return NativePalette.info
+      case .mcp: return NativePalette.seriesSkills
+      case .hostBridge: return NativePalette.seriesTokens
       }
-    }
-
-    private func sourceAccent(_ idx: Int) -> Color {
-      let palette: [Color] = [
-        NativePalette.accent,
-        Color(nsColor: .systemIndigo),
-        Color(nsColor: .systemTeal),
-        Color(nsColor: .systemOrange),
-        Color(nsColor: .systemPurple),
-        Color(nsColor: .systemPink),
-      ]
-      return palette[idx % palette.count]
     }
 
     private static let timeFormatter: DateFormatter = {

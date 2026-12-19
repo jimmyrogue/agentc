@@ -6,6 +6,48 @@
   enum UIWindow {
     fileprivate static let showDockIconKey = "agentc.ui.showDockIcon"
 
+    static var uiPIDFileURL: URL {
+      FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".agentc", isDirectory: true)
+        .appendingPathComponent("ui.pid")
+    }
+
+    static func isGUIOnlyCommandLine(_ commandLine: String) -> Bool {
+      let trimmed = commandLine.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return false }
+      let tokens = trimmed.split(whereSeparator: \.isWhitespace).map(String.init)
+      guard let executable = tokens.first,
+        URL(fileURLWithPath: executable).lastPathComponent == "agentc"
+      else {
+        return false
+      }
+      let args = Array(tokens.dropFirst())
+      if args.isEmpty { return true }
+      if args.allSatisfy({ $0.hasPrefix("-psn_") }) { return true }
+      guard args.first == "ui" else { return false }
+      let nonGUITokens: Set<String> = [
+        "run", "sh", "exec", "init", "profiles", "images", "configs",
+        "update", "version", "migrate-from-claudec", "--agentc-socks-network-v1",
+      ]
+      return !args.dropFirst().contains(where: { nonGUITokens.contains($0) })
+    }
+
+    static func writeUIPIDFile(pid: Int32 = getpid(), url: URL = uiPIDFileURL) {
+      let dir = url.deletingLastPathComponent()
+      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try? "\(pid)\n".write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    static func removeUIPIDFileIfOwned(pid: Int32 = getpid(), url: URL = uiPIDFileURL) {
+      guard let raw = try? String(contentsOf: url, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+        Int32(raw) == pid
+      else {
+        return
+      }
+      try? FileManager.default.removeItem(at: url)
+    }
+
     @MainActor
     static var showsDockIcon: Bool {
       get {
@@ -20,26 +62,35 @@
     }
 
     @MainActor
+    static func applyDockIconVisibility(_ enabled: Bool) {
+      showsDockIcon = enabled
+      let app = NSApplication.shared
+      app.setActivationPolicy(enabled ? .regular : .accessory)
+      if enabled {
+        app.applicationIconImage = makeAppIcon()
+      }
+    }
+
+    @MainActor
     static func runNative(
       title: String = "agentc",
       service: UIService,
       onClose: @escaping @Sendable () -> Void = {}
     ) {
-      // Force sleek overlay scroller style at the AppKit process level before
-      // NSApplication initializes so legacy thick scrollbar tracks never appear.
+      writeUIPIDFile()
       UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
       let app = NSApplication.shared
       app.setActivationPolicy(showsDockIcon ? .regular : .accessory)
       if showsDockIcon {
         app.applicationIconImage = makeAppIcon()
       }
-      app.mainMenu = buildMainMenu(appName: title)
 
       let delegate = UIWindowDelegate(
         title: title,
         service: service,
         onClose: onClose
       )
+      app.mainMenu = delegate.buildMainMenu(appName: title)
       app.delegate = delegate
 
       withExtendedLifetime(delegate) {
@@ -170,57 +221,6 @@
       }
       return panel.runModal() == .OK ? panel.url : nil
     }
-
-    @MainActor
-    private static func buildMainMenu(appName: String) -> NSMenu {
-      let mainMenu = NSMenu()
-
-      let appMenuItem = NSMenuItem()
-      mainMenu.addItem(appMenuItem)
-      let appMenu = NSMenu()
-      appMenu.addItem(
-        withTitle: "Quit \(appName)",
-        action: #selector(NSApplication.terminate(_:)),
-        keyEquivalent: "q"
-      )
-      appMenuItem.submenu = appMenu
-
-      // Edit menu (enables Cmd+C/V/X/A/Z inside WKWebView)
-      let editMenuItem = NSMenuItem()
-      mainMenu.addItem(editMenuItem)
-      let editMenu = NSMenu(title: "Edit")
-      editMenu.addItem(
-        withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-      editMenu.addItem(
-        withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-      editMenu.addItem(.separator())
-      editMenu.addItem(
-        withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-      editMenu.addItem(
-        withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-      editMenu.addItem(
-        withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-      editMenu.addItem(
-        withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-      editMenuItem.submenu = editMenu
-
-      let windowMenuItem = NSMenuItem()
-      mainMenu.addItem(windowMenuItem)
-      let windowMenu = NSMenu(title: "Window")
-      windowMenu.addItem(
-        withTitle: "Close",
-        action: #selector(NSWindow.performClose(_:)),
-        keyEquivalent: "w"
-      )
-      windowMenu.addItem(
-        withTitle: "Minimize",
-        action: #selector(NSWindow.performMiniaturize(_:)),
-        keyEquivalent: "m"
-      )
-      windowMenuItem.submenu = windowMenu
-
-      return mainMenu
-    }
   }
 
   @MainActor
@@ -234,6 +234,7 @@
     private var window: NSWindow?
     private var statusItem: NSStatusItem?
     private var statusPopover: NSPopover?
+    private var scrollObserver: NSObjectProtocol?
     private var didClose = false
 
     private static let knownAgentLabels: [(id: String, name: String)] = [
@@ -263,10 +264,104 @@
       prefersChinese ? zh : en
     }
 
+    func buildMainMenu(appName: String) -> NSMenu {
+      let mainMenu = NSMenu()
+
+      let appMenuItem = NSMenuItem()
+      mainMenu.addItem(appMenuItem)
+      let appMenu = NSMenu()
+      let aboutItem = NSMenuItem(
+        title: label(zh: "关于 \(appName)", en: "About \(appName)"),
+        action: #selector(menuOpenAbout(_:)),
+        keyEquivalent: ""
+      )
+      aboutItem.target = self
+      appMenu.addItem(aboutItem)
+      appMenu.addItem(.separator())
+
+      let prefsItem = NSMenuItem(
+        title: label(zh: "设置…", en: "Settings…"),
+        action: #selector(menuOpenSettings(_:)),
+        keyEquivalent: ","
+      )
+      prefsItem.target = self
+      appMenu.addItem(prefsItem)
+      appMenu.addItem(.separator())
+
+      appMenu.addItem(
+        withTitle: label(zh: "退出 \(appName)", en: "Quit \(appName)"),
+        action: #selector(NSApplication.terminate(_:)),
+        keyEquivalent: "q"
+      )
+      appMenuItem.submenu = appMenu
+
+      let editMenuItem = NSMenuItem()
+      mainMenu.addItem(editMenuItem)
+      let editMenu = NSMenu(title: "Edit")
+      editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+      editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+      editMenu.addItem(.separator())
+      editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+      editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+      editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+      editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+      editMenuItem.submenu = editMenu
+
+      let viewMenuItem = NSMenuItem()
+      mainMenu.addItem(viewMenuItem)
+      let viewMenu = NSMenu(title: label(zh: "视图", en: "View"))
+      let navItems: [(zh: String, en: String, key: String, tag: Int)] = [
+        ("工作区", "Workspaces", "1", 0),
+        ("沙箱", "Sandboxes", "2", 1),
+        ("路由", "Routing", "3", 2),
+        ("监控", "Monitor", "4", 3),
+        ("Agent", "Agents", "5", 4),
+        ("代理", "Proxy", "6", 5),
+      ]
+      for nav in navItems {
+        let item = NSMenuItem(
+          title: label(zh: nav.zh, en: nav.en),
+          action: #selector(menuSwitchRoute(_:)),
+          keyEquivalent: nav.key
+        )
+        item.target = self
+        item.tag = nav.tag
+        viewMenu.addItem(item)
+      }
+      viewMenu.addItem(.separator())
+      let refreshItem = NSMenuItem(
+        title: label(zh: "刷新", en: "Refresh"),
+        action: #selector(menuRefreshAll(_:)),
+        keyEquivalent: "r"
+      )
+      refreshItem.target = self
+      viewMenu.addItem(refreshItem)
+      viewMenuItem.submenu = viewMenu
+
+      let windowMenuItem = NSMenuItem()
+      mainMenu.addItem(windowMenuItem)
+      let windowMenu = NSMenu(title: "Window")
+      windowMenu.addItem(
+        withTitle: "Close",
+        action: #selector(NSWindow.performClose(_:)),
+        keyEquivalent: "w"
+      )
+      windowMenu.addItem(
+        withTitle: "Minimize",
+        action: #selector(NSWindow.performMiniaturize(_:)),
+        keyEquivalent: "m"
+      )
+      windowMenuItem.submenu = windowMenu
+
+      return mainMenu
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
       logger.debug("UIWindow: launching native SwiftUI window")
       setupStatusBarItem()
-      let contentRect = NSRect(x: 0, y: 0, width: 820, height: 560)
+      installOverlayScrollerObserver()
+
+      let contentRect = NSRect(x: 0, y: 0, width: 1060, height: 690)
       let hostingController = NSHostingController(rootView: NativeRootView(model: model))
 
       let window = NSWindow(
@@ -284,24 +379,46 @@
       window.contentViewController = hostingController
       window.contentMinSize = NSSize(width: 960, height: 620)
       window.minSize = NSSize(width: 960, height: 620)
-      let initialSize = NSSize(
-        width: max(contentRect.size.width, 1040),
-        height: max(contentRect.size.height, 680)
-      )
-      window.setContentSize(initialSize)
+      window.setContentSize(contentRect.size)
       window.delegate = self
       window.center()
       window.makeKeyAndOrderFront(nil)
       window.makeFirstResponder(nil)
 
       self.window = window
+      model.setMainWindowVisible(true)
       NSApp.activate(ignoringOtherApps: true)
-      DispatchQueue.main.async { [weak window] in
-        window?.contentMinSize = NSSize(width: 960, height: 620)
-        window?.minSize = NSSize(width: 960, height: 620)
-        if let root = window?.contentView {
-          Self.applyOverlayScrollers(in: root)
+    }
+
+    private func installOverlayScrollerObserver() {
+      scrollObserver = NotificationCenter.default.addObserver(
+        forName: NSScrollView.willStartLiveScrollNotification,
+        object: nil,
+        queue: .main
+      ) { notification in
+        guard let scrollView = notification.object as? NSScrollView else { return }
+        MainActor.assumeIsolated {
+          Self.configureOverlayScroller(on: scrollView)
         }
+      }
+    }
+
+    private static func configureOverlayScroller(on scrollView: NSScrollView) {
+      if scrollView.scrollerStyle != .overlay {
+        scrollView.scrollerStyle = .overlay
+      }
+      if !scrollView.autohidesScrollers {
+        scrollView.autohidesScrollers = true
+      }
+      if scrollView.hasVerticalScroller, !(scrollView.verticalScroller is ThinOverlayScroller) {
+        let scroller = ThinOverlayScroller()
+        scroller.scrollerStyle = .overlay
+        scrollView.verticalScroller = scroller
+      }
+      if scrollView.hasHorizontalScroller, !(scrollView.horizontalScroller is ThinOverlayScroller) {
+        let scroller = ThinOverlayScroller()
+        scroller.scrollerStyle = .overlay
+        scrollView.horizontalScroller = scroller
       }
     }
 
@@ -312,43 +429,10 @@
       )
     }
 
-    func windowDidUpdate(_ notification: Notification) {
-      if let root = window?.contentView {
-        Self.applyOverlayScrollers(in: root)
-      }
-    }
-
-    private static func applyOverlayScrollers(in view: NSView) {
-      if let scrollView = view as? NSScrollView {
-        if scrollView.scrollerStyle != .overlay {
-          scrollView.scrollerStyle = .overlay
-        }
-        if !scrollView.autohidesScrollers {
-          scrollView.autohidesScrollers = true
-        }
-        if scrollView.hasVerticalScroller, !(scrollView.verticalScroller is ThinOverlayScroller) {
-          let scroller = ThinOverlayScroller()
-          scroller.scrollerStyle = .overlay
-          scrollView.verticalScroller = scroller
-        }
-        if scrollView.hasHorizontalScroller, !(scrollView.horizontalScroller is ThinOverlayScroller) {
-          let scroller = ThinOverlayScroller()
-          scroller.scrollerStyle = .overlay
-          scrollView.horizontalScroller = scroller
-        }
-      }
-      for sub in view.subviews {
-        applyOverlayScrollers(in: sub)
-      }
-    }
-
-    /// Custom slim overlay scroller with transparent track and 4.5pt rounded pill thumb.
     private final class ThinOverlayScroller: NSScroller {
       override class var isCompatibleWithOverlayScrollers: Bool { true }
 
-      override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
-        // Keep track completely transparent.
-      }
+      override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
 
       override func drawKnob() {
         let knob = rect(for: .knob)
@@ -387,16 +471,23 @@
     func windowShouldClose(_ sender: NSWindow) -> Bool {
       guard statusItem != nil else { return true }
       sender.orderOut(nil)
+      model.setMainWindowVisible(false)
       return false
     }
 
     func windowWillClose(_ notification: Notification) {
+      model.setMainWindowVisible(false)
       if statusItem == nil {
         notifyClosed()
       }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+      UIWindow.removeUIPIDFileIfOwned()
+      if let scrollObserver {
+        NotificationCenter.default.removeObserver(scrollObserver)
+        self.scrollObserver = nil
+      }
       if let statusItem {
         NSStatusBar.system.removeStatusItem(statusItem)
         self.statusItem = nil
@@ -436,10 +527,7 @@
       }
       let popover = statusPopover ?? makeStatusPopover()
       self.statusPopover = popover
-      model.refreshMonitor()
-      model.workspaces = service.listWorkspaces()
-      model.proxyStatus = service.getProxyStatus()
-      model.syncLiveFlowSnapshot()
+      model.setPopoverVisible(true)
       NSApp.activate(ignoringOtherApps: true)
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       if let popWindow = popover.contentViewController?.view.window {
@@ -468,6 +556,12 @@
           self.showMainWindow()
           self.syncNativeState()
         },
+        onOpenPreferences: { [weak self] in
+          guard let self else { return }
+          self.closeStatusPopover()
+          self.showMainWindow()
+          self.model.openPreferences(.general)
+        },
         onPickWorkspace: { [weak self] in
           guard let self else { return }
           self.closeStatusPopover()
@@ -493,23 +587,24 @@
 
     func popoverDidClose(_ notification: Notification) {
       model.setMenuBarLiveRoutingVisible(false)
+      model.setPopoverVisible(false)
     }
 
     private func restartApp() {
       closeStatusPopover()
+      UIWindow.removeUIPIDFileIfOwned()
       let bundlePath = Bundle.main.bundlePath
+      if bundlePath.hasSuffix(".app") {
+        AppUpdater.relaunchGUIApp(at: URL(fileURLWithPath: bundlePath))
+        return
+      }
       let proc = Process()
       proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-      if bundlePath.hasSuffix(".app") {
-        let escaped = bundlePath.replacingOccurrences(of: "'", with: "'\\''")
-        proc.arguments = ["-c", "sleep 0.35 && /usr/bin/open -n '\(escaped)'"]
-      } else {
-        let execPath = CommandLine.arguments[0].replacingOccurrences(of: "'", with: "'\\''")
-        let args = CommandLine.arguments.dropFirst().map {
-          "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        }.joined(separator: " ")
-        proc.arguments = ["-c", "sleep 0.35 && '\(execPath)' \(args) >/dev/null 2>&1 &"]
-      }
+      let execPath = CommandLine.arguments[0].replacingOccurrences(of: "'", with: "'\\''")
+      let args = CommandLine.arguments.dropFirst().map {
+        "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'"
+      }.joined(separator: " ")
+      proc.arguments = ["-c", "sleep 0.35 && '\(execPath)' \(args) >/dev/null 2>&1 &"]
       proc.standardOutput = FileHandle.nullDevice
       proc.standardError = FileHandle.nullDevice
       try? proc.run()
@@ -686,6 +781,14 @@
     }
 
     private func addWindowAndQuitItems(to menu: NSMenu) {
+      let showItem = NSMenuItem(
+        title: label(zh: "打开主窗口", en: "Open Window"),
+        action: #selector(menuShowWindow(_:)),
+        keyEquivalent: ""
+      )
+      showItem.target = self
+      menu.addItem(showItem)
+
       let liveRoutingItem = NSMenuItem(
         title: label(zh: "实时路由", en: "Live Routing"),
         action: #selector(menuOpenLiveRouting(_:)),
@@ -694,13 +797,13 @@
       liveRoutingItem.target = self
       menu.addItem(liveRoutingItem)
 
-      let showItem = NSMenuItem(
-        title: label(zh: "打开主窗口", en: "Open Window"),
-        action: #selector(menuShowWindow(_:)),
-        keyEquivalent: ""
+      let settingsItem = NSMenuItem(
+        title: label(zh: "设置…", en: "Settings…"),
+        action: #selector(menuOpenSettings(_:)),
+        keyEquivalent: ","
       )
-      showItem.target = self
-      menu.addItem(showItem)
+      settingsItem.target = self
+      menu.addItem(settingsItem)
 
       let dockItem = NSMenuItem(
         title: label(zh: "在程序坞中显示图标", en: "Show Dock Icon"),
@@ -729,11 +832,41 @@
       menu.addItem(quitItem)
     }
 
+    @objc private func menuOpenSettings(_ sender: Any?) {
+      showMainWindow()
+      model.openPreferences(.general)
+    }
+
+    @objc private func menuOpenAbout(_ sender: Any?) {
+      showMainWindow()
+      model.openPreferences(.about)
+    }
+
+    @objc private func menuSwitchRoute(_ sender: NSMenuItem) {
+      showMainWindow()
+      switch sender.tag {
+      case 0: model.route = .workspaces
+      case 1: model.route = .sandboxes
+      case 2: model.route = .routing
+      case 3: model.route = .monitor
+      case 4: model.route = .agents
+      case 5: model.route = .proxy
+      default: break
+      }
+    }
+
+    @objc private func menuRefreshAll(_ sender: Any?) {
+      Task { @MainActor in
+        await model.refreshAll(showFeedback: true)
+      }
+    }
+
     @objc private func menuRestartApp(_ sender: Any?) {
       restartApp()
     }
 
     private func showMainWindow() {
+      model.setMainWindowVisible(true)
       window?.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
     }
@@ -745,9 +878,7 @@
     }
 
     @objc private func menuOpenLiveRouting(_ sender: Any?) {
-      model.routingSection = .live
-      model.route = .routing
-      model.syncLiveFlowSnapshot()
+      model.openRouting(.live)
       showMainWindow()
       syncNativeState()
     }
@@ -759,12 +890,8 @@
 
     @objc private func menuToggleDockIcon(_ sender: Any?) {
       let next = !UIWindow.showsDockIcon
-      UIWindow.showsDockIcon = next
       let wasVisible = window?.isVisible == true
-      NSApp.setActivationPolicy(next ? .regular : .accessory)
-      if next {
-        NSApp.applicationIconImage = UIWindow.makeAppIcon()
-      }
+      model.setShowsDockIcon(next)
       if wasVisible {
         DispatchQueue.main.async { [weak self] in
           self?.showMainWindow()

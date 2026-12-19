@@ -167,15 +167,21 @@ enum LiveFlowPrivacyMask {
     return "\(host.prefix(2))***\(portSuffix)"
   }
 
+  private static let ipv4Regex: NSRegularExpression? = try? NSRegularExpression(
+    pattern: #"\b\d{1,3}(\.\d{1,3}){3}\b"#
+  )
+  private static let userHomeRegex: NSRegularExpression? = try? NSRegularExpression(
+    pattern: #"/Users/[^/\s\"']+"#
+  )
+
   static func maskText(_ text: String) -> String {
+    guard text.contains(".") || text.contains("/Users/") else { return text }
     var out = text
-    // Mask IPv4 addresses
-    if let regex = try? NSRegularExpression(pattern: #"\b\d{1,3}(\.\d{1,3}){3}\b"#) {
+    if let regex = ipv4Regex {
       let range = NSRange(out.startIndex..<out.endIndex, in: out)
       out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: "•••.•••.•••.•••")
     }
-    // Mask /Users/<name>
-    if let regex = try? NSRegularExpression(pattern: #"/Users/[^/\s\"']+"#) {
+    if out.contains("/Users/"), let regex = userHomeRegex {
       let range = NSRange(out.startIndex..<out.endIndex, in: out)
       out = regex.stringByReplacingMatches(in: out, range: range, withTemplate: "/Users/•••")
     }

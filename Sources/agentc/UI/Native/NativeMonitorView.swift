@@ -8,192 +8,176 @@
     @Bindable var model: NativeAppModel
 
     var body: some View {
-      NativePageScaffold(
-        title: model.L("运行监控", "Monitor"),
-        scopeBadge: "\(wsLabel) · \(windowLabel)",
-        scopeIsGlobal: false
-      ) {
+      let errorCount = model.monitorData?.totals.errorCount ?? 0
+
+      NativePageScaffold(title: model.L("监控", "Monitor")) {
         HStack(spacing: 8) {
-          Button {
-            Task { await model.exportMonitorAudit() }
-          } label: {
-            Label(model.L("导出", "Export"), systemImage: "square.and.arrow.up")
-          }
-          .buttonStyle(NativeSecondaryButtonStyle())
+          NativeDropdown(
+            selection: $model.monitorWorkspaceFilter,
+            options: [
+              .init(value: "", title: model.L("全部项目", "All Projects"))
+            ] + (model.workspaces?.workspaces ?? []).map {
+              .init(value: $0.path, title: $0.name)
+            },
+            leadingIcon: "folder"
+          )
+          .frame(width: 148)
+          .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
 
-          Menu {
-            Button {
-              if let dir = model.monitorData?.telemetryDir {
-                model.revealPath(dir)
-              }
-            } label: {
-              Label(model.L("打开日志目录", "Reveal Logs Folder"), systemImage: "folder")
-            }
+          NativeSegmentedControl(
+            selection: $model.monitorWindow,
+            options: [
+              .init(value: "24h", title: "24h"),
+              .init(value: "7d", title: model.L("7天", "7d")),
+              .init(value: "all", title: model.L("全部", "All")),
+            ]
+          )
+          .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
 
-            Divider()
-
-            Button(role: .destructive) {
-              model.clearMonitorLogs()
-            } label: {
-              Label(model.L("清空监控日志", "Clear Monitor Logs"), systemImage: "trash")
-            }
-          } label: {
+          NativeMenuButton(iconOnly: true, entries: {
+            [
+              .item(model.L("导出审计 JSON…", "Export Audit JSON…"), systemImage: "square.and.arrow.up") {
+                Task { await model.exportMonitorAudit() }
+              },
+              .item(model.L("打开日志目录", "Reveal Logs Folder"), systemImage: "folder") {
+                if let dir = model.monitorData?.telemetryDir {
+                  model.revealPath(dir)
+                }
+              },
+              .divider,
+              .item(model.L("清空统计日志", "Clear Logs"), destructive: true, systemImage: "trash") {
+                model.clearMonitorLogs()
+              },
+            ]
+          }) {
             Image(systemName: "ellipsis")
               .font(.system(size: 12, weight: .semibold))
               .foregroundStyle(NativePalette.textSecondary)
-              .frame(width: 28, height: NativeMetrics.controlHeight)
-              .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                  .strokeBorder(NativePalette.border, lineWidth: 1)
-              )
           }
-          .menuStyle(.borderlessButton)
-          .menuIndicator(.hidden)
-          .focusEffectDisabled()
-          .fixedSize()
         }
       } content: {
-        // Adaptive Filter & Sub-tab Control Bar (single row when wide, clean 2-row wrap when compact)
-        let sectionTabs = NativeSegmentedControl(
-          selection: $model.monitorSection,
-          options: [
-            .init(value: .overview, title: model.L("总览", "Overview")),
-            .init(value: .extensions, title: "Skill · MCP"),
-            .init(value: .network, title: model.L("网络", "Network")),
-            .init(value: .otel, title: model.L("遥测", "OTel")),
-            .init(value: .errors, title: model.L("报错", "Errors")),
-            .init(value: .events, title: model.L("日志", "Logs")),
-          ]
-        )
+        kpiSummaryStrip(errorCount: errorCount)
 
-        let workspacePicker = NativeDropdown(
-          selection: $model.monitorWorkspaceFilter,
-          options: [
-            .init(value: "", title: model.L("全部项目", "All Projects"))
-          ] + (model.workspaces?.workspaces ?? []).map {
-            .init(value: $0.path, title: $0.name)
-          },
-          leadingIcon: "folder"
-        )
-        .frame(width: 140)
-        .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
-
-        let windowPicker = NativeSegmentedControl(
-          selection: $model.monitorWindow,
-          options: [
-            .init(value: "24h", title: "24h"),
-            .init(value: "7d", title: model.L("7天", "7d")),
-            .init(value: "all", title: model.L("全部", "All")),
-          ]
-        )
-        .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
-
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 8) {
-            sectionTabs
-            Spacer(minLength: 8)
-            workspacePicker
-            windowPicker
-          }
-
-          VStack(alignment: .leading, spacing: 8) {
-            sectionTabs
-            HStack(spacing: 8) {
-              workspacePicker
-              Spacer(minLength: 8)
-              windowPicker
-            }
-          }
-        }
-
-        if let data = model.monitorData {
-          // Unified 4-column Magpie-style KPI strip (clean single surface, clickable to jump to sections)
-          let cachePct = Int((data.modelHealth.cacheHitRatio * 100).rounded())
-          let totalNetBytes = data.hourlyUsage.reduce(0) { $0 + $1.networkBytes }
-          HStack(spacing: 0) {
-            monitorMetricCell(
-              title: model.L("Token 用量", "Tokens"),
-              value: compactNumber(data.totals.totalTokens),
-              sub: String(format: "$%.2f · %@", data.totals.estimatedCostUSD, model.L("\(data.totals.totalSessions) 会话", "\(data.totals.totalSessions) sess")),
-              accent: NativePalette.textPrimary
-            ) {
-              model.monitorSection = .overview
-            }
-
-            Divider().frame(height: 36)
-
-            monitorMetricCell(
-              title: model.L("缓存命中", "Cache Hit"),
-              value: "\(cachePct)%",
-              sub: model.L("\(data.totals.toolCalls) 工具 · \(data.totals.skillCalls + data.totals.mcpCalls) 扩展", "\(data.totals.toolCalls) tools · \(data.totals.skillCalls + data.totals.mcpCalls) ext"),
-              accent: cachePct >= 50 ? NativePalette.success : NativePalette.textPrimary
-            ) {
-              model.monitorSection = .extensions
-            }
-
-            Divider().frame(height: 36)
-
-            monitorMetricCell(
-              title: model.L("网络请求", "Network"),
-              value: "\(data.totals.networkRequests)",
-              sub: totalNetBytes > 0 ? formatByteCount(totalNetBytes) : model.L("\(data.domains.count) 个目标", "\(data.domains.count) hosts"),
-              accent: NativePalette.textPrimary
-            ) {
-              model.monitorSection = .network
-            }
-
-            Divider().frame(height: 36)
-
-            monitorMetricCell(
-              title: model.L("异常", "Errors"),
-              value: "\(data.totals.errorCount)",
-              sub: data.totals.runningSessions > 0
-                ? model.L("\(data.totals.runningSessions) 个沙箱运行中", "\(data.totals.runningSessions) VM running")
-                : model.L("当前无运行中沙箱", "No running VMs"),
-              accent: data.totals.errorCount > 0 ? NativePalette.danger : NativePalette.success
-            ) {
-              if data.totals.errorCount > 0 {
-                model.monitorSection = .errors
-              }
-            }
-          }
-          .padding(.vertical, 12)
-          .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous))
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-              .strokeBorder(NativePalette.border, lineWidth: 1)
+        HStack {
+          NativeSegmentedControl(
+            selection: $model.monitorTab,
+            options: [
+              .init(value: .usage, title: model.L("用量", "Usage")),
+              .init(value: .feed, title: model.L("命令流", "Commands")),
+              .init(
+                value: .diagnostics,
+                title: model.L("诊断", "Diagnostics"),
+                badgeCount: errorCount,
+                badgeColor: NativePalette.danger
+              ),
+            ]
           )
-
-          ZStack(alignment: .topLeading) {
-            Group {
-              switch model.monitorSection {
-              case .overview:
-                MonitorOverviewPane(model: model, data: data)
-              case .extensions:
-                MonitorExtensionsPane(model: model, data: data)
-              case .network:
-                MonitorNetworkPane(model: model, data: data)
-              case .otel:
-                MonitorOTelPane(model: model, data: data)
-              case .errors:
-                MonitorErrorsPane(model: model, data: data)
-              case .events:
-                MonitorEventsPane(model: model, data: data)
-              }
-            }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .id(model.monitorSection)
-            .transition(.opacity)
-          }
-        } else {
-          ProgressView()
-            .frame(maxWidth: .infinity, minHeight: 160)
+          Spacer()
         }
+
+        Group {
+          if let data = model.monitorData {
+            switch model.monitorTab {
+            case .usage:
+              MonitorUsageAndToolsPane(model: model, data: data)
+            case .feed:
+              MonitorEventsPane(model: model, data: data)
+            case .diagnostics:
+              MonitorDiagnosticsPane(model: model, data: data)
+            }
+          } else {
+            loadingCard
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
       }
       .onAppear {
         model.refreshMonitor()
       }
+    }
+
+    private func kpiSummaryStrip(errorCount: Int) -> some View {
+      let data = model.monitorData
+      let totalTokens = data?.totals.totalTokens ?? 0
+      let costUSD = data?.totals.estimatedCostUSD ?? 0
+      let totalSessions = data?.totals.totalSessions ?? 0
+      let cachePct = Int(((data?.modelHealth.cacheHitRatio ?? 0) * 100).rounded())
+      let toolCalls = data?.totals.toolCalls ?? 0
+      let extCalls = (data?.totals.skillCalls ?? 0) + (data?.totals.mcpCalls ?? 0)
+      let otelCount = data?.otelRecords.count ?? 0
+
+      return HStack(spacing: 0) {
+        NativeKPICell(
+          title: "Token",
+          value: compactNumber(totalTokens),
+          subtitle: model.L("\(totalSessions) 次会话", "\(totalSessions) sessions"),
+          valueColor: NativePalette.textPrimary,
+          isSelected: model.monitorTab == .usage
+        ) {
+          model.monitorTab = .usage
+        }
+
+        Divider().frame(height: 36)
+
+        NativeKPICell(
+          title: model.L("预估费用", "Est. Cost"),
+          value: String(format: "$%.2f", costUSD),
+          subtitle: windowLabel,
+          valueColor: NativePalette.textPrimary,
+          isSelected: false
+        ) {
+          model.monitorTab = .usage
+        }
+
+        Divider().frame(height: 36)
+
+        NativeKPICell(
+          title: model.L("缓存命中", "Cache Hit"),
+          value: "\(cachePct)%",
+          subtitle: model.L("\(toolCalls) 工具 · \(extCalls) 扩展", "\(toolCalls) tools · \(extCalls) ext"),
+          valueColor: cachePct >= 50 ? NativePalette.success : NativePalette.textPrimary,
+          isSelected: false
+        ) {
+          model.monitorTab = .usage
+        }
+
+        Divider().frame(height: 36)
+
+        NativeKPICell(
+          title: model.L("异常", "Errors"),
+          value: "\(errorCount)",
+          subtitle: model.L("\(otelCount) 条 OTel", "\(otelCount) OTel"),
+          valueColor: errorCount > 0 ? NativePalette.danger : NativePalette.textPrimary,
+          isSelected: model.monitorTab == .diagnostics
+        ) {
+          model.monitorTab = .diagnostics
+        }
+      }
+      .background(NativePalette.surface)
+      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
+    }
+
+    private var loadingCard: some View {
+      VStack(spacing: 10) {
+        ProgressView()
+          .controlSize(.small)
+        Text(model.L("正在读取监控与统计数据…", "Loading activity telemetry…"))
+          .font(.caption)
+          .foregroundStyle(NativePalette.textSecondary)
+      }
+      .frame(maxWidth: .infinity, minHeight: 160)
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
     }
 
     private var wsLabel: String {
@@ -209,41 +193,7 @@
       default: return model.L("24 小时", "24h")
       }
     }
-
-    private func monitorMetricCell(
-      title: String,
-      value: String,
-      sub: String,
-      accent: Color,
-      action: @escaping () -> Void
-    ) -> some View {
-      Button(action: action) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text(title)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(NativePalette.textSecondary)
-            .lineLimit(1)
-          Text(value)
-            .font(.system(size: 19, weight: .semibold, design: .rounded).monospacedDigit())
-            .foregroundStyle(accent)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-          Text(sub)
-            .font(.system(size: 11))
-            .foregroundStyle(NativePalette.textTertiary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .focusEffectDisabled()
-    }
   }
-
-  // MARK: - Overview
 
   private enum MainUsageChartMetric: String, CaseIterable, Identifiable {
     case tokens
@@ -252,17 +202,34 @@
     var id: String { rawValue }
   }
 
-  private struct MonitorOverviewPane: View {
+  private enum MainExtChartMetric: String, CaseIterable, Identifiable {
+    case all
+    case mcp
+    case skill
+    var id: String { rawValue }
+  }
+
+  private struct MonitorUsageAndToolsPane: View {
     @Bindable var model: NativeAppModel
     let data: MonitorResponse
     @State private var chartMetric: MainUsageChartMetric = .tokens
     @State private var hoveredHour: Int? = nil
+    @State private var extMetric: MainExtChartMetric = .all
+    @State private var hoveredExtHour: Int? = nil
 
-    private var barTint: Color {
+    private var usageTint: Color {
       switch chartMetric {
-      case .tokens: return Color(red: 0.86, green: 0.45, blue: 0.06)
-      case .cost: return Color(red: 0.14, green: 0.62, blue: 0.36)
+      case .tokens: return NativePalette.seriesTokens
+      case .cost: return NativePalette.success
       case .requests: return NativePalette.accent
+      }
+    }
+
+    private var extTint: Color {
+      switch extMetric {
+      case .skill: return NativePalette.seriesSkills
+      case .mcp: return NativePalette.accent
+      case .all: return NativePalette.info
       }
     }
 
@@ -271,6 +238,14 @@
       case .tokens: return Double(bucket.tokens)
       case .cost: return bucket.costUSD
       case .requests: return Double(bucket.requests)
+      }
+    }
+
+    private func extValue(for bucket: MonitorHourlyBucket) -> Int {
+      switch extMetric {
+      case .skill: return bucket.skillCalls
+      case .mcp: return bucket.mcpCalls
+      case .all: return bucket.skillCalls + bucket.mcpCalls
       }
     }
 
@@ -294,59 +269,138 @@
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         #if canImport(Charts)
           usageChartSection
+          extChartSection
         #endif
 
-        NativeSection(model.L("运行记录", "Sessions")) {
-          if data.sessions.isEmpty {
-            NativeEmptyCardRow(text: model.L("还没有运行记录", "No sessions yet"))
-          } else {
-            ForEach(Array(data.sessions.prefix(12).enumerated()), id: \.element.sessionId) { idx, s in
-              if idx > 0 { Divider() }
-              DebugExpandableRow(
-                copyAction: {
-                  let txt = "session=\(s.sessionId)\nworkspace=\(s.workspacePath)\nagent=\(s.primaryAgent)\nimage=\(s.image)\nstatus=\(s.status)\nerror=\(s.errorMessage ?? "-")"
-                  model.copyText(txt, toastMessage: model.L("已复制会话详情", "Copied session detail"))
-                },
-                copyLabel: model.L("复制", "Copy"),
-                fields: [
-                  ("Session", s.sessionId),
-                  ("Workspace", s.workspacePath),
-                  ("Agent", "\(s.primaryAgent) (\(s.mode))"),
-                  ("Profile", s.profile),
-                  ("Image", s.image),
-                  ("Runtime", s.runtime),
-                  ("Started", formatAbsISO(s.startedAt)),
-                  ("Ended", s.endedAt.map(formatAbsISO) ?? "running"),
-                  ("Exit", s.exitCode.map(String.init) ?? "-"),
-                  ("Error", s.errorMessage ?? ""),
-                ]
-              ) {
+        if !data.skills.isEmpty || !data.mcpTools.isEmpty {
+          if !data.skills.isEmpty {
+            NativeSection(model.L("Skill 调用明细", "Skills Used")) {
+              ForEach(Array(data.skills.prefix(20).enumerated()), id: \.offset) { idx, sk in
+                if idx > 0 { Divider() }
+                HStack {
+                  Text(sk.name)
+                    .font(.callout.monospaced())
+                    .foregroundStyle(NativePalette.textPrimary)
+                  if let sub = sk.subtitle {
+                    NativeBadge(text: sub, color: NativePalette.textSecondary)
+                  }
+                  Spacer()
+                  NativeBadge(text: "\(sk.count)×", color: NativePalette.seriesSkills)
+                  Text(formatRelISO(sk.lastUsedAt))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .frame(width: 44, alignment: .trailing)
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 9)
+              }
+            }
+          }
+
+          if !data.mcpTools.isEmpty {
+            NativeSection(model.L("MCP 工具调用明细", "MCP Tool Calls")) {
+              ForEach(Array(data.mcpTools.prefix(30).enumerated()), id: \.offset) { idx, m in
+                if idx > 0 { Divider() }
                 HStack {
                   VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                      Text("\(s.workspaceName) · \(s.primaryAgent)")
-                        .font(.body.weight(.medium))
-                      NativeBadge(
-                        text: s.status == "running" ? model.L("运行中", "Running") : (s.status == "error" ? model.L("异常", "Error") : model.L("已退出", "Exited")),
-                        color: s.status == "running" ? .green : (s.status == "error" ? .red : .secondary)
-                      )
+                      Text(m.name)
+                        .font(.callout.monospaced())
+                        .foregroundStyle(NativePalette.textPrimary)
+                      if m.errorCount > 0 {
+                        NativeBadge(text: "\(m.errorCount) err", color: NativePalette.danger)
+                      }
                     }
-                    Text("\(s.errorMessage ?? s.image) · \(s.runtime)")
-                      .font(.caption)
-                      .foregroundStyle(.secondary)
-                      .lineLimit(1)
+                    if let sub = m.subtitle {
+                      Text(sub)
+                        .font(.caption)
+                        .foregroundStyle(NativePalette.textSecondary)
+                    }
                   }
                   Spacer()
-                  if s.status == "running" {
-                    Button(model.L("停止", "Stop")) {
-                      model.stopSession(sessionId: s.sessionId)
-                    }
-                    .buttonStyle(NativeDestructiveButtonStyle())
-                    .focusEffectDisabled()
-                  }
-                  Text(formatDuration(s.durationSeconds))
+                  NativeBadge(text: "\(m.count)×", color: NativePalette.textSecondary)
+                  Text(formatRelISO(m.lastUsedAt))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .frame(width: 44, alignment: .trailing)
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 9)
+              }
+            }
+          }
+        }
+
+        NativeSection(
+          model.L("出站域名", "Outbound Hosts"),
+          headerTrailing: {
+            Button(model.L("实时流量", "Live Traffic")) {
+              model.openRouting(.live)
+            }
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+          }
+        ) {
+          if data.domains.isEmpty {
+            NativeEmptyCardRow(
+              text: model.L("暂无联网统计（开启代理后自动聚合出站目标）", "No outbound connections recorded in this window")
+            )
+          } else {
+            let topDomains = Array(data.domains.prefix(40))
+            LazyVStack(spacing: 0) {
+              ForEach(Array(topDomains.enumerated()), id: \.element.host) { idx, dom in
+                if idx > 0 { Divider() }
+                let target = dom.host + ((dom.port != nil && dom.port != 53) ? ":\(dom.port!)" : "")
+                DebugExpandableRow(
+                  isChinese: model.isChinese,
+                  copyAction: {
+                    let txt = "target=\(target)\nkind=\(dom.kind)\nroute=\(dom.route ?? "direct")\ncount=\(dom.count)\nlastSeen=\(formatAbsISO(dom.lastSeenAt))"
+                    model.copyText(txt, toastMessage: model.L("已复制连接详情", "Copied network detail"))
+                  },
+                  copyLabel: model.L("复制", "Copy"),
+                  fields: [
+                    ("Target", target),
+                    ("Type", dom.kind.uppercased()),
+                    ("Route", dom.route ?? "direct"),
+                    ("Hits", "\(dom.count)" + (dom.errorCount > 0 ? " (\(dom.errorCount) errors)" : "")),
+                    ("Last seen", formatAbsISO(dom.lastSeenAt)),
+                  ]
+                ) {
+                  HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                      HStack(spacing: 6) {
+                        Text(target)
+                          .font(.callout.monospaced())
+                          .foregroundStyle(NativePalette.textPrimary)
+                        NativeBadge(text: dom.kind.uppercased(), color: NativePalette.textSecondary)
+                        if dom.route?.contains("[TELEMETRY]") == true {
+                          NativeBadge(text: model.L("遥测", "Telemetry"), color: NativePalette.accent)
+                        }
+                        if dom.totalBytes >= 1_048_576 {
+                          NativeBadge(
+                            text: formatByteCount(dom.totalBytes),
+                            color: NativePalette.warning
+                          )
+                        } else if dom.totalBytes > 0 {
+                          NativeBadge(text: formatByteCount(dom.totalBytes), color: NativePalette.textSecondary)
+                        }
+                        if dom.errorCount > 0 {
+                          NativeBadge(text: "\(dom.errorCount) err", color: NativePalette.danger)
+                        }
+                      }
+                      if let route = dom.route, !route.isEmpty {
+                        Text("→ \(route)")
+                          .font(.caption.monospaced())
+                          .foregroundStyle(NativePalette.textSecondary)
+                          .lineLimit(1)
+                      }
+                    }
+                    Spacer()
+                    NativeBadge(text: "\(dom.count)×", color: NativePalette.textSecondary)
+                    Text(formatRelISO(dom.lastSeenAt))
+                      .font(.caption.monospacedDigit())
+                      .foregroundStyle(NativePalette.textSecondary)
+                      .frame(width: 44, alignment: .trailing)
+                  }
                 }
               }
             }
@@ -363,18 +417,24 @@
         let thinkPct = Int((Double(mh.thinkingTurns) / Double(max(1, mh.assistantTurns)) * 100).rounded())
         let maxModelCount = Double(mh.models.map(\.count).max() ?? 1)
 
-        return NativeSection(model.L("用量趋势", "Usage Activity")) {
+        return NativeSection(model.L("小时级用量趋势", "Hourly Usage Activity")) {
           VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-              chartPill(.tokens, label: "Token")
-              chartPill(.cost, label: model.L("费用", "Cost"))
-              chartPill(.requests, label: model.L("请求", "Requests"))
+              NativeFilterChip(title: "Token", isSelected: chartMetric == .tokens) {
+                chartMetric = .tokens
+              }
+              NativeFilterChip(title: model.L("费用", "Cost"), isSelected: chartMetric == .cost) {
+                chartMetric = .cost
+              }
+              NativeFilterChip(title: model.L("请求", "Requests"), isSelected: chartMetric == .requests) {
+                chartMetric = .requests
+              }
 
               Spacer()
 
               if mh.assistantTurns > 0 {
                 HStack(spacing: 8) {
-                  Text(model.L("Thinking \(thinkPct)%", "Thinking \(thinkPct)%"))
+                  Text("Thinking \(thinkPct)%")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(NativePalette.textSecondary)
                   if mh.rateLimitErrors > 0 {
@@ -394,8 +454,8 @@
                 )
                 .foregroundStyle(
                   hoveredHour == nil || isHovered
-                    ? barTint
-                    : barTint.opacity(0.32)
+                    ? usageTint
+                    : usageTint.opacity(0.32)
                 )
                 .cornerRadius(3)
               }
@@ -404,7 +464,7 @@
                 let bucket = buckets.first(where: { $0.hour == h })
               {
                 RuleMark(x: .value("Hovered", h))
-                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .foregroundStyle(NativePalette.borderStrong)
                   .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
                   .annotation(
                     position: .top,
@@ -431,7 +491,7 @@
             .chartYAxis {
               AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-                  .foregroundStyle(NativePalette.border.opacity(0.75))
+                  .foregroundStyle(NativePalette.border)
                 AxisValueLabel {
                   if let v = value.as(Double.self) {
                     Text(formatAxisValue(v))
@@ -475,8 +535,8 @@
                   let ratio = max(0.03, min(1.0, maxModelCount > 0 ? Double(m.count) / maxModelCount : 0))
                   VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                      RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(barTint)
+                      RoundedRectangle(cornerRadius: 2)
+                        .fill(usageTint)
                         .frame(width: 7, height: 7)
                       Text(m.name)
                         .font(.caption.monospaced().weight(.medium))
@@ -489,10 +549,10 @@
                     }
                     GeometryReader { barGeo in
                       ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        RoundedRectangle(cornerRadius: 2)
                           .fill(NativePalette.surfaceSubtle)
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                          .fill(barTint.opacity(0.85))
+                        RoundedRectangle(cornerRadius: 2)
+                          .fill(usageTint.opacity(0.85))
                           .frame(width: max(4, barGeo.size.width * ratio))
                       }
                     }
@@ -509,12 +569,12 @@
 
       private func usageTooltip(for bucket: MonitorHourlyBucket) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-          Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+          Text(String(format: "%02d:00 - %02d:59", bucket.hour, bucket.hour))
             .font(.caption2.weight(.semibold).monospacedDigit())
             .foregroundStyle(NativePalette.textPrimary)
           HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 2, style: .continuous)
-              .fill(barTint)
+            RoundedRectangle(cornerRadius: 2)
+              .fill(usageTint)
               .frame(width: 6, height: 6)
             Text(chartMetric == .cost ? model.L("费用", "Cost") : (chartMetric == .requests ? model.L("请求", "Reqs") : "Token"))
               .font(.caption2)
@@ -541,184 +601,57 @@
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(minWidth: 168)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+        )
         .overlay(
-          RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 0.6)
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            .strokeBorder(NativePalette.border, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
       }
 
-      private func chartPill(_ metric: MainUsageChartMetric, label: String) -> some View {
-        let selected = chartMetric == metric
-        return Button {
-          withAnimation(.snappy(duration: 0.14)) {
-            chartMetric = metric
-          }
-        } label: {
-          Text(label)
-            .font(.caption.weight(selected ? .semibold : .medium))
-            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-              selected ? NativePalette.surfaceSubtle : Color.clear,
-              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-      }
-    #endif
-  }
-
-  // MARK: - Skill & MCP
-
-  private enum MainExtChartMetric: String, CaseIterable, Identifiable {
-    case all
-    case mcp
-    case skill
-    var id: String { rawValue }
-  }
-
-  private struct MonitorExtensionsPane: View {
-    @Bindable var model: NativeAppModel
-    let data: MonitorResponse
-    @State private var chartMetric: MainExtChartMetric = .all
-    @State private var hoveredHour: Int? = nil
-
-    private var barTint: Color {
-      switch chartMetric {
-      case .skill: return Color(red: 0.56, green: 0.34, blue: 0.88)
-      case .mcp: return NativePalette.accent
-      case .all: return Color(red: 0.38, green: 0.44, blue: 0.92)
-      }
-    }
-
-    private func metricValue(for bucket: MonitorHourlyBucket) -> Int {
-      switch chartMetric {
-      case .skill: return bucket.skillCalls
-      case .mcp: return bucket.mcpCalls
-      case .all: return bucket.skillCalls + bucket.mcpCalls
-      }
-    }
-
-    var body: some View {
-      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        #if canImport(Charts)
-          extChartSection
-        #endif
-
-        NativeSection(model.L("Skill 使用", "Skills Used")) {
-          if data.skills.isEmpty {
-            NativeEmptyCardRow(text: model.L("当前时间段还没有用过 Skill", "No skills used in this window"))
-          } else {
-            ForEach(Array(data.skills.prefix(20).enumerated()), id: \.offset) { idx, sk in
-              if idx > 0 { Divider() }
-              HStack {
-                Text(sk.name).font(.callout.monospaced())
-                if let sub = sk.subtitle {
-                  NativeBadge(text: sub, color: .secondary)
-                }
-                Spacer()
-                NativeBadge(text: "\(sk.count)×", color: Color(red: 0.56, green: 0.34, blue: 0.88))
-                Text(formatRelISO(sk.lastUsedAt))
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
-                  .frame(width: 44, alignment: .trailing)
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 9)
-            }
-          }
-        }
-
-        NativeSection(model.L("MCP 工具调用", "MCP Tool Calls")) {
-          if data.mcpTools.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无 MCP 调用记录", "No MCP calls yet"))
-          } else {
-            ForEach(Array(data.mcpTools.prefix(30).enumerated()), id: \.offset) { idx, m in
-              if idx > 0 { Divider() }
-              HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(spacing: 6) {
-                    Text(m.name).font(.callout.monospaced())
-                    if m.errorCount > 0 {
-                      NativeBadge(text: "\(m.errorCount) err", color: .red)
-                    }
-                  }
-                  if let sub = m.subtitle {
-                    Text(sub).font(.caption).foregroundStyle(.secondary)
-                  }
-                }
-                Spacer()
-                NativeBadge(text: "\(m.count)×", color: .secondary)
-                Text(formatRelISO(m.lastUsedAt))
-                  .font(.caption.monospacedDigit())
-                  .foregroundStyle(.secondary)
-                  .frame(width: 44, alignment: .trailing)
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 9)
-            }
-          }
-        }
-      }
-    }
-
-    #if canImport(Charts)
       private var extChartSection: some View {
         let buckets = data.hourlyUsage
-        let maxVal = buckets.map(metricValue).max() ?? 0
-        let topItems: [(name: String, count: Int, tag: String)] = {
-          switch chartMetric {
-          case .skill:
-            return data.skills.prefix(4).map { ($0.name, $0.count, "Skill") }
-          case .mcp:
-            return data.mcpTools.prefix(4).map { ($0.name, $0.count, $0.subtitle ?? "MCP") }
-          case .all:
-            let merged = data.skills.map { ($0.name, $0.count, "Skill") }
-              + data.mcpTools.map { ($0.name, $0.count, $0.subtitle ?? "MCP") }
-            return Array(merged.sorted { $0.1 > $1.1 }.prefix(4))
-          }
-        }()
-        let maxItemCount = Double(topItems.map(\.count).max() ?? 1)
+        let maxVal = buckets.map(extValue).max() ?? 0
 
-        return NativeSection(model.L("Skill · MCP 调用趋势", "Skill & MCP Activity")) {
+        return NativeSection(model.L("Skill 与 MCP 调用趋势", "Skill & MCP Activity")) {
           VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
-              extPill(.all, label: model.L("全部", "All"))
-              extPill(.mcp, label: "MCP (\(data.totals.mcpCalls))")
-              extPill(.skill, label: "Skill (\(data.totals.skillCalls))")
+              NativeFilterChip(title: model.L("全部", "All"), isSelected: extMetric == .all) {
+                extMetric = .all
+              }
+              NativeFilterChip(title: "MCP (\(data.totals.mcpCalls))", isSelected: extMetric == .mcp) {
+                extMetric = .mcp
+              }
+              NativeFilterChip(title: "Skill (\(data.totals.skillCalls))", isSelected: extMetric == .skill) {
+                extMetric = .skill
+              }
               Spacer()
             }
 
             Chart {
               ForEach(buckets, id: \.hour) { bucket in
-                let isHovered = hoveredHour == bucket.hour
+                let isHovered = hoveredExtHour == bucket.hour
                 BarMark(
                   x: .value("Hour", bucket.hour),
-                  y: .value("Calls", metricValue(for: bucket)),
+                  y: .value("Calls", extValue(for: bucket)),
                   width: .fixed(13)
                 )
                 .foregroundStyle(
-                  hoveredHour == nil || isHovered
-                    ? barTint
-                    : barTint.opacity(0.32)
+                  hoveredExtHour == nil || isHovered
+                    ? extTint
+                    : extTint.opacity(0.32)
                 )
                 .cornerRadius(3)
               }
 
-              if let h = hoveredHour,
+              if let h = hoveredExtHour,
                 let bucket = buckets.first(where: { $0.hour == h })
               {
                 RuleMark(x: .value("Hovered", h))
-                  .foregroundStyle(NativePalette.border.opacity(0.8))
+                  .foregroundStyle(NativePalette.borderStrong)
                   .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
                   .annotation(
                     position: .top,
@@ -726,18 +659,22 @@
                     overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
                   ) {
                     VStack(alignment: .leading, spacing: 4) {
-                      Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
+                      Text(String(format: "%02d:00 - %02d:59", bucket.hour, bucket.hour))
                         .font(.caption2.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(NativePalette.textPrimary)
                       Text("Skill \(bucket.skillCalls) · MCP \(bucket.mcpCalls)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(NativePalette.textSecondary)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(
+                      NativePalette.surface,
+                      in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                    )
                     .overlay(
-                      RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(NativePalette.border, lineWidth: 0.6)
+                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                        .strokeBorder(NativePalette.border, lineWidth: 1)
                     )
                     .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
                   }
@@ -759,7 +696,7 @@
             .chartYAxis {
               AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-                  .foregroundStyle(NativePalette.border.opacity(0.75))
+                  .foregroundStyle(NativePalette.border)
                 AxisValueLabel {
                   if let v = value.as(Int.self) {
                     Text("\(v)")
@@ -784,440 +721,24 @@
                         let rawHour: Double = proxy.value(atX: relX)
                       {
                         let idx = Int(rawHour.rounded())
-                        hoveredHour = (0..<24).contains(idx) ? idx : nil
+                        hoveredExtHour = (0..<24).contains(idx) ? idx : nil
                       } else {
-                        hoveredHour = nil
+                        hoveredExtHour = nil
                       }
                     case .ended:
-                      hoveredHour = nil
+                      hoveredExtHour = nil
                     }
                   }
               }
             }
-            .frame(height: 140)
-
-            if !topItems.isEmpty {
-              Divider()
-              VStack(alignment: .leading, spacing: 7) {
-                ForEach(Array(topItems.enumerated()), id: \.offset) { _, item in
-                  let ratio = max(0.03, min(1.0, maxItemCount > 0 ? Double(item.count) / maxItemCount : 0))
-                  VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                      RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(barTint)
-                        .frame(width: 7, height: 7)
-                      Text(item.name)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(NativePalette.textPrimary)
-                        .lineLimit(1)
-                      NativeBadge(text: item.tag, color: .secondary)
-                      Spacer()
-                      Text("\(item.count)×")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(NativePalette.textSecondary)
-                    }
-                    GeometryReader { barGeo in
-                      ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                          .fill(NativePalette.surfaceSubtle)
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                          .fill(barTint.opacity(0.85))
-                          .frame(width: max(4, barGeo.size.width * ratio))
-                      }
-                    }
-                    .frame(height: 4)
-                  }
-                }
-              }
-            }
+            .frame(height: 132)
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 12)
         }
       }
-
-      private func extPill(_ metric: MainExtChartMetric, label: String) -> some View {
-        let selected = chartMetric == metric
-        return Button {
-          withAnimation(.snappy(duration: 0.14)) {
-            chartMetric = metric
-          }
-        } label: {
-          Text(label)
-            .font(.caption.weight(selected ? .semibold : .medium))
-            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-              selected ? NativePalette.surfaceSubtle : Color.clear,
-              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-      }
     #endif
   }
-
-  // MARK: - Network
-
-  private enum MainNetworkChartMetric: String, CaseIterable, Identifiable {
-    case requests
-    case bytes
-    var id: String { rawValue }
-  }
-
-  private struct MonitorNetworkPane: View {
-    @Bindable var model: NativeAppModel
-    let data: MonitorResponse
-    @State private var chartMetric: MainNetworkChartMetric = .requests
-    @State private var hoveredHour: Int? = nil
-
-    private var barTint: Color {
-      chartMetric == .bytes ? Color(red: 0.08, green: 0.56, blue: 0.68) : NativePalette.accent
-    }
-
-    private func metricValue(for bucket: MonitorHourlyBucket) -> Double {
-      chartMetric == .bytes ? Double(bucket.networkBytes) : Double(bucket.networkRequests)
-    }
-
-    private func formatAxisValue(_ raw: Double) -> String {
-      if chartMetric == .requests {
-        return String(format: "%.0f", raw)
-      }
-      if raw <= 0 { return "0" }
-      if raw >= 1_048_576 { return String(format: "%.0fM", raw / 1_048_576) }
-      if raw >= 1_024 { return String(format: "%.0fK", raw / 1_024) }
-      return String(format: "%.0fB", raw)
-    }
-
-    var body: some View {
-      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        #if canImport(Charts)
-          networkChartSection
-        #endif
-        NativeSection(model.L("访问的网站与连接", "Outbound Connections")) {
-          if data.domains.isEmpty {
-            NativeEmptyCardRow(text: model.L("还没有联网记录（开代理后自动记录）", "No connections yet (recorded when proxy is on)"))
-          } else {
-            let topDomains = Array(data.domains.prefix(40))
-            ForEach(Array(topDomains.enumerated()), id: \.element.host) { idx, dom in
-              if idx > 0 { Divider() }
-              let target = dom.host + ((dom.port != nil && dom.port != 53) ? ":\(dom.port!)" : "")
-              DebugExpandableRow(
-                copyAction: {
-                  let txt = "target=\(target)\nkind=\(dom.kind)\nroute=\(dom.route ?? "direct")\ncount=\(dom.count)\nlastSeen=\(formatAbsISO(dom.lastSeenAt))"
-                  model.copyText(txt, toastMessage: model.L("已复制连接详情", "Copied network detail"))
-                },
-                copyLabel: model.L("复制", "Copy"),
-                fields: [
-                  ("Target", target),
-                  ("Type", dom.kind.uppercased()),
-                  ("Route", dom.route ?? "direct"),
-                  ("Hits", "\(dom.count)" + (dom.errorCount > 0 ? " (\(dom.errorCount) errors)" : "")),
-                  ("Last seen", formatAbsISO(dom.lastSeenAt)),
-                ]
-              ) {
-                HStack {
-                  VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                      Text(target).font(.callout.monospaced())
-                      NativeBadge(text: dom.kind.uppercased(), color: .secondary)
-                      if dom.route?.contains("[TELEMETRY]") == true {
-                        NativeBadge(text: model.L("遥测", "Telemetry"), color: NativePalette.accent)
-                      }
-                      if dom.totalBytes >= 1_048_576 {
-                        NativeBadge(
-                          text: model.L("高流量 \(formatByteCount(dom.totalBytes))", "High \(formatByteCount(dom.totalBytes))"),
-                          color: NativePalette.warning
-                        )
-                      } else if dom.totalBytes > 0 {
-                        NativeBadge(text: formatByteCount(dom.totalBytes), color: .secondary)
-                      }
-                      if dom.errorCount > 0 {
-                        NativeBadge(text: "\(dom.errorCount) err", color: .red)
-                      }
-                    }
-                    if let route = dom.route, !route.isEmpty {
-                      Text("→ \(route)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    }
-                  }
-                  Spacer()
-                  NativeBadge(text: "\(dom.count)×", color: .secondary)
-                  Text(formatRelISO(dom.lastSeenAt))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(width: 44, alignment: .trailing)
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
-    #if canImport(Charts)
-      private var networkChartSection: some View {
-        let buckets = data.hourlyUsage
-        let maxVal = buckets.map(metricValue).max() ?? 0
-        var byHost: [String: (count: Int, bytes: Int)] = [:]
-        for d in data.domains {
-          var acc = byHost[d.host] ?? (0, 0)
-          acc.count += d.count
-          acc.bytes += d.totalBytes
-          byHost[d.host] = acc
-        }
-        let topHosts = byHost.map { (host: $0.key, count: $0.value.count, bytes: $0.value.bytes) }
-          .sorted {
-            chartMetric == .bytes && $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.count > $1.count
-          }
-          .prefix(4)
-        let maxHostVal = Double(topHosts.map { chartMetric == .bytes ? $0.bytes : $0.count }.max() ?? 1)
-
-        return NativeSection(model.L("网络趋势", "Network Activity")) {
-          VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-              netPill(.requests, label: model.L("请求", "Requests"))
-              netPill(.bytes, label: model.L("流量", "Traffic"))
-              Spacer()
-            }
-
-            Chart {
-              ForEach(buckets, id: \.hour) { bucket in
-                let isHovered = hoveredHour == bucket.hour
-                BarMark(
-                  x: .value("Hour", bucket.hour),
-                  y: .value("Value", metricValue(for: bucket)),
-                  width: .fixed(13)
-                )
-                .foregroundStyle(
-                  hoveredHour == nil || isHovered
-                    ? barTint
-                    : barTint.opacity(0.32)
-                )
-                .cornerRadius(3)
-              }
-
-              if let h = hoveredHour,
-                let bucket = buckets.first(where: { $0.hour == h })
-              {
-                RuleMark(x: .value("Hovered", h))
-                  .foregroundStyle(NativePalette.border.opacity(0.8))
-                  .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                  .annotation(
-                    position: .top,
-                    spacing: 6,
-                    overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
-                  ) {
-                    VStack(alignment: .leading, spacing: 4) {
-                      Text(String(format: "%02d:00 – %02d:59", bucket.hour, bucket.hour))
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                      Text(
-                        model.L(
-                          "\(bucket.networkRequests) 次请求 · \(formatByteCount(bucket.networkBytes))",
-                          "\(bucket.networkRequests) reqs · \(formatByteCount(bucket.networkBytes))"
-                        )
-                      )
-                      .font(.caption2.monospacedDigit())
-                      .foregroundStyle(NativePalette.textSecondary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                      RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(NativePalette.border, lineWidth: 0.6)
-                    )
-                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                  }
-              }
-            }
-            .chartXScale(domain: -0.5...23.5)
-            .chartYScale(domain: 0...(maxVal > 0 ? maxVal * 1.18 : 1))
-            .chartXAxis {
-              AxisMarks(values: [0, 4, 8, 12, 16, 20]) { value in
-                AxisValueLabel {
-                  if let h = value.as(Int.self) {
-                    Text(String(format: "%02d:00", h))
-                      .font(.caption2.monospacedDigit())
-                      .foregroundStyle(NativePalette.textTertiary)
-                  }
-                }
-              }
-            }
-            .chartYAxis {
-              AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-                  .foregroundStyle(NativePalette.border.opacity(0.75))
-                AxisValueLabel {
-                  if let v = value.as(Double.self) {
-                    Text(formatAxisValue(v))
-                      .font(.caption2.monospacedDigit())
-                      .foregroundStyle(NativePalette.textTertiary)
-                  }
-                }
-              }
-            }
-            .chartOverlay { proxy in
-              GeometryReader { geo in
-                Rectangle()
-                  .fill(.clear)
-                  .contentShape(Rectangle())
-                  .onContinuousHover { phase in
-                    switch phase {
-                    case .active(let location):
-                      guard let plotFrame = proxy.plotFrame else { return }
-                      let plotRect = geo[plotFrame]
-                      let relX = location.x - plotRect.origin.x
-                      if relX >= 0, relX <= plotRect.width,
-                        let rawHour: Double = proxy.value(atX: relX)
-                      {
-                        let idx = Int(rawHour.rounded())
-                        hoveredHour = (0..<24).contains(idx) ? idx : nil
-                      } else {
-                        hoveredHour = nil
-                      }
-                    case .ended:
-                      hoveredHour = nil
-                    }
-                  }
-              }
-            }
-            .frame(height: 140)
-
-            if !topHosts.isEmpty {
-              Divider()
-              VStack(alignment: .leading, spacing: 7) {
-                ForEach(Array(topHosts), id: \.host) { item in
-                  let val = Double(chartMetric == .bytes ? item.bytes : item.count)
-                  let ratio = max(0.03, min(1.0, maxHostVal > 0 ? val / maxHostVal : 0))
-                  VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                      RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(barTint)
-                        .frame(width: 7, height: 7)
-                      Text(item.host)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(NativePalette.textPrimary)
-                        .lineLimit(1)
-                      Spacer()
-                      Text(
-                        chartMetric == .bytes && item.bytes > 0
-                          ? formatByteCount(item.bytes)
-                          : model.L("\(item.count) 次", "\(item.count) reqs")
-                      )
-                      .font(.caption.monospacedDigit())
-                      .foregroundStyle(NativePalette.textSecondary)
-                    }
-                    GeometryReader { barGeo in
-                      ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                          .fill(NativePalette.surfaceSubtle)
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                          .fill(barTint.opacity(0.85))
-                          .frame(width: max(4, barGeo.size.width * ratio))
-                      }
-                    }
-                    .frame(height: 4)
-                  }
-                }
-              }
-            }
-          }
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.vertical, 12)
-        }
-      }
-
-      private func netPill(_ metric: MainNetworkChartMetric, label: String) -> some View {
-        let selected = chartMetric == metric
-        return Button {
-          withAnimation(.snappy(duration: 0.14)) {
-            chartMetric = metric
-          }
-        } label: {
-          Text(label)
-            .font(.caption.weight(selected ? .semibold : .medium))
-            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(
-              selected ? NativePalette.surfaceSubtle : Color.clear,
-              in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.5)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusEffectDisabled()
-      }
-    #endif
-  }
-
-  // MARK: - Errors
-
-  private struct MonitorErrorsPane: View {
-    @Bindable var model: NativeAppModel
-    let data: MonitorResponse
-
-    var body: some View {
-      NativeSection(model.L("最近报错", "Recent Errors")) {
-        if data.errors.isEmpty {
-          NativeEmptyCardRow(text: model.L("当前时间段没有报错", "No errors in this window"))
-        } else {
-          LazyVStack(spacing: 0) {
-            ForEach(Array(data.errors.enumerated()), id: \.offset) { idx, e in
-              if idx > 0 { Divider() }
-              DebugExpandableRow(
-                copyAction: {
-                  let txt = "[\(formatAbsISO(e.timestamp))] [\(e.source)] \(e.title)\n\(e.detail ?? "")"
-                  model.copyText(txt, toastMessage: model.L("已复制报错详情", "Copied error detail"))
-                },
-                copyLabel: model.L("复制", "Copy"),
-                fields: [
-                  ("Time", formatAbsISO(e.timestamp)),
-                  ("Source", e.source),
-                  ("Workspace", e.workspace ?? "-"),
-                  ("Title", e.title),
-                  ("Detail", e.detail ?? "-"),
-                ]
-              ) {
-                HStack {
-                  VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                      NativeBadge(text: e.source, color: .red)
-                      Text(e.title).font(.body.weight(.medium))
-                    }
-                    Text((e.workspace.map { "[\($0)] " } ?? "") + (e.detail ?? ""))
-                      .font(.caption)
-                      .foregroundStyle(.secondary)
-                      .lineLimit(1)
-                  }
-                  Spacer()
-                  Text(formatRelISO(e.timestamp))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // MARK: - Events & Agent Actions
 
   private enum MonitorTimelineEntry: Identifiable {
     case action(MonitorActionItem)
@@ -1243,6 +764,7 @@
     let data: MonitorResponse
     @State private var visibleLimit = 60
     @State private var expandedEntryID: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var actions: [MonitorActionItem] {
       model.monitorActions.isEmpty ? data.actions : model.monitorActions
@@ -1263,9 +785,9 @@
         ("all", model.L("全部", "All")),
         ("shell", shellCount > 0 ? model.L("命令 \(shellCount)", "Shell \(shellCount)") : model.L("命令", "Shell")),
         ("file_search", fileSearchCount > 0 ? model.L("文件·检索 \(fileSearchCount)", "Files \(fileSearchCount)") : model.L("文件·检索", "Files")),
-        ("tools", model.L("工具", "Tools")),
+        ("tools", model.L("扩展工具", "Tools")),
         ("network", model.L("网络", "Network")),
-        ("error", model.L("报错", "Errors")),
+        ("error", model.L("异常", "Errors")),
       ]
     }
 
@@ -1354,7 +876,6 @@
       let entries = filteredEntries
 
       VStack(alignment: .leading, spacing: 10) {
-        // Filter chips + compact search + live incremental indicator
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 6) {
             filterChipRow
@@ -1367,12 +888,12 @@
           }
         }
 
-        NativeSection(model.L("活动与命令日志", "Activity & Commands")) {
+        NativeSection(model.L("实时命令与操作流", "Agent Commands & Event Stream")) {
           if entries.isEmpty {
             NativeEmptyCardRow(
               text: model.monitorEventSearch.isEmpty
-                ? model.L("暂无日志记录", "No logs yet")
-                : model.L("没有匹配的命令或日志", "No matching commands or logs")
+                ? model.L("暂无命令或活动记录", "No commands or events recorded yet")
+                : model.L("没有匹配当前搜索条件的记录", "No matching commands or events")
             )
           } else {
             let visibleItems = Array(entries.prefix(visibleLimit))
@@ -1394,7 +915,7 @@
                 } label: {
                   Text(
                     model.L(
-                      "加载更多（还有 \(entries.count - visibleLimit) 条）",
+                      "加载更多（剩余 \(entries.count - visibleLimit) 条）",
                       "Load More (\(entries.count - visibleLimit) remaining)"
                     )
                   )
@@ -1412,11 +933,7 @@
         }
       }
       .onAppear {
-        model.setMonitorEventsAutoRefresh(true)
         Task { await model.refreshMonitorActionsIncremental() }
-      }
-      .onDisappear {
-        model.setMonitorEventsAutoRefresh(false)
       }
     }
 
@@ -1436,45 +953,19 @@
 
     private var searchAndLiveControls: some View {
       HStack(spacing: 8) {
-        HStack(spacing: 5) {
-          Image(systemName: "magnifyingglass")
-            .font(.system(size: 11))
-            .foregroundStyle(NativePalette.textTertiary)
-          TextField(
-            model.L("搜索命令、文件或 Agent…", "Filter commands, files, agent…"),
-            text: $model.monitorEventSearch
-          )
-          .textFieldStyle(.plain)
-          .font(.system(size: 11.5))
-          if !model.monitorEventSearch.isEmpty {
-            Button {
-              model.monitorEventSearch = ""
-            } label: {
-              Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(NativePalette.textTertiary)
-            }
-            .buttonStyle(.plain)
-          }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4.5)
-        .frame(width: 196)
-        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 1)
+        NativeSearchField(
+          placeholder: model.L("过滤命令、文件或 Agent…", "Filter commands, files, agent…"),
+          text: $model.monitorEventSearch
         )
+        .frame(width: 210)
 
         HStack(spacing: 4.5) {
-          Circle()
-            .fill(NativePalette.success)
-            .frame(width: 5.5, height: 5.5)
-          Text(model.L("自动同步", "Live"))
+          NativeStatusDot(color: NativePalette.success, size: 5.5)
+          Text(model.L("增量同步", "Live"))
             .font(.system(size: 10.5))
             .foregroundStyle(NativePalette.textTertiary)
         }
-        .help(model.L("每 3 秒增量读取最新命令与操作", "Incrementally syncs new agent commands every 3s"))
+        .help(model.L("每 3 秒按字节偏移增量读取最新 Agent 操作", "Incrementally reads new JSONL lines every 3s"))
       }
     }
 
@@ -1485,22 +976,26 @@
 
       return VStack(alignment: .leading, spacing: 0) {
         Button {
-          withAnimation(.snappy(duration: 0.14)) {
+          NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
             expandedEntryID = isExpanded ? nil : entryID
           }
         } label: {
           HStack(alignment: .top, spacing: 8) {
-            Circle()
-              .fill(action.ok ? NativePalette.success : NativePalette.danger)
-              .frame(width: 6, height: 6)
-              .padding(.top, 5)
+            NativeStatusDot(
+              color: action.ok ? NativePalette.success : NativePalette.danger,
+              size: 6
+            )
+            .padding(.top, 5)
 
             Text(action.tool)
               .font(.system(size: 10, weight: .semibold, design: .monospaced))
               .foregroundStyle(badgeTint)
               .padding(.horizontal, 5.5)
               .padding(.vertical, 1.5)
-              .background(badgeTint.opacity(0.11), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+              .background(
+                badgeTint.opacity(0.11),
+                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              )
               .lineLimit(1)
 
             VStack(alignment: .leading, spacing: 2.5) {
@@ -1537,7 +1032,7 @@
                 .foregroundStyle(NativePalette.textTertiary)
               Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(NativePalette.textTertiary.opacity(0.8))
+                .foregroundStyle(NativePalette.textTertiary)
             }
             .padding(.top, 1)
           }
@@ -1572,13 +1067,15 @@
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(NativePalette.surfaceSubtle.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(
+              NativePalette.surfaceCode,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            )
             .overlay(
-              RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(NativePalette.border, lineWidth: 0.6)
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                .strokeBorder(NativePalette.border, lineWidth: 1)
             )
 
-            // Quiet single-line metadata
             HStack(spacing: 10) {
               Text(formatAbsISO(action.timestamp))
               Text(action.agent)
@@ -1597,9 +1094,7 @@
 
             if !action.ok, let err = action.errorPreview, !err.isEmpty {
               HStack(alignment: .top, spacing: 6) {
-                Circle()
-                  .fill(NativePalette.danger)
-                  .frame(width: 5, height: 5)
+                NativeStatusDot(color: NativePalette.danger, size: 5)
                   .padding(.top, 4)
                 Text(err)
                   .font(.system(size: 11, design: .monospaced))
@@ -1609,7 +1104,10 @@
               .padding(.horizontal, 8)
               .padding(.vertical, 5)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(NativePalette.danger.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+              .background(
+                NativePalette.danger.opacity(0.07),
+                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              )
             }
           }
           .padding(.leading, 26)
@@ -1617,7 +1115,7 @@
           .padding(.bottom, 10)
         }
       }
-      .background(isExpanded ? NativePalette.accent.opacity(0.03) : Color.clear)
+      .background(isExpanded ? NativePalette.accentSubtle.opacity(0.35) : Color.clear)
     }
 
     private func actionSubtitleParts(_ action: MonitorActionItem) -> [String] {
@@ -1636,14 +1134,15 @@
       switch action.category {
       case "shell": return NativePalette.accent
       case "file": return NativePalette.textPrimary
-      case "search", "web": return NativePalette.textSecondary
-      case "mcp", "skill", "agent": return Color(nsColor: .systemIndigo)
+      case "search", "web": return NativePalette.info
+      case "mcp", "skill", "agent": return NativePalette.seriesSkills
       default: return NativePalette.textSecondary
       }
     }
 
     private func feedEventRow(_ ev: MonitorFeedItem) -> some View {
       DebugExpandableRow(
+        isChinese: model.isChinese,
         copyAction: {
           let txt = "[\(formatAbsISO(ev.timestamp))] [\(ev.kind)] \(ev.title)\n\(ev.detail ?? "")"
           model.copyText(txt, toastMessage: model.L("已复制事件详情", "Copied event detail"))
@@ -1662,29 +1161,34 @@
             HStack(spacing: 6) {
               NativeBadge(
                 text: ev.kind,
-                color: !ev.ok ? .red : (ev.kind == "skill" ? .accentColor : (ev.kind == "session" ? .green : .secondary))
+                color: !ev.ok
+                  ? NativePalette.danger
+                  : (ev.kind == "skill"
+                    ? NativePalette.accent
+                    : (ev.kind == "session" ? NativePalette.success : NativePalette.textSecondary))
               )
-              Text(ev.title).font(.callout.monospaced()).lineLimit(1)
+              Text(ev.title)
+                .font(.callout.monospaced())
+                .foregroundStyle(NativePalette.textPrimary)
+                .lineLimit(1)
             }
             if ev.detail != nil || ev.workspace != nil {
               Text((ev.workspace.map { "[\($0)] " } ?? "") + (ev.detail ?? ""))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(NativePalette.textSecondary)
                 .lineLimit(1)
             }
           }
           Spacer()
           Text(formatRelISO(ev.timestamp))
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(NativePalette.textSecondary)
         }
       }
     }
   }
 
-  // MARK: - Telemetry OTel Pane
-
-  private struct MonitorOTelPane: View {
+  private struct MonitorDiagnosticsPane: View {
     @Bindable var model: NativeAppModel
     let data: MonitorResponse
 
@@ -1692,7 +1196,7 @@
       data.otelRecords.filter { $0.markTag != nil }
     }
 
-    private var filtered: [MonitorOTelItem] {
+    private var filteredOTel: [MonitorOTelItem] {
       let query = model.monitorOTelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       return data.otelRecords.filter { item in
         switch model.monitorOTelFilter {
@@ -1710,9 +1214,11 @@
           break
         }
         if !query.isEmpty {
-          let haystack = [item.eventName, item.summary, item.path, item.workspace ?? "", item.markNote ?? "", item.rawJSON]
-            .joined(separator: "\n")
-            .lowercased()
+          let haystack = [
+            item.eventName, item.summary, item.path, item.workspace ?? "", item.markNote ?? "", item.rawJSON,
+          ]
+          .joined(separator: "\n")
+          .lowercased()
           if !haystack.contains(query) { return false }
         }
         return true
@@ -1721,14 +1227,56 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        NativeSection(model.L("最近异常与报错", "Recent Errors")) {
+          if data.errors.isEmpty {
+            NativeEmptyCardRow(text: model.L("当前时间窗口内没有报错记录", "No errors recorded in this window"))
+          } else {
+            LazyVStack(spacing: 0) {
+              ForEach(Array(data.errors.enumerated()), id: \.offset) { idx, e in
+                if idx > 0 { Divider() }
+                DebugExpandableRow(
+                  isChinese: model.isChinese,
+                  copyAction: {
+                    let txt = "[\(formatAbsISO(e.timestamp))] [\(e.source)] \(e.title)\n\(e.detail ?? "")"
+                    model.copyText(txt, toastMessage: model.L("已复制报错详情", "Copied error detail"))
+                  },
+                  copyLabel: model.L("复制", "Copy"),
+                  fields: [
+                    ("Time", formatAbsISO(e.timestamp)),
+                    ("Source", e.source),
+                    ("Workspace", e.workspace ?? "-"),
+                    ("Title", e.title),
+                    ("Detail", e.detail ?? "-"),
+                  ]
+                ) {
+                  HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                      HStack(spacing: 6) {
+                        NativeBadge(text: e.source, color: NativePalette.danger)
+                        Text(e.title)
+                          .font(.body.weight(.medium))
+                          .foregroundStyle(NativePalette.textPrimary)
+                      }
+                      Text((e.workspace.map { "[\($0)] " } ?? "") + (e.detail ?? ""))
+                        .font(.caption)
+                        .foregroundStyle(NativePalette.textSecondary)
+                        .lineLimit(1)
+                    }
+                    Spacer()
+                    Text(formatRelISO(e.timestamp))
+                      .font(.caption.monospacedDigit())
+                      .foregroundStyle(NativePalette.textSecondary)
+                  }
+                }
+              }
+            }
+          }
+        }
+
         NativeSection(
           model.L(
-            "遥测记录 · \(filtered.count) 条（已标记 \(markedRecords.count)）",
-            "Telemetry · \(filtered.count) (\(markedRecords.count) marked)"
-          ),
-          footer: model.L(
-            "仅保存在本机 ~/.agentc/telemetry/otel-raw.jsonl，可标记可疑项并加备注。",
-            "Stored locally in ~/.agentc/telemetry/otel-raw.jsonl. Flag suspicious records and add notes."
+            "本地 OTel (\(filteredOTel.count))",
+            "Local OTel (\(filteredOTel.count))"
           )
         ) {
           VStack(spacing: 0) {
@@ -1752,7 +1300,7 @@
                 } label: {
                   Label(model.L("复制已标记", "Copy Marked"), systemImage: "doc.on.doc")
                 }
-                .buttonStyle(NativeSecondaryButtonStyle())
+                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
                 .disabled(markedRecords.isEmpty)
 
                 Button {
@@ -1761,36 +1309,12 @@
                 } label: {
                   Label(model.L("原始文件", "Raw File"), systemImage: "doc.text")
                 }
-                .buttonStyle(NativeSecondaryButtonStyle())
+                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
               }
 
-              HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                TextField(
-                  model.L("搜索事件名、属性、备注或原始 JSON...", "Search event, attribute, note, or raw JSON..."),
-                  text: $model.monitorOTelSearch
-                )
-                .textFieldStyle(.plain)
-                .font(.caption)
-                if !model.monitorOTelSearch.isEmpty {
-                  Button {
-                    model.monitorOTelSearch = ""
-                  } label: {
-                    Image(systemName: "xmark.circle.fill")
-                      .font(.caption)
-                      .foregroundStyle(.secondary)
-                  }
-                  .buttonStyle(.plain)
-                }
-              }
-              .padding(.horizontal, 10)
-              .frame(height: NativeMetrics.controlHeight)
-              .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
-              .overlay(
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
-                  .strokeBorder(NativePalette.border, lineWidth: 1)
+              NativeSearchField(
+                placeholder: model.L("搜索事件名、属性、备注或原始 JSON…", "Search event name, attributes, notes, or raw JSON…"),
+                text: $model.monitorOTelSearch
               )
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
@@ -1798,19 +1322,21 @@
 
             Divider()
 
-            if filtered.isEmpty {
+            if filteredOTel.isEmpty {
               NativeEmptyCardRow(
                 text: data.otelRecords.isEmpty
                   ? model.L(
-                    "暂无 OTel 遥测记录 · 在虚拟机中启动 Claude Code 后会自动通过 otel.internal:4318 采集并显示在此处。",
-                    "No OTel records yet · Launch Claude Code in a VM to capture live telemetry via otel.internal:4318."
+                    "暂无本地 OTel 记录（在项目配置开启「本地 OTel 遥测捕获」后自动采集）。",
+                    "No local OTel records yet. Enable Capture Local OTel in Project Settings to inspect payloads."
                   )
-                  : model.L("当前筛选条件下无匹配记录", "No records match the current filter")
+                  : model.L("当前筛选条件下无匹配记录", "No OTel records match your filter")
               )
             } else {
-              ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, item in
-                if idx > 0 { Divider().padding(.leading, NativeMetrics.rowPadH) }
-                OTelExpandableRow(model: model, item: item)
+              LazyVStack(spacing: 0) {
+                ForEach(Array(filteredOTel.enumerated()), id: \.element.id) { idx, item in
+                  if idx > 0 { Divider().padding(.leading, NativeMetrics.rowPadH) }
+                  OTelExpandableRow(model: model, item: item)
+                }
               }
             }
           }
@@ -1836,30 +1362,31 @@
     let item: MonitorOTelItem
     @State private var expanded = false
     @State private var noteDraft: String = ""
-
-    private var sensitiveHints: [(key: String, value: String)] {
-      extractSensitiveOTelHints(from: item.rawJSON)
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+      let hints = item.sensitiveHints
+
       VStack(spacing: 0) {
         HStack(spacing: 10) {
           Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
               expanded.toggle()
             }
           } label: {
             HStack(spacing: 8) {
               Image(systemName: expanded ? "chevron.down" : "chevron.right")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(NativePalette.textSecondary)
                 .frame(width: 10)
 
               VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                   NativeBadge(
                     text: item.signalKind.uppercased(),
-                    color: item.signalKind == "metrics" ? NativePalette.accent : (item.signalKind == "traces" ? .purple : .secondary)
+                    color: item.signalKind == "metrics"
+                      ? NativePalette.accent
+                      : (item.signalKind == "traces" ? NativePalette.seriesSkills : NativePalette.textSecondary)
                   )
                   Text(item.eventName)
                     .font(.callout.monospaced().weight(.medium))
@@ -1868,9 +1395,9 @@
                   if item.isError {
                     NativeBadge(text: model.L("错误", "ERR"), color: NativePalette.danger)
                   }
-                  if !sensitiveHints.isEmpty {
+                  if !hints.isEmpty {
                     NativeBadge(
-                      text: model.L("敏感字段 ×\(sensitiveHints.count)", "Sensitive ×\(sensitiveHints.count)"),
+                      text: model.L("敏感字段 ×\(hints.count)", "Sensitive ×\(hints.count)"),
                       color: NativePalette.warning
                     )
                   }
@@ -1878,14 +1405,14 @@
                     NativeBadge(text: markLabel(tag), color: markColor(tag))
                   }
                   if let ws = item.workspace {
-                    NativeBadge(text: ws, color: .secondary)
+                    NativeBadge(text: ws, color: NativePalette.textSecondary)
                   }
                 }
 
                 HStack(spacing: 6) {
                   Text(item.summary)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(NativePalette.textSecondary)
                     .lineLimit(1)
                   if let note = item.markNote, !note.isEmpty {
                     Text("· \(note)")
@@ -1909,7 +1436,7 @@
 
           Text(formatRelISO(item.timestamp))
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(NativePalette.textSecondary)
             .frame(width: 34, alignment: .trailing)
         }
         .padding(.horizontal, NativeMetrics.rowPadH)
@@ -1920,13 +1447,12 @@
             HStack(spacing: 8) {
               Text(model.L("备注标记", "Note"))
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-              TextField(
-                model.L("输入分析备注（例如：上报设备信息 / 正常心跳）...", "Add analysis note..."),
+                .foregroundStyle(NativePalette.textSecondary)
+
+              NativeTextField(
+                model.L("输入分析备注（例如：上报设备信息 / 正常心跳）…", "Add analysis note…"),
                 text: $noteDraft
               )
-              .textFieldStyle(.roundedBorder)
-              .font(.caption)
 
               Button(model.L("保存备注", "Save Note")) {
                 model.setOTelMark(
@@ -1936,20 +1462,20 @@
                 )
                 model.showToast(model.L("已保存遥测标记与备注", "Saved mark & note"))
               }
-              .buttonStyle(NativeSecondaryButtonStyle())
+              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
 
               if item.markTag != nil || (item.markNote?.isEmpty == false) {
-                Button(model.L("清除标记", "Clear")) {
+                Button(model.L("清除", "Clear")) {
                   noteDraft = ""
                   model.setOTelMark(id: item.id, tag: "", note: "")
                 }
-                .buttonStyle(NativeSecondaryButtonStyle())
+                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
               }
 
               Button(model.L("复制 JSON", "Copy JSON")) {
                 model.copyText(item.rawJSON, toastMessage: model.L("已复制原始 OTLP JSON", "Copied OTLP JSON"))
               }
-              .buttonStyle(NativeSecondaryButtonStyle())
+              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
             }
 
             HStack(spacing: 12) {
@@ -1961,9 +1487,9 @@
               }
             }
             .font(.caption2.monospaced())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(NativePalette.textSecondary)
 
-            if !sensitiveHints.isEmpty {
+            if !hints.isEmpty {
               VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                   Image(systemName: "exclamationmark.shield.fill")
@@ -1973,7 +1499,7 @@
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(NativePalette.textPrimary)
                 }
-                ForEach(Array(sensitiveHints.prefix(8).enumerated()), id: \.offset) { _, pair in
+                ForEach(Array(hints.prefix(8).enumerated()), id: \.offset) { _, pair in
                   HStack(alignment: .top, spacing: 6) {
                     Text(pair.key)
                       .font(.caption2.monospaced().weight(.semibold))
@@ -1988,9 +1514,12 @@
               }
               .padding(8)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .background(NativePalette.warning.opacity(0.08), in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+              .background(
+                NativePalette.warning.opacity(0.08),
+                in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              )
               .overlay(
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                   .strokeBorder(NativePalette.warning.opacity(0.28), lineWidth: 1)
               )
             }
@@ -2000,22 +1529,25 @@
             ScrollView([.vertical, .horizontal]) {
               Text(item.rawJSON)
                 .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(NativePalette.textPrimary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
             }
             .frame(height: otelHeight)
-            .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
-            .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+            .background(
+              NativePalette.surfaceCode,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
             .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                 .strokeBorder(NativePalette.border, lineWidth: 1)
             )
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 10)
-          .background(.quaternary.opacity(0.35))
-          .transition(.opacity)
+          .background(NativePalette.surfaceSubtle.opacity(0.45))
         }
       }
       .onAppear {
@@ -2037,15 +1569,15 @@
       } label: {
         Text(label)
           .font(.caption2.weight(active ? .semibold : .medium))
-          .foregroundStyle(active ? tint : .secondary)
+          .foregroundStyle(active ? tint : NativePalette.textSecondary)
           .padding(.horizontal, 7)
           .padding(.vertical, 3)
           .background(
             active ? tint.opacity(0.14) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
           )
           .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
+            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
               .strokeBorder(active ? tint.opacity(0.45) : NativePalette.border, lineWidth: 1)
           )
       }
@@ -2066,65 +1598,37 @@
       case "suspicious": return NativePalette.danger
       case "investigate": return NativePalette.warning
       case "normal": return NativePalette.success
-      default: return .secondary
+      default: return NativePalette.textSecondary
       }
-    }
-  }
-
-  // MARK: - KPI Card & Expandable Row
-
-  private struct KPICard: View {
-    let title: String
-    let value: String
-    let sub: String
-    let accent: Color
-
-    var body: some View {
-      VStack(alignment: .leading, spacing: 4) {
-        Text(title)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-        Text(value)
-          .font(.title3.weight(.semibold).monospacedDigit())
-          .foregroundStyle(accent)
-          .lineLimit(1)
-        Text(sub)
-          .font(.caption2.monospaced())
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(12)
-      .background(
-        NativePalette.surface,
-        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-          .strokeBorder(NativePalette.border, lineWidth: 1)
-      )
     }
   }
 
   private struct DebugExpandableRow<LabelContent: View>: View {
+    let isChinese: Bool
     let copyAction: () -> Void
     let copyLabel: String
     let fieldsProvider: () -> [(String, String)]
     @ViewBuilder let label: () -> LabelContent
     @State private var expanded = false
     @State private var showFullDetailSheet = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
+      isChinese: Bool,
       copyAction: @escaping () -> Void,
       copyLabel: String,
       fields: @escaping @autoclosure () -> [(String, String)],
       @ViewBuilder label: @escaping () -> LabelContent
     ) {
+      self.isChinese = isChinese
       self.copyAction = copyAction
       self.copyLabel = copyLabel
       self.fieldsProvider = fields
       self.label = label
+    }
+
+    private func L(_ zh: String, _ en: String) -> String {
+      isChinese ? zh : en
     }
 
     private func nonEmptyFields(from all: [(String, String)]) -> [(String, String)] {
@@ -2153,7 +1657,7 @@
     var body: some View {
       VStack(spacing: 0) {
         Button {
-          withAnimation(.easeInOut(duration: 0.16)) {
+          NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
             expanded.toggle()
           }
         } label: {
@@ -2170,20 +1674,20 @@
           let detailFields = resolvedFields.filter { isLongDetailField($0) }
           VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-              Text("Debug Detail")
+              Text(L("诊断详情", "Details"))
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(NativePalette.textSecondary)
               Spacer()
               if !detailFields.isEmpty {
                 Button {
                   showFullDetailSheet = true
                 } label: {
-                  Label("放大查看", systemImage: "arrow.up.left.and.arrow.down.right")
+                  Label(L("展开全文", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right")
                 }
-                .buttonStyle(NativeSecondaryButtonStyle())
+                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
               }
               Button(copyLabel, action: copyAction)
-                .buttonStyle(NativeSecondaryButtonStyle())
+                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
             }
 
             if !metaFields.isEmpty {
@@ -2192,9 +1696,10 @@
                   GridRow {
                     Text(pair.0)
                       .font(.caption.monospaced())
-                      .foregroundStyle(.secondary)
+                      .foregroundStyle(NativePalette.textSecondary)
                     Text(pair.1)
                       .font(.caption.monospaced())
+                      .foregroundStyle(NativePalette.textPrimary)
                       .textSelection(.enabled)
                       .fixedSize(horizontal: false, vertical: true)
                       .frame(maxWidth: .infinity, alignment: .leading)
@@ -2207,7 +1712,7 @@
               VStack(alignment: .leading, spacing: 4) {
                 Text(pair.0)
                   .font(.caption2.monospaced().weight(.semibold))
-                  .foregroundStyle(.secondary)
+                  .foregroundStyle(NativePalette.textSecondary)
 
                 if let scrollHeight = estimatedDetailHeight(for: pair.1) {
                   ScrollView(.vertical) {
@@ -2221,12 +1726,12 @@
                   }
                   .frame(height: scrollHeight)
                   .background(
-                    NativePalette.surface,
-                    in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                    NativePalette.surfaceCode,
+                    in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                   )
-                  .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+                  .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
                   .overlay(
-                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                       .strokeBorder(NativePalette.border, lineWidth: 1)
                   )
                 } else {
@@ -2238,11 +1743,11 @@
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
                     .background(
-                      NativePalette.surface,
-                      in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                      NativePalette.surfaceCode,
+                      in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                     )
                     .overlay(
-                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                         .strokeBorder(NativePalette.border, lineWidth: 1)
                     )
                 }
@@ -2251,20 +1756,20 @@
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 10)
-          .background(.quaternary.opacity(0.35))
-          .transition(.opacity)
+          .background(NativePalette.surfaceSubtle.opacity(0.45))
           .sheet(isPresented: $showFullDetailSheet) {
             let resolvedFields = nonEmptyFields(from: fieldsProvider())
             let metaFields = resolvedFields.filter { !isLongDetailField($0) }
             let detailFields = resolvedFields.filter { isLongDetailField($0) }
             VStack(alignment: .leading, spacing: 12) {
               HStack {
-                Text("Debug Detail")
+                Text(L("诊断详情", "Details"))
                   .font(.headline)
+                  .foregroundStyle(NativePalette.textPrimary)
                 Spacer()
                 Button(copyLabel, action: copyAction)
                   .buttonStyle(NativeSecondaryButtonStyle())
-                Button("关闭") {
+                Button(L("关闭", "Close")) {
                   showFullDetailSheet = false
                 }
                 .buttonStyle(NativePrimaryButtonStyle())
@@ -2277,9 +1782,10 @@
                     GridRow {
                       Text(pair.0)
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NativePalette.textSecondary)
                       Text(pair.1)
                         .font(.caption.monospaced())
+                        .foregroundStyle(NativePalette.textPrimary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2289,10 +1795,10 @@
                 .padding(10)
                 .background(
                   NativePalette.surface,
-                  in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                  in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                 )
                 .overlay(
-                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                     .strokeBorder(NativePalette.border, lineWidth: 1)
                 )
               }
@@ -2303,7 +1809,7 @@
                     VStack(alignment: .leading, spacing: 4) {
                       Text(pair.0)
                         .font(.caption.monospaced().weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(NativePalette.textSecondary)
                       Text(pair.1)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(NativePalette.textPrimary)
@@ -2317,12 +1823,12 @@
               }
               .frame(maxWidth: .infinity, maxHeight: .infinity)
               .background(
-                NativePalette.surface,
-                in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                NativePalette.surfaceCode,
+                in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               )
-              .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous))
+              .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
               .overlay(
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                   .strokeBorder(NativePalette.border, lineWidth: 1)
               )
             }
@@ -2334,8 +1840,6 @@
       }
     }
   }
-
-  // MARK: - Formatters
 
   private func compactNumber(_ n: Int) -> String {
     if n >= 1_000_000 { return String(format: "%.1fM", Double(n) / 1_000_000) }
@@ -2349,45 +1853,17 @@
     return "\(bytes) B"
   }
 
-  private func formatDuration(_ secs: Int) -> String {
-    if secs < 60 { return "\(secs)s" }
-    if secs < 3600 { return "\(secs / 60)m" }
-    return "\(secs / 3600)h\((secs % 3600) / 60)m"
-  }
-
   @MainActor
-  private enum MonitorDateFormatters {
-    static let isoFractional: ISO8601DateFormatter = {
-      let f = ISO8601DateFormatter()
-      f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-      return f
-    }()
-    static let isoBasic: ISO8601DateFormatter = {
-      let f = ISO8601DateFormatter()
-      f.formatOptions = [.withInternetDateTime]
-      return f
-    }()
-    static let absDisplay: DateFormatter = {
+  private enum MonitorAbsDateFormatter {
+    static let display: DateFormatter = {
       let df = DateFormatter()
       df.dateFormat = "yyyy-MM-dd HH:mm:ss"
       return df
     }()
   }
 
-  @MainActor
-  private func parseISODate(_ iso: String?) -> Date? {
-    guard let iso, !iso.isEmpty else { return nil }
-    if iso.contains(".") {
-      return MonitorDateFormatters.isoFractional.date(from: iso)
-        ?? MonitorDateFormatters.isoBasic.date(from: iso)
-    }
-    return MonitorDateFormatters.isoBasic.date(from: iso)
-      ?? MonitorDateFormatters.isoFractional.date(from: iso)
-  }
-
-  @MainActor
   private func formatRelISO(_ iso: String?) -> String {
-    guard let d = parseISODate(iso) else { return "-" }
+    guard let iso, let d = FastISO8601.parse(iso) else { return "-" }
     let diff = max(0, Int(Date().timeIntervalSince(d)))
     if diff < 60 { return "\(diff)s" }
     if diff < 3600 { return "\(diff / 60)m" }
@@ -2397,69 +1873,7 @@
 
   @MainActor
   private func formatAbsISO(_ iso: String?) -> String {
-    guard let d = parseISODate(iso) else { return iso ?? "-" }
-    return MonitorDateFormatters.absDisplay.string(from: d)
-  }
-
-  private func extractSensitiveOTelHints(from rawJSON: String) -> [(key: String, value: String)] {
-    guard let data = rawJSON.data(using: .utf8),
-      let obj = try? JSONSerialization.jsonObject(with: data)
-    else { return [] }
-
-    let sensitiveTokens = [
-      "email", "organization", "org_id", "org.id", "account",
-      "device", "machine", "hostname", "host.name", "client_ip",
-      "ip_address", "locale", "timezone", "cwd", "working_dir",
-      "mac_address", "serial", "user.id", "user_id",
-    ]
-    var hits: [(key: String, value: String)] = []
-    var seen = Set<String>()
-
-    func matchesSensitiveKey(_ key: String) -> Bool {
-      let lower = key.lowercased()
-      return sensitiveTokens.contains { lower.contains($0) }
-    }
-
-    func record(_ key: String, _ value: String) {
-      let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !clean.isEmpty, hits.count < 12 else { return }
-      let dedupe = "\(key)=\(clean)"
-      if seen.insert(dedupe).inserted {
-        hits.append((key, clean.count > 120 ? String(clean.prefix(117)) + "..." : clean))
-      }
-    }
-
-    func walk(_ node: Any, depth: Int) {
-      guard depth < 10, hits.count < 12 else { return }
-      if let dict = node as? [String: Any] {
-        if let attrKey = dict["key"] as? String,
-          let valObj = dict["value"] as? [String: Any],
-          matchesSensitiveKey(attrKey)
-        {
-          if let s = valObj["stringValue"] as? String {
-            record(attrKey, s)
-          } else if let n = valObj["intValue"] {
-            record(attrKey, "\(n)")
-          }
-        }
-        for (k, v) in dict {
-          if matchesSensitiveKey(k) {
-            if let s = v as? String {
-              record(k, s)
-            } else if let n = v as? NSNumber {
-              record(k, n.stringValue)
-            }
-          }
-          walk(v, depth: depth + 1)
-        }
-      } else if let arr = node as? [Any] {
-        for item in arr {
-          walk(item, depth: depth + 1)
-        }
-      }
-    }
-
-    walk(obj, depth: 0)
-    return hits
+    guard let iso, let d = FastISO8601.parse(iso) else { return iso ?? "-" }
+    return MonitorAbsDateFormatter.display.string(from: d)
   }
 #endif

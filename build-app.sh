@@ -6,7 +6,9 @@
 #
 # Options:
 #   --debug              Build debug binary instead of release
-#   --install            Install the signed bundle to /Applications/agentc.app
+#   --install            Atomically install to /Applications/agentc.app (auto-reloads running UI without touching VMs)
+#   --reload-ui          Reload (or launch) only the GUI process after --install, keeping running VMs alive
+#   --no-reload-ui       Do not reload the running GUI process after --install
 #   --dmg                Also create a drag-to-Applications dist/agentc.dmg
 #   --skip-build         Reuse the existing ./agentc binary instead of running ./build.sh
 #   --sign IDENTITY      Code-signing identity (default: "-" ad-hoc; enables Hardened Runtime if non-adhoc)
@@ -25,6 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENTITLEMENTS="${SCRIPT_DIR}/signing/agentc.entitlements"
 BUILD_FLAGS=()
 INSTALL=false
+RELOAD_UI="auto"
 MAKE_DMG=false
 SKIP_BUILD=false
 SIGN_IDENTITY="-"
@@ -41,6 +44,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --install)
             INSTALL=true
+            shift
+            ;;
+        --reload-ui)
+            RELOAD_UI="true"
+            shift
+            ;;
+        --no-reload-ui)
+            RELOAD_UI="false"
             shift
             ;;
         --dmg)
@@ -374,9 +385,64 @@ fi
 
 if [[ "${INSTALL}" == true ]]; then
     TARGET="/Applications/${APP_NAME}.app"
+    BACKUP="/Applications/.${APP_NAME}-old"
+    STAGE="/Applications/.${APP_NAME}-staging.$$"
     echo "Installing to ${TARGET}..."
-    rm -rf "${TARGET}"
-    cp -R "${APP_BUNDLE}" "${TARGET}"
-    codesign --verify --deep --strict "${TARGET}"
+    rm -rf "${STAGE}"
+    cp -R "${APP_BUNDLE}" "${STAGE}"
+    codesign --verify --deep --strict "${STAGE}"
+    rm -rf "${BACKUP}"
+    if [[ -d "${TARGET}" ]]; then
+        mv "${TARGET}" "${BACKUP}"
+    fi
+    mv "${STAGE}" "${TARGET}"
     echo "Installed → ${TARGET}"
+
+    if [[ "${RELOAD_UI}" != "false" ]]; then
+        UI_PIDS=()
+        if [[ -f "${HOME}/.agentc/ui.pid" ]]; then
+            RECORDED_PID="$(tr -d '[:space:]' < "${HOME}/.agentc/ui.pid" || true)"
+            if [[ "${RECORDED_PID}" =~ ^[0-9]+$ ]] && kill -0 "${RECORDED_PID}" 2>/dev/null; then
+                CMD_LINE="$(ps -p "${RECORDED_PID}" -o command= 2>/dev/null || true)"
+                if [[ "${CMD_LINE}" == *"/agentc"* ]] && [[ ! "${CMD_LINE}" =~ [[:space:]](run|sh|exec|init|profiles|images|configs|update|version|migrate-from-claudec|--agentc-)([[:space:]]|$) ]]; then
+                    UI_PIDS+=("${RECORDED_PID}")
+                fi
+            fi
+        fi
+        while IFS= read -r line; do
+            [[ -z "${line}" ]] && continue
+            PID_COL="$(awk '{print $1}' <<< "${line}")"
+            CMD_COL="$(sed -E 's/^[[:space:]]*[0-9]+[[:space:]]+//' <<< "${line}")"
+            if [[ "${CMD_COL}" == "/Applications/${APP_NAME}.app/Contents/MacOS/${APP_NAME}" ]] \
+                || [[ "${CMD_COL}" == "/Applications/${APP_NAME}.app/Contents/MacOS/${APP_NAME} -psn_"* ]] \
+                || [[ "${CMD_COL}" == "/Applications/${APP_NAME}.app/Contents/MacOS/${APP_NAME} ui"* ]] \
+                || [[ "${CMD_COL}" == "/Applications/.${APP_NAME}-old/Contents/MacOS/${APP_NAME}" ]] \
+                || [[ "${CMD_COL}" == "/Applications/.${APP_NAME}-old/Contents/MacOS/${APP_NAME} -psn_"* ]] \
+                || [[ "${CMD_COL}" == "/Applications/.${APP_NAME}-old/Contents/MacOS/${APP_NAME} ui"* ]]; then
+                if [[ " ${UI_PIDS[*]-} " != *" ${PID_COL} "* ]]; then
+                    UI_PIDS+=("${PID_COL}")
+                fi
+            fi
+        done < <(ps -axo pid=,command=)
+
+        if [[ ${#UI_PIDS[@]} -gt 0 ]]; then
+            echo "Reloading UI process (${UI_PIDS[*]}) without interrupting running VMs..."
+            for ui_pid in "${UI_PIDS[@]}"; do
+                kill -TERM "${ui_pid}" 2>/dev/null || true
+            done
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+                STILL_ALIVE=false
+                for ui_pid in "${UI_PIDS[@]}"; do
+                    if kill -0 "${ui_pid}" 2>/dev/null; then
+                        STILL_ALIVE=true
+                    fi
+                done
+                [[ "${STILL_ALIVE}" == false ]] && break
+                sleep 0.1
+            done
+            /usr/bin/open "${TARGET}"
+        elif [[ "${RELOAD_UI}" == "true" ]]; then
+            /usr/bin/open "${TARGET}"
+        fi
+    fi
 fi
