@@ -4,6 +4,7 @@
   struct NativeVMsView: View {
     @Bindable var model: NativeAppModel
     @State private var expandedSessionID: String?
+    @State private var showRecentExited = false
     @State private var confirmStopAll = false
     @State private var pendingForceKillVM: VMInstanceSnapshot?
 
@@ -447,35 +448,69 @@
       }
     }
 
-    // MARK: - Recent Exited Sessions Card
+    // MARK: - Recent Exited Sessions (Collapsed by Default)
 
     private func recentVMsCard(recent: [VMInstanceSnapshot]) -> some View {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack {
-          Text(model.L("最近结束", "Recent"))
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(NativePalette.textSecondary)
-          Spacer()
-          Text(model.L("最近 \(recent.count) 条", "Last \(recent.count)"))
-            .font(.caption2)
-            .foregroundStyle(NativePalette.textTertiary)
-        }
-        .padding(.horizontal, 2)
+      let errorCount = recent.filter { $0.status == "error" }.count
 
-        VStack(spacing: 0) {
-          ForEach(Array(recent.enumerated()), id: \.element.id) { idx, vm in
-            if idx > 0 { Divider() }
-            recentVMRow(vm)
+      return VStack(alignment: .leading, spacing: 8) {
+        Button {
+          withAnimation(.easeOut(duration: 0.14)) {
+            showRecentExited.toggle()
           }
+        } label: {
+          HStack(spacing: 6) {
+            Text(model.L("最近结束", "Recent"))
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(NativePalette.textSecondary)
+
+            Text("\(recent.count)")
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(NativePalette.textTertiary)
+
+            if errorCount > 0 {
+              Text(model.L("· \(errorCount) 异常", "· \(errorCount) failed"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(NativePalette.danger)
+            }
+
+            Spacer()
+
+            Image(systemName: showRecentExited ? "chevron.up" : "chevron.down")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(NativePalette.textTertiary)
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 9)
+          .background(
+            NativePalette.surface,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+              .strokeBorder(NativePalette.border, lineWidth: 1)
+          )
+          .contentShape(Rectangle())
         }
-        .background(
-          NativePalette.surface,
-          in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
-            .strokeBorder(NativePalette.border, lineWidth: 1)
-        )
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+
+        if showRecentExited {
+          VStack(spacing: 0) {
+            ForEach(Array(recent.enumerated()), id: \.element.id) { idx, vm in
+              if idx > 0 { Divider().opacity(0.6) }
+              recentVMRow(vm)
+            }
+          }
+          .background(
+            NativePalette.surface,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius, style: .continuous)
+              .strokeBorder(NativePalette.border, lineWidth: 1)
+          )
+        }
       }
     }
 

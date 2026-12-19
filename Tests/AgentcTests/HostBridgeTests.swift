@@ -135,7 +135,17 @@ struct HostBridgeTests {
     #expect(!HostCommandResolver.isExecutableRegularFile("/tmp"))
     #expect(HostCommandResolver.containerSafePath(for: "node") == "/usr/local/bin/host-node")
     #expect(HostCommandResolver.containerSafePath(for: "git") == "/usr/local/bin/host-git")
+    #expect(HostCommandResolver.containerSafePath(for: "cat") == "/usr/local/bin/host-cat")
+    #expect(HostCommandResolver.containerSafePath(for: "ls") == "/usr/local/bin/host-ls")
+    #expect(HostCommandResolver.containerSafePath(for: "pwd") == "/usr/local/bin/host-pwd")
+    #expect(HostCommandResolver.containerSafePath(for: "cp") == "/usr/local/bin/host-cp")
+    #expect(HostCommandResolver.containerSafePath(for: "chmod") == "/usr/local/bin/host-chmod")
+    #expect(HostCommandResolver.containerSafePath(for: "ps") == "/usr/local/bin/host-ps")
+    #expect(HostCommandResolver.containerSafePath(for: "df") == "/usr/local/bin/host-df")
+    #expect(HostCommandResolver.containerSafePath(for: "pgrep") == "/usr/local/bin/host-pgrep")
     #expect(HostCommandResolver.containerSafePath(for: "docker") == "/usr/local/bin/docker")
+    #expect(HostCommandResolver.containerSafePath(for: "osascript") == "/usr/local/bin/osascript")
+    #expect(HostCommandResolver.containerSafePath(for: "xcrun") == "/usr/local/bin/xcrun")
   }
 
   @Test func onDemandRequestReusesPreconfiguredMapping() async throws {

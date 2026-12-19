@@ -12,9 +12,25 @@ import Foundation
 enum HostCommandResolver {
   /// Core tools that commonly exist inside the Linux container and must not be
   /// shadowed at `/usr/local/bin/<cmd>` when persisted via "Always Allow".
+  /// Standard Linux/POSIX tools, shells, and runtimes that must never be shadowed at
+  /// `/usr/local/bin/<name>` inside the container (since `/usr/local/bin` precedes `/bin`
+  /// in `PATH` and shadowing breaks container scripts like `cat`, `ls`, `pwd`, etc.).
   private static let containerReservedNames: Set<String> = [
-    "sh", "bash", "zsh", "env", "git", "node", "npm", "npx", "pnpm", "yarn",
-    "python", "python3", "pip", "pip3", "curl", "wget", "tar", "gzip",
+    // Shells, runtimes, and common CLI tools present inside the container
+    "sh", "bash", "zsh", "dash", "env", "git", "node", "npm", "npx", "pnpm", "yarn",
+    "python", "python3", "pip", "pip3", "curl", "wget", "tar", "gzip", "gunzip",
+    "zip", "unzip", "bzip2", "xz", "jq",
+    // POSIX / coreutils file and text utilities
+    "cat", "ls", "pwd", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "ln",
+    "chmod", "chown", "chgrp", "stat", "readlink", "realpath", "dirname", "basename",
+    "mktemp", "find", "xargs", "grep", "egrep", "fgrep", "sed", "awk",
+    "head", "tail", "cut", "tr", "sort", "uniq", "wc", "tee", "diff", "patch",
+    "comm", "paste", "join", "split", "printf", "echo", "test", "true", "false",
+    "yes", "seq", "expr", "date", "sleep", "timeout", "base64",
+    "md5sum", "sha256sum", "shasum", "od", "hexdump", "xxd", "strings", "file",
+    // Process and system inspection utilities
+    "ps", "pgrep", "pkill", "kill", "killall", "top", "df", "du", "free",
+    "uname", "id", "whoami", "hostname", "uptime", "which", "whereis", "nohup", "nice", "lsof",
   ]
 
   static func isExecutableRegularFile(_ path: String) -> Bool {

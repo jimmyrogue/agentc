@@ -172,4 +172,86 @@ struct VMRuntimeModelTests {
     #expect(snapshot.recent[0].status == "error")
     #expect(snapshot.recent[0].durationSeconds == 300)
   }
+
+  @Test("build filters internal probe/update sessions and deduplicates recent exited workspaces")
+  func filtersAndDeduplicatesRecentSessions() {
+    let now = Date(timeIntervalSince1970: 1_700_002_000)
+    let records: [TelemetrySessionRecord] = [
+      TelemetrySessionRecord(
+        sessionId: "probe-1",
+        pid: 10,
+        mode: "sh",
+        workspacePath: "/tmp/agentc-probe-ver-1234",
+        workspaceName: "agentc-probe-ver-1234",
+        profile: "default",
+        configurations: [],
+        primaryAgent: "shell",
+        image: "ubuntu:latest",
+        runtime: "apple-container",
+        startedAt: now.addingTimeInterval(-30),
+        endedAt: now.addingTimeInterval(-28),
+        exitCode: 0
+      ),
+      TelemetrySessionRecord(
+        sessionId: "update-1",
+        pid: 11,
+        mode: "sh",
+        workspacePath: "/tmp/agentc-update-agent-5678",
+        workspaceName: "agentc-update-agent-5678",
+        profile: "default",
+        configurations: [],
+        primaryAgent: "shell",
+        image: "ubuntu:latest",
+        runtime: "apple-container",
+        startedAt: now.addingTimeInterval(-40),
+        endedAt: now.addingTimeInterval(-35),
+        exitCode: 0
+      ),
+      TelemetrySessionRecord(
+        sessionId: "ws-old",
+        pid: 12,
+        mode: "run",
+        workspacePath: "/work/app",
+        workspaceName: "app",
+        profile: "default",
+        configurations: ["claude"],
+        primaryAgent: "claude",
+        image: "ubuntu:latest",
+        runtime: "apple-container",
+        startedAt: now.addingTimeInterval(-600),
+        endedAt: now.addingTimeInterval(-500),
+        exitCode: 0
+      ),
+      TelemetrySessionRecord(
+        sessionId: "ws-new",
+        pid: 13,
+        mode: "run",
+        workspacePath: "/work/app",
+        workspaceName: "app",
+        profile: "default",
+        configurations: ["claude"],
+        primaryAgent: "claude",
+        image: "ubuntu:latest",
+        runtime: "apple-container",
+        startedAt: now.addingTimeInterval(-200),
+        endedAt: now.addingTimeInterval(-100),
+        exitCode: 0
+      ),
+    ]
+
+    let snapshot = VMRuntimeSnapshotBuilder.build(
+      records: records,
+      aliveCheck: { _ in false },
+      metricsByPID: [:],
+      proxyConfig: VMProxyConfig(),
+      identitiesByProfile: [:],
+      appBinaryModifiedAt: nil,
+      bootstrapModifiedAt: nil,
+      proxyConfigModifiedAt: nil,
+      runtimeName: "apple-container",
+      now: now
+    )
+
+    #expect(snapshot.recent.map(\.sessionId) == ["ws-new"])
+  }
 }

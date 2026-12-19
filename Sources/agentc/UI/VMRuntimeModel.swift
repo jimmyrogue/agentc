@@ -74,7 +74,7 @@ enum VMRuntimeSnapshotBuilder {
     proxyConfigModifiedAt: Date?,
     runtimeName: String,
     now: Date = Date(),
-    recentLimit: Int = 10
+    recentLimit: Int = 5
   ) -> VMRuntimeSnapshot {
     var running: [VMInstanceSnapshot] = []
     var recent: [VMInstanceSnapshot] = []
@@ -144,13 +144,21 @@ enum VMRuntimeSnapshotBuilder {
 
       if isAlive {
         running.append(item)
-      } else {
+      } else if !isInternalEphemeralWorkspace(rec.workspaceName) {
         recent.append(item)
       }
     }
 
     running.sort { $0.startedAt > $1.startedAt }
     recent.sort { ($0.endedAt ?? $0.startedAt) > ($1.endedAt ?? $1.startedAt) }
+
+    // Deduplicate exited sessions by (workspacePath, primaryAgent, profile) so repeated runs
+    // of the same workspace do not flood the recent list.
+    var seenRecentKeys: Set<String> = []
+    recent = recent.filter { item in
+      let key = "\(item.workspacePath)|\(item.primaryAgent)|\(item.profile)"
+      return seenRecentKeys.insert(key).inserted
+    }
     if recent.count > recentLimit {
       recent = Array(recent.prefix(recentLimit))
     }
@@ -166,6 +174,10 @@ enum VMRuntimeSnapshotBuilder {
       runtimeName: runtimeName,
       refreshedAt: now
     )
+  }
+
+  static func isInternalEphemeralWorkspace(_ workspaceName: String) -> Bool {
+    workspaceName.hasPrefix("agentc-probe-") || workspaceName.hasPrefix("agentc-update-")
   }
 
   static func detectStaleReason(
