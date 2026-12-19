@@ -3,6 +3,7 @@
 
   struct NativeReadinessCard: View {
     @Bindable var model: NativeAppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var setupReady: Bool {
       model.setupStatus?.ready == true
@@ -41,7 +42,9 @@
 
             if setupReady || !setupRunning {
               Button(model.L("关闭", "Dismiss")) {
-                model.dismissReadinessGuide(markCompleted: true)
+                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                  model.dismissReadinessGuide(markCompleted: true)
+                }
               }
               .buttonStyle(NativeSecondaryButtonStyle(compact: true))
             }
@@ -240,18 +243,22 @@
           Image(systemName: "checkmark")
             .font(.system(size: 9, weight: .bold))
             .foregroundStyle(NativePalette.success)
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.9))
         } else if active {
           ProgressView().controlSize(.mini)
         } else if hasError {
           Image(systemName: "exclamationmark")
             .font(.system(size: 9.5, weight: .bold))
             .foregroundStyle(NativePalette.danger)
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.9))
         } else {
           Text("\(index)")
             .font(.system(size: 10, weight: .semibold).monospacedDigit())
             .foregroundStyle(NativePalette.textSecondary)
         }
       }
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: done)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: active)
     }
   }
 

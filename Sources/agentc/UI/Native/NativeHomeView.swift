@@ -4,6 +4,7 @@
 
   struct NativeHomeView: View {
     @Bindable var model: NativeAppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var allWorkspaces: [WorkspaceSummary] {
       model.workspaces?.workspaces ?? []
@@ -61,6 +62,7 @@
       } content: {
         if model.shouldDisplayReadinessCard {
           NativeReadinessCard(model: model)
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
         }
 
         if let firstWarning = model.cachedPreflightWarnings.first {
@@ -72,6 +74,7 @@
           ) {
             model.openProjectSettings(.identity)
           }
+          .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
         }
 
         NativeSection {
@@ -125,6 +128,7 @@
     @State private var selectedAgentId: String = "claude"
     @State private var showAppearanceSheet = false
     @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var effectiveAgent: KnownAgentDescriptor {
       KnownAgentDescriptor.descriptor(for: selectedAgentId)
@@ -164,10 +168,11 @@
                 .frame(width: 9, height: 9)
                 .overlay(Circle().stroke(NativePalette.surface, lineWidth: 1.5))
                 .offset(x: 2, y: 2)
+                .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.9))
             }
           }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeScalePressButtonStyle(scale: 0.94))
         .focusEffectDisabled()
         .help(model.L("修改名称与图标", "Edit name & icon"))
 
@@ -180,6 +185,7 @@
 
             if isRunning {
               NativeBadge(text: model.L("运行中", "Running"), color: NativePalette.success)
+                .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.95))
             }
 
             if effectiveProfileName != "default" {
@@ -210,12 +216,14 @@
             }
             .buttonStyle(NativeSecondaryButtonStyle())
             .focusEffectDisabled()
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.95))
 
             Button(model.L("停止", "Stop")) {
               model.stopWorkspaceSessions(workspacePath: workspace.path)
             }
             .buttonStyle(NativeDestructiveButtonStyle())
             .focusEffectDisabled()
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.95))
           }
 
           NativeMenuButton(entries: buildAgentMenuEntries) {
@@ -256,6 +264,8 @@
       .padding(.vertical, 10)
       .background(hovered ? NativePalette.surfaceSubtle.opacity(0.35) : Color.clear)
       .contentShape(Rectangle())
+      .animation(NativeMotion.hover, value: hovered)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isRunning)
       .onHover { hovered = $0 }
       .contextMenu {
         Button {
@@ -353,6 +363,7 @@
     let icon: String?
     let colorToken: String?
     var size: CGFloat = 34
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var tintColor: Color? {
       NativePalette.workspaceTint(for: colorToken)
@@ -382,8 +393,11 @@
             Image(systemName: trimmedIcon.isEmpty ? "folder.fill" : trimmedIcon)
               .font(.system(size: size * 0.42, weight: .medium))
               .foregroundStyle(tintColor ?? NativePalette.textSecondary)
+              .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
           }
         }
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: trimmedIcon)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: colorToken)
     }
   }
 
@@ -391,11 +405,15 @@
     @Bindable var model: NativeAppModel
     let workspace: WorkspaceSummary
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var nameDraft: String
     @State private var selectedIcon: String
     @State private var customEmoji: String
     @State private var selectedColor: String
+    @State private var hoveredColor: String?
+    @State private var hoveredIcon: String?
+    @Namespace private var iconGridNamespace
 
     private static let presetIcons: [String] = [
       "folder.fill",
@@ -498,12 +516,21 @@
           HStack(spacing: 10) {
             ForEach(NativePalette.workspaceColorTokens, id: \.id) { opt in
               let isSelected = selectedColor == opt.id
+              let isHovered = hoveredColor == opt.id
               Button {
-                selectedColor = opt.id
+                guard selectedColor != opt.id else { return }
+                NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+                  selectedColor = opt.id
+                }
               } label: {
                 Circle()
                   .fill(opt.color)
                   .frame(width: 18, height: 18)
+                  .scaleEffect(
+                    reduceMotion
+                      ? 1.0
+                      : (isSelected ? 1.08 : (isHovered ? 1.04 : 1.0))
+                  )
                   .overlay(
                     Circle()
                       .strokeBorder(NativePalette.canvas, lineWidth: isSelected ? 2 : 0)
@@ -511,14 +538,22 @@
                   )
                   .overlay(
                     Circle()
-                      .strokeBorder(opt.color, lineWidth: isSelected ? 1.5 : 0)
+                      .strokeBorder(
+                        opt.color.opacity(isSelected ? 1.0 : (isHovered ? 0.45 : 0.0)),
+                        lineWidth: isSelected ? 1.5 : (isHovered ? 1.0 : 0)
+                      )
                       .padding(-2.5)
                   )
               }
-              .buttonStyle(.plain)
+              .buttonStyle(NativeScalePressButtonStyle(scale: 0.92))
               .focusEffectDisabled()
+              .onHover { isHovering in
+                hoveredColor = isHovering ? opt.id : (hoveredColor == opt.id ? nil : hoveredColor)
+              }
             }
           }
+          .animation(NativeMotion.hover, value: hoveredColor)
+          .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: selectedColor)
         }
 
         VStack(alignment: .leading, spacing: 8) {
@@ -535,7 +570,9 @@
                 .frame(width: 54)
                 .onChange(of: customEmoji) { _, newValue in
                   if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    selectedIcon = ""
+                    NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+                      selectedIcon = ""
+                    }
                   }
                 }
             }
@@ -545,40 +582,71 @@
             ForEach(Self.presetIcons, id: \.self) { symbol in
               let isSelected = customEmoji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && (selectedIcon == symbol || (selectedIcon.isEmpty && symbol == "folder.fill"))
+              let isHovered = hoveredIcon == symbol
               Button {
-                customEmoji = ""
-                selectedIcon = symbol
+                NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+                  customEmoji = ""
+                  selectedIcon = symbol
+                }
               } label: {
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                  .fill(isSelected ? NativePalette.accentSubtle : NativePalette.surface)
-                  .frame(height: 32)
-                  .overlay(
-                    Image(systemName: symbol)
-                      .font(.system(size: 13.5, weight: .medium))
-                      .foregroundStyle(isSelected ? NativePalette.accent : NativePalette.textPrimary)
-                  )
-                  .overlay(
-                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                      .strokeBorder(
-                        isSelected ? NativePalette.accent.opacity(0.6) : NativePalette.border,
-                        lineWidth: 1
-                      )
-                  )
+                ZStack {
+                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                    .fill(isHovered && !isSelected ? NativePalette.surfaceSubtle : NativePalette.surface)
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                        .strokeBorder(
+                          isHovered && !isSelected ? NativePalette.borderStrong : NativePalette.border,
+                          lineWidth: 1
+                        )
+                    )
+
+                  if isSelected {
+                    if reduceMotion {
+                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                        .fill(NativePalette.accentSubtle)
+                        .overlay(
+                          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                            .strokeBorder(NativePalette.accent.opacity(0.65), lineWidth: 1.25)
+                        )
+                    } else {
+                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                        .fill(NativePalette.accentSubtle)
+                        .overlay(
+                          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                            .strokeBorder(NativePalette.accent.opacity(0.65), lineWidth: 1.25)
+                        )
+                        .matchedGeometryEffect(id: "activePresetIconCell", in: iconGridNamespace)
+                    }
+                  }
+
+                  Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? NativePalette.accent : NativePalette.textPrimary)
+                    .scaleEffect((isSelected && !reduceMotion) ? 1.08 : 1.0)
+                }
+                .frame(height: 32)
               }
-              .buttonStyle(.plain)
+              .buttonStyle(NativeScalePressButtonStyle(scale: 0.93))
               .focusEffectDisabled()
+              .onHover { isHovering in
+                hoveredIcon = isHovering ? symbol : (hoveredIcon == symbol ? nil : hoveredIcon)
+              }
             }
           }
+          .animation(NativeMotion.hover, value: hoveredIcon)
+          .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: selectedIcon)
         }
 
         Divider()
 
         HStack {
           Button(model.L("重置", "Reset")) {
-            nameDraft = ""
-            selectedIcon = "folder.fill"
-            customEmoji = ""
-            selectedColor = "gray"
+            NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+              nameDraft = ""
+              selectedIcon = "folder.fill"
+              customEmoji = ""
+              selectedColor = "gray"
+            }
           }
           .buttonStyle(NativeSecondaryButtonStyle())
 

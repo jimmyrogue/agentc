@@ -147,6 +147,12 @@ public final class TelemetryStore: Sendable {
   }
 
   public static func defaultTelemetryDirectory() -> URL {
+    if let override = ProcessInfo.processInfo.environment["AGENTC_TELEMETRY_DIR"]?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !override.isEmpty
+    {
+      return URL(fileURLWithPath: override, isDirectory: true)
+    }
     let home = FileManager.default.homeDirectoryForCurrentUser
     return home.appendingPathComponent(".agentc/telemetry", isDirectory: true)
   }

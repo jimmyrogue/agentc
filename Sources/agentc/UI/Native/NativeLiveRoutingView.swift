@@ -534,16 +534,19 @@
 
         if model.isLiveReplaying {
           replayBar
+            .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
 
         stageCard
 
         if let focused = snapshot.focusedRecord {
           storyCard(focused)
+            .transition(.opacity)
         }
 
         requestListSection
       }
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.disclosure, value: model.isLiveReplaying)
     }
 
     private var controlsBar: some View {
@@ -630,35 +633,44 @@
     private var actionButtons: some View {
       HStack(spacing: 6) {
         Button {
-          model.toggleLiveFlowPause()
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+            model.toggleLiveFlowPause()
+          }
         } label: {
           Label(
             model.liveFlowPaused ? model.L("继续", "Resume") : model.L("暂停", "Pause"),
             systemImage: model.liveFlowPaused ? "play.fill" : "pause.fill"
           )
+          .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
         .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         .disabled(model.isLiveReplaying)
 
         Button {
-          model.liveFlowPrivacyMask.toggle()
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+            model.liveFlowPrivacyMask.toggle()
+          }
         } label: {
           Image(systemName: masked ? "eye.slash" : "eye")
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
         .buttonStyle(NativeIconButtonStyle(isActive: masked))
         .help(model.L("隐私遮罩（隐藏域名与路径）", "Privacy mask (redact domains & paths)"))
 
         Button {
-          if model.isLiveReplaying {
-            model.stopLiveReplay()
-          } else {
-            model.startLiveReplay(from: nil)
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+            if model.isLiveReplaying {
+              model.stopLiveReplay()
+            } else {
+              model.startLiveReplay(from: nil)
+            }
           }
         } label: {
           Label(
             model.isLiveReplaying ? model.L("停止", "Stop") : model.L("回放", "Replay"),
             systemImage: model.isLiveReplaying ? "stop.fill" : "arrow.counterclockwise"
           )
+          .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
         .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         .disabled(!model.isLiveReplaying && snapshot.records.filter { !$0.isActive }.isEmpty)

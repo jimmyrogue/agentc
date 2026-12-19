@@ -391,7 +391,11 @@ if [[ "${INSTALL}" == true ]]; then
     rm -rf "${STAGE}"
     cp -R "${APP_BUNDLE}" "${STAGE}"
     codesign --verify --deep --strict "${STAGE}"
-    rm -rf "${BACKUP}"
+    if [[ -d "${BACKUP}" ]]; then
+        RETIRED="${TMPDIR:-/tmp}/agentc-retired-$$"
+        rm -rf "${RETIRED}"
+        mv "${BACKUP}" "${RETIRED}" 2>/dev/null || rm -rf "${BACKUP}"
+    fi
     if [[ -d "${TARGET}" ]]; then
         mv "${TARGET}" "${BACKUP}"
     fi

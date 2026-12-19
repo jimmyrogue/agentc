@@ -184,7 +184,10 @@ enum VMRuntimeSnapshotBuilder {
   }
 
   static func isInternalEphemeralWorkspace(_ workspaceName: String) -> Bool {
-    workspaceName.hasPrefix("agentc-probe-") || workspaceName.hasPrefix("agentc-update-")
+    workspaceName.hasPrefix("agentc-probe-")
+      || workspaceName.hasPrefix("agentc-update-")
+      || workspaceName.hasPrefix("agentc-log-")
+      || workspaceName.hasPrefix("agentc-test-")
   }
 
   static func detectStaleReason(

@@ -106,6 +106,19 @@ struct UIDesignSystemConsistencyTests {
     for requiredChart in ["usageChartCard", "agentQuotasCard", "popoverLiveRoutingStageCard", "networkChartCard"] {
       #expect(popover.contains(requiredChart))
     }
+    #expect(popover.contains("popoverTabNamespace"))
+
+    let designSystemPath = repoRootURL.appendingPathComponent("Sources/agentc/UI/Native/NativeDesignSystem.swift")
+    let designSystem = try String(contentsOf: designSystemPath, encoding: .utf8)
+    #expect(designSystem.contains("timingCurve(0.23, 1, 0.32, 1"))
+    #expect(designSystem.contains("matchedGeometryEffect"))
+    #expect(designSystem.contains("NativeDisclosureChevron"))
+
+    for (name, content) in try nativeViewFiles() {
+      #expect(!content.contains(".easeIn("), "\(name) must never use ease-in on UI elements")
+      #expect(!content.contains(".scale(scale: 0)"), "\(name) must never use scale(0) entrances")
+      #expect(!content.contains("scaleEffect(0)"), "\(name) must never use scaleEffect(0)")
+    }
   }
 
   #if os(macOS) && canImport(AppKit) && canImport(SwiftUI)

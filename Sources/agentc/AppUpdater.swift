@@ -1,5 +1,7 @@
 #if os(macOS)
+  import AgentIsolation
   import CryptoKit
+  import Darwin
   import Foundation
   #if canImport(AppKit)
     import AppKit
@@ -191,13 +193,28 @@
       return URL(fileURLWithPath: "/Applications/agentc.app")
     }
 
-    /// Removes the `.agentc-old` backup bundle left by the previous atomic update swap.
+    /// Removes the `.agentc-old` backup bundle left by a previous atomic update swap once no
+    /// running sandbox VM session is still executing from inside `.agentc-old`.
     static func cleanupPreviousAppBackup() {
       let target = resolvedTargetAppURL()
       let backup = target.deletingLastPathComponent().appendingPathComponent(".agentc-old")
-      if FileManager.default.fileExists(atPath: backup.path) {
-        try? FileManager.default.removeItem(at: backup)
+      guard FileManager.default.fileExists(atPath: backup.path) else { return }
+
+      let backupPrefix = backup.standardizedFileURL.path + "/"
+      let store = TelemetryStore(baseDirectory: TelemetryStore.defaultTelemetryDirectory())
+      let hasLiveSessionInBackup = store.loadSessions().contains { rec in
+        guard rec.endedAt == nil, rec.pid > 1, TelemetryStore.isProcessAlive(pid: rec.pid) else {
+          return false
+        }
+        var pathBuf = [UInt8](repeating: 0, count: 4096)
+        let len = proc_pidpath(rec.pid, &pathBuf, UInt32(pathBuf.count))
+        guard len > 0 else { return false }
+        let execPath = String(decoding: pathBuf.prefix(Int(len)), as: UTF8.self)
+        return execPath.hasPrefix(backupPrefix)
       }
+      guard !hasLiveSessionInBackup else { return }
+
+      try? FileManager.default.removeItem(at: backup)
     }
 
     /// Downloads, verifies SHA-256, unpacks, verifies signature, atomically swaps `.app`,

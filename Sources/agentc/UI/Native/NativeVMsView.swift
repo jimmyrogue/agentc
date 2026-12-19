@@ -7,6 +7,7 @@
     @State private var showRecentExited = false
     @State private var confirmStopAll = false
     @State private var pendingForceKillVM: VMInstanceSnapshot?
+    @State private var refreshSymbolTrigger = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -33,9 +34,13 @@
           }
 
           Button {
+            if !reduceMotion {
+              refreshSymbolTrigger &+= 1
+            }
             model.refreshVMs()
           } label: {
             Image(systemName: "arrow.clockwise")
+              .symbolEffect(.rotate.byLayer, options: .nonRepeating, value: refreshSymbolTrigger)
           }
           .buttonStyle(NativeIconButtonStyle(bordered: true))
           .help(model.L("刷新", "Refresh"))
@@ -139,6 +144,9 @@
             }
           } label: {
             HStack(spacing: 10) {
+              NativeDisclosureChevron(isExpanded: isExpanded, style: .trailing, size: 9.5)
+                .frame(width: 10)
+
               NativeStatusDot(
                 color: vm.staleReason != nil ? NativePalette.warning : NativePalette.success,
                 size: 6.5
@@ -225,8 +233,10 @@
         if isExpanded {
           Divider()
           vmDetailStrip(vm)
+            .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
       }
+      .clipped()
     }
 
     private func vmDetailStrip(_ vm: VMInstanceSnapshot) -> some View {
@@ -299,9 +309,7 @@
 
             Spacer()
 
-            Image(systemName: showRecentExited ? "chevron.up" : "chevron.down")
-              .font(.system(size: 10, weight: .semibold))
-              .foregroundStyle(NativePalette.textTertiary)
+            NativeDisclosureChevron(isExpanded: showRecentExited, style: .vertical, size: 10)
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 9)
@@ -315,7 +323,7 @@
           )
           .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeScalePressButtonStyle(scale: 0.99))
         .focusEffectDisabled()
 
         if showRecentExited {
@@ -325,6 +333,7 @@
               recentVMRow(vm)
             }
           }
+          .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
       }
     }

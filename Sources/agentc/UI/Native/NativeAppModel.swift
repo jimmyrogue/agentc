@@ -399,14 +399,16 @@
 
     func showToast(_ message: String, isError: Bool = false) {
       toastTask?.cancel()
-      withAnimation(NativeMotion.toast) {
+      let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      NativeMotion.run(NativeMotion.toast, reduceMotion: reduceMotion) {
         toast = NativeToast(message: message, isError: isError)
       }
       toastTask = Task { [weak self] in
         try? await Task.sleep(for: .seconds(isError ? 4.2 : 2.4))
         guard !Task.isCancelled else { return }
         await MainActor.run {
-          withAnimation(NativeMotion.selection) {
+          let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+          NativeMotion.run(NativeMotion.toast, reduceMotion: reduce) {
             self?.toast = nil
           }
         }

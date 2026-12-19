@@ -7,6 +7,7 @@
     @State private var newProfileName = ""
     @State private var pendingDeleteProfile: ProfileItem?
     @State private var expandedProfileDetailName: String? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var availableProfiles: [ProfileItem] {
       model.profiles?.profiles ?? []
@@ -139,72 +140,81 @@
           Spacer()
         }
 
-        switch model.agentsTab {
-        case .agents:
-          NativeSection {
-            ForEach(Array(agentDetails.enumerated()), id: \.element.id) { idx, info in
-              if idx > 0 { Divider() }
-              AgentManagementRow(
-                model: model,
-                profileName: effectiveProfileName,
-                info: info,
-                isProfileBusy: isProfileUpdating || isProbingVersions
-              )
-            }
-          }
-
-          NativeSection {
-            HStack(spacing: 10) {
-              NativeStatusDot(
-                color: model.configs?.isCloned == true ? NativePalette.success : NativePalette.warning,
-                size: 6
-              )
-              Text(model.L("安装脚本", "Install Presets"))
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(NativePalette.textPrimary)
-
-              if let sha = model.configs?.commitShortHash, !sha.isEmpty {
-                NativeBadge(text: sha, color: NativePalette.textSecondary)
+        Group {
+          switch model.agentsTab {
+          case .agents:
+            VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+              NativeSection {
+                ForEach(Array(agentDetails.enumerated()), id: \.element.id) { idx, info in
+                  if idx > 0 { Divider() }
+                  AgentManagementRow(
+                    model: model,
+                    profileName: effectiveProfileName,
+                    info: info,
+                    isProfileBusy: isProfileUpdating || isProbingVersions
+                  )
+                }
               }
 
-              Spacer()
+              NativeSection {
+                HStack(spacing: 10) {
+                  NativeStatusDot(
+                    color: model.configs?.isCloned == true ? NativePalette.success : NativePalette.warning,
+                    size: 6
+                  )
+                  Text(model.L("安装脚本", "Install Presets"))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(NativePalette.textPrimary)
 
-              Button(model.isUpdatingConfigs ? model.L("同步中…", "Syncing…") : model.L("同步", "Sync")) {
-                Task { await model.updateConfigsRepo() }
-              }
-              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-              .disabled(model.isUpdatingConfigs)
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 9)
-          }
-
-        case .profiles:
-          NativeSection {
-            if availableProfiles.isEmpty {
-              NativeEmptyCardRow(text: model.L("加载中…", "Loading…"))
-            } else {
-              ForEach(Array(availableProfiles.enumerated()), id: \.element.name) { idx, item in
-                if idx > 0 { Divider() }
-                ProfileRow(
-                  model: model,
-                  item: item,
-                  isDetailExpanded: expandedProfileDetailName == item.name,
-                  onToggleDetail: {
-                    expandedProfileDetailName = (expandedProfileDetailName == item.name) ? nil : item.name
-                  },
-                  onInspectAgents: {
-                    model.selectedInspectedProfile = item.name
-                    model.agentsTab = .agents
-                  },
-                  onRequestDelete: {
-                    pendingDeleteProfile = item
+                  if let sha = model.configs?.commitShortHash, !sha.isEmpty {
+                    NativeBadge(text: sha, color: NativePalette.textSecondary)
                   }
-                )
+
+                  Spacer()
+
+                  Button(model.isUpdatingConfigs ? model.L("同步中…", "Syncing…") : model.L("同步", "Sync")) {
+                    Task { await model.updateConfigsRepo() }
+                  }
+                  .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+                  .disabled(model.isUpdatingConfigs)
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 9)
+              }
+            }
+
+          case .profiles:
+            NativeSection {
+              if availableProfiles.isEmpty {
+                NativeEmptyCardRow(text: model.L("加载中…", "Loading…"))
+              } else {
+                ForEach(Array(availableProfiles.enumerated()), id: \.element.name) { idx, item in
+                  if idx > 0 { Divider() }
+                  ProfileRow(
+                    model: model,
+                    item: item,
+                    isDetailExpanded: expandedProfileDetailName == item.name,
+                    onToggleDetail: {
+                      expandedProfileDetailName = (expandedProfileDetailName == item.name) ? nil : item.name
+                    },
+                    onInspectAgents: {
+                      NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
+                        model.selectedInspectedProfile = item.name
+                        model.agentsTab = .agents
+                      }
+                    },
+                    onRequestDelete: {
+                      pendingDeleteProfile = item
+                    }
+                  )
+                }
               }
             }
           }
         }
+        .id(model.agentsTab)
+        .transition(.opacity)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.agentsTab)
       }
       .onAppear {
         if availableProfiles.contains(where: { $0.name == model.selectedInspectedProfile }) == false {
@@ -389,9 +399,14 @@
             Button {
               NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion, onToggleDetail)
             } label: {
-              Image(systemName: isDetailExpanded ? "chevron.up" : "chevron.down")
+              NativeDisclosureChevron(
+                isExpanded: isDetailExpanded,
+                style: .vertical,
+                size: 10,
+                color: isDetailExpanded ? NativePalette.accent : NativePalette.textSecondary
+              )
             }
-            .buttonStyle(NativeIconButtonStyle(bordered: true, compact: true))
+            .buttonStyle(NativeIconButtonStyle(isActive: isDetailExpanded, bordered: true, compact: true))
           }
         }
         .padding(.horizontal, NativeMetrics.rowPadH)
@@ -483,8 +498,10 @@
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 11)
           .background(NativePalette.surfaceSubtle.opacity(0.45))
+          .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
       }
+      .clipped()
     }
 
     private func detailRow(label: String, value: String) -> some View {

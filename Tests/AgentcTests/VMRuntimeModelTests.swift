@@ -208,6 +208,22 @@ struct VMRuntimeModelTests {
         exitCode: 0
       ),
       TelemetrySessionRecord(
+        sessionId: "cli-test-1",
+        pid: 14,
+        mode: "run",
+        workspacePath: "/tmp/agentc-log-7F4209B6",
+        workspaceName: "agentc-log-7F4209B6",
+        profile: "profile",
+        configurations: ["claude"],
+        primaryAgent: "claude",
+        image: "ubuntu:latest",
+        runtime: "docker",
+        startedAt: now.addingTimeInterval(-20),
+        endedAt: now.addingTimeInterval(-20),
+        exitCode: 1,
+        errorMessage: "test error"
+      ),
+      TelemetrySessionRecord(
         sessionId: "ws-old",
         pid: 12,
         mode: "run",
@@ -253,5 +269,15 @@ struct VMRuntimeModelTests {
     )
 
     #expect(snapshot.recent.map(\.sessionId) == ["ws-new"])
+  }
+
+  @Test("ProxySidecar.isProcessNamed matches current process and rejects bogus PIDs")
+  func processNameMatching() {
+    let selfPID = getpid()
+    let execName = URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
+    #expect(ProxySidecar.isProcessNamed(selfPID, matching: String(execName.prefix(4))))
+    #expect(!ProxySidecar.isProcessNamed(selfPID, matching: "definitely-not-this-binary-xyz"))
+    #expect(!ProxySidecar.isProcessNamed(-1, matching: "agentc"))
+    #expect(!ProxySidecar.isProcessNamed(999_999_999, matching: "agentc"))
   }
 }

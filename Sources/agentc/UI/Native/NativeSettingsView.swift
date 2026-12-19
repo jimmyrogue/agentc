@@ -37,6 +37,7 @@
     @State private var sourceInput: String = ""
     @State private var customLandingInput: String = ""
     @State private var showCustomLanding = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var proxy: VMProxyStatusResponse {
       model.proxyStatus ?? VMProxyStatusResponse(
@@ -176,17 +177,22 @@
                 Button(model.L("应用", "Apply")) {
                   let val = customLandingInput.trimmingCharacters(in: .whitespacesAndNewlines)
                   model.updateProxy(landingProxy: val)
-                  showCustomLanding = false
+                  NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                    showCustomLanding = false
+                  }
                 }
                 .buttonStyle(NativePrimaryButtonStyle())
                 Button(model.L("取消", "Cancel")) {
-                  showCustomLanding = false
+                  NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                    showCustomLanding = false
+                  }
                 }
                 .buttonStyle(NativeSecondaryButtonStyle())
               }
               .padding(.horizontal, NativeMetrics.rowPadH)
               .padding(.vertical, 9)
               .background(NativePalette.surfaceSubtle.opacity(0.5))
+              .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
             }
 
             Divider()
@@ -341,12 +347,14 @@
       Binding(
         get: { proxy.landingProxy ?? "" },
         set: { newVal in
-          if newVal == "__custom__" {
-            customLandingInput = proxy.landingProxy ?? ""
-            showCustomLanding = true
-          } else {
-            showCustomLanding = false
-            model.updateProxy(landingProxy: newVal)
+          NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+            if newVal == "__custom__" {
+              customLandingInput = proxy.landingProxy ?? ""
+              showCustomLanding = true
+            } else {
+              showCustomLanding = false
+              model.updateProxy(landingProxy: newVal)
+            }
           }
         }
       )
@@ -356,6 +364,7 @@
   struct ProjectSettingsSheet: View {
     @Bindable var model: NativeAppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var activeSummary: WorkspaceSummary? {
       model.workspaces?.workspaces.first(where: { $0.path == model.activeWorkspacePath })
@@ -451,9 +460,12 @@
               WorkspaceJSONSettingsPane(model: model)
             }
           }
+          .id(model.projectSettingsTab)
+          .transition(.opacity)
           .padding(20)
           .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.projectSettingsTab)
       }
       .frame(width: 720, height: 560)
       .background(NativePalette.canvas)
@@ -2074,6 +2086,7 @@
   struct NativePreferencesSheet: View {
     @Bindable var model: NativeAppModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showPruneImagesAlert = false
 
     private let repoURL = "https://github.com/jimmyrogue/agentc"
@@ -2151,9 +2164,12 @@
               aboutTabContent
             }
           }
+          .id(model.preferencesTab)
+          .transition(.opacity)
           .padding(20)
           .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.preferencesTab)
       }
       .frame(width: 600, height: 470)
       .background(NativePalette.canvas)

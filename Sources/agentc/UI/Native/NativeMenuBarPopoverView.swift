@@ -38,10 +38,17 @@
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var tab: MenuBarPopoverTab = .monitor
+    @State private var hoveredTab: MenuBarPopoverTab? = nil
+    @State private var proxyPillHovered = false
+    @State private var refreshSymbolTrigger = 0
     @State private var chartMetric: PopoverChartMetric = .tokens
     @State private var hoveredHour: Int? = nil
     @State private var networkMetric: PopoverNetworkMetric = .requests
     @State private var hoveredNetworkHour: Int? = nil
+    @Namespace private var popoverTabNamespace
+    @Namespace private var usageMetricNamespace
+    @Namespace private var liveChannelNamespace
+    @Namespace private var networkMetricNamespace
 
     private var totals: MonitorTotals? {
       model.monitorData?.totals
@@ -119,6 +126,7 @@
           updateStrip
             .padding(.horizontal, 14)
             .padding(.bottom, 9)
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.97))
         }
 
         tabPicker
@@ -140,10 +148,13 @@
               networkTabContent
             }
           }
+          .id(tab)
+          .transition(.opacity)
           .padding(.horizontal, 14)
           .padding(.vertical, 11)
         }
         .frame(maxHeight: 440)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: tab)
 
         Divider()
 
@@ -184,6 +195,9 @@
         Spacer(minLength: 4)
 
         Button {
+          if !reduceMotion {
+            refreshSymbolTrigger &+= 1
+          }
           model.refreshMonitor()
           Task {
             await model.refreshAll(showFeedback: false)
@@ -191,6 +205,7 @@
           }
         } label: {
           Image(systemName: "arrow.clockwise")
+            .symbolEffect(.rotate.byLayer, options: .nonRepeating, value: refreshSymbolTrigger)
         }
         .buttonStyle(NativeIconButtonStyle(compact: true))
         .help(model.L("刷新", "Refresh"))
@@ -233,7 +248,9 @@
 
       return Button {
         if hasNodes {
-          model.updateProxy(enabled: !enabled)
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+            model.updateProxy(enabled: !enabled)
+          }
         } else {
           onOpenMainWindow(.proxy)
         }
@@ -252,16 +269,19 @@
         .padding(.horizontal, 8)
         .frame(height: NativeMetrics.controlHeightSmall)
         .background(
-          NativePalette.surface,
+          proxyPillHovered ? NativePalette.surfaceSubtle : NativePalette.surface,
           in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-            .strokeBorder(NativePalette.border, lineWidth: 1)
+            .strokeBorder(proxyPillHovered ? NativePalette.borderStrong : NativePalette.border, lineWidth: 1)
         )
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.96))
       .focusEffectDisabled()
+      .animation(NativeMotion.hover, value: proxyPillHovered)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: enabled)
+      .onHover { proxyPillHovered = $0 }
       .help(
         hasNodes
           ? model.L("点击快速开关全局代理", "Toggle global proxy")
@@ -332,6 +352,8 @@
         RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .strokeBorder(NativePalette.border, lineWidth: 1)
       )
+      .animation(NativeMotion.hover, value: hoveredTab)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.tabIndicator, value: tab)
     }
 
     private func popoverTabButton(
@@ -342,8 +364,10 @@
       showLiveDot: Bool = false
     ) -> some View {
       let selected = tab == target
+      let hovered = hoveredTab == target
       return Button {
-        NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+        guard tab != target else { return }
+        NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
           tab = target
         }
       } label: {
@@ -353,12 +377,17 @@
           }
           Text(title)
             .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-            .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .foregroundStyle(
+              selected
+                ? NativePalette.textPrimary
+                : (hovered ? NativePalette.textPrimary.opacity(0.85) : NativePalette.textSecondary)
+            )
             .lineLimit(1)
           if badgeCount > 0 {
             Text("\(badgeCount)")
               .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
               .foregroundStyle(badgeTint)
+              .contentTransition(reduceMotion ? .identity : .numericText())
               .padding(.horizontal, 4)
               .padding(.vertical, 0.5)
               .background(
@@ -369,18 +398,37 @@
         }
         .frame(maxWidth: .infinity)
         .frame(height: NativeMetrics.controlHeight - 4)
-        .background(
-          RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            .fill(selected ? NativePalette.surface : Color.clear)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
-        )
+        .background {
+          if selected {
+            if reduceMotion {
+              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                .fill(NativePalette.surface)
+                .overlay(
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                )
+            } else {
+              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                .fill(NativePalette.surface)
+                .overlay(
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.05), radius: 1.5, y: 0.5)
+                .matchedGeometryEffect(id: "popoverTabThumb", in: popoverTabNamespace)
+            }
+          } else if hovered {
+            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              .fill(NativePalette.sidebarHover)
+          }
+        }
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
       .focusEffectDisabled()
+      .onHover { isHovering in
+        hoveredTab = isHovering ? target : (hoveredTab == target ? nil : hoveredTab)
+      }
     }
 
     @ViewBuilder
@@ -829,7 +877,8 @@
       private func chartMetricPill(_ metric: PopoverChartMetric, label: String) -> some View {
         let selected = chartMetric == metric
         return Button {
-          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+          guard chartMetric != metric else { return }
+          NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
             chartMetric = metric
           }
         } label: {
@@ -838,17 +887,29 @@
             .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(
-              selected ? NativePalette.surfaceSubtle : Color.clear,
-              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
-            )
+            .background {
+              if selected {
+                if reduceMotion {
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .fill(NativePalette.surfaceSubtle)
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                    )
+                } else {
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .fill(NativePalette.surfaceSubtle)
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                    )
+                    .matchedGeometryEffect(id: "usageMetricThumb", in: usageMetricNamespace)
+                }
+              }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeScalePressButtonStyle(scale: 0.96))
         .focusEffectDisabled()
       }
     #endif
@@ -1102,23 +1163,27 @@
             Spacer(minLength: 4)
 
             Button {
-              model.toggleLiveFlowPause()
+              NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+                model.toggleLiveFlowPause()
+              }
             } label: {
               Image(systemName: model.liveFlowPaused ? "play.fill" : "pause.fill")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(model.liveFlowPaused ? NativePalette.accent : NativePalette.textSecondary)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             }
-            .buttonStyle(NativeIconButtonStyle(bordered: true, compact: true))
+            .buttonStyle(NativeIconButtonStyle(isActive: model.liveFlowPaused, bordered: true, compact: true))
             .help(model.liveFlowPaused ? model.L("恢复实时流", "Resume") : model.L("暂停实时流", "Pause"))
 
             Button {
-              model.liveFlowPrivacyMask.toggle()
+              NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+                model.liveFlowPrivacyMask.toggle()
+              }
             } label: {
               Image(systemName: model.liveFlowPrivacyMask ? "eye.slash.fill" : "eye")
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(model.liveFlowPrivacyMask ? NativePalette.accent : NativePalette.textSecondary)
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             }
-            .buttonStyle(NativeIconButtonStyle(bordered: true, compact: true))
+            .buttonStyle(NativeIconButtonStyle(isActive: model.liveFlowPrivacyMask, bordered: true, compact: true))
             .help(model.L("隐私脱敏", "Privacy mask"))
 
             Button {
@@ -1510,34 +1575,51 @@
           }
           .padding(.leading, 12)
           .padding(.top, 2)
+          .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
       }
       .padding(.horizontal, 11)
       .padding(.vertical, 7)
       .background(isPinned ? NativePalette.accentSubtle.opacity(0.55) : Color.clear)
+      .clipped()
     }
 
     private func popoverLiveChannelPill(_ filter: LiveFlowChannelFilter, label: String) -> some View {
       let selected = model.liveFlowChannelFilter == filter
       return Button {
-        model.setLiveFlowChannelFilter(filter)
+        guard model.liveFlowChannelFilter != filter else { return }
+        NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
+          model.setLiveFlowChannelFilter(filter)
+        }
       } label: {
         Text(label)
           .font(.system(size: 10, weight: selected ? .semibold : .medium))
           .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
           .padding(.horizontal, 7)
           .padding(.vertical, 2.5)
-          .background(
-            selected ? NativePalette.surfaceSubtle : Color.clear,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-              .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
-          )
+          .background {
+            if selected {
+              if reduceMotion {
+                RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                  .fill(NativePalette.surfaceSubtle)
+                  .overlay(
+                    RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                      .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                  )
+              } else {
+                RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                  .fill(NativePalette.surfaceSubtle)
+                  .overlay(
+                    RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                      .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                  )
+                  .matchedGeometryEffect(id: "liveChannelThumb", in: liveChannelNamespace)
+              }
+            }
+          }
           .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.96))
       .focusEffectDisabled()
     }
 
@@ -2008,7 +2090,8 @@
       private func networkMetricPill(_ metric: PopoverNetworkMetric, label: String) -> some View {
         let selected = networkMetric == metric
         return Button {
-          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+          guard networkMetric != metric else { return }
+          NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
             networkMetric = metric
           }
         } label: {
@@ -2017,17 +2100,29 @@
             .foregroundStyle(selected ? NativePalette.textPrimary : NativePalette.textSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(
-              selected ? NativePalette.surfaceSubtle : Color.clear,
-              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                .strokeBorder(selected ? NativePalette.border : Color.clear, lineWidth: 0.75)
-            )
+            .background {
+              if selected {
+                if reduceMotion {
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .fill(NativePalette.surfaceSubtle)
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                    )
+                } else {
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .fill(NativePalette.surfaceSubtle)
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                    )
+                    .matchedGeometryEffect(id: "networkMetricThumb", in: networkMetricNamespace)
+                }
+              }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeScalePressButtonStyle(scale: 0.96))
         .focusEffectDisabled()
       }
     #endif
@@ -2088,6 +2183,7 @@
           Text(value)
             .font(.system(size: 15.5, weight: .semibold).monospacedDigit())
             .foregroundStyle(accent)
+            .contentTransition(reduceMotion ? .identity : .numericText())
             .lineLimit(1)
             .minimumScaleFactor(0.8)
           Text(subtitle)
@@ -2099,7 +2195,7 @@
         .padding(.horizontal, 11)
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.97))
       .focusEffectDisabled()
     }
 

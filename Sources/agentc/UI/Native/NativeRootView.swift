@@ -4,6 +4,9 @@
   struct NativeRootView: View {
     @Bindable var model: NativeAppModel
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var refreshSymbolTrigger = 0
+    @State private var gearHovered = false
+    @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -25,7 +28,7 @@
           toastOverlay(toast)
         }
       }
-      .animation(reduceMotion ? nil : NativeMotion.toast, value: model.toast)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.toast, value: model.toast)
       .frame(minWidth: 960, minHeight: 620)
       .toolbar {
         ToolbarItem(placement: .navigation) {
@@ -56,9 +59,13 @@
           .help(model.L("切换语言", "Switch Language"))
 
           Button {
+            if !reduceMotion {
+              refreshSymbolTrigger &+= 1
+            }
             Task { await model.refreshAll(showFeedback: true) }
           } label: {
             Image(systemName: "arrow.clockwise")
+              .symbolEffect(.rotate.byLayer, options: .nonRepeating, value: refreshSymbolTrigger)
           }
           .buttonStyle(NativeIconButtonStyle())
           .focusEffectDisabled()
@@ -107,13 +114,16 @@
           NativeSidebarRow(
             title: model.L("工作区", "Workspaces"),
             systemName: "folder",
+            selectedSystemName: "folder.fill",
             isSelected: model.route == .workspaces,
-            action: { model.route = .workspaces }
+            selectionNamespace: sidebarNamespace,
+            action: { selectSidebarRoute(.workspaces) }
           ) {
             if wsCount > 0 {
               Text("\(wsCount)")
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(NativePalette.textTertiary)
+                .contentTransition(reduceMotion ? .identity : .numericText())
             }
           }
 
@@ -121,20 +131,26 @@
           NativeSidebarRow(
             title: model.L("沙箱", "Sandboxes"),
             systemName: "terminal",
+            selectedSystemName: "terminal.fill",
             isSelected: model.route == .sandboxes,
             iconTint: vmCount > 0 ? NativePalette.success : nil,
-            action: { model.openSandboxes() }
+            selectionNamespace: sidebarNamespace,
+            action: {
+              selectSidebarRoute(.sandboxes) { model.openSandboxes() }
+            }
           ) {
             if vmCount > 0 {
               Text("\(vmCount)")
                 .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(NativePalette.success)
+                .contentTransition(reduceMotion ? .identity : .numericText())
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .background(
                   NativePalette.success.opacity(0.12),
                   in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
                 )
+                .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.94))
             }
           }
 
@@ -143,26 +159,33 @@
             title: model.L("路由", "Routing"),
             systemName: "point.3.connected.trianglepath.dotted",
             isSelected: model.route == .routing,
-            action: { model.route = .routing }
+            selectionNamespace: sidebarNamespace,
+            action: { selectSidebarRoute(.routing) }
           ) {
             if activeFlows > 0 {
               Text("\(activeFlows)")
                 .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(NativePalette.accent)
+                .contentTransition(reduceMotion ? .identity : .numericText())
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .background(
                   NativePalette.accentSubtle,
                   in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
                 )
+                .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.94))
             }
           }
 
           NativeSidebarRow(
             title: model.L("监控", "Monitor"),
             systemName: "chart.bar",
+            selectedSystemName: "chart.bar.fill",
             isSelected: model.route == .monitor,
-            action: { model.openMonitor(model.monitorTab) }
+            selectionNamespace: sidebarNamespace,
+            action: {
+              selectSidebarRoute(.monitor) { model.openMonitor(model.monitorTab) }
+            }
           )
 
           NativeSidebarSectionHeader(title: model.L("全局", "Global"), topPadding: 14)
@@ -174,7 +197,8 @@
             isSelected: model.route == .agents,
             iconTint: anyAgentUpdating ? NativePalette.accent : nil,
             iconEffect: anyAgentUpdating ? .pulse : .none,
-            action: { model.route = .agents }
+            selectionNamespace: sidebarNamespace,
+            action: { selectSidebarRoute(.agents) }
           )
 
           let proxyActive = model.proxyStatus?.enabled == true
@@ -183,17 +207,24 @@
             systemName: "network",
             isSelected: model.route == .proxy,
             iconTint: proxyActive ? NativePalette.success : nil,
-            action: { model.openProxy() }
+            selectionNamespace: sidebarNamespace,
+            action: {
+              selectSidebarRoute(.proxy) { model.openProxy() }
+            }
           ) {
             if let cc = sidebarCountryCode, proxyActive {
               Text(cc)
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(NativePalette.textSecondary)
+                .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.94))
             }
           }
         }
         .padding(.horizontal, 10)
         .padding(.top, 6)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: model.runningVMCount)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: model.liveFlowSnapshot.activeCount)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: model.proxyStatus?.enabled)
 
         Spacer(minLength: 8)
 
@@ -201,6 +232,7 @@
           sidebarUpdateBanner
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.97))
         }
 
         Divider()
@@ -227,16 +259,37 @@
           } label: {
             Image(systemName: "gearshape")
               .font(.system(size: 12.5, weight: .medium))
-              .foregroundStyle(NativePalette.textSecondary)
-              .frame(width: 20, height: 20)
+              .foregroundStyle(gearHovered ? NativePalette.textPrimary : NativePalette.textSecondary)
+              .frame(width: 22, height: 22)
+              .background(
+                RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                  .fill(gearHovered ? NativePalette.sidebarHover : Color.clear)
+              )
               .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(NativeScalePressButtonStyle(scale: 0.92))
           .focusEffectDisabled()
+          .animation(NativeMotion.hover, value: gearHovered)
+          .onHover { gearHovered = $0 }
           .help(model.L("设置 (⌘,)", "Settings (⌘,)"))
         }
         .padding(.horizontal, 18)
         .frame(height: 36)
+      }
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.disclosure, value: model.shouldShowUpdateBanner)
+    }
+
+    private func selectSidebarRoute(_ target: NativeRoute, perform: (() -> Void)? = nil) {
+      guard model.route != target else {
+        perform?()
+        return
+      }
+      NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
+        if let perform {
+          perform()
+        } else {
+          model.route = target
+        }
       }
     }
 
@@ -244,6 +297,7 @@
       HStack(spacing: 8) {
         Image(systemName: toast.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
           .foregroundStyle(toast.isError ? NativePalette.danger : NativePalette.success)
+          .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         Text(toast.message)
           .font(.system(size: 12.5, weight: .medium))
           .foregroundStyle(NativePalette.textPrimary)
@@ -261,7 +315,7 @@
       )
       .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
       .padding(.bottom, 16)
-      .transition(.opacity)
+      .transition(NativeMotion.toastTransition(reduceMotion: reduceMotion))
     }
 
     private var runtimeShortLabel: String {
@@ -309,13 +363,15 @@
               .foregroundStyle(NativePalette.textPrimary)
             Spacer(minLength: 2)
             Button {
-              model.dismissAvailableUpdate()
+              NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                model.dismissAvailableUpdate()
+              }
             } label: {
               Image(systemName: "xmark")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(NativePalette.textTertiary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(NativeScalePressButtonStyle(scale: 0.9))
           }
           Text(update.displayVersion)
             .font(.caption2.monospaced())
@@ -349,6 +405,7 @@
     let request: HostBridgeApprovalRequest
     @State private var dontAskAgain = false
     @State private var keyboardUnlocked = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var commandLine: String {
       if request.arguments.isEmpty { return request.command }
@@ -380,6 +437,7 @@
               text: model.L("防误触 1s", "Key guard 1s"),
               color: NativePalette.textSecondary
             )
+            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.95))
           }
         }
 
@@ -491,7 +549,9 @@
         keyboardUnlocked = false
         try? await Task.sleep(for: .seconds(1))
         if !Task.isCancelled {
-          keyboardUnlocked = true
+          NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+            keyboardUnlocked = true
+          }
         }
       }
     }

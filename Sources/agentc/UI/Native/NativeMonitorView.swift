@@ -6,6 +6,7 @@
 
   struct NativeMonitorView: View {
     @Bindable var model: NativeAppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       let errorCount = model.monitorData?.totals.errorCount ?? 0
@@ -89,7 +90,10 @@
             loadingCard
           }
         }
+        .id(model.monitorTab)
+        .transition(.opacity)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.monitorTab)
       }
       .onAppear {
         model.refreshMonitor()
@@ -1030,9 +1034,7 @@
               Text(formatRelISO(action.timestamp))
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(NativePalette.textTertiary)
-              Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(NativePalette.textTertiary)
+              NativeDisclosureChevron(isExpanded: isExpanded, style: .vertical, size: 9)
             }
             .padding(.top, 1)
           }
@@ -1113,9 +1115,11 @@
           .padding(.leading, 26)
           .padding(.trailing, 12)
           .padding(.bottom, 10)
+          .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
       }
       .background(isExpanded ? NativePalette.accentSubtle.opacity(0.35) : Color.clear)
+      .clipped()
     }
 
     private func actionSubtitleParts(_ action: MonitorActionItem) -> [String] {
@@ -1375,10 +1379,13 @@
             }
           } label: {
             HStack(spacing: 8) {
-              Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(NativePalette.textSecondary)
-                .frame(width: 10)
+              NativeDisclosureChevron(
+                isExpanded: expanded,
+                style: .trailing,
+                size: 9.5,
+                color: NativePalette.textSecondary
+              )
+              .frame(width: 10)
 
               VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -1548,8 +1555,10 @@
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 10)
           .background(NativePalette.surfaceSubtle.opacity(0.45))
+          .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
       }
+      .clipped()
       .onAppear {
         noteDraft = item.markNote ?? ""
       }
@@ -1561,10 +1570,12 @@
     private func markQuickButton(tag: String, label: String, tint: Color) -> some View {
       let active = item.markTag == tag
       return Button {
-        if active {
-          model.setOTelMark(id: item.id, tag: "", note: "")
-        } else {
-          model.setOTelMark(id: item.id, tag: tag, note: item.markNote)
+        NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+          if active {
+            model.setOTelMark(id: item.id, tag: "", note: "")
+          } else {
+            model.setOTelMark(id: item.id, tag: tag, note: item.markNote)
+          }
         }
       } label: {
         Text(label)
@@ -1581,7 +1592,8 @@
               .strokeBorder(active ? tint.opacity(0.45) : NativePalette.border, lineWidth: 1)
           )
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.94))
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: active)
     }
 
     private func markLabel(_ tag: String) -> String {
@@ -1757,6 +1769,7 @@
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 10)
           .background(NativePalette.surfaceSubtle.opacity(0.45))
+          .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
           .sheet(isPresented: $showFullDetailSheet) {
             let resolvedFields = nonEmptyFields(from: fieldsProvider())
             let metaFields = resolvedFields.filter { !isLongDetailField($0) }
@@ -1838,6 +1851,7 @@
           }
         }
       }
+      .clipped()
     }
   }
 

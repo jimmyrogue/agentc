@@ -179,6 +179,12 @@ private func runCLIBlocking(_ arguments: [String]) throws
   let process = Process()
   process.executableURL = executable
   process.arguments = arguments
+  let isolatedTelemetryDir = FileManager.default.temporaryDirectory
+    .appendingPathComponent("agentc-test-telemetry-\(UUID().uuidString)", isDirectory: true)
+  defer { try? FileManager.default.removeItem(at: isolatedTelemetryDir) }
+  var env = ProcessInfo.processInfo.environment
+  env["AGENTC_TELEMETRY_DIR"] = isolatedTelemetryDir.path
+  process.environment = env
   process.standardInput = FileHandle.nullDevice
   let stdout = Pipe()
   let stderr = Pipe()

@@ -103,6 +103,7 @@
 
   struct NativeRoutingView: View {
     @Bindable var model: NativeAppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var proxyActive: Bool {
       model.proxyStatus?.enabled == true
@@ -176,6 +177,9 @@
             PathNATRoutingMapPane(model: model, snapshot: model.routingSnapshotOrBuild())
           }
         }
+        .id(model.routingTab)
+        .transition(.opacity)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.routingTab)
       }
       .onAppear {
         model.refreshRoutingIfNeeded()
@@ -495,8 +499,10 @@
           ["net-profile-\(route.profileName)": $0]
         }
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
       .focusEffectDisabled()
+      .animation(NativeMotion.hover, value: isHovered)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isSelected)
       .onHover { hovering in
         hoveredProfile = hovering ? route.profileName : (hoveredProfile == route.profileName ? nil : hoveredProfile)
       }
@@ -884,7 +890,7 @@
                   trailingColor: isHit ? NativePalette.textPrimary : NativePalette.textTertiary
                 )
               }
-              .buttonStyle(.plain)
+              .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
               .focusEffectDisabled()
               .onHover { hovering in
                 hoveredRuleID = hovering ? entry.id : (hoveredRuleID == entry.id ? nil : hoveredRuleID)
@@ -980,6 +986,8 @@
           )
       )
       .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
+      .animation(NativeMotion.hover, value: isHovered)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isActive)
       .onHover { hovering in
         hoveredChannelID = hovering ? channel.id : (hoveredChannelID == channel.id ? nil : hoveredChannelID)
       }
@@ -1231,6 +1239,7 @@
     let subtitle: String
     let isActive: Bool
     let isDanger: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       VStack(spacing: 5) {
@@ -1258,6 +1267,7 @@
                 ? NativePalette.danger
                 : (isActive ? NativePalette.primaryFg : NativePalette.textPrimary)
             )
+            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
 
         Text(title)
@@ -1289,6 +1299,8 @@
       .anchorPreference(key: RoutingAnchorKey.self, value: .bounds) {
         [anchorID: $0]
       }
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isActive)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isDanger)
     }
   }
 

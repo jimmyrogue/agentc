@@ -94,17 +94,104 @@
   }
 
   enum NativeMotion {
-    static let press = Animation.easeOut(duration: 0.10)
-    static let selection = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.14)
-    static let disclosure = Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.18)
-    static let toast = Animation.spring(duration: 0.22, bounce: 0.0)
+    // Sanctioned curves: strong UI ease-out cubic-bezier(0.23, 1, 0.32, 1)
+    static let hover = Animation.easeOut(duration: 0.12)
+    static let press = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.14)
+    static let selection = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
+    static let contentSwap = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)
+    static let disclosure = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.18)
+    static let tabIndicator = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.20)
+    static let toast = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.24)
+    static let reducedFade = Animation.easeOut(duration: 0.14)
 
     static func run(_ animation: Animation, reduceMotion: Bool, _ updates: () -> Void) {
       if reduceMotion {
-        updates()
+        withAnimation(reducedFade, updates)
       } else {
         withAnimation(animation, updates)
       }
+    }
+
+    static func popTransition(reduceMotion: Bool, scale: CGFloat = 0.96) -> AnyTransition {
+      if reduceMotion {
+        return .opacity
+      }
+      return .scale(scale: scale).combined(with: .opacity)
+    }
+
+    static func disclosureTransition(reduceMotion: Bool) -> AnyTransition {
+      if reduceMotion {
+        return .opacity
+      }
+      return .opacity.combined(with: .offset(y: -4))
+    }
+
+    static func toastTransition(reduceMotion: Bool) -> AnyTransition {
+      if reduceMotion {
+        return .opacity
+      }
+      return .offset(y: 10).combined(with: .scale(scale: 0.96)).combined(with: .opacity)
+    }
+  }
+
+  struct NativeScalePressButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.97
+
+    func makeBody(configuration: Configuration) -> some View {
+      BodyView(configuration: configuration, scale: scale)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      let scale: CGFloat
+      @Environment(\.isEnabled) private var isEnabled
+      @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+      var body: some View {
+        configuration.label
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? scale : 1.0)
+          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+      }
+    }
+  }
+
+  struct NativeDisclosureChevron: View {
+    enum Style {
+      case trailing
+      case vertical
+    }
+
+    let isExpanded: Bool
+    var style: Style = .vertical
+    var size: CGFloat = 10
+    var color: Color = NativePalette.textTertiary
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var symbolName: String {
+      switch style {
+      case .trailing:
+        return reduceMotion ? (isExpanded ? "chevron.down" : "chevron.right") : "chevron.right"
+      case .vertical:
+        return reduceMotion ? (isExpanded ? "chevron.up" : "chevron.down") : "chevron.down"
+      }
+    }
+
+    private var rotationDegrees: Double {
+      guard !reduceMotion, isExpanded else { return 0 }
+      switch style {
+      case .trailing:
+        return 90
+      case .vertical:
+        return -180
+      }
+    }
+
+    var body: some View {
+      Image(systemName: symbolName)
+        .font(.system(size: size, weight: .semibold))
+        .foregroundStyle(color)
+        .rotationEffect(.degrees(rotationDegrees))
+        .animation(reduceMotion ? nil : NativeMotion.disclosure, value: isExpanded)
     }
   }
 
@@ -137,19 +224,35 @@
 
   struct NativeSidebarIcon: View {
     let systemName: String
+    var selectedSystemName: String? = nil
     var isSelected: Bool = false
     var tint: Color? = nil
     var effect: NativeSidebarIconEffect = .none
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var transitionPulseTrigger = 0
 
+    private var activeSymbolName: String {
+      if isSelected, let selectedSystemName, !selectedSystemName.isEmpty {
+        return selectedSystemName
+      }
+      return systemName
+    }
+
+    private var resolvedForeground: Color {
+      if let tint { return tint }
+      return isSelected ? NativePalette.accent : NativePalette.textSecondary
+    }
+
     var body: some View {
-      Image(systemName: systemName)
+      Image(systemName: activeSymbolName)
         .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
         .symbolRenderingMode(.hierarchical)
-        .foregroundStyle(tint ?? (isSelected ? NativePalette.textPrimary : NativePalette.textSecondary))
+        .foregroundStyle(resolvedForeground)
         .frame(width: 16, height: 16)
+        .scaleEffect((isSelected && !reduceMotion) ? 1.05 : 1.0)
+        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         .symbolEffect(.pulse.byLayer, options: .nonRepeating, value: transitionPulseTrigger)
+        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isSelected)
         .onChange(of: effect) { oldValue, newValue in
           if !reduceMotion && oldValue == .none && newValue != .none {
             transitionPulseTrigger &+= 1
@@ -176,27 +279,34 @@
   struct NativeSidebarRow<Trailing: View>: View {
     let title: String
     let systemName: String
+    let selectedSystemName: String?
     let isSelected: Bool
     let iconTint: Color?
     let iconEffect: NativeSidebarIconEffect
+    let selectionNamespace: Namespace.ID?
     let action: () -> Void
     @ViewBuilder let trailing: () -> Trailing
     @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
       title: String,
       systemName: String,
+      selectedSystemName: String? = nil,
       isSelected: Bool,
       iconTint: Color? = nil,
       iconEffect: NativeSidebarIconEffect = .none,
+      selectionNamespace: Namespace.ID? = nil,
       action: @escaping () -> Void,
       @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
       self.title = title
       self.systemName = systemName
+      self.selectedSystemName = selectedSystemName
       self.isSelected = isSelected
       self.iconTint = iconTint
       self.iconEffect = iconEffect
+      self.selectionNamespace = selectionNamespace
       self.action = action
       self.trailing = trailing
     }
@@ -206,6 +316,7 @@
         HStack(spacing: 8) {
           NativeSidebarIcon(
             systemName: systemName,
+            selectedSystemName: selectedSystemName,
             isSelected: isSelected,
             tint: iconTint,
             effect: iconEffect
@@ -221,18 +332,28 @@
         .padding(.horizontal, 8)
         .frame(height: 28)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-            .fill(
-              isSelected
-                ? NativePalette.sidebarSelection
-                : (hovered ? NativePalette.sidebarHover : Color.clear)
-            )
-        )
+        .background {
+          ZStack {
+            if isSelected {
+              if let ns = selectionNamespace, !reduceMotion {
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                  .fill(NativePalette.sidebarSelection)
+                  .matchedGeometryEffect(id: "sidebarActivePill", in: ns)
+              } else {
+                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                  .fill(NativePalette.sidebarSelection)
+              }
+            } else if hovered {
+              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                .fill(NativePalette.sidebarHover)
+            }
+          }
+        }
         .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.985))
       .focusEffectDisabled()
+      .animation(NativeMotion.hover, value: hovered)
       .onHover { hovered = $0 }
     }
   }
@@ -429,7 +550,7 @@
               .fill(NativePalette.primaryBg.opacity(configuration.isPressed ? 0.82 : 1.0))
           )
           .opacity(isEnabled ? 1.0 : 0.42)
-          .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
           .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
       }
     }
@@ -473,8 +594,9 @@
                 lineWidth: 1
               )
           )
-          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.985 : 1.0)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
           .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+          .animation(NativeMotion.hover, value: hovered)
           .onHover { hovered = $0 }
       }
     }
@@ -506,11 +628,12 @@
           )
           .overlay(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-              .strokeBorder(NativePalette.danger.opacity(0.24), lineWidth: 1)
+              .strokeBorder(NativePalette.danger.opacity(hovered ? 0.34 : 0.24), lineWidth: 1)
           )
           .opacity(isEnabled ? 1.0 : 0.42)
-          .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
           .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+          .animation(NativeMotion.hover, value: hovered)
           .onHover { hovered = $0 }
       }
     }
@@ -544,13 +667,13 @@
         configuration.label
           .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
           .symbolRenderingMode(.hierarchical)
-          .foregroundStyle(isActive ? NativePalette.textPrimary : NativePalette.textSecondary)
+          .foregroundStyle(isActive ? NativePalette.accent : (hovered ? NativePalette.textPrimary : NativePalette.textSecondary))
           .frame(width: side, height: side)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .fill(
                 isActive
-                  ? NativePalette.surfaceHover
+                  ? NativePalette.accentSubtle
                   : (configuration.isPressed
                     ? NativePalette.surfaceHover
                     : (hovered
@@ -561,15 +684,19 @@
           .overlay(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .strokeBorder(
-                bordered
-                  ? (hovered ? NativePalette.borderStrong : NativePalette.border)
-                  : Color.clear,
+                isActive
+                  ? NativePalette.accent.opacity(0.32)
+                  : (bordered
+                    ? (hovered ? NativePalette.borderStrong : NativePalette.border)
+                    : Color.clear),
                 lineWidth: 1
               )
           )
           .opacity(isEnabled ? 1.0 : 0.42)
-          .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.96 : 1.0)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.94 : 1.0)
           .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+          .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isActive)
+          .animation(NativeMotion.hover, value: hovered)
           .onHover { hovered = $0 }
       }
     }
@@ -619,6 +746,7 @@
               lineWidth: isFocused ? 1.25 : 1
             )
         )
+        .animation(NativeMotion.hover, value: isFocused)
     }
   }
 
@@ -626,12 +754,13 @@
     let placeholder: String
     @Binding var text: String
     @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       HStack(spacing: 6) {
         Image(systemName: "magnifyingglass")
           .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(NativePalette.textTertiary)
+          .foregroundStyle(isFocused ? NativePalette.accent : NativePalette.textTertiary)
 
         TextField(placeholder, text: $text)
           .textFieldStyle(.plain)
@@ -641,13 +770,16 @@
 
         if !text.isEmpty {
           Button {
-            text = ""
+            NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+              text = ""
+            }
           } label: {
             Image(systemName: "xmark.circle.fill")
               .font(.system(size: 11.5))
               .foregroundStyle(NativePalette.textTertiary)
           }
-          .buttonStyle(.plain)
+          .buttonStyle(NativeScalePressButtonStyle(scale: 0.92))
+          .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.92))
         }
       }
       .padding(.horizontal, 9)
@@ -663,6 +795,8 @@
             lineWidth: isFocused ? 1.25 : 1
           )
       )
+      .animation(NativeMotion.hover, value: isFocused)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: text.isEmpty)
     }
   }
 
@@ -675,12 +809,13 @@
     var onChange: () -> Void
 
     @State private var draft = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       VStack(alignment: .leading, spacing: 8) {
         if !items.isEmpty {
           FlowTokenWrap(spacing: 6) {
-            ForEach(Array(items.enumerated()), id: \.offset) { idx, token in
+            ForEach(items, id: \.self) { token in
               HStack(spacing: 5) {
                 Text(token)
                   .font(.system(size: 11.5, design: .monospaced))
@@ -688,14 +823,16 @@
                   .lineLimit(1)
                   .truncationMode(.middle)
                 Button {
-                  items.remove(at: idx)
+                  NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+                    items.removeAll { $0 == token }
+                  }
                   onChange()
                 } label: {
                   Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(NativePalette.textTertiary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(NativeScalePressButtonStyle(scale: 0.9))
               }
               .padding(.horizontal, 8)
               .padding(.vertical, 4)
@@ -707,6 +844,7 @@
                 RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
                   .strokeBorder(NativePalette.border, lineWidth: 1)
               )
+              .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.95))
             }
           }
         }
@@ -745,7 +883,9 @@
     private func appendUnique(_ value: String) {
       let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !clean.isEmpty, !items.contains(clean) else { return }
-      items.append(clean)
+      NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+        items.append(clean)
+      }
       onChange()
     }
   }
@@ -799,6 +939,7 @@
     var monospaced: Bool = false
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
 
     var body: some View {
       Button {
@@ -814,20 +955,29 @@
           .frame(height: NativeMetrics.controlHeightSmall)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-              .fill(isSelected ? NativePalette.primaryBg : NativePalette.surface)
+              .fill(
+                isSelected
+                  ? NativePalette.primaryBg
+                  : (hovered ? NativePalette.surfaceSubtle : NativePalette.surface)
+              )
           )
           .overlay(
             RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
               .strokeBorder(
-                isSelected ? NativePalette.primaryBg : NativePalette.border,
+                isSelected
+                  ? NativePalette.primaryBg
+                  : (hovered ? NativePalette.borderStrong : NativePalette.border),
                 lineWidth: 1
               )
           )
-          .foregroundStyle(isSelected ? NativePalette.primaryFg : NativePalette.textSecondary)
+          .foregroundStyle(isSelected ? NativePalette.primaryFg : (hovered ? NativePalette.textPrimary : NativePalette.textSecondary))
           .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius))
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.97))
       .focusEffectDisabled()
+      .animation(NativeMotion.hover, value: hovered)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isSelected)
+      .onHover { hovered = $0 }
     }
   }
 
@@ -835,6 +985,8 @@
     struct Option: Identifiable {
       let value: Selection
       let title: String
+      var icon: String? = nil
+      var selectedIcon: String? = nil
       var badgeCount: Int = 0
       var badgeColor: Color = NativePalette.danger
       var id: Selection { value }
@@ -843,26 +995,42 @@
     @Binding var selection: Selection
     let options: [Option]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var indicatorNamespace
+    @State private var hoveredID: Selection?
 
     var body: some View {
       HStack(spacing: 2) {
         ForEach(options) { opt in
           let active = selection == opt.value
+          let hovered = hoveredID == opt.value
           Button {
-            NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
+            guard selection != opt.value else { return }
+            NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
               selection = opt.value
             }
           } label: {
             HStack(spacing: 5) {
+              if let icon = opt.icon {
+                let symbol = (active ? (opt.selectedIcon ?? icon) : icon)
+                Image(systemName: symbol)
+                  .font(.system(size: 11, weight: active ? .semibold : .medium))
+                  .foregroundStyle(active ? NativePalette.accent : NativePalette.textSecondary)
+                  .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+              }
               Text(opt.title)
                 .font(.system(size: 12, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? NativePalette.textPrimary : NativePalette.textSecondary)
+                .foregroundStyle(
+                  active
+                    ? NativePalette.textPrimary
+                    : (hovered ? NativePalette.textPrimary.opacity(0.85) : NativePalette.textSecondary)
+                )
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
               if opt.badgeCount > 0 {
                 Text("\(opt.badgeCount)")
                   .font(.system(size: 10, weight: .semibold).monospacedDigit())
                   .foregroundStyle(opt.badgeColor)
+                  .contentTransition(reduceMotion ? .identity : .numericText())
                   .padding(.horizontal, 4)
                   .padding(.vertical, 0.5)
                   .background(
@@ -873,18 +1041,37 @@
             }
             .padding(.horizontal, 10)
             .frame(height: NativeMetrics.controlHeight - 4)
-            .background(
-              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                .fill(active ? NativePalette.surface : Color.clear)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                .strokeBorder(active ? NativePalette.border : Color.clear, lineWidth: 0.75)
-            )
+            .background {
+              if active {
+                if reduceMotion {
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .fill(NativePalette.surface)
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                    )
+                } else {
+                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    .fill(NativePalette.surface)
+                    .overlay(
+                      RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.05), radius: 1.5, y: 0.5)
+                    .matchedGeometryEffect(id: "activeSegmentIndicator", in: indicatorNamespace)
+                }
+              } else if hovered {
+                RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                  .fill(NativePalette.sidebarHover)
+              }
+            }
             .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
           .focusEffectDisabled()
+          .onHover { isHovering in
+            hoveredID = isHovering ? opt.value : (hoveredID == opt.value ? nil : hoveredID)
+          }
         }
       }
       .padding(2)
@@ -897,6 +1084,8 @@
         RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .strokeBorder(NativePalette.border, lineWidth: 1)
       )
+      .animation(NativeMotion.hover, value: hoveredID)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.tabIndicator, value: selection)
     }
   }
 
@@ -1027,9 +1216,11 @@
           )
           .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: iconOnly ? 0.94 : 0.97))
       .focusEffectDisabled()
       .background(NativeDropdownAnchor(anchorView: $anchorView))
+      .animation(NativeMotion.hover, value: hovered)
+      .animation(NativeMotion.hover, value: isOpen)
       .onHover { hovered = $0 }
     }
 
@@ -1155,11 +1346,13 @@
         )
         .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
       }
-      .buttonStyle(.plain)
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
       .focusEffectDisabled()
       .background(NativeDropdownAnchor(anchorView: $anchorView))
       .disabled(isDisabled)
       .opacity(isDisabled ? 0.5 : 1.0)
+      .animation(NativeMotion.hover, value: hovered)
+      .animation(NativeMotion.hover, value: isOpen)
       .onHover { hovered = $0 }
     }
 
@@ -1410,20 +1603,27 @@
     var valueColor: Color = NativePalette.textPrimary
     var isSelected: Bool = false
     var action: (() -> Void)? = nil
+    @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       Group {
         if let action {
-          Button(action: action) { cellBody }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
+          Button {
+            NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion, action)
+          } label: {
+            cellBody(interactive: true)
+          }
+          .buttonStyle(NativeScalePressButtonStyle(scale: 0.985))
+          .focusEffectDisabled()
+          .onHover { hovered = $0 }
         } else {
-          cellBody
+          cellBody(interactive: false)
         }
       }
     }
 
-    private var cellBody: some View {
+    private func cellBody(interactive: Bool) -> some View {
       VStack(alignment: .leading, spacing: 3) {
         Text(title)
           .font(.system(size: 11, weight: .medium))
@@ -1432,6 +1632,7 @@
         Text(value)
           .font(.system(size: 18, weight: .semibold).monospacedDigit())
           .foregroundStyle(valueColor)
+          .contentTransition(reduceMotion ? .identity : .numericText())
           .lineLimit(1)
           .minimumScaleFactor(0.8)
         Text(subtitle)
@@ -1442,8 +1643,14 @@
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 14)
       .padding(.vertical, 11)
-      .background(isSelected ? NativePalette.surfaceSubtle.opacity(0.75) : Color.clear)
+      .background(
+        isSelected
+          ? NativePalette.surfaceSubtle.opacity(0.8)
+          : ((interactive && hovered) ? NativePalette.surfaceSubtle.opacity(0.4) : Color.clear)
+      )
       .contentShape(Rectangle())
+      .animation(NativeMotion.hover, value: hovered)
+      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isSelected)
     }
   }
 

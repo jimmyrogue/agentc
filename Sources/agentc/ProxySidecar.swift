@@ -989,15 +989,58 @@ final class ProxySidecar: Sendable {
     try? FileManager.default.removeItem(at: workDir)
   }
 
-  /// Checks via `proc_pidpath` that `pid` still belongs to the expected binary before signaling.
+  /// Checks via `proc_pidpath` (with `proc_name` / `PROC_PIDTBSDINFO` fallback when a running
+  /// binary's previous `.app` bundle was unlinked during an atomic update) that `pid` still
+  /// belongs to the expected executable and is not a zombie before signaling or listing.
   static func isProcessNamed(_ pid: Int32, matching expectedSubstr: String) -> Bool {
     guard pid > 1 else { return false }
+    let needle = expectedSubstr.lowercased()
+
+    var bsd = proc_bsdinfo()
+    let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+    let bsdLen = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize)
+    if bsdLen == bsdSize && bsd.pbi_status == 5 {
+      // SZOMB == 5: exited zombie process
+      return false
+    }
+
     var pathBuf = [UInt8](repeating: 0, count: 4096)
     let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
-    guard len > 0 else { return false }
-    let fullPath = String(decoding: pathBuf.prefix(Int(len)), as: UTF8.self)
-    let base = URL(fileURLWithPath: fullPath).lastPathComponent.lowercased()
-    return base.contains(expectedSubstr.lowercased())
+    if len > 0 {
+      let fullPath = String(decoding: pathBuf.prefix(Int(len)), as: UTF8.self)
+      let base = URL(fileURLWithPath: fullPath).lastPathComponent.lowercased()
+      return base.contains(needle)
+    }
+
+    var nameBuf = [UInt8](repeating: 0, count: 256)
+    let nameLen = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
+    if nameLen > 0 {
+      let procName = String(decoding: nameBuf.prefix { $0 != 0 }, as: UTF8.self).lowercased()
+      if procName.contains(needle) {
+        return true
+      }
+    }
+
+    if bsdLen == bsdSize {
+      let pbiName = withUnsafePointer(to: bsd.pbi_name) { ptr in
+        ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN * 2)) {
+          String(cString: $0).lowercased()
+        }
+      }
+      if !pbiName.isEmpty && pbiName.contains(needle) {
+        return true
+      }
+      let pbiComm = withUnsafePointer(to: bsd.pbi_comm) { ptr in
+        ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) {
+          String(cString: $0).lowercased()
+        }
+      }
+      if !pbiComm.isEmpty && pbiComm.contains(needle) {
+        return true
+      }
+    }
+
+    return false
   }
 
   /// Reaps any orphaned mihomo sidecar processes and deletes temp config dirs
