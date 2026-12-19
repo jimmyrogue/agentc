@@ -196,6 +196,8 @@
     var monitorWindow: String = "24h"
     var monitorWorkspaceFilter: String = ""
     var monitorEventKindFilter: String = "all"
+    var monitorEventSearch: String = ""
+    var monitorActions: [MonitorActionItem] = []
     var monitorOTelFilter: String = "all"
     var monitorOTelSearch: String = ""
     var toast: NativeToast?
@@ -217,6 +219,7 @@
 
     private var monitorTask: Task<Void, Never>?
     private var monitorRefreshTask: Task<Void, Never>?
+    private var monitorActionsAutoRefreshTask: Task<Void, Never>?
     private var vmPollTask: Task<Void, Never>?
     private var vmRefreshTask: Task<Void, Never>?
     private var resourcesRefreshTask: Task<Void, Never>?
@@ -1491,7 +1494,38 @@
         guard !Task.isCancelled, let self else { return }
         if self.monitorWindow == window && (self.monitorWorkspaceFilter.isEmpty ? nil : self.monitorWorkspaceFilter) == ws {
           self.monitorData = snapshot
+          self.monitorActions = snapshot.actions
         }
+      }
+    }
+
+    func setMonitorEventsAutoRefresh(_ active: Bool) {
+      monitorActionsAutoRefreshTask?.cancel()
+      monitorActionsAutoRefreshTask = nil
+      guard active else { return }
+      monitorActionsAutoRefreshTask = Task { [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .seconds(3))
+          guard !Task.isCancelled, let self else { break }
+          guard self.route == .monitor && self.monitorSection == .events else { break }
+          await self.refreshMonitorActionsIncremental()
+        }
+      }
+    }
+
+    func refreshMonitorActionsIncremental() async {
+      let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
+      let window = monitorWindow
+      let svc = service
+      let fresh = await Task.detached(priority: .utility) {
+        svc.monitorActions(window: window, workspace: ws)
+      }.value
+      guard !Task.isCancelled else { return }
+      if self.monitorWindow == window
+        && (self.monitorWorkspaceFilter.isEmpty ? nil : self.monitorWorkspaceFilter) == ws
+        && self.monitorActions != fresh
+      {
+        self.monitorActions = fresh
       }
     }
 

@@ -969,6 +969,15 @@ final class UIService: Sendable {
     )
   }
 
+  func monitorActions(window: String?, workspace: String?) -> [MonitorActionItem] {
+    UITelemetry.collectActionsIncremental(
+      profilesDir: config.profilesDir,
+      store: config.telemetryStore,
+      window: window,
+      workspaceFilter: workspace
+    )
+  }
+
   func clearMonitorLogs() -> MonitorResponse {
     config.telemetryStore.clearLogs()
     UITelemetry.clearOTelRawLogs(in: config.telemetryStore.baseDirectory)

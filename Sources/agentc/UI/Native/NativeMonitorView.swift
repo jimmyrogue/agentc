@@ -1217,106 +1217,185 @@
     }
   }
 
-  // MARK: - Events
+  // MARK: - Events & Agent Actions
+
+  private enum MonitorTimelineEntry: Identifiable {
+    case action(MonitorActionItem)
+    case event(MonitorFeedItem, stableID: String)
+
+    var id: String {
+      switch self {
+      case .action(let a): return "a:\(a.id)"
+      case .event(_, let sid): return sid
+      }
+    }
+
+    var timestamp: String {
+      switch self {
+      case .action(let a): return a.timestamp
+      case .event(let e, _): return e.timestamp
+      }
+    }
+  }
 
   private struct MonitorEventsPane: View {
     @Bindable var model: NativeAppModel
     let data: MonitorResponse
-    @State private var visibleLimit = 50
+    @State private var visibleLimit = 60
+    @State private var expandedEntryID: String? = nil
 
-    private var filterKinds: [(id: String, zh: String, en: String)] {
-      [
-        ("all", "全部", "All"),
-        ("network", "网络", "Network"),
-        ("tools", "工具", "Tools"),
-        ("error", "报错", "Errors"),
-      ]
+    private var actions: [MonitorActionItem] {
+      model.monitorActions.isEmpty ? data.actions : model.monitorActions
     }
 
-    private var filtered: [MonitorFeedItem] {
-      data.events.filter { item in
-        switch model.monitorEventKindFilter {
-        case "network":
-          return item.kind == "network" || item.kind == "dns"
-        case "tools":
-          return item.kind == "mcp" || item.kind == "skill"
-        case "error":
-          return item.kind == "error" || !item.ok
-        default:
-          return true
-        }
+    private var shellCount: Int {
+      actions.reduce(0) { $0 + ($1.category == "shell" ? 1 : 0) }
+    }
+
+    private var fileSearchCount: Int {
+      actions.reduce(0) {
+        $0 + (($1.category == "file" || $1.category == "search" || $1.category == "web") ? 1 : 0)
       }
     }
 
-    var body: some View {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 6) {
-          ForEach(filterKinds, id: \.id) { item in
-            NativeFilterChip(
-              title: model.L(item.zh, item.en),
-              isSelected: model.monitorEventKindFilter == item.id
-            ) {
-              model.monitorEventKindFilter = item.id
-              visibleLimit = 50
-            }
+    private var filterKinds: [(id: String, title: String)] {
+      [
+        ("all", model.L("全部", "All")),
+        ("shell", shellCount > 0 ? model.L("命令 \(shellCount)", "Shell \(shellCount)") : model.L("命令", "Shell")),
+        ("file_search", fileSearchCount > 0 ? model.L("文件·检索 \(fileSearchCount)", "Files \(fileSearchCount)") : model.L("文件·检索", "Files")),
+        ("tools", model.L("工具", "Tools")),
+        ("network", model.L("网络", "Network")),
+        ("error", model.L("报错", "Errors")),
+      ]
+    }
+
+    private var filteredEntries: [MonitorTimelineEntry] {
+      let query = model.monitorEventSearch
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+
+      func matchesAction(_ a: MonitorActionItem) -> Bool {
+        guard !query.isEmpty else { return true }
+        return a.summary.lowercased().contains(query)
+          || a.tool.lowercased().contains(query)
+          || a.agent.lowercased().contains(query)
+          || (a.detail?.lowercased().contains(query) ?? false)
+          || (a.note?.lowercased().contains(query) ?? false)
+          || (a.workspace?.lowercased().contains(query) ?? false)
+          || (a.cwd?.lowercased().contains(query) ?? false)
+          || (a.errorPreview?.lowercased().contains(query) ?? false)
+      }
+
+      func matchesEvent(_ e: MonitorFeedItem) -> Bool {
+        guard !query.isEmpty else { return true }
+        return e.title.lowercased().contains(query)
+          || e.kind.lowercased().contains(query)
+          || (e.detail?.lowercased().contains(query) ?? false)
+          || (e.workspace?.lowercased().contains(query) ?? false)
+      }
+
+      var entries: [MonitorTimelineEntry] = []
+      switch model.monitorEventKindFilter {
+      case "shell":
+        entries = actions
+          .filter { $0.category == "shell" && matchesAction($0) }
+          .map { .action($0) }
+
+      case "file_search":
+        entries = actions
+          .filter { ($0.category == "file" || $0.category == "search" || $0.category == "web") && matchesAction($0) }
+          .map { .action($0) }
+
+      case "tools":
+        let toolActions = actions
+          .filter { ($0.category == "mcp" || $0.category == "skill" || $0.category == "agent" || $0.category == "tool") && matchesAction($0) }
+          .map { MonitorTimelineEntry.action($0) }
+        if !toolActions.isEmpty {
+          entries = toolActions
+        } else {
+          entries = data.events.enumerated().compactMap { idx, ev in
+            guard (ev.kind == "mcp" || ev.kind == "skill") && matchesEvent(ev) else { return nil }
+            return .event(ev, stableID: "e:\(ev.timestamp):\(idx)")
           }
         }
 
-        NativeSection(model.L("全部日志", "Activity Log")) {
-          if filtered.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无日志记录", "No logs yet"))
+      case "network":
+        entries = data.events.enumerated().compactMap { idx, ev in
+          guard (ev.kind == "network" || ev.kind == "dns") && matchesEvent(ev) else { return nil }
+          return .event(ev, stableID: "e:\(ev.timestamp):\(idx)")
+        }
+
+      case "error":
+        for a in actions where !a.ok && matchesAction(a) {
+          entries.append(.action(a))
+        }
+        for (idx, ev) in data.events.enumerated() where (ev.kind == "error" || !ev.ok) && matchesEvent(ev) {
+          entries.append(.event(ev, stableID: "e:\(ev.timestamp):\(idx)"))
+        }
+        entries.sort { $0.timestamp > $1.timestamp }
+
+      default:
+        for a in actions where matchesAction(a) {
+          entries.append(.action(a))
+        }
+        let hasActionMCPOrSkill = actions.contains { $0.category == "mcp" || $0.category == "skill" }
+        for (idx, ev) in data.events.enumerated() {
+          if hasActionMCPOrSkill && (ev.kind == "mcp" || ev.kind == "skill") { continue }
+          if matchesEvent(ev) {
+            entries.append(.event(ev, stableID: "e:\(ev.timestamp):\(idx)"))
+          }
+        }
+        entries.sort { $0.timestamp > $1.timestamp }
+      }
+      return entries
+    }
+
+    var body: some View {
+      let entries = filteredEntries
+
+      VStack(alignment: .leading, spacing: 10) {
+        // Filter chips + compact search + live incremental indicator
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 6) {
+            filterChipRow
+            Spacer(minLength: 8)
+            searchAndLiveControls
+          }
+          VStack(alignment: .leading, spacing: 8) {
+            filterChipRow
+            searchAndLiveControls
+          }
+        }
+
+        NativeSection(model.L("活动与命令日志", "Activity & Commands")) {
+          if entries.isEmpty {
+            NativeEmptyCardRow(
+              text: model.monitorEventSearch.isEmpty
+                ? model.L("暂无日志记录", "No logs yet")
+                : model.L("没有匹配的命令或日志", "No matching commands or logs")
+            )
           } else {
-            let visibleItems = Array(filtered.prefix(visibleLimit))
+            let visibleItems = Array(entries.prefix(visibleLimit))
             LazyVStack(spacing: 0) {
-              ForEach(Array(visibleItems.enumerated()), id: \.offset) { idx, ev in
-                if idx > 0 { Divider() }
-                DebugExpandableRow(
-                  copyAction: {
-                    let txt = "[\(formatAbsISO(ev.timestamp))] [\(ev.kind)] \(ev.title)\n\(ev.detail ?? "")"
-                    model.copyText(txt, toastMessage: model.L("已复制事件详情", "Copied event detail"))
-                  },
-                  copyLabel: model.L("复制", "Copy"),
-                  fields: [
-                    ("Time", formatAbsISO(ev.timestamp)),
-                    ("Kind", "\(ev.kind) (\(ev.ok ? "ok" : "error"))"),
-                    ("Workspace", ev.workspace ?? "-"),
-                    ("Title", ev.title),
-                    ("Detail", ev.detail ?? "-"),
-                  ]
-                ) {
-                  HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                      HStack(spacing: 6) {
-                        NativeBadge(
-                          text: ev.kind,
-                          color: !ev.ok ? .red : (ev.kind == "skill" ? .accentColor : (ev.kind == "session" ? .green : .secondary))
-                        )
-                        Text(ev.title).font(.callout.monospaced()).lineLimit(1)
-                      }
-                      if ev.detail != nil || ev.workspace != nil {
-                        Text((ev.workspace.map { "[\($0)] " } ?? "") + (ev.detail ?? ""))
-                          .font(.caption)
-                          .foregroundStyle(.secondary)
-                          .lineLimit(1)
-                      }
-                    }
-                    Spacer()
-                    Text(formatRelISO(ev.timestamp))
-                      .font(.caption.monospacedDigit())
-                      .foregroundStyle(.secondary)
-                  }
+              ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, entry in
+                if idx > 0 { Divider().opacity(0.6) }
+                switch entry {
+                case .action(let action):
+                  actionRow(action)
+                case .event(let ev, _):
+                  feedEventRow(ev)
                 }
               }
 
-              if filtered.count > visibleLimit {
+              if entries.count > visibleLimit {
                 Divider()
                 Button {
                   visibleLimit += 80
                 } label: {
                   Text(
                     model.L(
-                      "加载更多（还有 \(filtered.count - visibleLimit) 条）",
-                      "Load More (\(filtered.count - visibleLimit) remaining)"
+                      "加载更多（还有 \(entries.count - visibleLimit) 条）",
+                      "Load More (\(entries.count - visibleLimit) remaining)"
                     )
                   )
                   .font(.caption.weight(.medium))
@@ -1330,6 +1409,274 @@
               }
             }
           }
+        }
+      }
+      .onAppear {
+        model.setMonitorEventsAutoRefresh(true)
+        Task { await model.refreshMonitorActionsIncremental() }
+      }
+      .onDisappear {
+        model.setMonitorEventsAutoRefresh(false)
+      }
+    }
+
+    private var filterChipRow: some View {
+      HStack(spacing: 6) {
+        ForEach(filterKinds, id: \.id) { item in
+          NativeFilterChip(
+            title: item.title,
+            isSelected: model.monitorEventKindFilter == item.id
+          ) {
+            model.monitorEventKindFilter = item.id
+            visibleLimit = 60
+          }
+        }
+      }
+    }
+
+    private var searchAndLiveControls: some View {
+      HStack(spacing: 8) {
+        HStack(spacing: 5) {
+          Image(systemName: "magnifyingglass")
+            .font(.system(size: 11))
+            .foregroundStyle(NativePalette.textTertiary)
+          TextField(
+            model.L("搜索命令、文件或 Agent…", "Filter commands, files, agent…"),
+            text: $model.monitorEventSearch
+          )
+          .textFieldStyle(.plain)
+          .font(.system(size: 11.5))
+          if !model.monitorEventSearch.isEmpty {
+            Button {
+              model.monitorEventSearch = ""
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(NativePalette.textTertiary)
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4.5)
+        .frame(width: 196)
+        .background(NativePalette.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .strokeBorder(NativePalette.border, lineWidth: 1)
+        )
+
+        HStack(spacing: 4.5) {
+          Circle()
+            .fill(NativePalette.success)
+            .frame(width: 5.5, height: 5.5)
+          Text(model.L("自动同步", "Live"))
+            .font(.system(size: 10.5))
+            .foregroundStyle(NativePalette.textTertiary)
+        }
+        .help(model.L("每 3 秒增量读取最新命令与操作", "Incrementally syncs new agent commands every 3s"))
+      }
+    }
+
+    private func actionRow(_ action: MonitorActionItem) -> some View {
+      let entryID = "a:\(action.id)"
+      let isExpanded = expandedEntryID == entryID
+      let badgeTint = actionBadgeColor(for: action)
+
+      return VStack(alignment: .leading, spacing: 0) {
+        Button {
+          withAnimation(.snappy(duration: 0.14)) {
+            expandedEntryID = isExpanded ? nil : entryID
+          }
+        } label: {
+          HStack(alignment: .top, spacing: 8) {
+            Circle()
+              .fill(action.ok ? NativePalette.success : NativePalette.danger)
+              .frame(width: 6, height: 6)
+              .padding(.top, 5)
+
+            Text(action.tool)
+              .font(.system(size: 10, weight: .semibold, design: .monospaced))
+              .foregroundStyle(badgeTint)
+              .padding(.horizontal, 5.5)
+              .padding(.vertical, 1.5)
+              .background(badgeTint.opacity(0.11), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+              .lineLimit(1)
+
+            VStack(alignment: .leading, spacing: 2.5) {
+              Text(action.summary)
+                .font(.system(size: 12, weight: action.category == "shell" ? .medium : .regular, design: .monospaced))
+                .foregroundStyle(NativePalette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(action.category == "file" ? .middle : .tail)
+
+              let subParts = actionSubtitleParts(action)
+              if !subParts.isEmpty || (!action.ok && action.errorPreview != nil) {
+                HStack(spacing: 5) {
+                  if !subParts.isEmpty {
+                    Text(subParts.joined(separator: " · "))
+                      .foregroundStyle(NativePalette.textTertiary)
+                      .lineLimit(1)
+                  }
+                  if !action.ok, let err = action.errorPreview, !err.isEmpty {
+                    Text("· \(err)")
+                      .foregroundStyle(NativePalette.danger)
+                      .lineLimit(1)
+                      .truncationMode(.tail)
+                  }
+                }
+                .font(.system(size: 11))
+              }
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+              Text(formatRelISO(action.timestamp))
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(NativePalette.textTertiary)
+              Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(NativePalette.textTertiary.opacity(0.8))
+            }
+            .padding(.top, 1)
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8.5)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+
+        if isExpanded {
+          let fullText = (action.detail?.isEmpty == false) ? action.detail! : action.summary
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+              Text(fullText)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(NativePalette.textPrimary)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+              Button {
+                model.copyText(fullText, toastMessage: model.L("已复制", "Copied"))
+              } label: {
+                Image(systemName: "doc.on.doc")
+                  .font(.system(size: 10.5))
+                  .foregroundStyle(NativePalette.textSecondary)
+                  .frame(width: 22, height: 22)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .help(model.L("复制完整内容", "Copy full text"))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(NativePalette.surfaceSubtle.opacity(0.85), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(NativePalette.border, lineWidth: 0.6)
+            )
+
+            // Quiet single-line metadata
+            HStack(spacing: 10) {
+              Text(formatAbsISO(action.timestamp))
+              Text(action.agent)
+              if let ws = action.workspace, !ws.isEmpty {
+                Text(ws)
+              }
+              if let cwd = action.cwd, !cwd.isEmpty {
+                Text(cwd)
+                  .lineLimit(1)
+                  .truncationMode(.middle)
+              }
+              Spacer(minLength: 4)
+            }
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(NativePalette.textTertiary)
+
+            if !action.ok, let err = action.errorPreview, !err.isEmpty {
+              HStack(alignment: .top, spacing: 6) {
+                Circle()
+                  .fill(NativePalette.danger)
+                  .frame(width: 5, height: 5)
+                  .padding(.top, 4)
+                Text(err)
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(NativePalette.danger)
+                  .textSelection(.enabled)
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 5)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .background(NativePalette.danger.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+          }
+          .padding(.leading, 26)
+          .padding(.trailing, 12)
+          .padding(.bottom, 10)
+        }
+      }
+      .background(isExpanded ? NativePalette.accent.opacity(0.03) : Color.clear)
+    }
+
+    private func actionSubtitleParts(_ action: MonitorActionItem) -> [String] {
+      var parts: [String] = [action.agent]
+      if let ws = action.workspace, !ws.isEmpty {
+        parts.append(ws)
+      }
+      if let note = action.note, !note.isEmpty {
+        parts.append(note)
+      }
+      return parts
+    }
+
+    private func actionBadgeColor(for action: MonitorActionItem) -> Color {
+      if !action.ok { return NativePalette.danger }
+      switch action.category {
+      case "shell": return NativePalette.accent
+      case "file": return NativePalette.textPrimary
+      case "search", "web": return NativePalette.textSecondary
+      case "mcp", "skill", "agent": return Color(nsColor: .systemIndigo)
+      default: return NativePalette.textSecondary
+      }
+    }
+
+    private func feedEventRow(_ ev: MonitorFeedItem) -> some View {
+      DebugExpandableRow(
+        copyAction: {
+          let txt = "[\(formatAbsISO(ev.timestamp))] [\(ev.kind)] \(ev.title)\n\(ev.detail ?? "")"
+          model.copyText(txt, toastMessage: model.L("已复制事件详情", "Copied event detail"))
+        },
+        copyLabel: model.L("复制", "Copy"),
+        fields: [
+          ("Time", formatAbsISO(ev.timestamp)),
+          ("Kind", "\(ev.kind) (\(ev.ok ? "ok" : "error"))"),
+          ("Workspace", ev.workspace ?? "-"),
+          ("Title", ev.title),
+          ("Detail", ev.detail ?? "-"),
+        ]
+      ) {
+        HStack {
+          VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+              NativeBadge(
+                text: ev.kind,
+                color: !ev.ok ? .red : (ev.kind == "skill" ? .accentColor : (ev.kind == "session" ? .green : .secondary))
+              )
+              Text(ev.title).font(.callout.monospaced()).lineLimit(1)
+            }
+            if ev.detail != nil || ev.workspace != nil {
+              Text((ev.workspace.map { "[\($0)] " } ?? "") + (ev.detail ?? ""))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+          }
+          Spacer()
+          Text(formatRelISO(ev.timestamp))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
         }
       }
     }

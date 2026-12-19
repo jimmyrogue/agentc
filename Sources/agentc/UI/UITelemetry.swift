@@ -133,6 +133,7 @@ struct MonitorResponse: Codable, Sendable, Equatable {
   let domains: [MonitorDomainItem]
   let errors: [MonitorErrorItem]
   let events: [MonitorFeedItem]
+  let actions: [MonitorActionItem]
   let otelRecords: [MonitorOTelItem]
 }
 
@@ -156,6 +157,7 @@ enum UITelemetry {
 
   static func invalidateSnapshotCache() {
     snapshotCache.withLock { $0.removeAll() }
+    invalidateActionFileCache()
   }
 
   private struct CounterAcc {
@@ -314,6 +316,7 @@ enum UITelemetry {
         domains: cached.response.domains,
         errors: cached.response.errors,
         events: cached.response.events,
+        actions: cached.response.actions,
         otelRecords: cached.response.otelRecords
       )
     }
@@ -338,8 +341,11 @@ enum UITelemetry {
       if path == activeFilter || path.hasPrefix(activeFilter + "/") {
         return true
       }
-      if let filterName, URL(fileURLWithPath: path).lastPathComponent.lowercased() == filterName {
-        return true
+      if let filterName {
+        let last = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        if last == filterName || last.hasPrefix(filterName + "-") {
+          return true
+        }
       }
       return false
     }
@@ -829,6 +835,16 @@ enum UITelemetry {
       )
     }
 
+    let actions = collectActionsFromFiles(
+      claudeFiles: claudeFiles,
+      codexFiles: codexFiles,
+      agyFiles: agyFiles,
+      copilotFiles: copilotFiles,
+      sinceDate: sinceDate,
+      workspaceFilter: activeFilter,
+      limit: 250
+    )
+
     let response = MonitorResponse(
       window: normalizedWindow,
       workspaceFilter: activeFilter,
@@ -843,6 +859,7 @@ enum UITelemetry {
       domains: Array(domains.prefix(50)),
       errors: Array(sortedErrors),
       events: Array(sortedFeed),
+      actions: actions,
       otelRecords: otelRecords
     )
     snapshotCache.withLock { cache in
