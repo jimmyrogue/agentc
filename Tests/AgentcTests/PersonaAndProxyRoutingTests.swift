@@ -115,8 +115,15 @@ struct PersonaAndProxyRoutingTests {
     #expect(
       dohCfg["rules"] as? [String] == [
         "AND,((IP-CIDR,127.0.0.1/32,no-resolve),(DST-PORT,15353)),DIRECT",
+        "DOMAIN-SUFFIX,stripe.com,__agentc_exit__",
+        "DOMAIN-SUFFIX,stripe.network,__agentc_exit__",
+        "DOMAIN-SUFFIX,stripecdn.com,__agentc_exit__",
         "MATCH,__agentc_landing__",
       ]
+    )
+    #expect(
+      (dns?["nameserver-policy"] as? [String: String])?["+.stripe.com"]
+        == "https://1.1.1.1/dns-query#__agentc_exit__"
     )
     let serialized = try ProxySidecar.serializeMihomoConfig(dohCfg)
     let serializedText = String(decoding: serialized, as: UTF8.self)
@@ -139,6 +146,9 @@ struct PersonaAndProxyRoutingTests {
     #expect(
       fallbackCfg["rules"] as? [String] == [
         "DST-PORT,53,__agentc_exit__",
+        "DOMAIN-SUFFIX,stripe.com,__agentc_exit__",
+        "DOMAIN-SUFFIX,stripe.network,__agentc_exit__",
+        "DOMAIN-SUFFIX,stripecdn.com,__agentc_exit__",
         "MATCH,__agentc_landing__",
       ]
     )

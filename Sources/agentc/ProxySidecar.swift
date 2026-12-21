@@ -1100,8 +1100,21 @@ final class ProxySidecar: Sendable {
       "ipv6": false,
       "proxies": proxies,
     ]
+    // Many static-residential SOCKS5 landing providers drop TLS handshakes to payment
+    // gateways (*.stripe.com) on their SOCKS5 server as an anti-carding policy. In chained
+    // mode (primaryName != finalExitName), route Stripe iframe/tokenization domains via the
+    // dedicated transit hop while keeping all Anthropic/Claude traffic on finalExitName.
+    let paymentGatewayRules: [String] =
+      (primaryName != finalExitName)
+      ? [
+        "DOMAIN-SUFFIX,stripe.com,\(primaryName)",
+        "DOMAIN-SUFFIX,stripe.network,\(primaryName)",
+        "DOMAIN-SUFFIX,stripecdn.com,\(primaryName)",
+      ]
+      : []
+
     if useDoH, let dnsPort {
-      config["dns"] = [
+      var dnsConfig: [String: Any] = [
         "enable": true,
         "listen": "127.0.0.1:\(dnsPort)",
         "ipv6": false,
@@ -1113,17 +1126,22 @@ final class ProxySidecar: Sendable {
           "https://1.1.1.1/dns-query#\(finalExitName)",
           "https://8.8.8.8/dns-query#\(finalExitName)",
         ],
-      ] as [String: Any]
-      config["rules"] = [
-        "AND,((IP-CIDR,127.0.0.1/32,no-resolve),(DST-PORT,\(dnsPort))),DIRECT",
-        "MATCH,\(finalExitName)",
       ]
+      if primaryName != finalExitName {
+        dnsConfig["nameserver-policy"] = [
+          "+.stripe.com": "https://1.1.1.1/dns-query#\(primaryName)",
+          "+.stripe.network": "https://1.1.1.1/dns-query#\(primaryName)",
+          "+.stripecdn.com": "https://1.1.1.1/dns-query#\(primaryName)",
+        ]
+      }
+      config["dns"] = dnsConfig
+      config["rules"] =
+        ["AND,((IP-CIDR,127.0.0.1/32,no-resolve),(DST-PORT,\(dnsPort))),DIRECT"]
+        + paymentGatewayRules
+        + ["MATCH,\(finalExitName)"]
     } else {
-      let rules: [String] =
-        usePrimaryDNSFallback
-        ? ["DST-PORT,53,\(primaryName)", "MATCH,\(finalExitName)"]
-        : ["MATCH,\(finalExitName)"]
-      config["rules"] = rules
+      let prefixRules: [String] = usePrimaryDNSFallback ? ["DST-PORT,53,\(primaryName)"] : []
+      config["rules"] = prefixRules + paymentGatewayRules + ["MATCH,\(finalExitName)"]
     }
     return config
   }
