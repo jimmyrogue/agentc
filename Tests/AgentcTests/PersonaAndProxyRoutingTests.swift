@@ -169,10 +169,6 @@ struct PersonaAndProxyRoutingTests {
 
     #expect(direct.executablePath == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     #expect(direct.arguments == [
-      "-AppleLanguages",
-      "(en-US)",
-      "-AppleLocale",
-      "en_US",
       "--proxy-server=socks5://127.0.0.1:23456",
       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",

@@ -2072,10 +2072,6 @@ final class UIService: Sendable {
   ) -> OAuthBrowserLaunchSpec {
     let socksURL = "socks5://127.0.0.1:\(socks5Port)"
     let browserArgs = [
-      "-AppleLanguages",
-      "(en-US)",
-      "-AppleLocale",
-      "en_US",
       "--proxy-server=\(socksURL)",
       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
