@@ -169,10 +169,15 @@ struct PersonaAndProxyRoutingTests {
 
     #expect(direct.executablePath == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     #expect(direct.arguments == [
+      "-AppleLanguages",
+      "(en-US)",
+      "-AppleLocale",
+      "en_US",
       "--proxy-server=socks5://127.0.0.1:23456",
       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--lang=en-US",
+      "--accept-lang=en-US,en",
       "--user-data-dir=/tmp/oauth-test-profile",
       "--no-first-run",
       "https://claude.ai",
@@ -182,6 +187,20 @@ struct PersonaAndProxyRoutingTests {
     #expect(direct.environment["LC_ALL"] == "en_US.UTF-8")
     #expect(direct.environment["LANGUAGE"] == "en_US:en")
     #expect(direct.environment["PATH"] == "/usr/bin")
+
+    let tmpPrefsRoot = FileManager.default.temporaryDirectory
+      .appendingPathComponent("agentc-oauth-prefs-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tmpPrefsRoot) }
+    let defaultDir = tmpPrefsRoot.appendingPathComponent("Default", isDirectory: true)
+    try? FileManager.default.createDirectory(at: defaultDir, withIntermediateDirectories: true)
+    try? Data(#"{"intl":{"selected_languages":"zh-CN,zh"}}"#.utf8)
+      .write(to: defaultDir.appendingPathComponent("Preferences"))
+    UIService.seedOAuthBrowserEnglishPreferences(in: tmpPrefsRoot)
+    let seededData = try? Data(contentsOf: defaultDir.appendingPathComponent("Preferences"))
+    let seededObj = (seededData.flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any]
+    let seededIntl = seededObj?["intl"] as? [String: Any]
+    #expect(seededIntl?["selected_languages"] as? String == "en-US,en")
+    #expect(seededIntl?["accept_languages"] as? String == "en-US,en")
 
     let fallback = UIService.buildOAuthBrowserLaunchSpec(
       appPath: "/Applications/Google Chrome.app",

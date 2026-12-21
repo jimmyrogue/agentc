@@ -2072,10 +2072,15 @@ final class UIService: Sendable {
   ) -> OAuthBrowserLaunchSpec {
     let socksURL = "socks5://127.0.0.1:\(socks5Port)"
     let browserArgs = [
+      "-AppleLanguages",
+      "(en-US)",
+      "-AppleLocale",
+      "en_US",
       "--proxy-server=\(socksURL)",
       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
       "--lang=en-US",
+      "--accept-lang=en-US,en",
       "--user-data-dir=\(browserDataDir.path)",
       "--no-first-run",
       "https://claude.ai",
@@ -2102,6 +2107,38 @@ final class UIService: Sendable {
       arguments: resolvedArguments,
       environment: env
     )
+  }
+
+  static func seedOAuthBrowserEnglishPreferences(in browserDataDir: URL) {
+    let fm = FileManager.default
+    // Do not overwrite Preferences while an existing Chromium instance holds SingletonLock.
+    let lockURL = browserDataDir.appendingPathComponent("SingletonLock")
+    if (try? fm.attributesOfItem(atPath: lockURL.path)) != nil {
+      return
+    }
+    let defaultDir = browserDataDir.appendingPathComponent("Default", isDirectory: true)
+    try? fm.createDirectory(at: defaultDir, withIntermediateDirectories: true)
+    let prefsURL = defaultDir.appendingPathComponent("Preferences")
+
+    var root: [String: Any] = [:]
+    if let existingData = try? Data(contentsOf: prefsURL),
+      let parsed = try? JSONSerialization.jsonObject(with: existingData) as? [String: Any]
+    {
+      root = parsed
+    }
+
+    var intl = (root["intl"] as? [String: Any]) ?? [:]
+    intl["accept_languages"] = "en-US,en"
+    intl["selected_languages"] = "en-US,en"
+    root["intl"] = intl
+
+    var translate = (root["translate"] as? [String: Any]) ?? [:]
+    translate["enabled"] = false
+    root["translate"] = translate
+
+    if let encoded = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) {
+      try? encoded.write(to: prefsURL, options: .atomic)
+    }
   }
 
   func launchOAuthBrowser(profileName: String) async throws -> String {
@@ -2132,6 +2169,7 @@ final class UIService: Sendable {
       if let appPath = candidates.first(where: { fm.fileExists(atPath: $0) }) {
         let browserDataDir = dir.appendingPathComponent("oauth-browser", isDirectory: true)
         try? fm.createDirectory(at: browserDataDir, withIntermediateDirectories: true)
+        Self.seedOAuthBrowserEnglishPreferences(in: browserDataDir)
         let cachedTZ = cfg.cachedGeo(for: identity)?.timezone
         let validCachedTZ = (cachedTZ?.isEmpty == false) ? cachedTZ : nil
         let targetTZ = identity.boundTimezone ?? validCachedTZ ?? OverseasPersona.defaultTimezone
