@@ -348,23 +348,26 @@ import Testing
       let model = NativeAppModel(service: service)
       model.workspaces = service.listWorkspaces()
       model.profiles = try service.listProfiles()
-      model.proxyStatus = VMProxyStatusResponse(
+      let populatedProxyStatus = VMProxyStatusResponse(
         enabled: true,
         mihomoAvailable: true,
-        sourceInput: "clash",
-        selectedNode: "DMIT-US-Hy2",
+        sourceInput: "~/Library/Application Support/mihomo-party/profiles/1a23579358f.yaml",
+        selectedNode: "DMIT-Hy2",
         landingProxy: "🇺🇸 落地-ISP",
         nodes: [
-          .init(name: "DMIT-US-Hy2", type: "hysteria2", server: "1.1.1.1", port: 443),
+          .init(name: "DMIT-Hy2", type: "hysteria2", server: "1.1.1.1", port: 443),
+          .init(name: "🇺🇸 洛杉矶-CN2", type: "ss", server: "1.1.1.2", port: 443),
+          .init(name: "🇺🇸 落地-ISP", type: "socks5", server: "1.1.1.3", port: 1080),
           .init(name: "🇯🇵 东京专线-01", type: "ss", server: "2.2.2.2", port: 443),
           .init(name: "剩余流量：888 GB", type: "ss", server: "3.3.3.3", port: 443),
         ],
         updatedAt: "2026-12-21T08:00:00Z",
         autoSyncTimezone: true,
         cachedRouteTimezone: "America/New_York",
-        cachedRouteLocation: "New York, US",
+        cachedRouteLocation: "Springfield, US",
         cachedRouteCountryCode: "US"
       )
+      model.proxyStatus = populatedProxyStatus
       model.agentQuotasByProfile["claude-us"] = [
         "claude": AgentQuotaSnapshot(
           agentId: "claude",
@@ -454,6 +457,15 @@ import Testing
       let projSettingsPNG = try #require(projSettingsRep.representation(using: .png, properties: [:]))
       #expect(projSettingsPNG.count > 4096)
 
+      model.proxyStatus = populatedProxyStatus
+      let proxyStageHosting = NSHostingView(rootView: GlobalProxySettingsPane(model: model))
+      proxyStageHosting.frame = NSRect(x: 0, y: 0, width: 1000, height: 640)
+      proxyStageHosting.layoutSubtreeIfNeeded()
+      let proxyStageRep = try #require(proxyStageHosting.bitmapImageRepForCachingDisplay(in: proxyStageHosting.bounds))
+      proxyStageHosting.cacheDisplay(in: proxyStageHosting.bounds, to: proxyStageRep)
+      let proxyStagePNG = try #require(proxyStageRep.representation(using: .png, properties: [:]))
+      #expect(proxyStagePNG.count > 4096)
+
       if let snapDir = ProcessInfo.processInfo.environment["AGENTC_UI_SNAPSHOT_DIR"], !snapDir.isEmpty {
         let dirURL = URL(fileURLWithPath: snapDir)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
@@ -462,6 +474,7 @@ import Testing
         try pickerPNG.write(to: dirURL.appendingPathComponent("11-picker-dialog.png"))
         try prefsPNG.write(to: dirURL.appendingPathComponent("12-preferences-dialog.png"))
         try projSettingsPNG.write(to: dirURL.appendingPathComponent("13-project-settings-dialog.png"))
+        try proxyStagePNG.write(to: dirURL.appendingPathComponent("14-proxy-stage.png"))
       }
     }
 

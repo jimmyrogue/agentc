@@ -4,6 +4,7 @@
 
   struct GlobalProxySettingsPane: View {
     @Bindable var model: NativeAppModel
+    @State private var showSourcesDialog = false
 
     private var proxy: VMProxyStatusResponse? {
       model.proxyStatus
@@ -27,7 +28,18 @@
 
               Spacer(minLength: 8)
 
-              HStack(spacing: 10) {
+              HStack(spacing: 8) {
+                Button {
+                  showSourcesDialog = true
+                } label: {
+                  HStack(spacing: 5) {
+                    PhosphorIcon(.linkSimple, size: 12.5)
+                      .foregroundStyle(NativePalette.textSecondary)
+                    Text(hasNodes ? model.L("来源", "Sources") : model.L("导入", "Import"))
+                  }
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+
                 Button {
                   Task { await model.testProxy() }
                 } label: {
@@ -37,7 +49,11 @@
                       Text(model.L("测速中", "Testing"))
                     }
                   } else {
-                    Text(model.L("测速", "Test"))
+                    HStack(spacing: 5) {
+                      PhosphorIcon(.arrowsClockwise, size: 12)
+                        .foregroundStyle(NativePalette.textSecondary)
+                      Text(model.L("测速", "Test"))
+                    }
                   }
                 }
                 .buttonStyle(NativeSecondaryButtonStyle())
@@ -58,7 +74,10 @@
             }
             .frame(height: 54)
 
-            GlobalProxySettingsBlock(model: model)
+            GlobalProxySettingsBlock(
+              model: model,
+              externalShowSources: $showSourcesDialog
+            )
           }
           .padding(.horizontal, NativeMetrics.pagePadding)
           .padding(.bottom, NativeMetrics.pagePadding)
@@ -78,165 +97,341 @@
     var id: String { code }
   }
 
-  private struct CountryRegionTile: View {
-    @Bindable var model: NativeAppModel
-    let bucket: CountryRegionBucket
-    let activeNodeName: String
-    let isProxyEnabled: Bool
-    let onSelectNode: (String) -> Void
+  private enum ProxyActiveEditorSheet: String, Identifiable {
+    case sandboxEnv
+    case transitNode
+    case landingNode
+    case sources
+    case diagnostics
+
+    var id: String { rawValue }
+  }
+
+  private struct ProxyStageDotGridBackdrop: View {
+    let active: Bool
+    let tint: Color
+
+    var body: some View {
+      ZStack {
+        NativePalette.surface
+
+        if active {
+          RadialGradient(
+            colors: [tint.opacity(0.075), tint.opacity(0.015), Color.clear],
+            center: .center,
+            startRadius: 12,
+            endRadius: 380
+          )
+        }
+
+        Canvas { context, size in
+          let spacing: CGFloat = 16
+          let dotRadius: CGFloat = 0.85
+          let dotColor = NativePalette.borderStrong.opacity(0.32)
+          var y: CGFloat = 10
+          while y < size.height - 6 {
+            var x: CGFloat = 10
+            while x < size.width - 6 {
+              let rect = CGRect(
+                x: x - dotRadius,
+                y: y - dotRadius,
+                width: dotRadius * 2,
+                height: dotRadius * 2
+              )
+              context.fill(Path(ellipseIn: rect), with: .color(dotColor))
+              x += spacing
+            }
+            y += spacing
+          }
+        }
+      }
+      .allowsHitTesting(false)
+    }
+  }
+
+  private struct ProxyBreathingBeacon: View {
+    let color: Color
+    let animate: Bool
+
+    var body: some View {
+      if animate {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+          let raw = (timeline.date.timeIntervalSinceReferenceDate / 2.2).truncatingRemainder(dividingBy: 1.0)
+          let p = CGFloat(raw < 0 ? raw + 1.0 : raw)
+          ZStack {
+            Circle()
+              .stroke(color.opacity(Double(1.0 - p) * 0.55), lineWidth: 1.25)
+              .frame(width: 6 + 9 * p, height: 6 + 9 * p)
+            Circle()
+              .fill(color)
+              .frame(width: 5.5, height: 5.5)
+          }
+          .frame(width: 15, height: 15)
+        }
+      } else {
+        Circle()
+          .fill(color)
+          .frame(width: 5.5, height: 5.5)
+          .frame(width: 15, height: 15)
+      }
+    }
+  }
+
+  private struct ProxyFlowConnector: View {
+    var label: String? = nil
+    let active: Bool
+    let dashed: Bool
+    let tint: Color
+    let animateFlow: Bool
+    var fastMode: Bool = false
+    let phaseOffset: Double
+
+    var body: some View {
+      Group {
+        if animateFlow && active && !dashed {
+          TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            connectorCanvas(progress: flowProgress(for: timeline.date))
+          }
+        } else {
+          connectorCanvas(progress: nil)
+        }
+      }
+      .frame(width: 50, height: 22)
+      .overlay(alignment: .top) {
+        if let label, !label.isEmpty {
+          Text(label)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(NativePalette.textTertiary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .offset(y: -11)
+        }
+      }
+      .allowsHitTesting(false)
+    }
+
+    private func flowProgress(for date: Date) -> CGFloat {
+      let cycle: Double = fastMode ? 0.85 : 2.1
+      let raw = (date.timeIntervalSinceReferenceDate / cycle + phaseOffset).truncatingRemainder(dividingBy: 1.0)
+      return CGFloat(raw < 0 ? raw + 1.0 : raw)
+    }
+
+    private func connectorCanvas(progress: CGFloat?) -> some View {
+      Canvas { context, size in
+        let midY = size.height / 2
+        let startX: CGFloat = 2
+        let endX: CGFloat = size.width - 3
+        guard endX > startX else { return }
+
+        var line = Path()
+        line.move(to: CGPoint(x: startX, y: midY))
+        line.addLine(to: CGPoint(x: endX - 2, y: midY))
+
+        if active && !dashed {
+          // Soft ambient rail glow
+          context.stroke(
+            line,
+            with: .color(tint.opacity(0.14)),
+            style: StrokeStyle(lineWidth: 4.5, lineCap: .round)
+          )
+        }
+
+        let wireColor = active ? tint.opacity(0.62) : NativePalette.borderStrong.opacity(0.48)
+        let style = dashed
+          ? StrokeStyle(lineWidth: 1.15, lineCap: .round, dash: [3.5, 3])
+          : StrokeStyle(lineWidth: 1.35, lineCap: .round)
+        context.stroke(line, with: .color(wireColor), style: style)
+
+        // Subtle port dot on idle/static connectors
+        if progress == nil {
+          let dotR: CGFloat = 2.0
+          context.fill(
+            Path(ellipseIn: CGRect(x: startX - dotR, y: midY - dotR, width: dotR * 2, height: dotR * 2)),
+            with: .color(active ? tint.opacity(0.75) : NativePalette.borderStrong.opacity(0.6))
+          )
+        }
+
+        // Right-pointing directional arrowhead
+        var arrow = Path()
+        arrow.move(to: CGPoint(x: endX - 5.5, y: midY - 3.4))
+        arrow.addLine(to: CGPoint(x: endX, y: midY))
+        arrow.addLine(to: CGPoint(x: endX - 5.5, y: midY + 3.4))
+        context.stroke(
+          arrow,
+          with: .color(active ? tint.opacity(0.88) : NativePalette.borderStrong.opacity(0.65)),
+          style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+        )
+
+        // Luminous traveling comet (tail + halo + core)
+        if let progress {
+          let travelStart = startX + 3
+          let travelEnd = endX - 5
+          let headX = travelStart + (travelEnd - travelStart) * progress
+          let tailX = max(startX, headX - 15)
+          let fade = sin(Double(progress) * .pi)
+
+          var tail = Path()
+          tail.move(to: CGPoint(x: tailX, y: midY))
+          tail.addLine(to: CGPoint(x: headX, y: midY))
+          context.stroke(
+            tail,
+            with: .linearGradient(
+              Gradient(colors: [tint.opacity(0.0), tint.opacity(0.82 * fade)]),
+              startPoint: CGPoint(x: tailX, y: midY),
+              endPoint: CGPoint(x: headX, y: midY)
+            ),
+            style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
+          )
+
+          let haloR: CGFloat = 4.8
+          context.fill(
+            Path(ellipseIn: CGRect(x: headX - haloR, y: midY - haloR, width: haloR * 2, height: haloR * 2)),
+            with: .color(tint.opacity(0.24 * fade))
+          )
+
+          let coreR: CGFloat = 2.2
+          context.fill(
+            Path(ellipseIn: CGRect(x: headX - coreR, y: midY - coreR, width: coreR * 2, height: coreR * 2)),
+            with: .color(tint.opacity(0.25 + 0.75 * fade))
+          )
+        }
+      }
+    }
+  }
+
+  private struct ProxyHopCard: View {
+    let roleTitle: String
+    let primaryText: String
+    let secondaryText: String
+    let symbol: PhosphorSymbol
+    let statusColor: Color?
+    let isDashed: Bool
+    let isEmphasized: Bool
+    let isBusy: Bool
+    var pulseBeacon: Bool = false
+    let onTap: () -> Void
 
     @State private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isBucketActive: Bool {
-      isProxyEnabled && bucket.nodes.contains(where: { $0.name == activeNodeName })
+    private var strokeColor: Color {
+      if hovered { return NativePalette.textPrimary.opacity(0.55) }
+      if isEmphasized { return (statusColor ?? NativePalette.textPrimary).opacity(0.42) }
+      return NativePalette.border
     }
 
-    private var isBucketMatchedWhenOff: Bool {
-      !isProxyEnabled && bucket.nodes.contains(where: { $0.name == activeNodeName })
+    private var medallionFill: Color {
+      if isDashed { return NativePalette.surfaceSubtle.opacity(0.85) }
+      guard let statusColor else { return NativePalette.surfaceSubtle }
+      if statusColor == NativePalette.success { return NativePalette.successSubtle }
+      if statusColor == NativePalette.warning { return NativePalette.warningSubtle }
+      if statusColor == NativePalette.danger { return NativePalette.dangerSubtle }
+      return NativePalette.surfaceSubtle
     }
 
-    private var representativeNode: String {
-      if bucket.nodes.contains(where: { $0.name == activeNodeName }) {
-        return activeNodeName
-      }
-      return bucket.nodes.first?.name ?? ""
-    }
-
-    private var codeDisplay: String {
-      bucket.code == "OTHER" ? "EXT" : bucket.code
-    }
-
-    private var borderStroke: Color {
-      if isBucketActive {
-        return bucket.isUnsupportedRegion ? NativePalette.warning : NativePalette.textPrimary
-      }
-      if isBucketMatchedWhenOff {
-        return NativePalette.borderStrong
-      }
-      return hovered ? NativePalette.borderStrong : NativePalette.border
+    private var medallionIconColor: Color {
+      if isDashed { return NativePalette.textTertiary }
+      if let statusColor { return statusColor }
+      return hovered ? NativePalette.textPrimary : NativePalette.textSecondary
     }
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 4) {
-        Button {
-          guard !representativeNode.isEmpty else { return }
-          onSelectNode(representativeNode)
-        } label: {
-          VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 6) {
-              Text(codeDisplay)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(NativePalette.textPrimary)
-
-              Spacer(minLength: 4)
-
-              if isBucketActive {
-                NativeStatusDot(
-                  color: bucket.isUnsupportedRegion ? NativePalette.warning : NativePalette.success,
-                  size: 6
-                )
+      Button(action: onTap) {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(alignment: .center, spacing: 8) {
+            ZStack {
+              RoundedRectangle(cornerRadius: 6)
+                .fill(medallionFill)
+                .frame(width: 26, height: 26)
+              if isBusy {
+                ProgressView().controlSize(.mini)
               } else {
-                Text("\(bucket.nodes.count)")
-                  .font(.system(size: 11, design: .monospaced))
-                  .foregroundStyle(NativePalette.textTertiary)
+                PhosphorIcon(symbol, size: 13.5)
+                  .foregroundStyle(medallionIconColor)
               }
             }
 
-            Text(bucket.displayName)
-              .font(.system(size: 13, weight: .semibold))
-              .foregroundStyle(NativePalette.textPrimary)
+            Text(roleTitle)
+              .font(.system(size: 11.5, weight: .medium))
+              .foregroundStyle(NativePalette.textSecondary)
               .lineLimit(1)
 
-            if isBucketActive || isBucketMatchedWhenOff {
-              Text(activeNodeName)
-                .font(.system(size: 11))
-                .foregroundStyle(
-                  bucket.isUnsupportedRegion
-                    ? NativePalette.warning
-                    : (isBucketActive ? NativePalette.textSecondary : NativePalette.textTertiary)
-                )
+            Spacer(minLength: 4)
+
+            if let statusColor, !isBusy {
+              ProxyBreathingBeacon(color: statusColor, animate: pulseBeacon && !reduceMotion)
+            }
+          }
+
+          Spacer(minLength: 10)
+
+          HStack(alignment: .bottom, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2.5) {
+              Text(primaryText)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(isDashed ? NativePalette.textSecondary : NativePalette.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+
+              Text(secondaryText)
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(NativePalette.textTertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
             }
+
+            Spacer(minLength: 2)
+
+            PhosphorIcon(.slidersHorizontal, size: 11)
+              .foregroundStyle(NativePalette.textSecondary)
+              .opacity(hovered ? 0.85 : 0.0)
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
         }
-        .buttonStyle(NativeScalePressButtonStyle(scale: 0.985))
-        .focusEffectDisabled()
-
-        Spacer(minLength: 4)
-
-        HStack(alignment: .center) {
-          if isBucketActive && bucket.nodes.count > 1 {
-            NativeMenuButton(
-              compact: true,
-              borderlessAtRest: true,
-              dialogTitle: model.L("\(bucket.displayName) · 切换节点", "\(bucket.displayName) · Switch Node"),
-              entries: buildCountryNodeEntries
-            ) {
-              HStack(spacing: 4) {
-                Text(model.L("切换节点", "Switch Node"))
-                  .font(.system(size: 11, weight: .medium))
-                  .foregroundStyle(NativePalette.textSecondary)
-                PhosphorIcon(.caretDown, size: 9)
-                  .foregroundStyle(NativePalette.textTertiary)
-              }
-            }
-            .padding(.leading, -7)
-          } else {
-            Text(
-              bucket.isUnsupportedRegion
-                ? model.L("受限 · \(bucket.nodes.count) 节点", "Restricted · \(bucket.nodes.count)")
-                : model.L("\(bucket.nodes.count) 个节点", "\(bucket.nodes.count) node(s)")
+        .padding(.horizontal, 13)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 102, maxHeight: 102, alignment: .topLeading)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            .fill(
+              isDashed
+                ? (hovered ? NativePalette.surface : NativePalette.canvas.opacity(0.92))
+                : NativePalette.surface
             )
-            .font(.system(size: 11))
-            .foregroundStyle(bucket.isUnsupportedRegion ? NativePalette.warning : NativePalette.textTertiary)
-            .lineLimit(1)
-            .frame(height: 26, alignment: .leading)
-          }
-          Spacer(minLength: 0)
-        }
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            .stroke(
+              strokeColor,
+              style: isDashed
+                ? StrokeStyle(lineWidth: 1, dash: [4, 3])
+                : StrokeStyle(lineWidth: isEmphasized || hovered ? 1.15 : 1)
+            )
+        )
+        .shadow(
+          color: NativePalette.textPrimary.opacity(
+            isDashed ? 0.0 : (hovered ? 0.08 : 0.035)
+          ),
+          radius: hovered ? 10 : 4,
+          x: 0,
+          y: hovered ? 3 : 1.5
+        )
+        .offset(y: (hovered && !reduceMotion) ? -1.5 : 0)
+        .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 11)
-      .frame(maxWidth: .infinity, minHeight: 102, maxHeight: 102, alignment: .topLeading)
-      .background(
-        hovered && !isBucketActive ? NativePalette.surfaceSubtle : NativePalette.surface,
-        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          .strokeBorder(borderStroke, lineWidth: 1)
-      )
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.985))
+      .focusEffectDisabled()
       .animation(NativeMotion.hover, value: hovered)
       .onHover { hovered = $0 }
-    }
-
-    @MainActor
-    private func buildCountryNodeEntries() -> [NativeMenuEntry] {
-      var list: [NativeMenuEntry] = [
-        .header("\(codeDisplay) \(bucket.displayName)")
-      ]
-      for node in bucket.nodes {
-        list.append(
-          .item(
-            "\(node.name) (\(node.type))",
-            checked: node.name == activeNodeName
-          ) {
-            onSelectNode(node.name)
-          }
-        )
-      }
-      return list
     }
   }
 
   struct GlobalProxySettingsBlock: View {
     @Bindable var model: NativeAppModel
+    var externalShowSources: Binding<Bool>? = nil
+
+    @State private var activeEditor: ProxyActiveEditorSheet? = nil
     @State private var sourceInput: String = ""
-    @State private var customLandingInput: String = ""
-    @State private var showCustomLanding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let bannerNodeKeywords: [String] = [
@@ -248,10 +443,6 @@
     private static let preferredCountryOrder: [String] = [
       "US", "JP", "SG", "GB", "DE", "CA", "AU", "KR", "TW",
       "NL", "FR", "CH", "SE", "IE", "IN", "BR",
-    ]
-
-    private let regionGridColumns: [GridItem] = [
-      GridItem(.adaptive(minimum: 152, maximum: 220), spacing: 10)
     ]
 
     private var proxy: VMProxyStatusResponse {
@@ -278,6 +469,23 @@
       proxy.selectedNode ?? proxy.nodes.first?.name ?? ""
     }
 
+    private var activeNodeSummary: VMProxyNodeSummary? {
+      proxy.nodes.first(where: { $0.name == activeNodeName })
+    }
+
+    private var activeLandingName: String {
+      proxy.landingProxy?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private var hasLanding: Bool {
+      !activeLandingName.isEmpty
+    }
+
+    private var activeLandingSummary: VMProxyNodeSummary? {
+      guard hasLanding else { return nil }
+      return proxy.nodes.first(where: { $0.name == activeLandingName })
+    }
+
     private var activeCountryCode: String? {
       if let testCC = model.proxyTestResult?.countryCode, !testCC.isEmpty, model.proxyTestResult?.ok == true {
         return testCC.uppercased()
@@ -285,9 +493,7 @@
       if let cachedCC = proxy.cachedRouteCountryCode, !cachedCC.isEmpty {
         return cachedCC.uppercased()
       }
-      if let landing = proxy.landingProxy, !landing.isEmpty,
-        let landingCC = CountryFlagHelper.inferCountryCode(from: landing)
-      {
+      if hasLanding, let landingCC = CountryFlagHelper.inferCountryCode(from: activeLandingName) {
         return landingCC.uppercased()
       }
       return CountryFlagHelper.inferCountryCode(from: activeNodeName)?.uppercased()
@@ -299,14 +505,6 @@
         return ProxySidecar.unsupportedRegionCodes.contains(cc)
       }
       return false
-    }
-
-    private var activeRouteHumanSummary: String {
-      let baseNode = activeNodeName.isEmpty ? model.L("未选择节点", "No node") : activeNodeName
-      if let landing = proxy.landingProxy, !landing.isEmpty {
-        return "\(baseNode) → \(landing)"
-      }
-      return baseNode
     }
 
     private var countryBuckets: [CountryRegionBucket] {
@@ -381,14 +579,8 @@
     }
 
     var body: some View {
-      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        statusStrip
-
-        if !proxy.nodes.isEmpty {
-          countryRegionsSection
-        }
-
-        uncollapsedPanelsRow
+      VStack(alignment: .leading, spacing: 14) {
+        networkPathStageCard
       }
       .onAppear {
         sourceInput = proxy.sourceInput
@@ -396,332 +588,665 @@
       .onChange(of: proxy.sourceInput) { _, newVal in
         if sourceInput.isEmpty { sourceInput = newVal }
       }
+      .onChange(of: externalShowSources?.wrappedValue ?? false) { _, newVal in
+        if newVal {
+          activeEditor = .sources
+          externalShowSources?.wrappedValue = false
+        }
+      }
+      .sheet(item: $activeEditor) { sheet in
+        switch sheet {
+        case .sandboxEnv:
+          ProxySandboxEnvDialog(model: model, proxy: proxy) {
+            activeEditor = nil
+          }
+        case .transitNode:
+          ProxyTransitNodeDialog(
+            model: model,
+            buckets: countryBuckets,
+            allNodes: proxy.nodes,
+            activeNodeName: activeNodeName,
+            onSelectNode: { chosen in
+              if !proxy.enabled {
+                model.updateProxy(enabled: true, selectedNode: chosen)
+              } else {
+                model.updateProxy(selectedNode: chosen)
+              }
+              activeEditor = nil
+            },
+            onOpenSources: {
+              activeEditor = .sources
+            },
+            onClose: { activeEditor = nil }
+          )
+        case .landingNode:
+          ProxyLandingConfigDialog(
+            model: model,
+            proxy: proxy,
+            onClose: { activeEditor = nil }
+          )
+        case .sources:
+          ProxySourcesDialog(
+            model: model,
+            sourceInput: $sourceInput,
+            onClose: { activeEditor = nil }
+          )
+        case .diagnostics:
+          ProxyExitDiagnosticsDialog(
+            model: model,
+            proxy: proxy,
+            onClose: { activeEditor = nil }
+          )
+        }
+      }
     }
 
-    private var statusPrimarySummary: String {
-      guard isShieldProtected else {
-        if proxy.nodes.isEmpty {
-          return model.L("尚未导入代理节点", "No Proxy Nodes Imported")
-        }
-        return model.L("防封已关闭", "Shield Off")
-      }
+    // MARK: - Hero 4-Hop Interactive Path Stage
 
-      var parts: [String] = []
-      if let cc = activeCountryCode {
-        let name = CountryFlagHelper.localizedCountryName(for: cc, isChinese: model.isChinese)
-        parts.append("\(cc) \(name)")
-      }
-      if let res = model.proxyTestResult, res.ok {
-        if res.unsupportedRegion == true {
-          parts.append(model.L("受限地区", "Restricted"))
-        } else if res.verdict == "clean" || (res.isHosting == false && res.isProxy != true) {
-          parts.append(model.L("纯净住宅", "Clean Residential"))
-        } else if res.isMobile == true {
-          parts.append(model.L("移动网络", "Mobile"))
-        } else {
-          parts.append(activeRouteHumanSummary)
-        }
-      } else {
-        parts.append(activeRouteHumanSummary)
-      }
-      return parts.joined(separator: " · ")
-    }
-
-    private var statusMetaSummary: String? {
-      guard isShieldProtected else {
-        return proxy.nodes.isEmpty ? nil : activeRouteHumanSummary
-      }
-      var parts: [String] = []
-      if let res = model.proxyTestResult, res.ok {
-        if let ip = res.exitIP, !ip.isEmpty {
-          parts.append(ip)
-        }
-        if let ms = res.apiLatencyMs ?? res.httpLatencyMs {
-          parts.append("\(ms) ms")
-        }
-      }
-      if let tz = proxy.cachedRouteTimezone, !tz.isEmpty {
-        parts.append(tz)
-      }
-      return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    private var statusStrip: some View {
-      let dotColor: Color = {
+    private var networkPathStageCard: some View {
+      let flowColor: Color = {
         if !isShieldProtected { return NativePalette.textTertiary }
         if model.proxyTestResult?.ok == false { return NativePalette.danger }
         return isActiveUnsupported ? NativePalette.warning : NativePalette.success
       }()
+      let showFooter = (model.proxyTestResult != nil) || isActiveUnsupported || (proxy.nodes.isEmpty && !model.detectedProxySources.isEmpty)
 
-      return VStack(alignment: .leading, spacing: 0) {
-        HStack(alignment: .center, spacing: 10) {
-          NativeStatusDot(color: dotColor, size: 6)
-
-          Text(statusPrimarySummary)
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(NativePalette.textPrimary)
-            .lineLimit(1)
-
-          if let meta = statusMetaSummary {
-            Text(meta)
-              .font(.system(size: 12, design: .monospaced))
-              .foregroundStyle(NativePalette.textTertiary)
-              .lineLimit(1)
-              .truncationMode(.tail)
-              .textSelection(.enabled)
+      return VStack(alignment: .leading, spacing: 14) {
+        // 4-Hop horizontal flow diagram
+        HStack(alignment: .center, spacing: 0) {
+          // Hop 1: Sandbox VM
+          ProxyHopCard(
+            roleTitle: model.L("沙箱", "VM"),
+            primaryText: model.runningVMCount > 0
+              ? model.L("\(model.runningVMCount) 台运行", "\(model.runningVMCount) Active")
+              : model.L("空闲", "Idle"),
+            secondaryText: sandboxHopSubtitle,
+            symbol: .terminalWindow,
+            statusColor: model.runningVMCount > 0 ? NativePalette.success : nil,
+            isDashed: false,
+            isEmphasized: false,
+            isBusy: false
+          ) {
+            activeEditor = .sandboxEnv
           }
 
-          Spacer(minLength: 8)
+          ProxyFlowConnector(
+            label: isShieldProtected ? nil : model.L("直连", "Direct"),
+            active: isShieldProtected,
+            dashed: !isShieldProtected,
+            tint: flowColor,
+            animateFlow: !reduceMotion,
+            fastMode: model.isTestingProxy,
+            phaseOffset: 0.0
+          )
 
-          statusStripTrailing
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-
-        if let res = model.proxyTestResult, !res.ok {
-          Divider()
-          HStack(spacing: 8) {
-            PhosphorIcon(.warning, size: 12.5)
-              .foregroundStyle(NativePalette.danger)
-            Text(
-              res.error ?? model.L("连接未通，请切换下方其他地区节点", "Connection failed — try another region below")
-            )
-            .font(.system(size: 12))
-            .foregroundStyle(NativePalette.danger)
-            .textSelection(.enabled)
-            Spacer(minLength: 0)
+          // Hop 2: Transit / Main Node
+          ProxyHopCard(
+            roleTitle: model.L("节点", "Node"),
+            primaryText: proxy.nodes.isEmpty
+              ? model.L("未导入", "Empty")
+              : (activeNodeName.isEmpty ? "—" : activeNodeName),
+            secondaryText: transitHopSubtitle,
+            symbol: .hardDrives,
+            statusColor: isShieldProtected ? flowColor : nil,
+            isDashed: proxy.nodes.isEmpty,
+            isEmphasized: isShieldProtected,
+            isBusy: false,
+            pulseBeacon: isShieldProtected
+          ) {
+            activeEditor = proxy.nodes.isEmpty ? .sources : .transitNode
           }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 8.5)
-        }
-      }
-      .background(NativePalette.surface)
-      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
-      .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          .strokeBorder(NativePalette.border, lineWidth: 1)
-      )
-    }
 
-    @ViewBuilder
-    private var statusStripTrailing: some View {
-      if !isShieldProtected {
-        if !proxy.nodes.isEmpty {
-          Button(model.L("开启保护", "Enable")) {
-            model.updateProxy(enabled: true)
+          ProxyFlowConnector(
+            label: hasLanding ? nil : model.L("跳过", "Skip"),
+            active: isShieldProtected && hasLanding,
+            dashed: !isShieldProtected || !hasLanding,
+            tint: flowColor,
+            animateFlow: !reduceMotion,
+            fastMode: model.isTestingProxy,
+            phaseOffset: 0.33
+          )
+
+          // Hop 3: Residential Landing (Optional)
+          ProxyHopCard(
+            roleTitle: model.L("落地", "Exit"),
+            primaryText: hasLanding ? activeLandingName : model.L("未设置", "None"),
+            secondaryText: landingHopSubtitle,
+            symbol: hasLanding ? .shieldCheck : .shield,
+            statusColor: (isShieldProtected && hasLanding) ? NativePalette.success : nil,
+            isDashed: !hasLanding,
+            isEmphasized: isShieldProtected && hasLanding,
+            isBusy: false,
+            pulseBeacon: isShieldProtected && hasLanding
+          ) {
+            activeEditor = .landingNode
           }
-          .buttonStyle(NativePrimaryButtonStyle(compact: true))
-        } else if let firstSource = model.detectedProxySources.first {
-          Button {
-            Task {
-              await model.importDetectedProxy(firstSource)
-              sourceInput = model.proxyStatus?.sourceInput ?? firstSource.configPath
+
+          ProxyFlowConnector(
+            label: nil,
+            active: isShieldProtected,
+            dashed: !isShieldProtected,
+            tint: flowColor,
+            animateFlow: !reduceMotion,
+            fastMode: model.isTestingProxy,
+            phaseOffset: 0.66
+          )
+
+          // Hop 4: Verified Internet Exit
+          ProxyHopCard(
+            roleTitle: model.L("互联网", "Internet"),
+            primaryText: exitHopPrimaryText,
+            secondaryText: exitHopSecondaryText,
+            symbol: (isActiveUnsupported || model.proxyTestResult?.ok == false) ? .warning : .globe,
+            statusColor: isShieldProtected ? flowColor : nil,
+            isDashed: !isShieldProtected,
+            isEmphasized: false,
+            isBusy: model.isTestingProxy,
+            pulseBeacon: isShieldProtected
+          ) {
+            if model.proxyTestResult != nil {
+              activeEditor = .diagnostics
+            } else if !proxy.nodes.isEmpty {
+              Task { await model.testProxy() }
+            } else {
+              activeEditor = .sources
             }
-          } label: {
-            Text(
-              model.isImportingProxy
-                ? model.L("导入中…", "Importing…")
-                : model.L("导入 \(firstSource.appName)", "Import \(firstSource.appName)")
-            )
           }
-          .buttonStyle(NativePrimaryButtonStyle(compact: true))
-          .disabled(model.isImportingProxy)
         }
-      } else if isActiveUnsupported {
-        NativeBadge(text: model.L("建议换区", "Switch Region"), color: NativePalette.warning)
-      } else if let res = model.proxyTestResult, res.ok, let eq = res.dualExitConsistent {
-        if eq {
-          Text(model.L("双栈一致", "Dual-exit aligned"))
-            .font(.system(size: 11.5))
-            .foregroundStyle(NativePalette.textTertiary)
-        } else {
-          NativeBadge(text: model.L("双栈分流", "Split Exit"), color: NativePalette.warning)
-        }
-      }
-    }
+        .padding(.vertical, 16)
 
-    @ViewBuilder
-    private var countryRegionsSection: some View {
-      if !countryBuckets.isEmpty {
-        LazyVGrid(columns: regionGridColumns, spacing: 10) {
-          ForEach(countryBuckets) { bucket in
-            CountryRegionTile(
-              model: model,
-              bucket: bucket,
-              activeNodeName: activeNodeName,
-              isProxyEnabled: proxy.enabled
-            ) { chosenNode in
-              if !proxy.enabled {
-                model.updateProxy(enabled: true, selectedNode: chosenNode)
-              } else {
-                model.updateProxy(selectedNode: chosenNode)
+        if showFooter {
+          Divider().opacity(0.45)
+
+          HStack(spacing: 12) {
+            if let res = model.proxyTestResult, !res.ok {
+              HStack(spacing: 6) {
+                PhosphorIcon(.warning, size: 12.5)
+                  .foregroundStyle(NativePalette.danger)
+                Text(res.error ?? model.L("连接未通", "Unreachable"))
+                  .font(.system(size: 12))
+                  .foregroundStyle(NativePalette.danger)
+                  .lineLimit(1)
+                  .truncationMode(.tail)
               }
-            }
-          }
-        }
-      }
-    }
-
-    private var uncollapsedPanelsRow: some View {
-      HStack(alignment: .top, spacing: 14) {
-        landingAndEnvironmentPanel
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        nodeSourcesPanel
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      }
-      .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var landingAndEnvironmentPanel: some View {
-      VStack(alignment: .leading, spacing: 0) {
-        Text(model.L("落地与环境", "Landing & Environment"))
-          .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(NativePalette.textTertiary)
-          .padding(.horizontal, 16)
-          .padding(.top, 12)
-          .padding(.bottom, 6)
-
-        VStack(spacing: 0) {
-          HStack(alignment: .center, spacing: 10) {
-            Text(model.L("住宅落地", "Residential Exit"))
-              .font(.system(size: 12))
-              .foregroundStyle(NativePalette.textSecondary)
-            Spacer(minLength: 8)
-            NativeDropdown(
-              selection: landingBinding,
-              options: landingDropdownOptions,
-              dialogTitle: model.L("选择住宅落地", "Select Residential Exit")
-            )
-            .frame(maxWidth: 220)
-          }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 9)
-
-          if showCustomLanding {
-            Divider()
-            HStack(spacing: 6) {
-              NativeTextField("socks5://user:pass@ip:port", text: $customLandingInput, monospaced: true)
-              Button(model.L("应用", "Apply")) {
-                let val = customLandingInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                model.updateProxy(landingProxy: val)
-                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-                  showCustomLanding = false
+            } else if let res = model.proxyTestResult, res.ok {
+              Button {
+                activeEditor = .diagnostics
+              } label: {
+                HStack(spacing: 10) {
+                  if let ip = res.exitIP, !ip.isEmpty {
+                    Text(ip)
+                      .font(.system(size: 11.5, design: .monospaced))
+                      .foregroundStyle(NativePalette.textPrimary)
+                  }
+                  if let isp = res.isp, !isp.isEmpty {
+                    Text(isp)
+                      .font(.system(size: 11.5))
+                      .foregroundStyle(NativePalette.textSecondary)
+                      .lineLimit(1)
+                  }
+                  if let api = res.apiLatencyMs ?? res.httpLatencyMs {
+                    Text("\(api) ms")
+                      .font(.system(size: 11.5, weight: .medium))
+                      .monospacedDigit()
+                      .foregroundStyle(NativePalette.textSecondary)
+                  }
                 }
+              }
+              .buttonStyle(.plain)
+            } else if proxy.nodes.isEmpty, let first = model.detectedProxySources.first {
+              Text(first.appName)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(NativePalette.textSecondary)
+              Spacer(minLength: 8)
+              Button {
+                Task {
+                  await model.importDetectedProxy(first)
+                  sourceInput = model.proxyStatus?.sourceInput ?? first.configPath
+                }
+              } label: {
+                Text(
+                  model.isImportingProxy
+                    ? model.L("导入中…", "Importing…")
+                    : model.L("导入 · \(first.nodeCount)", "Import · \(first.nodeCount)")
+                )
               }
               .buttonStyle(NativePrimaryButtonStyle(compact: true))
-              Button(model.L("取消", "Cancel")) {
-                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-                  showCustomLanding = false
-                }
-              }
-              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+              .disabled(model.isImportingProxy)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
-            .background(NativePalette.canvas)
-            .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
-          }
 
-          Divider()
-
-          HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 1.5) {
-              Text(model.L("自动同步时区", "Auto-sync Timezone"))
-                .font(.system(size: 12))
-                .foregroundStyle(NativePalette.textSecondary)
-              if let tz = proxy.cachedRouteTimezone, !tz.isEmpty {
-                let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
-                Text("\(tz)\(loc)")
-                  .font(.system(size: 10.5, design: .monospaced))
-                  .foregroundStyle(NativePalette.textTertiary)
-                  .lineLimit(1)
+            if model.proxyTestResult != nil || isActiveUnsupported {
+              Spacer(minLength: 8)
+              if isActiveUnsupported {
+                NativeBadge(text: model.L("受限区", "Restricted"), color: NativePalette.warning)
+              } else if let eq = model.proxyTestResult?.dualExitConsistent, model.proxyTestResult?.ok == true {
+                Text(eq ? model.L("双栈一致", "Aligned") : model.L("双栈分流", "Split"))
+                  .font(.system(size: 11, weight: .medium))
+                  .foregroundStyle(eq ? NativePalette.success : NativePalette.warning)
               }
             }
-            Spacer(minLength: 8)
-            Toggle(
-              "",
-              isOn: Binding(
-                get: { proxy.autoSyncTimezone },
-                set: { model.updateProxy(autoSyncTimezone: $0) }
-              )
-            )
-            .toggleStyle(.switch)
-            .tint(NativePalette.success)
-            .labelsHidden()
-          }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 9)
-
-          if let res = model.proxyTestResult {
-            Divider()
-            advancedTelemetryReadout(res)
           }
         }
-        Spacer(minLength: 0)
       }
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(NativePalette.surface)
-      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .padding(20)
+      .background(
+        ProxyStageDotGridBackdrop(active: isShieldProtected, tint: flowColor)
+          .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.stageRadius))
+      )
       .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          .strokeBorder(NativePalette.border, lineWidth: 1)
+        RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
+          .stroke(NativePalette.border, lineWidth: 1)
       )
     }
 
-    private var nodeSourcesPanel: some View {
-      VStack(alignment: .leading, spacing: 0) {
-        Text(model.L("节点来源", "Node Sources"))
-          .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(NativePalette.textTertiary)
-          .padding(.horizontal, 16)
-          .padding(.top, 12)
-          .padding(.bottom, 6)
+    // MARK: - Computed Labels
 
-        VStack(spacing: 0) {
-          if !model.detectedProxySources.isEmpty {
-            ForEach(Array(model.detectedProxySources.enumerated()), id: \.element.id) { idx, source in
-              if idx > 0 { Divider() }
-              HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 1.5) {
-                  Text(source.appName)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(NativePalette.textPrimary)
-                  Text(model.shortenPath(source.configPath))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(NativePalette.textTertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+    private var sandboxHopSubtitle: String {
+      if proxy.autoSyncTimezone {
+        if let tz = proxy.cachedRouteTimezone, !tz.isEmpty {
+          return tz
+        }
+        return model.L("自动时区", "Auto TZ")
+      }
+      return "UTC"
+    }
+
+    private var transitHopSubtitle: String {
+      guard !proxy.nodes.isEmpty else {
+        return model.L("点击导入", "Import")
+      }
+      return activeNodeSummary?.type ?? "proxy"
+    }
+
+    private var landingHopSubtitle: String {
+      guard hasLanding else {
+        return model.L("可选", "Optional")
+      }
+      return activeLandingSummary?.type ?? "socks5"
+    }
+
+    private var exitHopPrimaryText: String {
+      guard isShieldProtected else {
+        return model.L("直连", "Direct")
+      }
+      if let res = model.proxyTestResult, !res.ok {
+        return model.L("异常", "Error")
+      }
+      if let cc = activeCountryCode {
+        return "\(cc) \(CountryFlagHelper.localizedCountryName(for: cc, isChinese: model.isChinese))"
+      }
+      return model.L("已连通", "Connected")
+    }
+
+    private var exitHopSecondaryText: String {
+      guard isShieldProtected else {
+        return "—"
+      }
+      if let res = model.proxyTestResult, res.ok {
+        if let ms = res.apiLatencyMs ?? res.httpLatencyMs {
+          return "\(ms) ms"
+        }
+        if let ip = res.exitIP, !ip.isEmpty {
+          return ip
+        }
+      }
+      if let loc = proxy.cachedRouteLocation, !loc.isEmpty {
+        return loc
+      }
+      return "—"
+    }
+  }
+
+  // MARK: - On-Diagram Proxy Configuration Dialogs
+
+  private struct ProxyTransitNodeDialog: View {
+    @Bindable var model: NativeAppModel
+    let buckets: [CountryRegionBucket]
+    let allNodes: [VMProxyNodeSummary]
+    let activeNodeName: String
+    let onSelectNode: (String) -> Void
+    let onOpenSources: () -> Void
+    let onClose: () -> Void
+
+    @State private var selectedRegionCode: String = "ALL"
+    @State private var searchQuery: String = ""
+    @State private var hoveredName: String? = nil
+
+    private var visibleNodes: [VMProxyNodeSummary] {
+      let base: [VMProxyNodeSummary]
+      if selectedRegionCode == "ALL" {
+        base = allNodes
+      } else {
+        base = buckets.first(where: { $0.code == selectedRegionCode })?.nodes ?? allNodes
+      }
+      let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard !q.isEmpty else { return base }
+      return base.filter {
+        $0.name.lowercased().contains(q) || $0.type.lowercased().contains(q)
+      }
+    }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        NativeDialogHeader(
+          model.L("中转节点", "Transit Node"),
+          onClose: onClose
+        )
+
+        VStack(alignment: .leading, spacing: 10) {
+          if buckets.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+              HStack(spacing: 6) {
+                regionFilterPill(code: "ALL", label: model.L("全部 \(allNodes.count)", "All \(allNodes.count)"))
+                ForEach(buckets) { b in
+                  let tag = b.code == "OTHER" ? "EXT" : b.code
+                  regionFilterPill(code: b.code, label: "\(tag) \(b.displayName)")
                 }
-                Spacer(minLength: 8)
-                Button {
-                  Task {
-                    await model.importDetectedProxy(source)
-                    sourceInput = model.proxyStatus?.sourceInput ?? source.configPath
-                  }
-                } label: {
-                  Text(
-                    model.isImportingProxy
-                      ? model.L("导入中…", "Importing…")
-                      : model.L("导入 · \(source.nodeCount)", "Import · \(source.nodeCount)")
-                  )
-                }
-                .buttonStyle(NativeRowActionButtonStyle())
-                .disabled(model.isImportingProxy)
               }
-              .padding(.horizontal, 16)
-              .padding(.vertical, 9)
             }
-            Divider()
           }
 
-          VStack(alignment: .leading, spacing: 7) {
-            Text(model.L("订阅链接 / YAML", "Subscription / YAML"))
-              .font(.system(size: 12))
-              .foregroundStyle(NativePalette.textSecondary)
+          if allNodes.count >= 6 {
+            NativeSearchField(placeholder: model.L("搜索节点名称或协议…", "Search nodes…"), text: $searchQuery)
+          }
 
-            HStack(spacing: 6) {
+          let listHeight = min(max(CGFloat(visibleNodes.count) * 38 + 16, 84), 300)
+          ScrollView(.vertical) {
+            VStack(spacing: 2) {
+              if visibleNodes.isEmpty {
+                Text(model.L("无匹配节点", "No matching nodes"))
+                  .font(.system(size: 12))
+                  .foregroundStyle(NativePalette.textTertiary)
+                  .frame(maxWidth: .infinity)
+                  .padding(.vertical, 24)
+              } else {
+                ForEach(visibleNodes, id: \.name) { node in
+                  let isSelected = node.name == activeNodeName
+                  let isHovered = hoveredName == node.name
+                  Button {
+                    onSelectNode(node.name)
+                  } label: {
+                    HStack(spacing: 10) {
+                      Text(node.name)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(NativePalette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                      Spacer(minLength: 8)
+
+                      Text(node.type)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(NativePalette.textTertiary)
+
+                      if isSelected {
+                        PhosphorIcon(.check, size: 13)
+                          .foregroundStyle(NativePalette.success)
+                      }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 36)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                        .fill(
+                          isSelected
+                            ? NativePalette.surfaceSubtle
+                            : (isHovered ? NativePalette.surfaceSubtle.opacity(0.6) : Color.clear)
+                        )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
+                  }
+                  .buttonStyle(.plain)
+                  .focusEffectDisabled()
+                  .onHover { hoveredName = $0 ? node.name : (hoveredName == node.name ? nil : hoveredName) }
+                }
+              }
+            }
+            .padding(6)
+          }
+          .scrollContentBackground(.hidden)
+          .frame(height: listHeight)
+          .background(NativePalette.surface)
+          .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+              .strokeBorder(NativePalette.border, lineWidth: 1)
+          )
+        }
+        .padding(16)
+
+        NativeDialogFooter(
+          leading: {
+            Button(model.L("管理节点来源…", "Manage Sources…")) {
+              onOpenSources()
+            }
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+          },
+          trailing: {
+            Button(model.L("完成", "Done")) {
+              onClose()
+            }
+            .buttonStyle(NativePrimaryButtonStyle())
+            .keyboardShortcut(.defaultAction)
+          }
+        )
+      }
+      .frame(width: 440)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(NativePalette.canvas)
+    }
+
+    private func regionFilterPill(code: String, label: String) -> some View {
+      let active = selectedRegionCode == code
+      return Button {
+        selectedRegionCode = code
+      } label: {
+        Text(label)
+          .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+          .foregroundStyle(active ? NativePalette.textPrimary : NativePalette.textSecondary)
+          .padding(.horizontal, 10)
+          .frame(height: 26)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .fill(active ? NativePalette.surface : Color.clear)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .strokeBorder(active ? NativePalette.textPrimary.opacity(0.45) : NativePalette.border, lineWidth: 1)
+          )
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+    }
+  }
+
+  private struct ProxyLandingConfigDialog: View {
+    @Bindable var model: NativeAppModel
+    let proxy: VMProxyStatusResponse
+    let onClose: () -> Void
+
+    @State private var customURL: String = ""
+    @State private var showCustomInput: Bool = false
+    @State private var hoveredID: String? = nil
+
+    private var currentLanding: String {
+      proxy.landingProxy?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private var candidateNodes: [VMProxyNodeSummary] {
+      proxy.nodes.filter { $0.name != proxy.selectedNode }
+    }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        NativeDialogHeader(
+          model.L("住宅落地", "Residential Exit"),
+          onClose: onClose
+        )
+
+        VStack(alignment: .leading, spacing: 12) {
+          NativeSection {
+            landingRow(
+              id: "__none__",
+              title: model.L("不使用", "None"),
+              trailing: model.L("直出", "Bypass"),
+              checked: currentLanding.isEmpty
+            ) {
+              model.updateProxy(landingProxy: "")
+              onClose()
+            }
+
+            ForEach(candidateNodes, id: \.name) { node in
+              Divider()
+              landingRow(
+                id: node.name,
+                title: node.name,
+                trailing: node.type,
+                checked: currentLanding == node.name
+              ) {
+                model.updateProxy(landingProxy: node.name)
+                onClose()
+              }
+            }
+          }
+
+          NativeSection(model.L("自定义 SOCKS5 地址", "Custom SOCKS5 URL")) {
+            HStack(spacing: 8) {
+              NativeTextField("socks5://user:pass@ip:port", text: $customURL, monospaced: true) {
+                applyCustom()
+              }
+              Button(model.L("应用", "Apply")) {
+                applyCustom()
+              }
+              .buttonStyle(NativePrimaryButtonStyle(compact: true))
+              .disabled(customURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+          }
+        }
+        .padding(16)
+
+        NativeDialogFooter {
+          Button(model.L("完成", "Done")) {
+            onClose()
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .keyboardShortcut(.defaultAction)
+        }
+      }
+      .frame(width: 448)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(NativePalette.canvas)
+      .onAppear {
+        if !currentLanding.isEmpty && !proxy.nodes.contains(where: { $0.name == currentLanding }) {
+          customURL = currentLanding
+        }
+      }
+    }
+
+    private func applyCustom() {
+      let trimmed = customURL.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return }
+      model.updateProxy(landingProxy: trimmed)
+      onClose()
+    }
+
+    private func landingRow(
+      id: String,
+      title: String,
+      trailing: String,
+      checked: Bool,
+      action: @escaping () -> Void
+    ) -> some View {
+      let isHovered = hoveredID == id
+      return Button(action: action) {
+        HStack(spacing: 10) {
+          Text(title)
+            .font(.system(size: 12.5, weight: checked ? .semibold : .regular))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Spacer(minLength: 8)
+          Text(trailing)
+            .font(.system(size: 10.5, design: .monospaced))
+            .foregroundStyle(NativePalette.textTertiary)
+          if checked {
+            PhosphorIcon(.check, size: 13)
+              .foregroundStyle(NativePalette.success)
+          }
+        }
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .frame(height: 38)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+          checked
+            ? NativePalette.surfaceSubtle
+            : (isHovered ? NativePalette.surfaceSubtle.opacity(0.55) : Color.clear)
+        )
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+      .onHover { hoveredID = $0 ? id : (hoveredID == id ? nil : hoveredID) }
+    }
+  }
+
+  private struct ProxySourcesDialog: View {
+    @Bindable var model: NativeAppModel
+    @Binding var sourceInput: String
+    let onClose: () -> Void
+
+    var body: some View {
+      VStack(spacing: 0) {
+        NativeDialogHeader(
+          model.L("节点来源", "Sources"),
+          onClose: onClose
+        )
+
+        VStack(alignment: .leading, spacing: 14) {
+          if !model.detectedProxySources.isEmpty {
+            NativeSection(model.L("本机已发现", "Detected Locally")) {
+              ForEach(Array(model.detectedProxySources.enumerated()), id: \.element.id) { idx, source in
+                if idx > 0 { Divider() }
+                HStack(spacing: 10) {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(source.appName)
+                      .font(.system(size: 12.5, weight: .medium))
+                      .foregroundStyle(NativePalette.textPrimary)
+                    Text(model.shortenPath(source.configPath))
+                      .font(.system(size: 11, design: .monospaced))
+                      .foregroundStyle(NativePalette.textTertiary)
+                      .lineLimit(1)
+                      .truncationMode(.middle)
+                  }
+                  Spacer(minLength: 8)
+                  Button {
+                    Task {
+                      await model.importDetectedProxy(source)
+                      sourceInput = model.proxyStatus?.sourceInput ?? source.configPath
+                    }
+                  } label: {
+                    Text(
+                      model.isImportingProxy
+                        ? model.L("导入中…", "Importing…")
+                        : model.L("导入 · \(source.nodeCount)", "Import · \(source.nodeCount)")
+                    )
+                  }
+                  .buttonStyle(NativeRowActionButtonStyle())
+                  .disabled(model.isImportingProxy)
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 10)
+              }
+            }
+          }
+
+          NativeSection(model.L("订阅链接或 YAML 文件", "Subscription URL or YAML")) {
+            VStack(alignment: .leading, spacing: 8) {
               NativeTextField(
-                model.L("订阅 URL、节点链接或 YAML 路径", "Subscription URL, node URI, or YAML path"),
+                model.L("输入订阅 URL、节点链接或 YAML 路径", "Subscription URL, node URI, or YAML path"),
                 text: $sourceInput,
                 monospaced: true
               ) {
@@ -730,174 +1255,254 @@
                 }
               }
 
-              Button(model.L("浏览", "Browse")) {
-                Task {
-                  await model.pickProxyYAML()
-                  sourceInput = model.proxyStatus?.sourceInput ?? sourceInput
-                }
-              }
-              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-              .fixedSize()
-              .disabled(model.isImportingProxy)
-
-              let canImport = !model.isImportingProxy
-                && !sourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-              Button(model.isImportingProxy ? model.L("导入中…", "Importing…") : model.L("导入", "Import")) {
-                Task { await model.importProxy(source: sourceInput) }
-              }
-              .buttonStyle(
-                canImport
-                  ? AnyButtonStyle(NativePrimaryButtonStyle(compact: true))
-                  : AnyButtonStyle(NativeSecondaryButtonStyle(compact: true))
-              )
-              .fixedSize()
-              .disabled(!canImport)
-            }
-          }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 10)
-
-          Divider()
-
-          HStack(alignment: .center, spacing: 10) {
-            Text(model.L("全部原始节点", "All Raw Nodes"))
-              .font(.system(size: 12))
-              .foregroundStyle(NativePalette.textSecondary)
-            Spacer(minLength: 8)
-            NativeDropdown(
-              selection: Binding(
-                get: { activeNodeName },
-                set: {
-                  guard !$0.isEmpty else { return }
-                  if !proxy.enabled {
-                    model.updateProxy(enabled: true, selectedNode: $0)
-                  } else {
-                    model.updateProxy(selectedNode: $0)
+              HStack(spacing: 8) {
+                Button(model.L("浏览文件…", "Browse…")) {
+                  Task {
+                    await model.pickProxyYAML()
+                    sourceInput = model.proxyStatus?.sourceInput ?? sourceInput
                   }
                 }
-              ),
-              options: proxy.nodes.map { .init(value: $0.name, title: "\($0.name) (\($0.type))") },
-              placeholder: model.L("未导入节点", "No nodes"),
-              dialogTitle: model.L("选择出口节点", "Select Exit Node"),
-              isDisabled: proxy.nodes.isEmpty
-            )
-            .frame(maxWidth: 220)
-          }
-          .padding(.horizontal, 16)
-          .padding(.vertical, 9)
-        }
-        Spacer(minLength: 0)
-      }
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(NativePalette.surface)
-      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
-      .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          .strokeBorder(NativePalette.border, lineWidth: 1)
-      )
-    }
+                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+                .disabled(model.isImportingProxy)
 
-    private func advancedTelemetryReadout(_ res: ProxyConnectivityResult) -> some View {
-      VStack(alignment: .leading, spacing: 5) {
-        HStack(spacing: 8) {
-          Text(model.L("连通性诊断", "Diagnostics"))
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(NativePalette.textSecondary)
+                Spacer()
 
-          let (badgeText, badgeColor): (String, Color) = {
-            switch res.verdict {
-            case "clean":
-              return (model.L("住宅 / 推荐", "Clean"), NativePalette.success)
-            case "datacenter":
-              return (model.L("机房 / 代理", "Datacenter"), NativePalette.warning)
-            default:
-              return (model.L("受限 / 不可用", "Blocked"), NativePalette.danger)
-            }
-          }()
-          NativeBadge(text: badgeText, color: badgeColor)
-
-          Spacer(minLength: 6)
-
-          Button {
-            Task { await model.testProxy() }
-          } label: {
-            Text(model.isTestingProxy ? model.L("测速中…", "Testing…") : model.L("重新检测", "Re-test"))
-          }
-          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-          .disabled(model.isTestingProxy || proxy.nodes.isEmpty)
-        }
-
-        if res.ok {
-          let dualText: String = {
-            if let eq = res.dualExitConsistent {
-              return eq
-                ? model.L("双栈一致（默认 = Cloudflare）", "Dual-exit aligned")
-                : model.L(
-                  "双栈分流（默认 \(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-")）",
-                  "Split exit (\(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-"))"
+                let canImport = !model.isImportingProxy
+                  && !sourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button(model.isImportingProxy ? model.L("导入中…", "Importing…") : model.L("导入节点", "Import")) {
+                  Task { await model.importProxy(source: sourceInput) }
+                }
+                .buttonStyle(
+                  canImport
+                    ? AnyButtonStyle(NativePrimaryButtonStyle(compact: true))
+                    : AnyButtonStyle(NativeSecondaryButtonStyle(compact: true))
                 )
+                .disabled(!canImport)
+              }
             }
-            return model.L("出口 \(res.exitIP ?? "-")", "Exit \(res.exitIP ?? "-")")
-          }()
-
-          if let isp = res.isp, !isp.isEmpty {
-            Text("ISP: \(isp)\(res.asn.map { " · \($0)" } ?? "")")
-              .font(.system(size: 11, design: .monospaced))
-              .foregroundStyle(NativePalette.textSecondary)
-              .textSelection(.enabled)
+            .padding(NativeMetrics.rowPadH)
           }
+        }
+        .padding(16)
 
-          Text(
-            "\(dualText) · DNS \(res.dnsLatencyMs ?? 0)ms · HTTP \(res.httpLatencyMs ?? 0)ms · API \(res.apiLatencyMs ?? 0)ms"
-          )
-          .font(.system(size: 10.5, design: .monospaced))
-          .foregroundStyle(
-            res.dualExitConsistent == false ? NativePalette.warning : NativePalette.textTertiary
-          )
-          .textSelection(.enabled)
-        } else {
-          Text(res.error ?? model.L("连接测试未通过", "Connectivity test failed"))
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(NativePalette.danger)
-            .textSelection(.enabled)
+        NativeDialogFooter {
+          Button(model.L("完成", "Done")) {
+            onClose()
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .keyboardShortcut(.defaultAction)
         }
       }
-      .padding(.horizontal, 16)
-      .padding(.vertical, 10)
+      .frame(width: 480)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(NativePalette.canvas)
+    }
+  }
+
+  private struct ProxySandboxEnvDialog: View {
+    @Bindable var model: NativeAppModel
+    let proxy: VMProxyStatusResponse
+    let onClose: () -> Void
+
+    var body: some View {
+      VStack(spacing: 0) {
+        NativeDialogHeader(
+          model.L("沙箱时区", "Timezone"),
+          onClose: onClose
+        )
+
+        VStack(alignment: .leading, spacing: 14) {
+          NativeSection {
+            NativeSettingRow(model.L("自动同步时区", "Auto-sync Timezone")) {
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { proxy.autoSyncTimezone },
+                  set: { model.updateProxy(autoSyncTimezone: $0) }
+                )
+              )
+              .toggleStyle(.switch)
+              .tint(NativePalette.success)
+              .labelsHidden()
+            }
+
+            if let tz = proxy.cachedRouteTimezone, !tz.isEmpty {
+              Divider()
+              NativeSettingRow(model.L("当前检测时区", "Detected Timezone")) {
+                let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
+                Text("\(tz)\(loc)")
+                  .font(.system(size: 12))
+                  .monospacedDigit()
+                  .foregroundStyle(NativePalette.textSecondary)
+              }
+            }
+
+            Divider()
+
+            NativeSettingRow(model.L("当前运行沙箱", "Active Sandboxes")) {
+              Button {
+                onClose()
+                model.route = .sandboxes
+              } label: {
+                HStack(spacing: 4) {
+                  Text(model.L("\(model.runningVMCount) 台 · 查看", "\(model.runningVMCount) · View"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(NativePalette.textPrimary)
+                  PhosphorIcon(.caretRight, size: 10)
+                    .foregroundStyle(NativePalette.textTertiary)
+                }
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+        .padding(16)
+
+        NativeDialogFooter {
+          Button(model.L("完成", "Done")) {
+            onClose()
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .keyboardShortcut(.defaultAction)
+        }
+      }
+      .frame(width: 440)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(NativePalette.canvas)
+    }
+  }
+
+  private struct ProxyExitDiagnosticsDialog: View {
+    @Bindable var model: NativeAppModel
+    let proxy: VMProxyStatusResponse
+    let onClose: () -> Void
+
+    var body: some View {
+      VStack(spacing: 0) {
+        NativeDialogHeader(
+          model.L("出口诊断", "Diagnostics"),
+          onClose: onClose
+        )
+
+        VStack(alignment: .leading, spacing: 14) {
+          if let res = model.proxyTestResult {
+            if res.ok {
+              NativeSection(model.L("出口信息", "Exit Identity")) {
+                diagRow(model.L("IP 评级", "Verdict")) {
+                  let (label, color): (String, Color) = {
+                    switch res.verdict {
+                    case "clean": return (model.L("纯净住宅", "Clean Residential"), NativePalette.success)
+                    case "datacenter": return (model.L("机房 / 代理", "Datacenter"), NativePalette.warning)
+                    default: return (model.L("受限 / 不可用", "Blocked"), NativePalette.danger)
+                    }
+                  }()
+                  NativeBadge(text: label, color: color)
+                }
+                if let ip = res.exitIP, !ip.isEmpty {
+                  Divider()
+                  diagRow(model.L("出口 IP", "Exit IP")) {
+                    Text(ip)
+                      .font(.system(size: 12, design: .monospaced))
+                      .foregroundStyle(NativePalette.textPrimary)
+                      .textSelection(.enabled)
+                  }
+                }
+                if let isp = res.isp, !isp.isEmpty {
+                  Divider()
+                  diagRow("ISP") {
+                    Text("\(isp)\(res.asn.map { " · \($0)" } ?? "")")
+                      .font(.system(size: 12))
+                      .foregroundStyle(NativePalette.textSecondary)
+                      .lineLimit(1)
+                      .truncationMode(.tail)
+                  }
+                }
+                if let eq = res.dualExitConsistent {
+                  Divider()
+                  diagRow(model.L("双栈一致性", "Dual-Exit")) {
+                    Text(
+                      eq
+                        ? model.L("一致（默认 = Cloudflare）", "Aligned")
+                        : model.L("分流（CF \(res.cloudflareExitIP ?? "—")）", "Split (\(res.cloudflareExitIP ?? "—"))")
+                    )
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(eq ? NativePalette.success : NativePalette.warning)
+                  }
+                }
+              }
+
+              NativeSection(model.L("延迟表现", "Latency")) {
+                diagRow("DNS") { latencyLabel(res.dnsLatencyMs) }
+                Divider()
+                diagRow("HTTP") { latencyLabel(res.httpLatencyMs) }
+                Divider()
+                diagRow("API") { latencyLabel(res.apiLatencyMs) }
+              }
+            } else {
+              NativeSection(model.L("错误信息", "Error")) {
+                Text(res.error ?? model.L("连接测试未通过", "Connectivity test failed"))
+                  .font(.system(size: 12, design: .monospaced))
+                  .foregroundStyle(NativePalette.danger)
+                  .textSelection(.enabled)
+                  .padding(NativeMetrics.rowPadH)
+              }
+            }
+          } else {
+            NativeSection {
+              NativeEmptyCardRow(text: model.L("尚未执行测速，请点击下方开始检测", "Run a test to inspect exit details"))
+            }
+          }
+        }
+        .padding(16)
+
+        NativeDialogFooter(
+          leading: {
+            Button {
+              Task { await model.testProxy() }
+            } label: {
+              if model.isTestingProxy {
+                HStack(spacing: 5) {
+                  ProgressView().controlSize(.mini)
+                  Text(model.L("测速中…", "Testing…"))
+                }
+              } else {
+                Text(model.L("重新测速", "Re-test"))
+              }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+            .disabled(model.isTestingProxy || proxy.nodes.isEmpty)
+          },
+          trailing: {
+            Button(model.L("完成", "Done")) {
+              onClose()
+            }
+            .buttonStyle(NativePrimaryButtonStyle())
+            .keyboardShortcut(.defaultAction)
+          }
+        )
+      }
+      .frame(width: 448)
+      .fixedSize(horizontal: false, vertical: true)
       .background(NativePalette.canvas)
     }
 
-    private var landingDropdownOptions: [NativeDropdown<String>.Option] {
-      var opts: [NativeDropdown<String>.Option] = [
-        .init(value: "", title: model.L("不使用住宅落地", "None"))
-      ]
-      for node in proxy.nodes where node.name != proxy.selectedNode {
-        opts.append(.init(value: node.name, title: "\(node.name) (\(node.type))"))
+    private func diagRow<Content: View>(_ label: String, @ViewBuilder value: () -> Content) -> some View {
+      HStack(spacing: 10) {
+        Text(label)
+          .font(.system(size: 12.5, weight: .medium))
+          .foregroundStyle(NativePalette.textPrimary)
+        Spacer(minLength: 8)
+        value()
       }
-      if let cur = proxy.landingProxy, !cur.isEmpty,
-        !proxy.nodes.contains(where: { $0.name == cur })
-      {
-        opts.append(.init(value: cur, title: cur))
-      }
-      opts.append(.init(value: "__custom__", title: model.L("手动输入 SOCKS5…", "Custom SOCKS5…")))
-      return opts
+      .padding(.horizontal, NativeMetrics.rowPadH)
+      .frame(minHeight: 36)
     }
 
-    private var landingBinding: Binding<String> {
-      Binding(
-        get: { proxy.landingProxy ?? "" },
-        set: { newVal in
-          NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-            if newVal == "__custom__" {
-              customLandingInput = proxy.landingProxy ?? ""
-              showCustomLanding = true
-            } else {
-              showCustomLanding = false
-              model.updateProxy(landingProxy: newVal)
-            }
-          }
-        }
-      )
+    private func latencyLabel(_ ms: Int?) -> some View {
+      Text(ms.map { "\($0) ms" } ?? "—")
+        .font(.system(size: 12, weight: .medium))
+        .monospacedDigit()
+        .foregroundStyle(ms == nil ? NativePalette.textTertiary : NativePalette.textPrimary)
     }
   }
 
