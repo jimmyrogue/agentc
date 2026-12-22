@@ -81,6 +81,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     /// inject CLAUDE_CODE_ENABLE_TELEMETRY=1 for Monitor inspection. Off by default.
     public var captureLocalOTel: Bool?
     public var mcpProxy: MCPProxySettings?
+    public var hostMCP: HostMCPSettings?
     public var acp: ACPSettings?
 
     public struct MCPProxySettings: Codable, Sendable, Equatable {
@@ -134,6 +135,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       strictRegionGuard: Bool? = nil,
       captureLocalOTel: Bool? = nil,
       mcpProxy: MCPProxySettings? = nil,
+      hostMCP: HostMCPSettings? = nil,
       acp: ACPSettings? = nil
     ) {
       self.image = image
@@ -162,6 +164,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.strictRegionGuard = strictRegionGuard
       self.captureLocalOTel = captureLocalOTel
       self.mcpProxy = mcpProxy
+      self.hostMCP = hostMCP
       self.acp = acp
     }
   }

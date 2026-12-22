@@ -167,6 +167,38 @@ public struct LiveFlowHostExecInfo: Codable, Sendable, Equatable, Hashable {
   }
 }
 
+public struct LiveFlowMCPCallInfo: Codable, Sendable, Equatable, Hashable {
+  public let traceId: String
+  public let pack: String
+  public let toolName: String
+  public let readOnly: Bool
+  public let argumentsPreview: String?
+  public let approval: String?
+  public let resultPreview: String?
+
+  public init(
+    traceId: String,
+    pack: String,
+    toolName: String,
+    readOnly: Bool = false,
+    argumentsPreview: String? = nil,
+    approval: String? = nil,
+    resultPreview: String? = nil
+  ) {
+    self.traceId = traceId
+    self.pack = pack
+    self.toolName = toolName
+    self.readOnly = readOnly
+    self.argumentsPreview = argumentsPreview.map {
+      LiveFlowHostExecInfo.truncateUTF8($0, maxBytes: LiveFlowHostExecInfo.maxDetailPreviewChars)
+    }
+    self.approval = approval
+    self.resultPreview = resultPreview.map {
+      LiveFlowHostExecInfo.truncateUTF8($0, maxBytes: LiveFlowHostExecInfo.maxDetailPreviewChars)
+    }
+  }
+}
+
 /// Real-time incremental update for a single request/connection traversing agentc's
 /// isolation boundary (Network/SOCKS5, DNS/DoH, Host MCP Bridge, or HostBridge/PathNAT).
 public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
@@ -195,6 +227,7 @@ public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
   public let errorMessage: String?
   public let detail: String?
   public let hostExec: LiveFlowHostExecInfo?
+  public let mcpCall: LiveFlowMCPCallInfo?
 
   public init(
     id: String,
@@ -221,7 +254,8 @@ public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
     statusCode: Int? = nil,
     errorMessage: String? = nil,
     detail: String? = nil,
-    hostExec: LiveFlowHostExecInfo? = nil
+    hostExec: LiveFlowHostExecInfo? = nil,
+    mcpCall: LiveFlowMCPCallInfo? = nil
   ) {
     self.id = id
     self.timestamp = timestamp
@@ -248,6 +282,7 @@ public struct LiveFlowEvent: Codable, Sendable, Equatable, Identifiable {
     self.errorMessage = errorMessage
     self.detail = detail
     self.hostExec = hostExec
+    self.mcpCall = mcpCall
   }
 }
 
