@@ -191,7 +191,7 @@
 
           if showConfigureShortcut {
             Button {
-              model.openHostMCP(.config)
+              model.openHostMCP(.overview)
             } label: {
               HStack(spacing: 4) {
                 PhosphorIcon(.slidersHorizontal, size: 12)

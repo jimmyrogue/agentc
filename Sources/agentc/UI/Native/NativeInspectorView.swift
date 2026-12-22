@@ -183,7 +183,7 @@
 
             Button(model.L("宿主机 MCP", "Host MCP")) {
               closePanel()
-              model.openHostMCP(.config, workspacePath: ws.path)
+              model.openHostMCP(.overview, workspacePath: ws.path)
             }
             .buttonStyle(NativeRowActionButtonStyle(subtle: true))
 

@@ -2601,7 +2601,10 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        HostMCPConfigEditorView(model: model)
+        HostMCPSummaryCard(model: model) {
+          model.isShowingProjectSettings = false
+          model.openHostMCP(.overview)
+        }
 
         NativeSection(model.L("本机工具桥接", "Host Tool Bridge")) {
           HStack(spacing: 12) {

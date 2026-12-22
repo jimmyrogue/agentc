@@ -19,7 +19,8 @@
   }
 
   enum NativeHostMCPTab: String, CaseIterable, Identifiable, Hashable {
-    case config
+    case overview
+    case extensions
     case traces
     var id: String { rawValue }
   }
@@ -185,7 +186,7 @@
 
     var agentsTab: NativeAgentsTab = .agents
 
-    var hostMCPTab: NativeHostMCPTab = .config {
+    var hostMCPTab: NativeHostMCPTab = .overview {
       didSet {
         if oldValue != hostMCPTab {
           if hostMCPTab == .traces {
@@ -457,7 +458,7 @@
       route = .agents
     }
 
-    func openHostMCP(_ tab: NativeHostMCPTab = .config, workspacePath: String? = nil) {
+    func openHostMCP(_ tab: NativeHostMCPTab = .overview, workspacePath: String? = nil) {
       if let workspacePath, !workspacePath.isEmpty, workspacePath != activeWorkspacePath {
         selectWorkspace(path: workspacePath)
       } else if project == nil, !activeWorkspacePath.isEmpty {

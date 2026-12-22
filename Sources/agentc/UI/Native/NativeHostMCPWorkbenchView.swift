@@ -3,6 +3,8 @@
   import AppKit
   import SwiftUI
 
+  // MARK: - Top-Level Sidebar Workbench
+
   struct NativeHostMCPWorkbenchView: View {
     @Bindable var model: NativeAppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,38 +50,26 @@
             NativeUnderlineTabBar(
               selection: $model.hostMCPTab,
               options: [
-                .init(
-                  value: .config,
-                  title: model.L("能力与白名单", "Capabilities & Allowlist")
-                ),
-                .init(
-                  value: .traces,
-                  title: model.L("调用追踪", "Call Traces")
-                ),
+                .init(value: .overview, title: model.L("基础设置", "Overview")),
+                .init(value: .extensions, title: model.L("扩展与命令", "Extensions")),
+                .init(value: .traces, title: model.L("调用记录", "Activity")),
               ],
               horizontalPadding: 0
             )
 
             Group {
               switch model.hostMCPTab {
-              case .config:
+              case .overview:
                 if hasActiveWorkspace {
-                  HostMCPConfigEditorView(model: model)
+                  HostMCPConfigWorkbench(model: model, mode: .overview)
                 } else {
-                  NativeSection {
-                    NativeEmptyState(
-                      icon: "folder.badge.plus",
-                      title: model.L("尚未选择项目", "No Workspace Selected"),
-                      subtitle: model.L(
-                        "宿主机 MCP 的能力包、命令白名单与外部服务器按项目保存。添加一个项目即可开始配置。",
-                        "Host MCP capability packs, command allowlists, and external servers are saved per workspace. Add a workspace to configure."
-                      ),
-                      primaryTitle: model.L("添加项目…", "Add Workspace…"),
-                      primaryAction: {
-                        Task { await model.pickAndAddWorkspace() }
-                      }
-                    )
-                  }
+                  emptyWorkspaceCard
+                }
+              case .extensions:
+                if hasActiveWorkspace {
+                  HostMCPConfigWorkbench(model: model, mode: .extensions)
+                } else {
+                  emptyWorkspaceCard
                 }
               case .traces:
                 NativeHostMCPTracesView(model: model, showConfigureShortcut: false)
@@ -113,50 +103,138 @@
             .font(.system(size: 16, weight: .semibold))
             .foregroundStyle(NativePalette.textPrimary)
 
-          NativeBadge(text: "devtools", color: NativePalette.accent)
-
           if hasActiveWorkspace {
-            NativeBadge(
-              text: isHostMCPEnabled
-                ? model.L("已启用", "Enabled")
-                : model.L("已关闭", "Disabled"),
-              color: isHostMCPEnabled ? NativePalette.success : NativePalette.textTertiary
-            )
+            HStack(spacing: 5) {
+              NativeStatusDot(
+                color: isHostMCPEnabled ? NativePalette.success : NativePalette.textTertiary,
+                size: 6
+              )
+              Text(
+                isHostMCPEnabled
+                  ? model.L("已开启", "On")
+                  : model.L("已关闭", "Off")
+              )
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(
+                isHostMCPEnabled ? NativePalette.textSecondary : NativePalette.textTertiary
+              )
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(NativePalette.surfaceSubtle, in: Capsule())
           }
         }
 
         Spacer(minLength: 8)
 
-        HStack(spacing: 8) {
-          if !availableWorkspaces.isEmpty {
-            NativeDropdown(
-              selection: workspaceBinding,
-              options: workspaceOptions,
-              leadingIcon: "folder",
-              dialogTitle: model.L("切换项目", "Switch Project")
-            )
-            .frame(width: 188)
-          }
-
-          if hasActiveWorkspace {
-            Button {
-              model.openProjectSettings(.tools)
-            } label: {
-              HStack(spacing: 4) {
-                PhosphorIcon(.slidersHorizontal, size: 12)
-                Text(model.L("所有项目设置", "All Settings"))
-              }
-            }
-            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-          }
+        if !availableWorkspaces.isEmpty {
+          NativeDropdown(
+            selection: workspaceBinding,
+            options: workspaceOptions,
+            leadingIcon: "folder",
+            dialogTitle: model.L("切换项目", "Switch Project")
+          )
+          .frame(width: 196)
         }
       }
       .frame(height: 54)
     }
+
+    private var emptyWorkspaceCard: some View {
+      NativeSection {
+        NativeEmptyState(
+          icon: "folder.badge.plus",
+          title: model.L("先选择一个项目", "Select a Workspace"),
+          subtitle: model.L(
+            "本机能力开关按项目保存。添加一个项目后即可管理允许 AI 使用的 Mac 工具。",
+            "Host MCP settings are saved per project. Add a workspace to manage which Mac tools agents can use."
+          ),
+          primaryTitle: model.L("添加项目…", "Add Workspace…"),
+          primaryAction: {
+            Task { await model.pickAndAddWorkspace() }
+          }
+        )
+      }
+    }
   }
 
-  struct HostMCPConfigEditorView: View {
+  // MARK: - Compact Summary Card for Project Settings Sheet
+
+  struct HostMCPSummaryCard: View {
     @Bindable var model: NativeAppModel
+    var onOpenWorkbench: () -> Void
+
+    private var mcp: HostMCPSettings {
+      model.project?.settings.agent?.hostMCP ?? HostMCPSettings()
+    }
+
+    private var isEnabled: Bool { mcp.effectiveEnabled }
+
+    private var summaryLine: String {
+      guard isEnabled else {
+        return model.L("已关闭，沙箱 AI 不会接入本机工具", "Off. Sandboxed agents cannot call Mac tools.")
+      }
+      let packCount = mcp.effectivePacks.count
+      let cmdCount = mcp.effectiveAllowRunCommand ? mcp.effectiveAllowedCommands.count : 0
+      let extCount = mcp.effectiveExternalServers.count + mcp.effectiveCustomTools.count
+      if extCount > 0 {
+        return model.L(
+          "已开启 · \(packCount) 项能力 · \(cmdCount) 个命令 · \(extCount) 项扩展",
+          "On · \(packCount) capabilities · \(cmdCount) commands · \(extCount) extensions"
+        )
+      }
+      return model.L(
+        "已开启 · \(packCount) 项基础能力 · \(cmdCount) 个白名单命令",
+        "On · \(packCount) capabilities · \(cmdCount) allowed commands"
+      )
+    }
+
+    var body: some View {
+      NativeSection(model.L("宿主机 MCP", "Host MCP")) {
+        HStack(spacing: 12) {
+          PhosphorIcon(.linkSimple, size: 14)
+            .foregroundStyle(isEnabled ? NativePalette.accent : NativePalette.textTertiary)
+            .frame(width: 26, height: 26)
+            .background(
+              isEnabled ? NativePalette.accentSubtle : NativePalette.surfaceSubtle,
+              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            )
+
+          VStack(alignment: .leading, spacing: 2) {
+            Text(model.L("本机能力与扩展", "Mac Tools & Extensions"))
+              .font(.callout.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+            Text(summaryLine)
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+
+          Spacer(minLength: 8)
+
+          Button {
+            onOpenWorkbench()
+          } label: {
+            Text(model.L("管理配置", "Manage"))
+          }
+          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+        }
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .padding(.vertical, 10)
+      }
+    }
+  }
+
+  // MARK: - Unified Config Workbench (Overview + Extensions)
+
+  private struct HostMCPConfigWorkbench: View {
+    enum Mode {
+      case overview
+      case extensions
+    }
+
+    @Bindable var model: NativeAppModel
+    let mode: Mode
+
     @State private var hostMCPEnabled: Bool = true
     @State private var hostMCPPacks: Set<HostMCPPack> = Set(HostMCPPack.allCases)
     @State private var hostMCPAutoApproveReadOnly: Bool = true
@@ -164,6 +242,7 @@
     @State private var hostMCPAllowRunCommand: Bool = true
     @State private var hostMCPAllowedCommands: [String] = HostMCPCommandPolicy.defaultAllowedCommands
     @State private var newAllowedCommandDraft: String = ""
+    @State private var showSuggestedCommands: Bool = false
     @State private var hostMCPExternalServers: [HostMCPExternalServer] = []
     @State private var hostMCPCustomTools: [HostMCPCustomTool] = []
     @State private var showAddExternalMCPSheet = false
@@ -186,9 +265,7 @@
       do {
         let valid = try HostMCPCommandPolicy.validateExecutableName(trimmed)
         if hostMCPAllowedCommands.contains(valid) {
-          return .invalid(
-            model.L("「\(valid)」已在白名单中", "'\(valid)' is already in the allowlist.")
-          )
+          return .invalid(model.L("「\(valid)」已在白名单里", "'\(valid)' is already allowed."))
         }
         return .valid(valid)
       } catch let error as HostMCPCommandPolicyError {
@@ -196,15 +273,15 @@
         case .forbiddenExecutable(let name):
           return .invalid(
             model.L(
-              "命令「\(name)」被安全策略拦截（禁止放行 Shell、解释器与高危系统命令）",
-              "'\(name)' is blocked by security policy (shells and interpreters are not permitted)."
+              "不支持放行「\(name)」，Shell 与脚本解释器默认拦截",
+              "'\(name)' is blocked. Shells and script interpreters cannot be allowlisted."
             )
           )
-        case .invalidName(let msg):
+        case .invalidName:
           return .invalid(
             model.L(
-              "命令名格式无效：仅允许纯命令名（字母、数字、-、_、.），不可包含路径或以 '-' 开头",
-              msg
+              "请只填命令名本身，不要包含路径或空格",
+              "Enter a plain command name without paths or spaces."
             )
           )
         }
@@ -227,129 +304,33 @@
       hostMCPAllowedCommands == HostMCPCommandPolicy.defaultAllowedCommands
     }
 
+    private var isTerminalBrowserPresetEnabled: Bool {
+      hostMCPCustomTools.contains { $0.group == HostMCPExtensionPresetCatalog.terminalBrowserGroup }
+    }
+
+    private var isChromeDevToolsPresetEnabled: Bool {
+      hostMCPExternalServers.contains { $0.name == "chrome_devtools" }
+    }
+
+    private var isXcodeIDEPresetEnabled: Bool {
+      hostMCPExternalServers.contains { $0.name == "xcode_ide" }
+    }
+
+    private var activeSummaryText: String {
+      let cmdCount = hostMCPAllowRunCommand ? hostMCPAllowedCommands.count : 0
+      return model.L(
+        "\(hostMCPPacks.count) 项基础能力 · \(cmdCount) 个放行命令",
+        "\(hostMCPPacks.count) capabilities · \(cmdCount) commands"
+      )
+    }
+
     var body: some View {
-      NativeSection(model.L("内置宿主机 MCP 网关", "Built-in Host MCP Gateway")) {
-        HStack(spacing: 12) {
-          Image(systemName: "network")
-            .font(.system(size: 13.5, weight: .medium))
-            .foregroundStyle(NativePalette.accent)
-            .frame(width: 24, height: 24)
-            .background(
-              NativePalette.accentSubtle,
-              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            )
-
-          VStack(alignment: .leading, spacing: 2) {
-            Text(model.L("启用内置宿主机 MCP (devtools)", "Enable Built-in Host MCP (devtools)"))
-              .font(.callout.weight(.medium))
-              .foregroundStyle(NativePalette.textPrimary)
-            Text(
-              model.L(
-                "自动注入到 Claude Code 等沙箱代理，安全暴露宿主机结构化能力",
-                "Auto-injected for Claude Code and sandbox agents for structured host capabilities"
-              )
-            )
-            .font(.caption)
-            .foregroundStyle(NativePalette.textSecondary)
-          }
-
-          Spacer(minLength: 8)
-
-          Toggle(
-            "",
-            isOn: Binding(
-              get: { hostMCPEnabled },
-              set: {
-                hostMCPEnabled = $0
-                persistHostMCP(
-                  toast: $0
-                    ? model.L("已启用内置宿主机 MCP 网关", "Enabled Built-in Host MCP Gateway")
-                    : model.L("已关闭内置宿主机 MCP 网关", "Disabled Built-in Host MCP Gateway")
-                )
-              }
-            )
-          )
-          .toggleStyle(.switch)
-          .labelsHidden()
-        }
-        .padding(.horizontal, NativeMetrics.rowPadH)
-        .padding(.vertical, 10)
-
-        if hostMCPEnabled {
-          Divider()
-
-          hostMCPPacksSection
-
-          Divider()
-
-          NativeSettingRow(
-            model.L("自动放行只读工具", "Auto-Approve Read-Only Tools"),
-            subtitle: model.L(
-              "查询状态、日志与截图等只读调用无需弹窗即可执行",
-              "Allow read-only status, log, and inspection calls without prompting"
-            )
-          ) {
-            Toggle(
-              "",
-              isOn: Binding(
-                get: { hostMCPAutoApproveReadOnly },
-                set: {
-                  hostMCPAutoApproveReadOnly = $0
-                  persistHostMCP(
-                    toast: $0
-                      ? model.L("已开启只读工具自动放行", "Enabled read-only auto-approval")
-                      : model.L("已关闭只读工具自动放行", "Disabled read-only auto-approval")
-                  )
-                }
-              )
-            )
-            .toggleStyle(.switch)
-            .labelsHidden()
-          }
-
-          Divider()
-
-          NativeSettingRow(
-            model.L("写入工具审批策略", "Write Tool Approval Policy"),
-            subtitle: model.L(
-              "控制提交代码、修改状态等写入类调用的审批方式",
-              "Approval policy for mutating tools"
-            )
-          ) {
-            NativeSegmentedControl(
-              selection: Binding(
-                get: { hostMCPWriteApprovalPolicy },
-                set: {
-                  hostMCPWriteApprovalPolicy = $0
-                  persistHostMCP(
-                    toast: model.L("已更新 MCP 写入审批策略", "Updated Host MCP write approval policy")
-                  )
-                }
-              ),
-              options: [
-                .init(value: "ask", title: model.L("每次询问", "Ask")),
-                .init(value: "session", title: model.L("本会话允许", "Session")),
-                .init(value: "always", title: model.L("永久允许", "Always")),
-                .init(value: "deny", title: model.L("拒绝", "Deny")),
-              ]
-            )
-          }
-
-          Divider()
-
-          hostMCPRunCommandSection
-
-          Divider()
-
-          hostMCPQuickPresetsSection
-
-          Divider()
-
-          hostMCPExternalServersSection
-
-          Divider()
-
-          hostMCPCustomToolsSection
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        switch mode {
+        case .overview:
+          overviewContent
+        case .extensions:
+          extensionsContent
         }
       }
       .onAppear {
@@ -371,7 +352,7 @@
             hostMCPExternalServers.append(server)
             showAddExternalMCPSheet = false
             persistHostMCP(
-              toast: model.L("已添加外部 MCP：\(server.name)", "Added external MCP: \(server.name)")
+              toast: model.L("已添加外部 MCP：\(server.name)", "Added MCP: \(server.name)")
             )
           }
         )
@@ -385,73 +366,114 @@
             hostMCPCustomTools.append(tool)
             showAddCustomToolSheet = false
             persistHostMCP(
-              toast: model.L("已添加自定义工具：\(tool.name)", "Added custom tool: \(tool.name)")
+              toast: model.L("已添加自定义命令：\(tool.name)", "Added tool: \(tool.name)")
             )
           }
         )
       }
     }
 
-    // MARK: - Built-in Capability Packs
+    // MARK: - Tab 1: Overview (3-second comprehension)
 
     @ViewBuilder
-    private var hostMCPPacksSection: some View {
-      VStack(spacing: 0) {
-        HStack {
-          Text(model.L("能力包", "Capability Packs"))
-            .font(.caption.weight(.medium))
+    private var overviewContent: some View {
+      // 1. Plain-language intro + master switch
+      NativeSection {
+        HStack(alignment: .center, spacing: 14) {
+          PhosphorIcon(.linkSimple, size: 16)
+            .foregroundStyle(hostMCPEnabled ? NativePalette.accent : NativePalette.textTertiary)
+            .frame(width: 34, height: 34)
+            .background(
+              hostMCPEnabled ? NativePalette.accentSubtle : NativePalette.surfaceSubtle,
+              in: RoundedRectangle(cornerRadius: 8)
+            )
+
+          VStack(alignment: .leading, spacing: 3) {
+            Text(model.L("让沙箱里的 AI 安全借用 Mac 工具", "Let sandboxed AI use Mac tools safely"))
+              .font(.system(size: 14, weight: .semibold))
+              .foregroundStyle(NativePalette.textPrimary)
+            Text(
+              model.L(
+                "代码留在隔离环境，只放行下方开启的本机能力，修改类操作默认弹窗确认。",
+                "Code stays isolated. Only enabled Mac tools are exposed, and writes ask before running."
+              )
+            )
+            .font(.system(size: 12))
             .foregroundStyle(NativePalette.textSecondary)
-          Spacer()
-          Text("\(hostMCPPacks.count)/\(HostMCPPack.allCases.count)")
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(NativePalette.textTertiary)
+          }
+
+          Spacer(minLength: 12)
+
+          if hostMCPEnabled {
+            Text(activeSummaryText)
+              .font(.system(size: 11.5).monospacedDigit())
+              .foregroundStyle(NativePalette.textTertiary)
+          }
+
+          Toggle(
+            "",
+            isOn: Binding(
+              get: { hostMCPEnabled },
+              set: {
+                hostMCPEnabled = $0
+                persistHostMCP(
+                  toast: $0
+                    ? model.L("已开启宿主机 MCP", "Enabled Host MCP")
+                    : model.L("已关闭宿主机 MCP", "Disabled Host MCP")
+                )
+              }
+            )
+          )
+          .toggleStyle(.switch)
+          .labelsHidden()
         }
         .padding(.horizontal, NativeMetrics.rowPadH)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.vertical, 14)
+      }
 
-        ForEach(Array(HostMCPPack.allCases.enumerated()), id: \.element.rawValue) { idx, pack in
-          if idx > 0 {
-            Divider().padding(.leading, NativeMetrics.rowPadH)
+      if hostMCPEnabled {
+        // 2. Built-in capabilities as a clean 2x2 tile grid
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            Text(model.L("常用能力", "Built-in Capabilities"))
+              .font(.system(size: 12, weight: .medium))
+              .foregroundStyle(NativePalette.textSecondary)
+            Spacer()
+            Text(model.L("已开 \(hostMCPPacks.count)/\(HostMCPPack.allCases.count)", "\(hostMCPPacks.count)/\(HostMCPPack.allCases.count) active"))
+              .font(.system(size: 11.5).monospacedDigit())
+              .foregroundStyle(NativePalette.textTertiary)
           }
-          let packInfo = hostMCPPackDescription(pack)
-          let isEnabled = hostMCPPacks.contains(pack)
-          HStack(spacing: 12) {
-            Image(systemName: packInfo.icon)
-              .font(.system(size: 13, weight: .medium))
-              .foregroundStyle(isEnabled ? NativePalette.textPrimary : NativePalette.textTertiary)
-              .frame(width: 24, height: 24)
-              .background(
-                NativePalette.surfaceSubtle,
-                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-              )
+          .padding(.horizontal, 2)
 
-            VStack(alignment: .leading, spacing: 1.5) {
-              Text(pack.displayName)
-                .font(.callout.weight(.medium))
-                .foregroundStyle(NativePalette.textPrimary)
-              Text(packInfo.subtitle)
-                .font(.caption)
-                .foregroundStyle(NativePalette.textSecondary)
-                .lineLimit(1)
+          LazyVGrid(
+            columns: [
+              GridItem(.flexible(), spacing: 10),
+              GridItem(.flexible(), spacing: 10),
+            ],
+            spacing: 10
+          ) {
+            ForEach(HostMCPPack.allCases, id: \.rawValue) { pack in
+              capabilityTile(pack)
             }
+          }
+        }
 
-            Spacer(minLength: 8)
-
+        // 3. Approval policy (2 compact rows)
+        NativeSection(model.L("审批规则", "Approval")) {
+          NativeSettingRow(
+            model.L("查看类操作免确认", "Auto-allow read-only"),
+            subtitle: model.L("查状态、看日志、截屏直接执行", "Status checks, logs, and screenshots run without prompts")
+          ) {
             Toggle(
               "",
               isOn: Binding(
-                get: { isEnabled },
-                set: { enabled in
-                  if enabled {
-                    hostMCPPacks.insert(pack)
-                  } else {
-                    hostMCPPacks.remove(pack)
-                  }
+                get: { hostMCPAutoApproveReadOnly },
+                set: {
+                  hostMCPAutoApproveReadOnly = $0
                   persistHostMCP(
-                    toast: enabled
-                      ? model.L("已启用 \(pack.displayName) 能力包", "Enabled \(pack.displayName) pack")
-                      : model.L("已关闭 \(pack.displayName) 能力包", "Disabled \(pack.displayName) pack")
+                    toast: $0
+                      ? model.L("已开启查看类操作免确认", "Enabled read-only auto-allow")
+                      : model.L("已改为所有操作均需确认", "All calls will now ask")
                   )
                 }
               )
@@ -459,38 +481,476 @@
             .toggleStyle(.switch)
             .labelsHidden()
           }
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.vertical, 8)
+
+          Divider()
+
+          NativeSettingRow(
+            model.L("修改类操作", "Write & run actions"),
+            subtitle: model.L("推送代码、装包、执行命令时的处理方式", "How pushes, installs, and commands are approved")
+          ) {
+            NativeSegmentedControl(
+              selection: Binding(
+                get: { hostMCPWriteApprovalPolicy },
+                set: {
+                  hostMCPWriteApprovalPolicy = $0
+                  persistHostMCP(
+                    toast: model.L("已更新审批规则", "Updated approval policy")
+                  )
+                }
+              ),
+              options: [
+                .init(value: "ask", title: model.L("每次询问", "Ask")),
+                .init(value: "session", title: model.L("本次会话", "Session")),
+                .init(value: "always", title: model.L("总是允许", "Always")),
+                .init(value: "deny", title: model.L("全部拒绝", "Deny")),
+              ]
+            )
+          }
         }
       }
     }
 
-    // MARK: - Allowlisted CLI Runner (run_command)
+    private func capabilityTile(_ pack: HostMCPPack) -> some View {
+      let meta = packMeta(pack)
+      let isEnabled = hostMCPPacks.contains(pack)
+
+      return HStack(alignment: .center, spacing: 12) {
+        Image(systemName: meta.icon)
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(isEnabled ? NativePalette.accent : NativePalette.textTertiary)
+          .frame(width: 28, height: 28)
+          .background(
+            isEnabled ? NativePalette.accentSubtle : NativePalette.surfaceSubtle,
+            in: RoundedRectangle(cornerRadius: 6)
+          )
+
+        VStack(alignment: .leading, spacing: 2) {
+          Text(meta.title)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(NativePalette.textPrimary)
+          Text(meta.subtitle)
+            .font(.system(size: 11.5))
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+        }
+
+        Spacer(minLength: 6)
+
+        Toggle(
+          "",
+          isOn: Binding(
+            get: { isEnabled },
+            set: { enabled in
+              setPack(pack, enabled: enabled)
+            }
+          )
+        )
+        .toggleStyle(.switch)
+        .labelsHidden()
+      }
+      .padding(.horizontal, 14)
+      .padding(.vertical, 12)
+      .background(
+        NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(
+            isEnabled ? NativePalette.accent.opacity(0.28) : NativePalette.border,
+            lineWidth: 1
+          )
+      )
+      .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .onTapGesture {
+        setPack(pack, enabled: !isEnabled)
+      }
+    }
+
+    private func setPack(_ pack: HostMCPPack, enabled: Bool) {
+      if enabled {
+        hostMCPPacks.insert(pack)
+      } else {
+        hostMCPPacks.remove(pack)
+      }
+      let title = packMeta(pack).title
+      persistHostMCP(
+        toast: enabled
+          ? model.L("已开启 \(title)", "Enabled \(title)")
+          : model.L("已关闭 \(title)", "Disabled \(title)")
+      )
+    }
+
+    private func packMeta(_ pack: HostMCPPack) -> (icon: String, title: String, subtitle: String) {
+      switch pack {
+      case .git:
+        return (
+          "arrow.triangle.branch",
+          model.L("Git 与 PR", "Git & PRs"),
+          model.L("推送、拉取与签名提交", "Push, pull, and signed commits")
+        )
+      case .xcode:
+        return (
+          "hammer",
+          model.L("Xcode 与模拟器", "Xcode & Simulators"),
+          model.L("构建项目、跑测试与截屏", "Builds, tests, and simulator shots")
+        )
+      case .device:
+        return (
+          "iphone",
+          model.L("真机调试", "Physical Devices"),
+          model.L("装包、启动、拉取文件与日志", "Install, launch, copy files, and logs")
+        )
+      case .browser:
+        return (
+          "safari",
+          model.L("浏览器", "Browser"),
+          model.L("打开网页、查标签与截屏", "Open URLs, list tabs, and capture")
+        )
+      }
+    }
+
+    // MARK: - Tab 2: Extensions & Commands (Merged & Quiet)
 
     @ViewBuilder
-    private var hostMCPRunCommandSection: some View {
-      VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 12) {
-          Image(systemName: "terminal")
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(hostMCPAllowRunCommand ? NativePalette.enji : NativePalette.textTertiary)
-            .frame(width: 24, height: 24)
-            .background(
-              hostMCPAllowRunCommand ? NativePalette.enji.opacity(0.11) : NativePalette.surfaceSubtle,
-              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            )
-
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-              Text(model.L("受控命令行白名单", "Allowlisted CLI Runner"))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(NativePalette.textPrimary)
-              NativeBadge(text: "run_command", color: NativePalette.enji)
-            }
+    private var extensionsContent: some View {
+      if !hostMCPEnabled {
+        NativeSection {
+          HStack(spacing: 12) {
             Text(
               model.L(
-                "无 Shell 直调白名单工具，按子命令前缀审批，自动拦截 bash/sh/python/osascript 等解释器",
-                "Direct shell-free execution of allowlisted CLIs with subcommand-prefix approval; shells and interpreters are blocked"
+                "宿主机 MCP 当前已关闭，请先在「基础设置」里开启总开关。",
+                "Host MCP is off. Enable it in Overview to configure extensions."
+              )
+            )
+            .font(.callout)
+            .foregroundStyle(NativePalette.textSecondary)
+            Spacer()
+            Button(model.L("去开启", "Go to Overview")) {
+              model.hostMCPTab = .overview
+            }
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 12)
+        }
+      } else {
+        // Card 1: Presets + Unified External/Custom Integrations
+        NativeSection(model.L("插件与扩展", "Plugins & Extensions")) {
+          // 3 compact 1-click presets in a single row grid
+          VStack(alignment: .leading, spacing: 8) {
+            Text(model.L("推荐扩展", "Recommended"))
+              .font(.caption.weight(.medium))
+              .foregroundStyle(NativePalette.textSecondary)
+
+            LazyVGrid(
+              columns: [
+                GridItem(.flexible(), spacing: 8),
+                GridItem(.flexible(), spacing: 8),
+                GridItem(.flexible(), spacing: 8),
+              ],
+              spacing: 8
+            ) {
+              presetCard(
+                icon: "rectangle.split.2x1",
+                title: "terminal-browser",
+                subtitle: model.L("终端分屏浏览器", "Split-pane browser"),
+                isOn: Binding(
+                  get: { isTerminalBrowserPresetEnabled },
+                  set: { toggleTerminalBrowserPreset($0) }
+                )
+              )
+
+              presetCard(
+                icon: "globe",
+                title: "Chrome DevTools",
+                subtitle: model.L("网页控制台与网络", "Console & network"),
+                isOn: Binding(
+                  get: { isChromeDevToolsPresetEnabled },
+                  set: {
+                    toggleExternalServerPreset(
+                      server: HostMCPExtensionPresetCatalog.chromeDevToolsServer(),
+                      displayName: "Chrome DevTools",
+                      enable: $0
+                    )
+                  }
+                )
+              )
+
+              presetCard(
+                icon: "hammer.circle",
+                title: "Xcode IDE",
+                subtitle: model.L("官方 Xcode MCP 桥", "Official Xcode bridge"),
+                isOn: Binding(
+                  get: { isXcodeIDEPresetEnabled },
+                  set: {
+                    toggleExternalServerPreset(
+                      server: HostMCPExtensionPresetCatalog.xcodeIDEServer(),
+                      displayName: "Xcode IDE",
+                      enable: $0
+                    )
+                  }
+                )
+              )
+            }
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 12)
+
+          Divider()
+
+          // Unified list of all configured external MCP servers + custom CLI tools
+          unifiedCustomIntegrationsList
+        }
+
+        // Card 2: Allowlisted CLI Runner (run_command)
+        runCommandAllowlistCard
+      }
+    }
+
+    private func presetCard(
+      icon: String,
+      title: String,
+      subtitle: String,
+      isOn: Binding<Bool>
+    ) -> some View {
+      let active = isOn.wrappedValue
+      return VStack(alignment: .leading, spacing: 8) {
+        HStack {
+          Image(systemName: icon)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(active ? NativePalette.accent : NativePalette.textTertiary)
+          Spacer()
+          Toggle("", isOn: isOn)
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .labelsHidden()
+        }
+
+        VStack(alignment: .leading, spacing: 2) {
+          Text(title)
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+          Text(subtitle)
+            .font(.system(size: 11))
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+        }
+      }
+      .padding(10)
+      .background(
+        active ? NativePalette.accentSubtle.opacity(0.45) : NativePalette.surfaceSubtle,
+        in: RoundedRectangle(cornerRadius: 7)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 7)
+          .strokeBorder(
+            active ? NativePalette.accent.opacity(0.35) : NativePalette.border,
+            lineWidth: 1
+          )
+      )
+    }
+
+    private var unifiedCustomIntegrationsList: some View {
+      let totalCount = hostMCPExternalServers.count + hostMCPCustomTools.count
+      return VStack(spacing: 0) {
+        HStack(spacing: 8) {
+          Text(model.L("已接入服务与工具", "Connected Services & Tools"))
+            .font(.caption.weight(.medium))
+            .foregroundStyle(NativePalette.textSecondary)
+          if totalCount > 0 {
+            Text("\(totalCount)")
+              .font(.caption2.monospacedDigit())
+              .foregroundStyle(NativePalette.textTertiary)
+          }
+          Spacer()
+
+          Button {
+            showAddExternalMCPSheet = true
+          } label: {
+            HStack(spacing: 4) {
+              PhosphorIcon(.plus, size: 10)
+              Text(model.L("外部 MCP", "External MCP"))
+            }
+          }
+          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+
+          Button {
+            showAddCustomToolSheet = true
+          } label: {
+            HStack(spacing: 4) {
+              PhosphorIcon(.plus, size: 10)
+              Text(model.L("自定义命令", "Custom CLI"))
+            }
+          }
+          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+        }
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .padding(.top, 10)
+        .padding(.bottom, totalCount == 0 ? 4 : 6)
+
+        if totalCount == 0 {
+          Text(
+            model.L(
+              "未添加额外扩展。点上方一键开关或右上角按钮即可接入其他本机 MCP 和命令。",
+              "No extensions added yet. Enable a preset above or add a custom MCP or CLI."
+            )
+          )
+          .font(.caption)
+          .foregroundStyle(NativePalette.textTertiary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.bottom, 12)
+        } else {
+          // External MCP Servers
+          ForEach(Array(hostMCPExternalServers.enumerated()), id: \.offset) { idx, server in
+            if idx > 0 {
+              Divider().padding(.leading, NativeMetrics.rowPadH)
+            }
+            let preview = externalServerPreview(server)
+            let isEnabled = server.effectiveEnabled
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                  Text(server.name)
+                    .font(.caption.monospaced().weight(.semibold))
+                    .foregroundStyle(isEnabled ? NativePalette.textPrimary : NativePalette.textTertiary)
+                  NativeBadge(
+                    text: server.transport == .stdio ? "MCP" : "HTTP",
+                    color: NativePalette.accent
+                  )
+                }
+                if !preview.isEmpty {
+                  Text(preview)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+              }
+
+              Spacer(minLength: 8)
+
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { isEnabled },
+                  set: { enabled in
+                    guard hostMCPExternalServers.indices.contains(idx) else { return }
+                    hostMCPExternalServers[idx].enabled = enabled
+                    persistHostMCP(
+                      toast: enabled
+                        ? model.L("已启用 \(server.name)", "Enabled \(server.name)")
+                        : model.L("已暂停 \(server.name)", "Paused \(server.name)")
+                    )
+                  }
+                )
+              )
+              .toggleStyle(.switch)
+              .controlSize(.small)
+              .labelsHidden()
+
+              Button {
+                guard hostMCPExternalServers.indices.contains(idx) else { return }
+                let removed = hostMCPExternalServers.remove(at: idx)
+                persistHostMCP(
+                  toast: model.L("已移除 \(removed.name)", "Removed \(removed.name)")
+                )
+              } label: {
+                PhosphorIcon(.trash, size: 12)
+              }
+              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+              .help(model.L("移除", "Remove"))
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 8)
+            .opacity(isEnabled ? 1.0 : 0.65)
+          }
+
+          // Custom CLI Tools
+          ForEach(Array(hostMCPCustomTools.enumerated()), id: \.offset) { idx, tool in
+            if idx > 0 || !hostMCPExternalServers.isEmpty {
+              Divider().padding(.leading, NativeMetrics.rowPadH)
+            }
+            let preview = customToolPreview(tool)
+            let isEnabled = tool.effectiveEnabled
+            HStack(spacing: 10) {
+              VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                  Text(tool.name)
+                    .font(.caption.monospaced().weight(.semibold))
+                    .foregroundStyle(isEnabled ? NativePalette.textPrimary : NativePalette.textTertiary)
+                  NativeBadge(text: "CLI", color: NativePalette.enji)
+                  if tool.effectiveGroup != "custom" {
+                    Text(tool.effectiveGroup)
+                      .font(.caption2)
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
+                if !preview.isEmpty {
+                  Text(preview)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(NativePalette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+              }
+
+              Spacer(minLength: 8)
+
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { isEnabled },
+                  set: { enabled in
+                    guard hostMCPCustomTools.indices.contains(idx) else { return }
+                    hostMCPCustomTools[idx].enabled = enabled
+                    persistHostMCP(
+                      toast: enabled
+                        ? model.L("已启用 \(tool.name)", "Enabled \(tool.name)")
+                        : model.L("已暂停 \(tool.name)", "Paused \(tool.name)")
+                    )
+                  }
+                )
+              )
+              .toggleStyle(.switch)
+              .controlSize(.small)
+              .labelsHidden()
+
+              Button {
+                guard hostMCPCustomTools.indices.contains(idx) else { return }
+                let removed = hostMCPCustomTools.remove(at: idx)
+                persistHostMCP(
+                  toast: model.L("已移除 \(removed.name)", "Removed \(removed.name)")
+                )
+              } label: {
+                PhosphorIcon(.trash, size: 12)
+              }
+              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+              .help(model.L("移除", "Remove"))
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 8)
+            .opacity(isEnabled ? 1.0 : 0.65)
+          }
+        }
+      }
+    }
+
+    // MARK: - Card 2: Allowlisted CLI Runner (run_command)
+
+    private var runCommandAllowlistCard: some View {
+      NativeSection(model.L("命令行白名单", "Command Allowlist")) {
+        HStack(spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(model.L("允许直接调用白名单命令", "Allow listed CLI commands"))
+              .font(.callout.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+            Text(
+              model.L(
+                "按子命令单独确认，自动拦截 bash、python 等脚本解释器。",
+                "Approved per subcommand. Shells and script interpreters are blocked."
               )
             )
             .font(.caption)
@@ -507,8 +967,8 @@
                 hostMCPAllowRunCommand = $0
                 persistHostMCP(
                   toast: $0
-                    ? model.L("已开启受控命令行 (run_command)", "Enabled allowlisted CLI runner (run_command)")
-                    : model.L("已关闭受控命令行 (run_command)", "Disabled allowlisted CLI runner (run_command)")
+                    ? model.L("已开启命令行白名单", "Enabled command allowlist")
+                    : model.L("已关闭命令行白名单", "Disabled command allowlist")
                 )
               }
             )
@@ -520,31 +980,13 @@
         .padding(.vertical, 10)
 
         if hostMCPAllowRunCommand {
-          VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-              Text(model.L("已放行命令", "Allowed Commands"))
-                .font(.caption.weight(.medium))
-                .foregroundStyle(NativePalette.textSecondary)
-              Text("\(hostMCPAllowedCommands.count)")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(NativePalette.textTertiary)
-              Spacer()
-              Button(model.L("恢复默认", "Reset Defaults")) {
-                resetAllowedCommandsToDefaults()
-              }
-              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-              .disabled(isDefaultAllowedCommands)
-            }
+          Divider()
 
+          VStack(alignment: .leading, spacing: 10) {
             if hostMCPAllowedCommands.isEmpty {
-              Text(
-                model.L(
-                  "当前白名单为空，所有 run_command 调用都将被拒绝。",
-                  "Allowlist is empty; all run_command calls will be denied."
-                )
-              )
-              .font(.caption)
-              .foregroundStyle(NativePalette.textTertiary)
+              Text(model.L("白名单为空，所有命令都会被拒绝。", "Allowlist is empty. All commands are blocked."))
+                .font(.caption)
+                .foregroundStyle(NativePalette.textTertiary)
             } else {
               FlowTokenWrap(spacing: 6) {
                 ForEach(hostMCPAllowedCommands, id: \.self) { cmd in
@@ -557,20 +999,15 @@
             VStack(alignment: .leading, spacing: 5) {
               HStack(spacing: 8) {
                 NativeTextField(
-                  model.L("输入命令名，如 flutter、pod…", "Add executable, e.g. flutter, pod…"),
+                  model.L("输入命令名，如 flutter、pod…", "Add command, e.g. flutter, pod…"),
                   text: $newAllowedCommandDraft,
                   monospaced: true
                 ) {
                   commitNewAllowedCommand()
                 }
 
-                Button {
+                Button(model.L("添加", "Add")) {
                   commitNewAllowedCommand()
-                } label: {
-                  HStack(spacing: 4) {
-                    PhosphorIcon(.plus, size: 11)
-                    Text(model.L("添加", "Add"))
-                  }
                 }
                 .buttonStyle(NativeSecondaryButtonStyle(compact: true))
                 .disabled(!canAddAllowedCommand)
@@ -588,23 +1025,48 @@
               }
             }
 
-            if !availableSuggestedCommands.isEmpty {
-              VStack(alignment: .leading, spacing: 6) {
-                Text(model.L("快捷添加常用工具", "Suggested Tools"))
-                  .font(.caption2.weight(.medium))
-                  .foregroundStyle(NativePalette.textTertiary)
-
-                FlowTokenWrap(spacing: 6) {
-                  ForEach(availableSuggestedCommands, id: \.self) { cmd in
-                    suggestedCommandChip(cmd)
+            HStack(spacing: 10) {
+              if !availableSuggestedCommands.isEmpty {
+                Button {
+                  withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    showSuggestedCommands.toggle()
+                  }
+                } label: {
+                  HStack(spacing: 4) {
+                    Text(
+                      model.L(
+                        "常用工具 (\(availableSuggestedCommands.count))",
+                        "Suggestions (\(availableSuggestedCommands.count))"
+                      )
+                    )
+                    Image(systemName: showSuggestedCommands ? "chevron.up" : "chevron.down")
+                      .font(.system(size: 9.5, weight: .semibold))
                   }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(NativeRowActionButtonStyle(subtle: true))
               }
+
+              Spacer()
+
+              if !isDefaultAllowedCommands {
+                Button(model.L("恢复默认", "Reset Defaults")) {
+                  resetAllowedCommandsToDefaults()
+                }
+                .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+              }
+            }
+
+            if showSuggestedCommands && !availableSuggestedCommands.isEmpty {
+              FlowTokenWrap(spacing: 6) {
+                ForEach(availableSuggestedCommands, id: \.self) { cmd in
+                  suggestedCommandChip(cmd)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
             }
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.bottom, 12)
+          .padding(.vertical, 12)
         }
       }
     }
@@ -625,7 +1087,7 @@
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(model.L("移出白名单", "Remove from allowlist"))
+        .help(model.L("移出白名单", "Remove"))
       }
       .padding(.leading, 8)
       .padding(.trailing, 5)
@@ -665,8 +1127,9 @@
       }
       .buttonStyle(NativeScalePressButtonStyle())
       .focusEffectDisabled()
-      .help(model.L("将 \(command) 加入白名单", "Add \(command) to allowlist"))
     }
+
+    // MARK: - Actions & Persistence
 
     private func commitNewAllowedCommand() {
       guard case .valid(let valid) = commandDraftValidation else { return }
@@ -681,9 +1144,7 @@
       NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
         hostMCPAllowedCommands.append(valid)
       }
-      persistHostMCP(
-        toast: model.L("已放行命令：\(valid)", "Allowed command: \(valid)")
-      )
+      persistHostMCP(toast: model.L("已放行 \(valid)", "Allowed \(valid)"))
     }
 
     private func removeAllowedCommand(_ command: String) {
@@ -691,9 +1152,7 @@
       NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
         hostMCPAllowedCommands.removeAll { $0 == command }
       }
-      persistHostMCP(
-        toast: model.L("已移出白名单：\(command)", "Removed command: \(command)")
-      )
+      persistHostMCP(toast: model.L("已移出 \(command)", "Removed \(command)"))
     }
 
     private func resetAllowedCommandsToDefaults() {
@@ -702,417 +1161,15 @@
         hostMCPAllowedCommands = HostMCPCommandPolicy.defaultAllowedCommands
       }
       newAllowedCommandDraft = ""
-      persistHostMCP(
-        toast: model.L("已恢复默认命令白名单", "Reset command allowlist to defaults")
-      )
-    }
-
-    // MARK: - Quick Extension Presets
-
-    private var isTerminalBrowserPresetEnabled: Bool {
-      hostMCPCustomTools.contains { $0.group == HostMCPExtensionPresetCatalog.terminalBrowserGroup }
-    }
-
-    private var isChromeDevToolsPresetEnabled: Bool {
-      hostMCPExternalServers.contains { $0.name == "chrome_devtools" }
-    }
-
-    private var isXcodeIDEPresetEnabled: Bool {
-      hostMCPExternalServers.contains { $0.name == "xcode_ide" }
-    }
-
-    private var enabledExtensionPresetCount: Int {
-      (isTerminalBrowserPresetEnabled ? 1 : 0)
-        + (isChromeDevToolsPresetEnabled ? 1 : 0)
-        + (isXcodeIDEPresetEnabled ? 1 : 0)
-    }
-
-    @ViewBuilder
-    private var hostMCPQuickPresetsSection: some View {
-      VStack(spacing: 0) {
-        HStack {
-          Text(model.L("快捷扩展预设", "Quick Extension Presets"))
-            .font(.caption.weight(.medium))
-            .foregroundStyle(NativePalette.textSecondary)
-          Spacer()
-          Text("\(enabledExtensionPresetCount)/3")
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(NativePalette.textTertiary)
-        }
-        .padding(.horizontal, NativeMetrics.rowPadH)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-
-        hostMCPPresetRow(
-          icon: "rectangle.split.2x1",
-          title: "terminal-browser",
-          subtitle: model.L(
-            "分屏浏览器与页面交互（4 个受控 CLI 工具，自动屏蔽 shutdown / 清缓存）",
-            "Split terminal browser & page actions (4 guarded CLI tools)"
-          ),
-          isOn: Binding(
-            get: { isTerminalBrowserPresetEnabled },
-            set: { toggleTerminalBrowserPreset($0) }
-          )
-        )
-
-        Divider().padding(.leading, NativeMetrics.rowPadH)
-
-        hostMCPPresetRow(
-          icon: "globe",
-          title: "Chrome DevTools MCP",
-          subtitle: model.L(
-            "npx -y chrome-devtools-mcp@latest · 深度网页调试/网络/控制台",
-            "Full browser automation, console & network inspection"
-          ),
-          isOn: Binding(
-            get: { isChromeDevToolsPresetEnabled },
-            set: {
-              toggleExternalServerPreset(
-                server: HostMCPExtensionPresetCatalog.chromeDevToolsServer(),
-                displayName: "Chrome DevTools MCP",
-                enable: $0
-              )
-            }
-          )
-        )
-
-        Divider().padding(.leading, NativeMetrics.rowPadH)
-
-        hostMCPPresetRow(
-          icon: "hammer.circle",
-          title: "Xcode IDE (mcpbridge)",
-          subtitle: model.L(
-            "xcrun mcpbridge · 桥接 Xcode 官方 IDE MCP 能力",
-            "Bridge official Xcode IDE MCP capabilities"
-          ),
-          isOn: Binding(
-            get: { isXcodeIDEPresetEnabled },
-            set: {
-              toggleExternalServerPreset(
-                server: HostMCPExtensionPresetCatalog.xcodeIDEServer(),
-                displayName: "Xcode IDE (mcpbridge)",
-                enable: $0
-              )
-            }
-          )
-        )
-      }
-    }
-
-    private func hostMCPPresetRow(
-      icon: String,
-      title: String,
-      subtitle: String,
-      isOn: Binding<Bool>
-    ) -> some View {
-      HStack(spacing: 12) {
-        Image(systemName: icon)
-          .font(.system(size: 13, weight: .medium))
-          .foregroundStyle(isOn.wrappedValue ? NativePalette.accent : NativePalette.textTertiary)
-          .frame(width: 24, height: 24)
-          .background(
-            isOn.wrappedValue ? NativePalette.accentSubtle : NativePalette.surfaceSubtle,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-          )
-
-        VStack(alignment: .leading, spacing: 1.5) {
-          Text(title)
-            .font(.callout.weight(.medium))
-            .foregroundStyle(NativePalette.textPrimary)
-          Text(subtitle)
-            .font(.caption)
-            .foregroundStyle(NativePalette.textSecondary)
-            .lineLimit(2)
-        }
-
-        Spacer(minLength: 8)
-
-        Toggle("", isOn: isOn)
-          .toggleStyle(.switch)
-          .labelsHidden()
-      }
-      .padding(.horizontal, NativeMetrics.rowPadH)
-      .padding(.vertical, 8)
-    }
-
-    // MARK: - External MCP Servers
-
-    @ViewBuilder
-    private var hostMCPExternalServersSection: some View {
-      VStack(spacing: 0) {
-        HStack(spacing: 8) {
-          Text(model.L("外部宿主机 MCP 聚合", "External MCP Servers"))
-            .font(.caption.weight(.medium))
-            .foregroundStyle(NativePalette.textSecondary)
-          if !hostMCPExternalServers.isEmpty {
-            Text("\(hostMCPExternalServers.count)")
-              .font(.caption2.monospacedDigit())
-              .foregroundStyle(NativePalette.textTertiary)
-          }
-          Spacer()
-          Button {
-            showAddExternalMCPSheet = true
-          } label: {
-            HStack(spacing: 4) {
-              PhosphorIcon(.plus, size: 11)
-              Text(model.L("添加", "Add"))
-            }
-          }
-          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-        }
-        .padding(.horizontal, NativeMetrics.rowPadH)
-        .padding(.top, 8)
-        .padding(.bottom, hostMCPExternalServers.isEmpty ? 6 : 4)
-
-        if hostMCPExternalServers.isEmpty {
-          Text(
-            model.L(
-              "暂无外部 MCP 服务器，可开启上方预设或手动添加 stdio / HTTP 服务器。",
-              "No external MCP servers configured. Enable a preset above or add a stdio/HTTP server."
-            )
-          )
-          .font(.caption)
-          .foregroundStyle(NativePalette.textTertiary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.bottom, 10)
-        } else {
-          ForEach(Array(hostMCPExternalServers.enumerated()), id: \.offset) { idx, server in
-            if idx > 0 {
-              Divider().padding(.leading, NativeMetrics.rowPadH)
-            }
-            let preview = externalServerPreview(server)
-            let isEnabled = server.effectiveEnabled
-            HStack(spacing: 10) {
-              VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                  Text(server.name)
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(isEnabled ? NativePalette.textPrimary : NativePalette.textTertiary)
-                    .lineLimit(1)
-                  NativeBadge(
-                    text: server.transport == .stdio ? "STDIO" : "HTTP",
-                    color: server.transport == .stdio ? NativePalette.accent : NativePalette.info
-                  )
-                  if server.requireApprovalForAll == true {
-                    NativeBadge(
-                      text: model.L("全部审批", "Approval"),
-                      color: NativePalette.warning
-                    )
-                  }
-                }
-                if !preview.isEmpty {
-                  Text(preview)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(NativePalette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(preview)
-                }
-              }
-
-              Spacer(minLength: 8)
-
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { isEnabled },
-                  set: { enabled in
-                    guard hostMCPExternalServers.indices.contains(idx) else { return }
-                    hostMCPExternalServers[idx].enabled = enabled
-                    persistHostMCP(
-                      toast: enabled
-                        ? model.L("已启用外部 MCP：\(server.name)", "Enabled external MCP: \(server.name)")
-                        : model.L("已暂停外部 MCP：\(server.name)", "Disabled external MCP: \(server.name)")
-                    )
-                  }
-                )
-              )
-              .toggleStyle(.switch)
-              .labelsHidden()
-
-              Button {
-                guard hostMCPExternalServers.indices.contains(idx) else { return }
-                let removed = hostMCPExternalServers.remove(at: idx)
-                persistHostMCP(
-                  toast: model.L("已移除外部 MCP：\(removed.name)", "Removed external MCP: \(removed.name)")
-                )
-              } label: {
-                PhosphorIcon(.trash, size: 12)
-              }
-              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-              .help(model.L("移除服务器", "Remove server"))
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 8)
-            .opacity(isEnabled ? 1.0 : 0.72)
-          }
-        }
-      }
-    }
-
-    // MARK: - Custom CLI Tools
-
-    @ViewBuilder
-    private var hostMCPCustomToolsSection: some View {
-      VStack(spacing: 0) {
-        HStack(spacing: 8) {
-          Text(model.L("自定义 CLI 工具", "Custom CLI Tools"))
-            .font(.caption.weight(.medium))
-            .foregroundStyle(NativePalette.textSecondary)
-          if !hostMCPCustomTools.isEmpty {
-            Text("\(hostMCPCustomTools.count)")
-              .font(.caption2.monospacedDigit())
-              .foregroundStyle(NativePalette.textTertiary)
-          }
-          Spacer()
-          Button {
-            showAddCustomToolSheet = true
-          } label: {
-            HStack(spacing: 4) {
-              PhosphorIcon(.plus, size: 11)
-              Text(model.L("添加", "Add"))
-            }
-          }
-          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-        }
-        .padding(.horizontal, NativeMetrics.rowPadH)
-        .padding(.top, 8)
-        .padding(.bottom, hostMCPCustomTools.isEmpty ? 6 : 4)
-
-        if hostMCPCustomTools.isEmpty {
-          Text(
-            model.L(
-              "暂无自定义 CLI 工具，可开启上方 terminal-browser 预设或手动声明受控命令。",
-              "No custom CLI tools configured. Enable terminal-browser above or declare a guarded command."
-            )
-          )
-          .font(.caption)
-          .foregroundStyle(NativePalette.textTertiary)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.bottom, 10)
-        } else {
-          ForEach(Array(hostMCPCustomTools.enumerated()), id: \.offset) { idx, tool in
-            if idx > 0 {
-              Divider().padding(.leading, NativeMetrics.rowPadH)
-            }
-            let preview = customToolPreview(tool)
-            let isEnabled = tool.effectiveEnabled
-            let isReadOnly = tool.readOnly ?? false
-            HStack(spacing: 10) {
-              VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                  Text(tool.name)
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(isEnabled ? NativePalette.textPrimary : NativePalette.textTertiary)
-                    .lineLimit(1)
-                  NativeBadge(
-                    text: tool.effectiveGroup,
-                    color: customToolGroupColor(tool.effectiveGroup)
-                  )
-                  NativeBadge(
-                    text: isReadOnly ? model.L("只读", "Read-only") : model.L("写入", "Write"),
-                    color: isReadOnly ? NativePalette.info : NativePalette.warning
-                  )
-                }
-                if !preview.isEmpty {
-                  Text(preview)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(NativePalette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(tool.description.isEmpty ? preview : "\(preview)\n\(tool.description)")
-                }
-              }
-
-              Spacer(minLength: 8)
-
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { isEnabled },
-                  set: { enabled in
-                    guard hostMCPCustomTools.indices.contains(idx) else { return }
-                    hostMCPCustomTools[idx].enabled = enabled
-                    persistHostMCP(
-                      toast: enabled
-                        ? model.L("已启用工具：\(tool.name)", "Enabled tool: \(tool.name)")
-                        : model.L("已暂停工具：\(tool.name)", "Disabled tool: \(tool.name)")
-                    )
-                  }
-                )
-              )
-              .toggleStyle(.switch)
-              .labelsHidden()
-
-              Button {
-                guard hostMCPCustomTools.indices.contains(idx) else { return }
-                let removed = hostMCPCustomTools.remove(at: idx)
-                persistHostMCP(
-                  toast: model.L("已移除工具：\(removed.name)", "Removed tool: \(removed.name)")
-                )
-              } label: {
-                PhosphorIcon(.trash, size: 12)
-              }
-              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-              .help(model.L("移除工具", "Remove tool"))
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 8)
-            .opacity(isEnabled ? 1.0 : 0.72)
-          }
-        }
-      }
-    }
-
-    // MARK: - Persistence & Helpers
-
-    private func loadFromModel() {
-      let mcp = model.project?.settings.agent?.hostMCP
-      hostMCPEnabled = mcp?.effectiveEnabled ?? true
-      hostMCPPacks = Set(mcp?.effectivePacks ?? HostMCPPack.allCases)
-      hostMCPAutoApproveReadOnly = mcp?.effectiveAutoApproveReadOnly ?? true
-      let rawWritePolicy = mcp?.writeApprovalPolicy ?? "ask"
-      hostMCPWriteApprovalPolicy =
-        ["ask", "session", "always", "deny"].contains(rawWritePolicy) ? rawWritePolicy : "ask"
-      hostMCPAllowRunCommand = mcp?.effectiveAllowRunCommand ?? true
-      hostMCPAllowedCommands = mcp?.effectiveAllowedCommands ?? HostMCPCommandPolicy.defaultAllowedCommands
-      hostMCPExternalServers = mcp?.externalServers ?? []
-      hostMCPCustomTools = mcp?.customTools ?? []
-    }
-
-    private func hostMCPPackDescription(_ pack: HostMCPPack) -> (icon: String, subtitle: String) {
-      switch pack {
-      case .git:
-        return (
-          "arrow.triangle.branch",
-          model.L("仓库状态、diff、日志、分支与提交操作", "Repository status, diff, log, branches & commits")
-        )
-      case .xcode:
-        return (
-          "hammer",
-          model.L("Scheme 发现、xcodebuild 构建与测试", "Scheme discovery, xcodebuild builds & tests")
-        )
-      case .device:
-        return (
-          "iphone",
-          model.L("iOS 模拟器与真机控制、日志与截图", "iOS simulator & device control, logs & screenshots")
-        )
-      case .browser:
-        return (
-          "safari",
-          model.L("宿主机浏览器页面操作、检查与截图", "Host browser automation, inspection & screenshots")
-        )
-      }
+      persistHostMCP(toast: model.L("已恢复默认白名单", "Reset allowlist"))
     }
 
     private func toggleTerminalBrowserPreset(_ enable: Bool) {
       if enable {
         var next = hostMCPCustomTools
         var existingNames = Set(next.map(\.name))
-        for tool in HostMCPExtensionPresetCatalog.terminalBrowserTools() where !existingNames.contains(tool.name) {
+        for tool in HostMCPExtensionPresetCatalog.terminalBrowserTools()
+        where !existingNames.contains(tool.name) {
           next.append(tool)
           existingNames.insert(tool.name)
         }
@@ -1122,8 +1179,8 @@
       }
       persistHostMCP(
         toast: enable
-          ? model.L("已启用 terminal-browser 扩展预设", "Enabled terminal-browser preset")
-          : model.L("已关闭 terminal-browser 扩展预设", "Disabled terminal-browser preset")
+          ? model.L("已开启 terminal-browser", "Enabled terminal-browser")
+          : model.L("已关闭 terminal-browser", "Disabled terminal-browser")
       )
     }
 
@@ -1141,7 +1198,7 @@
       }
       persistHostMCP(
         toast: enable
-          ? model.L("已启用 \(displayName)", "Enabled \(displayName)")
+          ? model.L("已开启 \(displayName)", "Enabled \(displayName)")
           : model.L("已关闭 \(displayName)", "Disabled \(displayName)")
       )
     }
@@ -1164,15 +1221,18 @@
         .joined(separator: " ")
     }
 
-    private func customToolGroupColor(_ group: String) -> Color {
-      switch group.lowercased() {
-      case HostMCPExtensionPresetCatalog.terminalBrowserGroup, "terminal_browser":
-        return NativePalette.agentCodex
-      case "custom":
-        return NativePalette.agentClaude
-      default:
-        return NativePalette.accent
-      }
+    private func loadFromModel() {
+      let mcp = model.project?.settings.agent?.hostMCP
+      hostMCPEnabled = mcp?.effectiveEnabled ?? true
+      hostMCPPacks = Set(mcp?.effectivePacks ?? HostMCPPack.allCases)
+      hostMCPAutoApproveReadOnly = mcp?.effectiveAutoApproveReadOnly ?? true
+      let rawWritePolicy = mcp?.writeApprovalPolicy ?? "ask"
+      hostMCPWriteApprovalPolicy =
+        ["ask", "session", "always", "deny"].contains(rawWritePolicy) ? rawWritePolicy : "ask"
+      hostMCPAllowRunCommand = mcp?.effectiveAllowRunCommand ?? true
+      hostMCPAllowedCommands = mcp?.effectiveAllowedCommands ?? HostMCPCommandPolicy.defaultAllowedCommands
+      hostMCPExternalServers = mcp?.externalServers ?? []
+      hostMCPCustomTools = mcp?.customTools ?? []
     }
 
     private func buildHostMCPSettings() -> HostMCPSettings? {
@@ -1217,6 +1277,8 @@
     }
   }
 
+  // MARK: - Add Sheets
+
   private struct AddExternalMCPServerSheet: View {
     @Bindable var model: NativeAppModel
     let existingNames: Set<String>
@@ -1230,46 +1292,27 @@
     @State private var url = ""
     @State private var requireApprovalForAll = false
 
-    private var trimmedName: String {
-      name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var trimmedCommand: String {
-      command.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var trimmedURL: String {
-      url.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var isDuplicateName: Bool {
-      !trimmedName.isEmpty && existingNames.contains(trimmedName)
-    }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedCommand: String { command.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedURL: String { url.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isDuplicateName: Bool { !trimmedName.isEmpty && existingNames.contains(trimmedName) }
 
     private var canSave: Bool {
       guard !trimmedName.isEmpty, !isDuplicateName else { return false }
-      switch transport {
-      case .stdio:
-        return !trimmedCommand.isEmpty
-      case .http:
-        return !trimmedURL.isEmpty
-      }
+      return transport == .stdio ? !trimmedCommand.isEmpty : !trimmedURL.isEmpty
     }
 
     var body: some View {
       VStack(spacing: 0) {
         NativeDialogHeader(
-          model.L("添加外部 MCP 服务器", "Add External MCP Server"),
-          subtitle: model.L(
-            "将宿主机 stdio 或 HTTP MCP 服务器聚合进内置网关",
-            "Aggregate a host stdio or HTTP MCP server into the built-in gateway"
-          ),
+          model.L("添加外部 MCP", "Add External MCP"),
+          subtitle: model.L("接入本机已安装的 stdio 或 HTTP MCP 服务", "Connect a local stdio or HTTP MCP server"),
           onClose: onCancel
         )
 
         VStack(alignment: .leading, spacing: 12) {
           NativeSection {
-            NativeSettingRow(model.L("服务器名称", "Server Name")) {
+            NativeSettingRow(model.L("名称", "Name")) {
               NativeTextField(
                 model.L("例如 chrome_devtools", "e.g. chrome_devtools"),
                 text: $name,
@@ -1280,7 +1323,7 @@
 
             Divider()
 
-            NativeSettingRow(model.L("传输方式", "Transport")) {
+            NativeSettingRow(model.L("连接方式", "Transport")) {
               NativeSegmentedControl(
                 selection: $transport,
                 options: [
@@ -1304,7 +1347,7 @@
 
               Divider()
 
-              NativeSettingRow(model.L("启动参数", "Arguments")) {
+              NativeSettingRow(model.L("参数", "Arguments")) {
                 NativeTextField(
                   model.L("空格分隔（可选）", "Space-separated (optional)"),
                   text: $arguments,
@@ -1313,7 +1356,7 @@
                 .frame(width: NativeMetrics.controlWidth)
               }
             } else {
-              NativeSettingRow(model.L("服务器 URL", "Endpoint URL")) {
+              NativeSettingRow(model.L("服务地址", "URL")) {
                 NativeTextField(
                   "http://127.0.0.1:3425/mcp",
                   text: $url,
@@ -1326,11 +1369,7 @@
             Divider()
 
             NativeSettingRow(
-              model.L("所有工具均需审批", "Require approval for all tools"),
-              subtitle: model.L(
-                "开启后该服务器暴露的所有工具均按写入策略审批",
-                "Route every tool from this server through write approval"
-              )
+              model.L("每次调用均需确认", "Ask before every call")
             ) {
               Toggle("", isOn: $requireApprovalForAll)
                 .toggleStyle(.switch)
@@ -1339,45 +1378,39 @@
           }
 
           if isDuplicateName {
-            Text(
-              model.L(
-                "已存在同名外部 MCP 服务器：\(trimmedName)",
-                "An external MCP server named \"\(trimmedName)\" already exists."
-              )
-            )
-            .font(.caption)
-            .foregroundStyle(NativePalette.danger)
-            .padding(.horizontal, 4)
+            Text(model.L("已存在同名服务：\(trimmedName)", "A server named \"\(trimmedName)\" already exists."))
+              .font(.caption)
+              .foregroundStyle(NativePalette.danger)
+              .padding(.horizontal, 4)
           }
         }
         .padding(16)
 
         NativeDialogFooter {
-          Button(model.L("取消", "Cancel")) {
-            onCancel()
-          }
-          .buttonStyle(NativeSecondaryButtonStyle())
-          .keyboardShortcut(.cancelAction)
+          Button(model.L("取消", "Cancel"), action: onCancel)
+            .buttonStyle(NativeSecondaryButtonStyle())
+            .keyboardShortcut(.cancelAction)
 
           Button(model.L("保存", "Save")) {
             let parsedArgs = arguments.split(whereSeparator: \.isWhitespace).map(String.init)
-            let server = HostMCPExternalServer(
-              name: trimmedName,
-              transport: transport,
-              command: transport == .stdio ? trimmedCommand : nil,
-              arguments: (transport == .stdio && !parsedArgs.isEmpty) ? parsedArgs : nil,
-              url: transport == .http ? trimmedURL : nil,
-              enabled: true,
-              requireApprovalForAll: requireApprovalForAll ? true : nil
+            onSave(
+              HostMCPExternalServer(
+                name: trimmedName,
+                transport: transport,
+                command: transport == .stdio ? trimmedCommand : nil,
+                arguments: (transport == .stdio && !parsedArgs.isEmpty) ? parsedArgs : nil,
+                url: transport == .http ? trimmedURL : nil,
+                enabled: true,
+                requireApprovalForAll: requireApprovalForAll ? true : nil
+              )
             )
-            onSave(server)
           }
           .buttonStyle(NativePrimaryButtonStyle())
           .keyboardShortcut(.defaultAction)
           .disabled(!canSave)
         }
       }
-      .frame(width: 480)
+      .frame(width: 460)
       .fixedSize(horizontal: false, vertical: true)
       .background(NativePalette.canvas)
     }
@@ -1396,44 +1429,24 @@
     @State private var fixedArguments = ""
     @State private var readOnly = true
 
-    private var trimmedName: String {
-      name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var trimmedGroup: String {
-      group.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var trimmedDescription: String {
-      descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var trimmedCommand: String {
-      command.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var isDuplicateName: Bool {
-      !trimmedName.isEmpty && existingNames.contains(trimmedName)
-    }
-
-    private var canSave: Bool {
-      !trimmedName.isEmpty && !trimmedCommand.isEmpty && !isDuplicateName
-    }
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedGroup: String { group.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedDescription: String { descriptionText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedCommand: String { command.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isDuplicateName: Bool { !trimmedName.isEmpty && existingNames.contains(trimmedName) }
+    private var canSave: Bool { !trimmedName.isEmpty && !trimmedCommand.isEmpty && !isDuplicateName }
 
     var body: some View {
       VStack(spacing: 0) {
         NativeDialogHeader(
-          model.L("添加自定义 CLI 工具", "Add Custom CLI Tool"),
-          subtitle: model.L(
-            "将受控宿主机命令行封装为结构化 MCP 工具",
-            "Expose a guarded host CLI command as a structured MCP tool"
-          ),
+          model.L("添加自定义命令", "Add Custom CLI"),
+          subtitle: model.L("把本机命令行封装为 AI 可调用的单个工具", "Expose a local command as a single MCP tool"),
           onClose: onCancel
         )
 
         VStack(alignment: .leading, spacing: 12) {
           NativeSection {
-            NativeSettingRow(model.L("工具名称", "Tool Name")) {
+            NativeSettingRow(model.L("工具名", "Tool Name")) {
               NativeTextField(
                 model.L("例如 my_cli_status", "e.g. my_cli_status"),
                 text: $name,
@@ -1446,7 +1459,7 @@
 
             NativeSettingRow(model.L("分组", "Group")) {
               NativeTextField(
-                "custom / terminal-browser",
+                "custom",
                 text: $group,
                 monospaced: true
               )
@@ -1455,9 +1468,9 @@
 
             Divider()
 
-            NativeSettingRow(model.L("工具描述", "Description")) {
+            NativeSettingRow(model.L("用途说明", "Description")) {
               NativeTextField(
-                model.L("向代理说明该工具用途（可选）", "Short description for agents (optional)"),
+                model.L("可选，帮 AI 理解何时调用", "Optional short hint for agents"),
                 text: $descriptionText
               )
               .frame(width: NativeMetrics.controlWidth)
@@ -1465,9 +1478,9 @@
 
             Divider()
 
-            NativeSettingRow(model.L("宿主机命令", "Host Command")) {
+            NativeSettingRow(model.L("本机命令", "Command")) {
               NativeTextField(
-                model.L("例如 terminal-browser 或绝对路径", "e.g. terminal-browser or full path"),
+                model.L("例如 terminal-browser", "e.g. terminal-browser"),
                 text: $command,
                 monospaced: true
               )
@@ -1476,7 +1489,7 @@
 
             Divider()
 
-            NativeSettingRow(model.L("固定前置参数", "Fixed Arguments")) {
+            NativeSettingRow(model.L("固定参数", "Fixed Args")) {
               NativeTextField(
                 model.L("空格分隔（可选）", "Space-separated (optional)"),
                 text: $fixedArguments,
@@ -1488,11 +1501,7 @@
             Divider()
 
             NativeSettingRow(
-              model.L("只读工具", "Read-Only Tool"),
-              subtitle: model.L(
-                "不会修改宿主机状态，可随只读策略自动放行",
-                "Does not mutate host state and respects read-only auto-approval"
-              )
+              model.L("只读命令", "Read-only")
             ) {
               Toggle("", isOn: $readOnly)
                 .toggleStyle(.switch)
@@ -1501,47 +1510,40 @@
           }
 
           if isDuplicateName {
-            Text(
-              model.L(
-                "已存在同名自定义工具：\(trimmedName)",
-                "A custom tool named \"\(trimmedName)\" already exists."
-              )
-            )
-            .font(.caption)
-            .foregroundStyle(NativePalette.danger)
-            .padding(.horizontal, 4)
+            Text(model.L("已存在同名工具：\(trimmedName)", "A tool named \"\(trimmedName)\" already exists."))
+              .font(.caption)
+              .foregroundStyle(NativePalette.danger)
+              .padding(.horizontal, 4)
           }
         }
         .padding(16)
 
         NativeDialogFooter {
-          Button(model.L("取消", "Cancel")) {
-            onCancel()
-          }
-          .buttonStyle(NativeSecondaryButtonStyle())
-          .keyboardShortcut(.cancelAction)
+          Button(model.L("取消", "Cancel"), action: onCancel)
+            .buttonStyle(NativeSecondaryButtonStyle())
+            .keyboardShortcut(.cancelAction)
 
           Button(model.L("保存", "Save")) {
             let parsedArgs = fixedArguments.split(whereSeparator: \.isWhitespace).map(String.init)
-            let resolvedDesc = trimmedDescription.isEmpty ? "Run \(trimmedCommand)" : trimmedDescription
-            let tool = HostMCPCustomTool(
-              name: trimmedName,
-              group: trimmedGroup.isEmpty ? nil : trimmedGroup,
-              description: resolvedDesc,
-              command: trimmedCommand,
-              fixedArguments: parsedArgs.isEmpty ? nil : parsedArgs,
-              readOnly: readOnly,
-              destructive: false,
-              enabled: true
+            onSave(
+              HostMCPCustomTool(
+                name: trimmedName,
+                group: trimmedGroup.isEmpty ? nil : trimmedGroup,
+                description: trimmedDescription.isEmpty ? "Run \(trimmedCommand)" : trimmedDescription,
+                command: trimmedCommand,
+                fixedArguments: parsedArgs.isEmpty ? nil : parsedArgs,
+                readOnly: readOnly,
+                destructive: false,
+                enabled: true
+              )
             )
-            onSave(tool)
           }
           .buttonStyle(NativePrimaryButtonStyle())
           .keyboardShortcut(.defaultAction)
           .disabled(!canSave)
         }
       }
-      .frame(width: 480)
+      .frame(width: 460)
       .fixedSize(horizontal: false, vertical: true)
       .background(NativePalette.canvas)
     }

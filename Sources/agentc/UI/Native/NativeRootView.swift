@@ -330,7 +330,7 @@
               selectionNamespace: sidebarNamespace,
               action: { selectRoute(.hostMCP) { model.openHostMCP(model.hostMCPTab) } }
             ) {
-              Text(hostMCPEnabled ? "devtools" : model.L("已关", "Off"))
+              Text(hostMCPEnabled ? model.L("已开", "On") : model.L("已关", "Off"))
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
