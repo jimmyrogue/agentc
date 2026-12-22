@@ -110,6 +110,7 @@ struct HostMCPGatewayTests {
       #expect(toolNames.contains("git_remote_status"))
       #expect(toolNames.contains("xcode_list_schemes"))
       #expect(toolNames.contains("device_list"))
+      #expect(toolNames.contains("device_copy_from"))
       #expect(toolNames.contains("browser_http_probe"))
 
       // Response 3: git_remote_status succeeded and scrubbed remote token
@@ -290,6 +291,65 @@ struct HostMCPGatewayTests {
     #expect(fetchObj["isError"]?.boolValue == true)
     let fetchText = fetchObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
     #expect(fetchText.contains("'-'"))
+
+    // 4. device_copy_from rejects destination path traversal and iOS absolute/traversal source paths
+    let copyDestResp = await gateway.handleRequest(
+      JSONRPCRequest(
+        jsonrpc: "2.0",
+        id: .int(22),
+        method: "tools/call",
+        params: [
+          "name": "device_copy_from",
+          "arguments": [
+            "platform": "ios",
+            "device_id": "00008140-0011295924A2201C",
+            "app_id": "com.example.app",
+            "source_path": "Documents/result.txt",
+            "destination_path": "../../escape.txt",
+          ],
+        ]
+      )
+    )
+    let copyDestObj = try #require(copyDestResp?.result?.objectValue)
+    #expect(copyDestObj["isError"]?.boolValue == true)
+
+    let copySrcResp = await gateway.handleRequest(
+      JSONRPCRequest(
+        jsonrpc: "2.0",
+        id: .int(23),
+        method: "tools/call",
+        params: [
+          "name": "device_copy_from",
+          "arguments": [
+            "platform": "ios",
+            "device_id": "00008140-0011295924A2201C",
+            "app_id": "com.example.app",
+            "source_path": "/etc/passwd",
+            "destination_path": "out.txt",
+          ],
+        ]
+      )
+    )
+    let copySrcObj = try #require(copySrcResp?.result?.objectValue)
+    #expect(copySrcObj["isError"]?.boolValue == true)
+
+    // 5. xcode_build rejects derived_data_path escaping workspace
+    let ddResp = await gateway.handleRequest(
+      JSONRPCRequest(
+        jsonrpc: "2.0",
+        id: .int(24),
+        method: "tools/call",
+        params: [
+          "name": "xcode_build",
+          "arguments": [
+            "scheme": "DemoApp",
+            "derived_data_path": "../../outside-dd",
+          ],
+        ]
+      )
+    )
+    let ddObj = try #require(ddResp?.result?.objectValue)
+    #expect(ddObj["isError"]?.boolValue == true)
   }
 
   // MARK: - 4. ClaudeMCPInjector Idempotency, Legacy Migration & Key Preservation

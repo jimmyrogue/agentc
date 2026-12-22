@@ -363,6 +363,10 @@ enum XcodeCapabilityPack {
             "type": "string",
             "description": "Optional workspace-relative .xcodeproj path.",
           ],
+          "derived_data_path": [
+            "type": "string",
+            "description": "Optional workspace-relative -derivedDataPath (e.g. '.build/xcode-dd') so built artifacts remain inside the workspace.",
+          ],
           "async": [
             "type": "boolean",
             "description": "Run asynchronously and return a job_id (default: false).",
@@ -396,6 +400,10 @@ enum XcodeCapabilityPack {
         if let rawDest = args["destination"]?.stringValue, !rawDest.isEmpty {
           let dest = try ctx.validateSafeOptionValue(rawDest, field: "destination")
           cmdArgs.append(contentsOf: ["-destination", dest])
+        }
+        if let rawDerivedData = args["derived_data_path"]?.stringValue, !rawDerivedData.isEmpty {
+          let resolvedDD = try ctx.resolveWorkspaceRelativePath(rawDerivedData, mustExist: false)
+          cmdArgs.append(contentsOf: ["-derivedDataPath", resolvedDD])
         }
         cmdArgs.append("build")
 
@@ -463,6 +471,10 @@ enum XcodeCapabilityPack {
             "type": "string",
             "description": "Optional workspace-relative .xcodeproj path.",
           ],
+          "derived_data_path": [
+            "type": "string",
+            "description": "Optional workspace-relative -derivedDataPath so test/build outputs stay inside the workspace.",
+          ],
           "async": [
             "type": "boolean",
             "description": "Run asynchronously and return a job_id (default: false).",
@@ -489,6 +501,10 @@ enum XcodeCapabilityPack {
         if let rawDest = args["destination"]?.stringValue, !rawDest.isEmpty {
           let dest = try ctx.validateSafeOptionValue(rawDest, field: "destination")
           cmdArgs.append(contentsOf: ["-destination", dest])
+        }
+        if let rawDerivedData = args["derived_data_path"]?.stringValue, !rawDerivedData.isEmpty {
+          let resolvedDD = try ctx.resolveWorkspaceRelativePath(rawDerivedData, mustExist: false)
+          cmdArgs.append(contentsOf: ["-derivedDataPath", resolvedDD])
         }
         if let rawOnly = args["onlyTesting"] {
           guard let list = rawOnly.stringArrayValue else {

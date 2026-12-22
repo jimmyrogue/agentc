@@ -23,6 +23,7 @@ enum DeviceCapabilityPack {
       deviceScreenshotTool(),
       deviceInstallTool(),
       deviceLaunchTool(),
+      deviceCopyFromTool(),
       deviceUninstallTool(),
     ]
   }
@@ -482,7 +483,7 @@ enum DeviceCapabilityPack {
     HostMCPToolDefinition(
       pack: .device,
       name: "device_launch",
-      description: "Launch an installed application on an Android, HarmonyOS, or iOS device.",
+      description: "Launch an installed application on an Android, HarmonyOS, or iOS device, with optional restart and launch arguments.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -495,6 +496,15 @@ enum DeviceCapabilityPack {
           "app_id": [
             "type": "string",
             "description": "Bundle ID, package name, or package/activity component.",
+          ],
+          "terminate_existing": [
+            "type": "boolean",
+            "description": "Terminate any existing running instance of the app before launching (default: false).",
+          ],
+          "launch_arguments": [
+            "type": "array",
+            "items": ["type": "string"],
+            "description": "Optional arguments passed to the launched iOS application process (e.g. ['-UITesting']).",
           ],
         ],
         "required": ["platform", "device_id", "app_id"],
@@ -513,6 +523,21 @@ enum DeviceCapabilityPack {
         }
         let appId = try ctx.validateIdentifierToken(
           rawAppId, allowSlash: platform != .ios, allowDot: true)
+        let terminateExisting = args["terminate_existing"]?.boolValue ?? false
+        let launchArguments: [String]
+        if let rawLaunchArgs = args["launch_arguments"] {
+          guard let parsed = rawLaunchArgs.stringArrayValue else {
+            throw HostMCPToolError.invalidArgument("'launch_arguments' must be an array of strings.")
+          }
+          for arg in parsed {
+            guard !arg.contains("\0") else {
+              throw HostMCPToolError.invalidArgument("Launch arguments must not contain NUL bytes.")
+            }
+          }
+          launchArguments = parsed
+        } else {
+          launchArguments = []
+        }
 
         let out: HostProcessOutput
         let cmdLabel: String
@@ -522,6 +547,13 @@ enum DeviceCapabilityPack {
             throw HostMCPToolError.toolUnavailable("'adb' is not installed.")
           }
           cmdLabel = "adb launch"
+          let packageName = String(appId.split(separator: "/", maxSplits: 1).first ?? Substring(appId))
+          if terminateExisting {
+            _ = try? ctx.runHostProcess(
+              executable: adb,
+              arguments: ["-s", deviceId, "shell", "am", "force-stop", packageName],
+              timeoutSeconds: 15)
+          }
           let adbArgs: [String]
           if appId.contains("/") {
             adbArgs = ["-s", deviceId, "shell", "am", "start", "-n", appId]
@@ -541,6 +573,12 @@ enum DeviceCapabilityPack {
           let parts = appId.split(separator: "/", maxSplits: 1).map(String.init)
           let bundle = parts[0]
           let ability = parts.count > 1 ? parts[1] : "EntryAbility"
+          if terminateExisting {
+            _ = try? ctx.runHostProcess(
+              executable: hdc,
+              arguments: ["-t", deviceId, "shell", "aa", "force-stop", bundle],
+              timeoutSeconds: 15)
+          }
           out = try ctx.runHostProcess(
             executable: hdc,
             arguments: ["-t", deviceId, "shell", "aa", "start", "-a", ability, "-b", bundle],
@@ -551,9 +589,15 @@ enum DeviceCapabilityPack {
             throw HostMCPToolError.toolUnavailable("'xcrun' is not installed.")
           }
           cmdLabel = "xcrun devicectl launch"
+          var devicectlArgs = ["devicectl", "device", "process", "launch"]
+          if terminateExisting {
+            devicectlArgs.append("--terminate-existing")
+          }
+          devicectlArgs.append(contentsOf: ["--device", deviceId, "--", appId])
+          devicectlArgs.append(contentsOf: launchArguments)
           out = try ctx.runHostProcess(
             executable: xcrun,
-            arguments: ["devicectl", "device", "process", "launch", "--device", deviceId, appId],
+            arguments: devicectlArgs,
             timeoutSeconds: 45)
         }
 
@@ -567,6 +611,129 @@ enum DeviceCapabilityPack {
         return .text(
           out.combinedText.trimmingCharacters(in: .whitespacesAndNewlines),
           summary: "Launched \(appId) on \(deviceId)")
+      }
+    )
+  }
+
+  // MARK: - device_copy_from
+
+  private static func deviceCopyFromTool() -> HostMCPToolDefinition {
+    HostMCPToolDefinition(
+      pack: .device,
+      name: "device_copy_from",
+      description:
+        "Copy a file or directory from a connected iOS app data directory, Android device, or HarmonyOS device into a workspace-relative destination path.",
+      inputSchema: [
+        "type": "object",
+        "properties": [
+          "platform": [
+            "type": "string",
+            "enum": ["ios", "android", "harmony"],
+            "description": "Target device platform.",
+          ],
+          "device_id": ["type": "string", "description": "Device serial/UDID."],
+          "app_id": [
+            "type": "string",
+            "description": "Required for iOS: application bundle identifier whose data directory is read.",
+          ],
+          "source_path": [
+            "type": "string",
+            "description": "Remote source path (for iOS, relative inside app data such as 'Documents/result.txt'; for Android/HarmonyOS, device file path).",
+          ],
+          "destination_path": [
+            "type": "string",
+            "description": "Workspace-relative destination path where the copied file or directory will be saved.",
+          ],
+        ],
+        "required": ["platform", "device_id", "source_path", "destination_path"],
+        "additionalProperties": false,
+      ],
+      annotations: HostMCPToolAnnotation(
+        readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
+      handler: { ctx, args in
+        let platform = try Platform.parse(args["platform"]?.stringValue)
+        guard let rawId = args["device_id"]?.stringValue else {
+          throw HostMCPToolError.invalidArgument("'device_id' is required.")
+        }
+        let deviceId = try ctx.validateIdentifierToken(rawId, allowSlash: false, allowDot: true)
+        guard let rawSource = args["source_path"]?.stringValue else {
+          throw HostMCPToolError.invalidArgument("'source_path' is required.")
+        }
+        let sourcePath = rawSource.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sourcePath.isEmpty, !sourcePath.hasPrefix("-"), !sourcePath.contains("\0") else {
+          throw HostMCPToolError.invalidArgument("Invalid 'source_path'.")
+        }
+        if sourcePath.split(separator: "/").contains("..") {
+          throw HostMCPToolError.invalidArgument("'source_path' must not contain '..'.")
+        }
+        guard let rawDest = args["destination_path"]?.stringValue else {
+          throw HostMCPToolError.invalidArgument("'destination_path' is required.")
+        }
+        let resolvedDest = try ctx.resolveWorkspaceRelativePath(rawDest, mustExist: false)
+        let parentDir = URL(fileURLWithPath: resolvedDest).deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
+
+        let out: HostProcessOutput
+        let cmdLabel: String
+        switch platform {
+        case .ios:
+          guard let rawAppId = args["app_id"]?.stringValue, !rawAppId.isEmpty else {
+            throw HostMCPToolError.invalidArgument("'app_id' is required when platform is 'ios'.")
+          }
+          guard !sourcePath.hasPrefix("/") else {
+            throw HostMCPToolError.invalidArgument(
+              "For iOS, 'source_path' must be relative to the app data directory (e.g. 'Documents/report.txt')."
+            )
+          }
+          let appId = try ctx.validateIdentifierToken(rawAppId, allowSlash: false, allowDot: true)
+          guard let xcrun = ctx.resolveExecutable("xcrun") else {
+            throw HostMCPToolError.toolUnavailable("'xcrun' is not installed.")
+          }
+          cmdLabel = "xcrun devicectl copy from"
+          out = try ctx.runHostProcess(
+            executable: xcrun,
+            arguments: [
+              "devicectl", "device", "copy", "from",
+              "--device", deviceId,
+              "--domain-type", "appDataContainer",
+              "--domain-identifier", appId,
+              "--source", sourcePath,
+              "--destination", resolvedDest,
+            ],
+            timeoutSeconds: 90)
+
+        case .android:
+          guard let adb = ctx.resolveExecutable("adb") else {
+            throw HostMCPToolError.toolUnavailable("'adb' is not installed.")
+          }
+          cmdLabel = "adb pull"
+          out = try ctx.runHostProcess(
+            executable: adb,
+            arguments: ["-s", deviceId, "pull", sourcePath, resolvedDest],
+            timeoutSeconds: 90)
+
+        case .harmony:
+          guard let hdc = ctx.resolveExecutable("hdc") else {
+            throw HostMCPToolError.toolUnavailable("'hdc' is not installed.")
+          }
+          cmdLabel = "hdc file recv"
+          out = try ctx.runHostProcess(
+            executable: hdc,
+            arguments: ["-t", deviceId, "file", "recv", sourcePath, resolvedDest],
+            timeoutSeconds: 90)
+        }
+
+        if out.timedOut {
+          throw HostMCPToolError.timedOut(command: cmdLabel, seconds: 90)
+        }
+        guard out.exitCode == 0 else {
+          throw HostMCPToolError.processFailed(
+            command: cmdLabel, exitCode: out.exitCode, stderr: out.combinedText)
+        }
+        let detail = out.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .text(
+          detail.isEmpty ? "Copied '\(sourcePath)' to '\(resolvedDest)'." : detail,
+          summary: "Copied \(sourcePath) from \(deviceId)")
       }
     )
   }
