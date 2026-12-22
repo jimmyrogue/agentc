@@ -154,6 +154,104 @@ public struct HostMCPCustomTool: Codable, Sendable, Equatable, Identifiable {
   }
 }
 
+public enum HostMCPCommandPolicyError: Error, LocalizedError, Sendable, Equatable {
+  case invalidName(String)
+  case forbiddenExecutable(String)
+
+  public var errorDescription: String? {
+    switch self {
+    case .invalidName(let msg): return msg
+    case .forbiddenExecutable(let name):
+      return "Executable '\(name)' is blocked by security policy (shells and general interpreters are not permitted)."
+    }
+  }
+}
+
+/// Pure policy definitions for the built-in shell-free `run_command` MCP tool.
+public enum HostMCPCommandPolicy {
+  public static let defaultAllowedCommands: [String] = [
+    "xcrun",
+    "xcodebuild",
+    "adb",
+    "hdc",
+    "terminal-browser",
+    "git",
+    "gh",
+    "plutil",
+    "sips",
+  ]
+
+  /// Shells, general-purpose script interpreters, network transfer tools, and
+  /// privilege/system mutation commands that can never be allowlisted for `run_command`.
+  public static let forbiddenExecutables: Set<String> = [
+    "sh", "bash", "zsh", "dash", "fish", "csh", "tcsh", "ksh",
+    "env", "sudo", "su", "doas", "osascript", "expect", "xargs", "nohup",
+    "python", "python3", "python2", "node", "nodejs", "deno", "bun",
+    "ruby", "perl", "php", "lua", "awk", "gawk", "mawk", "sed",
+    "launchctl", "ssh", "scp", "sftp", "rsync", "curl", "wget", "nc", "ncat", "socat",
+    "open", "kill", "killall", "pkill", "rm", "rmdir", "dd", "diskutil",
+    "dscl", "security", "defaults", "chmod", "chown", "chgrp", "crontab", "at",
+  ]
+
+  public static let suggestedExtraCommands: [String] = [
+    "flutter", "pod", "xcodegen", "tuist", "idevicesyslog", "idevicescreenshot",
+    "fastlane", "carthage", "mint", "swiftformat", "swiftlint",
+  ]
+
+  /// Normalizes and validates a bare executable name for `allowedCommands` or invocation.
+  public static func validateExecutableName(_ raw: String) throws -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      throw HostMCPCommandPolicyError.invalidName("Executable name must not be empty.")
+    }
+    guard !trimmed.hasPrefix("-"), !trimmed.contains("/"), !trimmed.contains("\\"),
+      !trimmed.contains("\0"), trimmed != ".", trimmed != ".."
+    else {
+      throw HostMCPCommandPolicyError.invalidName(
+        "Executable must be a bare command name without paths or leading '-'."
+      )
+    }
+    let validChars = trimmed.unicodeScalars.allSatisfy { scalar in
+      (scalar.value >= 0x30 && scalar.value <= 0x39)
+        || (scalar.value >= 0x41 && scalar.value <= 0x5A)
+        || (scalar.value >= 0x61 && scalar.value <= 0x7A)
+        || scalar == "-" || scalar == "_" || scalar == "."
+    }
+    guard validChars else {
+      throw HostMCPCommandPolicyError.invalidName(
+        "Executable name '\(trimmed)' contains unsupported characters."
+      )
+    }
+    if forbiddenExecutables.contains(trimmed.lowercased()) {
+      throw HostMCPCommandPolicyError.forbiddenExecutable(trimmed)
+    }
+    return trimmed
+  }
+
+  /// Computes a subcommand-scoped approval key (e.g. `xcrun devicectl`, `adb pull`, `git status`)
+  /// so approving one subcommand does not unlock every subcommand of the same binary.
+  public static func approvalScope(executable: String, arguments: [String]) -> String {
+    guard let first = arguments.first, isPlainSubcommand(first) else {
+      return executable
+    }
+    return "\(executable) \(first)"
+  }
+
+  private static func isPlainSubcommand(_ token: String) -> Bool {
+    guard !token.isEmpty, token.count <= 32,
+      let firstScalar = token.unicodeScalars.first,
+      firstScalar.value >= 0x61 && firstScalar.value <= 0x7A
+    else {
+      return false
+    }
+    return token.unicodeScalars.allSatisfy { scalar in
+      (scalar.value >= 0x61 && scalar.value <= 0x7A)
+        || (scalar.value >= 0x30 && scalar.value <= 0x39)
+        || scalar == "-" || scalar == "_"
+    }
+  }
+}
+
 public struct HostMCPSettings: Codable, Sendable, Equatable {
   /// Nil defaults to true (out-of-the-box enabled).
   public var enabled: Bool?
@@ -163,6 +261,10 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
   public var autoApproveReadOnly: Bool?
   /// Policy for mutating/write tools: nil/"ask", "once", "session", "always", or "deny".
   public var writeApprovalPolicy: String?
+  /// Enable the built-in shell-free, allowlisted `run_command` tool (nil defaults to true).
+  public var allowRunCommand: Bool?
+  /// Allowlisted bare executable names for `run_command` (nil defaults to `HostMCPCommandPolicy.defaultAllowedCommands`).
+  public var allowedCommands: [String]?
   /// External stdio/HTTP MCP servers aggregated into the built-in devtools gateway.
   public var externalServers: [HostMCPExternalServer]?
   /// Declarative host CLI tools exposed as typed MCP tools with boundary validation.
@@ -173,6 +275,8 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
     packs: [HostMCPPack]? = nil,
     autoApproveReadOnly: Bool? = nil,
     writeApprovalPolicy: String? = nil,
+    allowRunCommand: Bool? = nil,
+    allowedCommands: [String]? = nil,
     externalServers: [HostMCPExternalServer]? = nil,
     customTools: [HostMCPCustomTool]? = nil
   ) {
@@ -180,6 +284,8 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
     self.packs = packs
     self.autoApproveReadOnly = autoApproveReadOnly
     self.writeApprovalPolicy = writeApprovalPolicy
+    self.allowRunCommand = allowRunCommand
+    self.allowedCommands = allowedCommands
     self.externalServers = externalServers
     self.customTools = customTools
   }
@@ -187,6 +293,20 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
   public var effectiveEnabled: Bool { enabled ?? true }
   public var effectivePacks: [HostMCPPack] { packs ?? HostMCPPack.allCases }
   public var effectiveAutoApproveReadOnly: Bool { autoApproveReadOnly ?? true }
+  public var effectiveAllowRunCommand: Bool { allowRunCommand ?? true }
+  public var effectiveAllowedCommands: [String] {
+    let raw = allowedCommands ?? HostMCPCommandPolicy.defaultAllowedCommands
+    var seen: Set<String> = []
+    var result: [String] = []
+    for item in raw {
+      if let valid = try? HostMCPCommandPolicy.validateExecutableName(item),
+        seen.insert(valid).inserted
+      {
+        result.append(valid)
+      }
+    }
+    return result
+  }
   public var effectiveExternalServers: [HostMCPExternalServer] {
     (externalServers ?? []).filter(\.effectiveEnabled)
   }

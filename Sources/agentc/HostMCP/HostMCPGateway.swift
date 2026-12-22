@@ -494,8 +494,15 @@ final class HostMCPGateway: Sendable {
   private let approvalHandler: (@Sendable (HostMCPApprovalContext) -> HostBridgeApprovalDecision)?
   private let toolsByName: [String: HostMCPToolDefinition]
   private let orderedTools: [HostMCPToolDefinition]
+  private let allowedCommandsSet: Set<String>
   private let xcodeJobManager: XcodeJobManager
   private let externalManager: HostMCPExternalServerManager
+
+  private struct ApprovalTarget: Sendable {
+    let cacheKey: String
+    let requestCommand: String
+    let displayLabel: String
+  }
 
   private struct ApprovalState {
     var sessionApprovedTools: Set<String> = []
@@ -541,6 +548,14 @@ final class HostMCPGateway: Sendable {
     }
     if enabledPacks.contains(.browser) {
       registered.append(contentsOf: BrowserCapabilityPack.tools())
+    }
+    let effectiveAllowedCommands = settings.effectiveAllowedCommands
+    self.allowedCommandsSet = Set(effectiveAllowedCommands)
+    if settings.effectiveAllowRunCommand {
+      let existingNames = Set(registered.map(\.name))
+      let commandTools = CommandCapabilityPack.tools(allowedCommands: effectiveAllowedCommands)
+        .filter { !existingNames.contains($0.name) }
+      registered.append(contentsOf: commandTools)
     }
     let customTools = HostMCPCustomTools.tools(
       from: settings.effectiveCustomTools,
@@ -712,10 +727,83 @@ final class HostMCPGateway: Sendable {
       restoredArguments = rawArguments
     }
 
+    // 1b. Pre-validate allowlisted CLI invocations before approval so forbidden
+    //     or unlisted executables fail immediately without triggering a prompt.
+    let approvalTarget: ApprovalTarget
+    if tool.name == CommandCapabilityPack.toolName {
+      do {
+        let invocation = try CommandCapabilityPack.parseAndValidateInvocation(
+          arguments: restoredArguments,
+          allowedSet: allowedCommandsSet
+        )
+        let scope = HostMCPCommandPolicy.approvalScope(
+          executable: invocation.executable,
+          arguments: invocation.args
+        )
+        approvalTarget = ApprovalTarget(
+          cacheKey: "\(tool.name):\(scope)",
+          requestCommand: "mcp:\(CommandCapabilityPack.packName)/\(scope)",
+          displayLabel: "[\(tool.packDisplayName)] \(scope)"
+        )
+      } catch {
+        let errorMessage = error.localizedDescription
+        let finishedAt = Date()
+        let durationMs = max(0, Int(finishedAt.timeIntervalSince(startedAt) * 1000))
+        let record = HostMCPTraceRecord(
+          id: callId,
+          sessionId: sessionId,
+          workspacePath: workspace,
+          workspaceName: workspaceName,
+          profile: profile,
+          agent: agent,
+          pack: tool.packName,
+          toolName: tool.name,
+          readOnly: tool.annotations.readOnlyHint,
+          argumentsJSON: rawArgsJSON,
+          pathRewritesIn: rewritesIn,
+          pathRewritesOut: 0,
+          approval: .deny,
+          status: .denied,
+          startedAt: startedAt,
+          finishedAt: finishedAt,
+          durationMs: durationMs,
+          resultPreview: errorMessage,
+          resultBytes: errorMessage.utf8.count,
+          errorMessage: errorMessage
+        )
+        traceStore.record(record)
+        recordTelemetry(
+          tool: tool, durationMs: durationMs, bytes: errorMessage.utf8.count, ok: false,
+          errorMessage: errorMessage)
+        emitLiveFlow(
+          callId: callId,
+          tool: tool,
+          phase: .blocked,
+          argsPreview: rawArgsJSON,
+          approval: .deny,
+          rewritesIn: rewritesIn.count,
+          rewritesOut: 0,
+          bytesUp: Int64(rawArgsJSON.utf8.count),
+          bytesDown: Int64(errorMessage.utf8.count),
+          durationMs: durationMs,
+          resultPreview: errorMessage,
+          errorMessage: errorMessage
+        )
+        return .success(id: id, result: encodeToolResult(.error(errorMessage)))
+      }
+    } else {
+      approvalTarget = ApprovalTarget(
+        cacheKey: tool.name,
+        requestCommand: "mcp:\(tool.packName)/\(tool.name)",
+        displayLabel: "[\(tool.packDisplayName)] \(tool.name)"
+      )
+    }
+
     // 2. Evaluate approval policy.
     let approvalOutcome = evaluateApproval(
       tool: tool,
       arguments: rawArguments,
+      target: approvalTarget,
       isCancelled: isCancelled
     )
 
@@ -937,6 +1025,7 @@ final class HostMCPGateway: Sendable {
   private func evaluateApproval(
     tool: HostMCPToolDefinition,
     arguments: [String: JSONValue],
+    target: ApprovalTarget,
     isCancelled: @escaping @Sendable () -> Bool
   ) -> HostMCPApprovalOutcome {
     if tool.annotations.readOnlyHint && settings.effectiveAutoApproveReadOnly {
@@ -944,8 +1033,8 @@ final class HostMCPGateway: Sendable {
     }
 
     if let cached = approvalState.withLock({ st -> HostMCPApprovalOutcome? in
-      if st.alwaysApprovedTools.contains(tool.name) { return .always }
-      if st.sessionApprovedTools.contains(tool.name) { return .session }
+      if st.alwaysApprovedTools.contains(target.cacheKey) { return .always }
+      if st.sessionApprovedTools.contains(target.cacheKey) { return .session }
       return nil
     }) {
       return cached
@@ -963,12 +1052,12 @@ final class HostMCPGateway: Sendable {
       case "once":
         return .policyAllow
       case "session":
-        approvalState.withLock { _ = $0.sessionApprovedTools.insert(tool.name) }
+        approvalState.withLock { _ = $0.sessionApprovedTools.insert(target.cacheKey) }
         return .session
       case "always":
         approvalState.withLock {
-          _ = $0.alwaysApprovedTools.insert(tool.name)
-          _ = $0.sessionApprovedTools.insert(tool.name)
+          _ = $0.alwaysApprovedTools.insert(target.cacheKey)
+          _ = $0.sessionApprovedTools.insert(target.cacheKey)
         }
         return .always
       default:
@@ -980,7 +1069,7 @@ final class HostMCPGateway: Sendable {
       tool.name == "git_push" && (arguments["forceWithLease"]?.boolValue == true)
     let destructive = tool.annotations.destructiveHint || isForcePush
     let summary = buildApprovalSummary(
-      tool: tool, arguments: arguments, isForcePush: isForcePush)
+      tool: tool, target: target, arguments: arguments, isForcePush: isForcePush)
     let ctx = HostMCPApprovalContext(
       workspacePath: workspace,
       workspaceName: workspaceName,
@@ -1005,7 +1094,7 @@ final class HostMCPGateway: Sendable {
         id: UUID().uuidString,
         workspacePath: workspace,
         workspaceName: workspaceName,
-        command: "mcp:\(tool.packName)/\(tool.name)",
+        command: target.requestCommand,
         hostPath: Self.serverName,
         arguments: argList,
         reason: summary,
@@ -1022,12 +1111,12 @@ final class HostMCPGateway: Sendable {
     case .once:
       return .once
     case .session:
-      approvalState.withLock { _ = $0.sessionApprovedTools.insert(tool.name) }
+      approvalState.withLock { _ = $0.sessionApprovedTools.insert(target.cacheKey) }
       return .session
     case .always:
       approvalState.withLock {
-        _ = $0.alwaysApprovedTools.insert(tool.name)
-        _ = $0.sessionApprovedTools.insert(tool.name)
+        _ = $0.alwaysApprovedTools.insert(target.cacheKey)
+        _ = $0.sessionApprovedTools.insert(target.cacheKey)
       }
       return .always
     }
@@ -1035,10 +1124,11 @@ final class HostMCPGateway: Sendable {
 
   private func buildApprovalSummary(
     tool: HostMCPToolDefinition,
+    target: ApprovalTarget,
     arguments: [String: JSONValue],
     isForcePush: Bool
   ) -> String {
-    var parts: [String] = ["[\(tool.packDisplayName)] \(tool.name)"]
+    var parts: [String] = [target.displayLabel]
     if isForcePush {
       parts.append("(uses --force-with-lease)")
     } else if tool.annotations.destructiveHint {

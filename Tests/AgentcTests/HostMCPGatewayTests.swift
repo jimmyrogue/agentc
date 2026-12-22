@@ -1091,6 +1091,218 @@ struct HostMCPGatewayTests {
     #expect(trace.approval == .autoReadOnly)
   }
 
+  // MARK: - 9. Allowlisted CLI run_command, Forbidden Shell Stripping & Subcommand Approval Scoping
+
+  @Test("run_command sanitizes allowlist, blocks forbidden/unlisted tools before approval, scopes approvals by subcommand, and enforces relative_cwd")
+  func runCommandAllowlistAndSubcommandApprovalScoping() async throws {
+    let tempRoot = try makeTempDirectory("host-mcp-run-command")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let workspaceDir = tempRoot.appendingPathComponent("workspace", isDirectory: true)
+    let subDir = workspaceDir.appendingPathComponent("subdir", isDirectory: true)
+    let fileURL = workspaceDir.appendingPathComponent("note.txt")
+    let traceDir = tempRoot.appendingPathComponent("traces", isDirectory: true)
+    try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+    try Data("hello\n".utf8).write(to: fileURL)
+
+    final class PromptRecorder: Sendable {
+      private let state = Mutex<[String]>([])
+      func record(_ summary: String) { state.withLock { $0.append(summary) } }
+      var summaries: [String] { state.withLock { $0 } }
+      var count: Int { state.withLock { $0.count } }
+    }
+    let prompts = PromptRecorder()
+    let traceStore = HostMCPTraceStore(baseDirectory: traceDir)
+
+    let gateway = HostMCPGateway(
+      settings: HostMCPSettings(
+        enabled: true,
+        packs: [],
+        allowRunCommand: true,
+        allowedCommands: ["echo", "bash", "python3", "osascript", "echo"]
+      ),
+      workspace: workspaceDir.path,
+      sessionId: "sess-run-cmd",
+      traceStore: traceStore,
+      approvalHandler: { ctx in
+        prompts.record(ctx.summary)
+        return .session
+      }
+    )
+
+    // 1. tools/list exposes run_command with sanitized executable enum (forbidden shells stripped)
+    let listResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(jsonrpc: "2.0", id: .int(1), method: "tools/list", params: nil)))
+    let tools = try #require(listResp.result?.objectValue?["tools"]?.arrayValue)
+    let runCommandTool = try #require(
+      tools.first { $0.objectValue?["name"]?.stringValue == "run_command" }?.objectValue)
+    let executableEnum =
+      runCommandTool["inputSchema"]?.objectValue?["properties"]?.objectValue?["executable"]?
+      .objectValue?["enum"]?.arrayValue?.compactMap(\.stringValue)
+    #expect(executableEnum == ["echo"])
+
+    let forbiddenTokens = ["agentc", "macos", "keychain", "host", "bridge", "sandbox", "container"]
+    let toolWireText = JSONValue.object(runCommandTool).compactJSONString.lowercased()
+    for token in forbiddenTokens {
+      #expect(!toolWireText.contains(token), "run_command schema leaked '\(token)'")
+    }
+
+    // 2. Forbidden and unlisted commands fail immediately with isError: true without prompting
+    let forbiddenResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(2),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": ["executable": "bash", "args": ["-c", "echo nope"]],
+          ]
+        )))
+    let forbiddenObj = try #require(forbiddenResp.result?.objectValue)
+    #expect(forbiddenObj["isError"]?.boolValue == true)
+    #expect(prompts.count == 0)
+
+    let unlistedResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(3),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": ["executable": "ls", "args": ["."]],
+          ]
+        )))
+    let unlistedObj = try #require(unlistedResp.result?.objectValue)
+    #expect(unlistedObj["isError"]?.boolValue == true)
+    #expect(prompts.count == 0)
+
+    // 3. Subcommand-prefix approval scoping
+    let alpha1Resp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(4),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": ["executable": "echo", "args": ["alpha", "one"]],
+          ]
+        )))
+    let alpha1Obj = try #require(alpha1Resp.result?.objectValue)
+    #expect(alpha1Obj["isError"]?.boolValue == false)
+    let alpha1Text =
+      alpha1Obj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(alpha1Text == "alpha one\n")
+    #expect(prompts.count == 1)
+    #expect(prompts.summaries.first?.hasPrefix("[CLI] echo alpha") == true)
+
+    // Same subcommand prefix reuses cached session approval (no prompt)
+    let alpha2Resp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(5),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": ["executable": "echo", "args": ["alpha", "two"]],
+          ]
+        )))
+    let alpha2Obj = try #require(alpha2Resp.result?.objectValue)
+    #expect(alpha2Obj["isError"]?.boolValue == false)
+    let alpha2Text =
+      alpha2Obj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(alpha2Text == "alpha two\n")
+    #expect(prompts.count == 1)
+
+    // Different subcommand prefix triggers a fresh approval prompt
+    let betaResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(6),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": ["executable": "echo", "args": ["beta", "one"]],
+          ]
+        )))
+    let betaObj = try #require(betaResp.result?.objectValue)
+    #expect(betaObj["isError"]?.boolValue == false)
+    let betaText =
+      betaObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(betaText == "beta one\n")
+    #expect(prompts.count == 2)
+    #expect(prompts.summaries.last?.hasPrefix("[CLI] echo beta") == true)
+
+    // 4. relative_cwd boundary enforcement (reject traversal and non-directory, accept valid subdir)
+    let escapeResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(7),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": [
+              "executable": "echo",
+              "args": ["alpha", "escape"],
+              "relative_cwd": "../../outside",
+            ],
+          ]
+        )))
+    let escapeObj = try #require(escapeResp.result?.objectValue)
+    #expect(escapeObj["isError"]?.boolValue == true)
+    #expect(prompts.count == 2)
+
+    let fileCwdResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(8),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": [
+              "executable": "echo",
+              "args": ["alpha", "file"],
+              "relative_cwd": "note.txt",
+            ],
+          ]
+        )))
+    let fileCwdObj = try #require(fileCwdResp.result?.objectValue)
+    #expect(fileCwdObj["isError"]?.boolValue == true)
+
+    let validCwdResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(9),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": [
+              "executable": "echo",
+              "args": ["alpha", "inside"],
+              "relative_cwd": "subdir",
+            ],
+          ]
+        )))
+    let validCwdObj = try #require(validCwdResp.result?.objectValue)
+    #expect(validCwdObj["isError"]?.boolValue == false)
+
+    // 5. Traces recorded under pack == "cli"
+    let traces = traceStore.loadTraces(HostMCPTraceQuery(sessionId: "sess-run-cmd"))
+    #expect(traces.count == 8)
+    #expect(traces.allSatisfy { $0.pack == "cli" && $0.toolName == "run_command" })
+    #expect(traces.filter { $0.status == .denied }.count == 2)
+    #expect(traces.filter { $0.status == .ok }.count == 4)
+    #expect(traces.filter { $0.status == .error }.count == 2)
+  }
+
   // MARK: - Helpers
 
   private func makeTempDirectory(_ prefix: String) throws -> URL {
