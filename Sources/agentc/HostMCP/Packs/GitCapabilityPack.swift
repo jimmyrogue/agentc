@@ -51,15 +51,14 @@ enum GitCapabilityPack {
 
   private static func gitExecutable(_ ctx: HostMCPToolContext) throws -> String {
     guard let path = ctx.resolveExecutable("git") else {
-      throw HostMCPToolError.toolUnavailable("Host 'git' executable was not found.")
+      throw HostMCPToolError.toolUnavailable("'git' executable was not found.")
     }
     return path
   }
 
   private static func ghExecutable(_ ctx: HostMCPToolContext) throws -> String {
     guard let path = ctx.resolveExecutable("gh") else {
-      throw HostMCPToolError.toolUnavailable(
-        "GitHub CLI 'gh' is not installed on the macOS host.")
+      throw HostMCPToolError.toolUnavailable("GitHub CLI 'gh' is not installed.")
     }
     return path
   }
@@ -154,7 +153,7 @@ enum GitCapabilityPack {
       pack: .git,
       name: "git_fetch",
       description:
-        "Fetch commits and refs from a git remote using host macOS SSH/keychain credentials.",
+        "Fetch commits and refs from a git remote using configured SSH/credential helpers.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -208,7 +207,7 @@ enum GitCapabilityPack {
       pack: .git,
       name: "git_pull",
       description:
-        "Pull updates from a git remote using host credentials. Defaults to '--ff-only' strategy.",
+        "Pull updates from a git remote. Defaults to '--ff-only' strategy.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -280,7 +279,7 @@ enum GitCapabilityPack {
       pack: .git,
       name: "git_push",
       description:
-        "Push commits to a git remote using host macOS SSH/keychain credentials. Raw --force is rejected; use forceWithLease only when required.",
+        "Push commits to a git remote. Raw --force is rejected; use forceWithLease only when required.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -356,7 +355,7 @@ enum GitCapabilityPack {
       pack: .git,
       name: "git_commit_signed",
       description:
-        "Create a git commit on the host using macOS GPG/SSH signing keys.",
+        "Create a git commit using configured GPG/SSH signing keys.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -419,7 +418,7 @@ enum GitCapabilityPack {
       pack: .git,
       name: "gh_pr_view",
       description:
-        "View a specific GitHub pull request by number or list recent open pull requests using host 'gh' auth.",
+        "View a specific GitHub pull request by number or list recent open pull requests via 'gh'.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -472,7 +471,7 @@ enum GitCapabilityPack {
     HostMCPToolDefinition(
       pack: .git,
       name: "gh_pr_create",
-      description: "Create a GitHub pull request using host 'gh' authentication.",
+      description: "Create a GitHub pull request via 'gh'.",
       inputSchema: [
         "type": "object",
         "properties": [

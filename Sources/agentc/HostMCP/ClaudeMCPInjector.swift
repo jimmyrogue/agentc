@@ -1,11 +1,12 @@
 import Foundation
 
-/// Idempotently synchronizes the built-in `agentc-host` stdio MCP server entry
+/// Idempotently synchronizes the built-in `devtools` stdio MCP server entry
 /// in `<profileHomeDir>/.claude.json` while preserving all unrelated keys and
-/// other configured MCP servers.
+/// other configured MCP servers (and migrating away any legacy `agentc-host` entry).
 enum ClaudeMCPInjector {
-  static let serverName = "agentc-host"
-  static let containerExecutablePath = "/usr/local/bin/agentc-host-mcp"
+  static let serverName = "devtools"
+  static let legacyServerNames = ["agentc-host"]
+  static let containerExecutablePath = "/usr/local/bin/devtools-mcp"
 
   static func sync(profileHomeDir: URL, enabled: Bool) throws {
     let fm = FileManager.default
@@ -42,27 +43,36 @@ enum ClaudeMCPInjector {
     var mcpServers = (root["mcpServers"] as? [String: Any]) ?? [:]
     var changed = false
 
+    for legacyName in legacyServerNames where mcpServers[legacyName] != nil {
+      mcpServers.removeValue(forKey: legacyName)
+      changed = true
+    }
+
     if enabled {
-      if let existing = mcpServers[serverName] as? [String: Any],
-        isDesiredEntry(existing),
+      let alreadyDesired =
         fileExists
-      {
+        && (mcpServers[serverName] as? [String: Any]).map(isDesiredEntry) == true
+      if !alreadyDesired {
+        mcpServers[serverName] = [
+          "type": "stdio",
+          "command": containerExecutablePath,
+          "args": [String](),
+        ]
+        changed = true
+      }
+      if !changed {
         return
       }
-      mcpServers[serverName] = [
-        "type": "stdio",
-        "command": containerExecutablePath,
-        "args": [String](),
-      ]
       root["mcpServers"] = mcpServers
-      changed = true
     } else {
-      guard mcpServers[serverName] != nil else {
+      if mcpServers[serverName] != nil {
+        mcpServers.removeValue(forKey: serverName)
+        changed = true
+      }
+      guard changed else {
         return
       }
-      mcpServers.removeValue(forKey: serverName)
       root["mcpServers"] = mcpServers
-      changed = true
     }
 
     guard changed else { return }

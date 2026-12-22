@@ -260,7 +260,7 @@ enum XcodeCapabilityPack {
   private static func xcodebuildExecutable(_ ctx: HostMCPToolContext) throws -> String {
     guard let path = ctx.resolveExecutable("xcodebuild") else {
       throw HostMCPToolError.toolUnavailable(
-        "'xcodebuild' is not installed or Xcode command line tools are not selected on this macOS host."
+        "'xcodebuild' is not installed or Xcode command line tools are not selected."
       )
     }
     return path
@@ -268,7 +268,7 @@ enum XcodeCapabilityPack {
 
   private static func xcrunExecutable(_ ctx: HostMCPToolContext) throws -> String {
     guard let path = ctx.resolveExecutable("xcrun") else {
-      throw HostMCPToolError.toolUnavailable("'xcrun' was not found on this macOS host.")
+      throw HostMCPToolError.toolUnavailable("'xcrun' was not found.")
     }
     return path
   }
@@ -342,7 +342,7 @@ enum XcodeCapabilityPack {
       pack: .xcode,
       name: "xcode_build",
       description:
-        "Build an Xcode scheme on macOS. Set async: true for long builds and poll with xcode_job_status.",
+        "Build an Xcode scheme. Set async: true for long builds and poll with xcode_job_status.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -441,7 +441,7 @@ enum XcodeCapabilityPack {
       pack: .xcode,
       name: "xcode_test",
       description:
-        "Run Xcode tests for a scheme on macOS. Set async: true for long test suites and poll with xcode_job_status.",
+        "Run Xcode tests for a scheme. Set async: true for long test suites and poll with xcode_job_status.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -779,7 +779,7 @@ enum XcodeCapabilityPack {
         let xcrun = try xcrunExecutable(ctx)
 
         let tmpFile = FileManager.default.temporaryDirectory
-          .appendingPathComponent("agentc-simshot-\(UUID().uuidString).png")
+          .appendingPathComponent("simshot-\(UUID().uuidString).png")
         defer { try? FileManager.default.removeItem(at: tmpFile) }
 
         let out = try ctx.runHostProcess(

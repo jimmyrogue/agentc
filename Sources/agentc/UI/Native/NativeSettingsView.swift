@@ -2844,7 +2844,7 @@
               )
 
             VStack(alignment: .leading, spacing: 2) {
-              Text(model.L("启用内置宿主机 MCP (agentc-host)", "Enable Built-in Host MCP (agentc-host)"))
+              Text(model.L("启用内置宿主机 MCP (devtools)", "Enable Built-in Host MCP (devtools)"))
                 .font(.callout.weight(.medium))
                 .foregroundStyle(NativePalette.textPrimary)
               Text(

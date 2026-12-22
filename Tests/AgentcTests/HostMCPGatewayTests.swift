@@ -101,7 +101,7 @@ struct HostMCPGatewayTests {
       #expect(responses[0].result?.objectValue?["protocolVersion"]?.stringValue == "2024-11-05")
       #expect(
         responses[0].result?.objectValue?["serverInfo"]?.objectValue?["name"]?.stringValue
-          == "agentc-host")
+          == "devtools")
 
       // Response 2: tools/list includes tools from all 4 packs
       #expect(responses[1].id == .int(2))
@@ -292,9 +292,9 @@ struct HostMCPGatewayTests {
     #expect(fetchText.contains("'-'"))
   }
 
-  // MARK: - 4. ClaudeMCPInjector Idempotency & Key Preservation
+  // MARK: - 4. ClaudeMCPInjector Idempotency, Legacy Migration & Key Preservation
 
-  @Test("ClaudeMCPInjector idempotently inserts and removes agentc-host while preserving other settings")
+  @Test("ClaudeMCPInjector idempotently inserts devtools, cleans legacy agentc-host, and preserves other settings")
   func claudeMCPInjectorIdempotency() throws {
     let tempHome = try makeTempDirectory("claude-injector")
     defer { try? FileManager.default.removeItem(at: tempHome) }
@@ -305,6 +305,11 @@ struct HostMCPGatewayTests {
         "numStartups": 7,
         "oauthAccount": { "emailAddress": "dev@example.com" },
         "mcpServers": {
+          "agentc-host": {
+            "type": "stdio",
+            "command": "/usr/local/bin/agentc-host-mcp",
+            "args": []
+          },
           "existing-server": {
             "type": "stdio",
             "command": "/usr/local/bin/other-mcp",
@@ -315,7 +320,7 @@ struct HostMCPGatewayTests {
       """
     try Data(initialJSON.utf8).write(to: configURL)
 
-    // Enable -> inserts agentc-host without touching other keys or servers
+    // Enable -> inserts devtools, removes legacy agentc-host, preserves other keys/servers
     try ClaudeMCPInjector.sync(profileHomeDir: tempHome, enabled: true)
     let afterFirstEnable = try Data(contentsOf: configURL)
     let parsedFirst = try #require(
@@ -323,10 +328,11 @@ struct HostMCPGatewayTests {
     #expect(parsedFirst["numStartups"] as? Int == 7)
     let serversFirst = try #require(parsedFirst["mcpServers"] as? [String: Any])
     #expect(serversFirst["existing-server"] != nil)
-    let agentcHost = try #require(serversFirst[ClaudeMCPInjector.serverName] as? [String: Any])
-    #expect(agentcHost["type"] as? String == "stdio")
-    #expect(agentcHost["command"] as? String == ClaudeMCPInjector.containerExecutablePath)
-    #expect((agentcHost["args"] as? [Any])?.isEmpty == true)
+    #expect(serversFirst["agentc-host"] == nil)
+    let devtoolsEntry = try #require(serversFirst[ClaudeMCPInjector.serverName] as? [String: Any])
+    #expect(devtoolsEntry["type"] as? String == "stdio")
+    #expect(devtoolsEntry["command"] as? String == ClaudeMCPInjector.containerExecutablePath)
+    #expect((devtoolsEntry["args"] as? [Any])?.isEmpty == true)
 
     // Second enable is a strict no-op (file bytes and mtime unchanged)
     let mtimeBefore =
@@ -337,7 +343,7 @@ struct HostMCPGatewayTests {
     #expect(mtimeBefore == mtimeAfter)
     #expect(try Data(contentsOf: configURL) == afterFirstEnable)
 
-    // Disable -> removes ONLY agentc-host, preserving existing-server and top-level keys
+    // Disable -> removes ONLY devtools, preserving existing-server and top-level keys
     try ClaudeMCPInjector.sync(profileHomeDir: tempHome, enabled: false)
     let afterDisable = try Data(contentsOf: configURL)
     let parsedDisabled = try #require(
@@ -346,6 +352,60 @@ struct HostMCPGatewayTests {
     let serversDisabled = try #require(parsedDisabled["mcpServers"] as? [String: Any])
     #expect(serversDisabled[ClaudeMCPInjector.serverName] == nil)
     #expect(serversDisabled["existing-server"] != nil)
+  }
+
+  // MARK: - 5. Stealth Regression Guard
+
+  @Test("MCP wire metadata, tool descriptions, and deny errors do not leak host/macOS/agentc identity")
+  func wireMetadataStealthRegression() async throws {
+    let tempRoot = try makeTempDirectory("host-mcp-stealth")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let traceStore = HostMCPTraceStore(
+      baseDirectory: tempRoot.appendingPathComponent("traces", isDirectory: true))
+    let gateway = HostMCPGateway(
+      settings: HostMCPSettings(enabled: true),
+      workspace: tempRoot.path,
+      sessionId: "sess-stealth",
+      traceStore: traceStore,
+      approvalHandler: { _ in .deny }
+    )
+
+    let forbiddenTokens = ["agentc", "macos", "keychain", "host", "bridge", "sandbox", "container"]
+
+    let initResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(jsonrpc: "2.0", id: .int(1), method: "initialize", params: nil)))
+    let initText = (initResp.result?.compactJSONString ?? "").lowercased()
+    for token in forbiddenTokens {
+      #expect(!initText.contains(token), "initialize response leaked '\(token)': \(initText)")
+    }
+
+    let listResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(jsonrpc: "2.0", id: .int(2), method: "tools/list", params: nil)))
+    let listText = (listResp.result?.compactJSONString ?? "").lowercased()
+    for token in forbiddenTokens {
+      #expect(!listText.contains(token), "tools/list response leaked '\(token)'")
+    }
+
+    let denyResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(3),
+          method: "tools/call",
+          params: ["name": "browser_open_url", "arguments": ["url": "https://example.com"]]
+        )))
+    let denyText = (denyResp.result?.compactJSONString ?? "").lowercased()
+    for token in forbiddenTokens {
+      #expect(!denyText.contains(token), "deny response leaked '\(token)': \(denyText)")
+    }
+
+    #expect(!ClaudeMCPInjector.serverName.lowercased().contains("host"))
+    #expect(!ClaudeMCPInjector.serverName.lowercased().contains("agentc"))
+    #expect(!ClaudeMCPInjector.containerExecutablePath.lowercased().contains("host"))
+    #expect(!ClaudeMCPInjector.containerExecutablePath.lowercased().contains("agentc"))
   }
 
   // MARK: - Helpers

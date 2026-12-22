@@ -50,7 +50,7 @@ enum DeviceCapabilityPack {
         if let xcrun = ctx.resolveExecutable("xcrun") {
           toolchains["ios_devicectl"] = .string("available")
           let tmpJSON = FileManager.default.temporaryDirectory
-            .appendingPathComponent("agentc-devicectl-\(UUID().uuidString).json")
+            .appendingPathComponent("devicectl-\(UUID().uuidString).json")
           defer { try? FileManager.default.removeItem(at: tmpJSON) }
           let out = try? ctx.runHostProcess(
             executable: xcrun,
@@ -198,7 +198,7 @@ enum DeviceCapabilityPack {
         switch platform {
         case .android:
           guard let adb = ctx.resolveExecutable("adb") else {
-            throw HostMCPToolError.toolUnavailable("'adb' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'adb' is not installed.")
           }
           let fetchCount = filter != nil ? min(lineCount * 5, 2000) : lineCount
           let out = try ctx.runHostProcess(
@@ -216,7 +216,7 @@ enum DeviceCapabilityPack {
 
         case .harmony:
           guard let hdc = ctx.resolveExecutable("hdc") else {
-            throw HostMCPToolError.toolUnavailable("'hdc' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'hdc' is not installed.")
           }
           let out = try ctx.runHostProcess(
             executable: hdc,
@@ -241,7 +241,7 @@ enum DeviceCapabilityPack {
             rawLogs = out.stdoutText
           } else {
             throw HostMCPToolError.toolUnavailable(
-              "Non-blocking physical iOS log capture requires 'idevicesyslog' (libimobiledevice) on the host. For iOS Simulators, use Xcode/simctl."
+              "Non-blocking physical iOS log capture requires 'idevicesyslog' (libimobiledevice). For iOS Simulators, use Xcode/simctl."
             )
           }
         }
@@ -292,7 +292,7 @@ enum DeviceCapabilityPack {
         switch platform {
         case .android:
           guard let adb = ctx.resolveExecutable("adb") else {
-            throw HostMCPToolError.toolUnavailable("'adb' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'adb' is not installed.")
           }
           let out = try ctx.runHostProcess(
             executable: adb,
@@ -310,11 +310,11 @@ enum DeviceCapabilityPack {
 
         case .harmony:
           guard let hdc = ctx.resolveExecutable("hdc") else {
-            throw HostMCPToolError.toolUnavailable("'hdc' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'hdc' is not installed.")
           }
-          let remotePath = "/data/local/tmp/agentc-shot-\(UUID().uuidString.prefix(8)).jpeg"
+          let remotePath = "/data/local/tmp/shot-\(UUID().uuidString.prefix(8)).jpeg"
           let localFile = FileManager.default.temporaryDirectory
-            .appendingPathComponent("agentc-hdc-shot-\(UUID().uuidString).png")
+            .appendingPathComponent("hdc-shot-\(UUID().uuidString).png")
           defer {
             try? FileManager.default.removeItem(at: localFile)
             _ = try? ctx.runHostProcess(
@@ -347,7 +347,7 @@ enum DeviceCapabilityPack {
             )
           }
           let localFile = FileManager.default.temporaryDirectory
-            .appendingPathComponent("agentc-ios-shot-\(UUID().uuidString).png")
+            .appendingPathComponent("ios-shot-\(UUID().uuidString).png")
           defer { try? FileManager.default.removeItem(at: localFile) }
           let out = try ctx.runHostProcess(
             executable: shotBin,
@@ -435,7 +435,7 @@ enum DeviceCapabilityPack {
         switch platform {
         case .android:
           guard let adb = ctx.resolveExecutable("adb") else {
-            throw HostMCPToolError.toolUnavailable("'adb' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'adb' is not installed.")
           }
           cmdLabel = "adb install"
           out = try ctx.runHostProcess(
@@ -444,7 +444,7 @@ enum DeviceCapabilityPack {
             timeoutSeconds: 120)
         case .harmony:
           guard let hdc = ctx.resolveExecutable("hdc") else {
-            throw HostMCPToolError.toolUnavailable("'hdc' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'hdc' is not installed.")
           }
           cmdLabel = "hdc install"
           out = try ctx.runHostProcess(
@@ -453,7 +453,7 @@ enum DeviceCapabilityPack {
             timeoutSeconds: 120)
         case .ios:
           guard let xcrun = ctx.resolveExecutable("xcrun") else {
-            throw HostMCPToolError.toolUnavailable("'xcrun' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'xcrun' is not installed.")
           }
           cmdLabel = "xcrun devicectl install"
           out = try ctx.runHostProcess(
@@ -519,7 +519,7 @@ enum DeviceCapabilityPack {
         switch platform {
         case .android:
           guard let adb = ctx.resolveExecutable("adb") else {
-            throw HostMCPToolError.toolUnavailable("'adb' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'adb' is not installed.")
           }
           cmdLabel = "adb launch"
           let adbArgs: [String]
@@ -535,7 +535,7 @@ enum DeviceCapabilityPack {
 
         case .harmony:
           guard let hdc = ctx.resolveExecutable("hdc") else {
-            throw HostMCPToolError.toolUnavailable("'hdc' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'hdc' is not installed.")
           }
           cmdLabel = "hdc aa start"
           let parts = appId.split(separator: "/", maxSplits: 1).map(String.init)
@@ -548,7 +548,7 @@ enum DeviceCapabilityPack {
 
         case .ios:
           guard let xcrun = ctx.resolveExecutable("xcrun") else {
-            throw HostMCPToolError.toolUnavailable("'xcrun' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'xcrun' is not installed.")
           }
           cmdLabel = "xcrun devicectl launch"
           out = try ctx.runHostProcess(
@@ -610,21 +610,21 @@ enum DeviceCapabilityPack {
         switch platform {
         case .android:
           guard let adb = ctx.resolveExecutable("adb") else {
-            throw HostMCPToolError.toolUnavailable("'adb' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'adb' is not installed.")
           }
           cmdLabel = "adb uninstall"
           out = try ctx.runHostProcess(
             executable: adb, arguments: ["-s", deviceId, "uninstall", appId], timeoutSeconds: 45)
         case .harmony:
           guard let hdc = ctx.resolveExecutable("hdc") else {
-            throw HostMCPToolError.toolUnavailable("'hdc' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'hdc' is not installed.")
           }
           cmdLabel = "hdc uninstall"
           out = try ctx.runHostProcess(
             executable: hdc, arguments: ["-t", deviceId, "uninstall", appId], timeoutSeconds: 45)
         case .ios:
           guard let xcrun = ctx.resolveExecutable("xcrun") else {
-            throw HostMCPToolError.toolUnavailable("'xcrun' is not installed on the host.")
+            throw HostMCPToolError.toolUnavailable("'xcrun' is not installed.")
           }
           cmdLabel = "xcrun devicectl uninstall"
           out = try ctx.runHostProcess(

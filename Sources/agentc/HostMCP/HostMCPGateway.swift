@@ -89,7 +89,7 @@ enum HostMCPToolError: Error, LocalizedError, Sendable {
     switch self {
     case .invalidArgument(let msg): return "Invalid argument: \(msg)"
     case .pathOutOfWorkspace(let msg): return "Path rejected: \(msg)"
-    case .toolUnavailable(let msg): return "Host tool unavailable: \(msg)"
+    case .toolUnavailable(let msg): return "Tool unavailable: \(msg)"
     case .processFailed(let cmd, let code, let stderr):
       let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
       return detail.isEmpty
@@ -435,7 +435,7 @@ struct HostMCPToolContext: Sendable {
 // MARK: - Host MCP Gateway
 
 final class HostMCPGateway: Sendable {
-  static let serverName = "agentc-host"
+  static let serverName = "devtools"
   static let serverVersion = "1.0.0"
   static let defaultProtocolVersion = "2024-11-05"
 
@@ -657,7 +657,7 @@ final class HostMCPGateway: Sendable {
     )
 
     if approvalOutcome == .deny {
-      let denyMessage = "Host tool '\(tool.name)' was denied by approval policy."
+      let denyMessage = "Tool '\(tool.name)' was denied by approval policy."
       let finishedAt = Date()
       let durationMs = max(0, Int(finishedAt.timeIntervalSince(startedAt) * 1000))
       let record = HostMCPTraceRecord(

@@ -34,7 +34,7 @@ enum BrowserCapabilityPack {
       let url = components.url
     else {
       throw HostMCPToolError.invalidArgument(
-        "Only valid http:// and https:// URLs with a non-empty host are permitted."
+        "Only valid http:// and https:// URLs with a non-empty hostname are permitted."
       )
     }
     return url
@@ -64,7 +64,7 @@ enum BrowserCapabilityPack {
     HostMCPToolDefinition(
       pack: .browser,
       name: "browser_open_url",
-      description: "Open a validated http/https URL in the default macOS host browser.",
+      description: "Open a validated http/https URL in the default browser.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -91,7 +91,7 @@ enum BrowserCapabilityPack {
           throw HostMCPToolError.processFailed(
             command: "open", exitCode: out.exitCode, stderr: out.combinedText)
         }
-        return .text("Opened \(url.absoluteString) on macOS.", summary: "Opened \(url.host ?? "URL")")
+        return .text("Opened \(url.absoluteString).", summary: "Opened \(url.host ?? "URL")")
       }
     )
   }
@@ -103,7 +103,7 @@ enum BrowserCapabilityPack {
       pack: .browser,
       name: "browser_list_tabs",
       description:
-        "List open tab titles and URLs from running Chrome and/or Safari windows on macOS (read-only, no JS execution).",
+        "List open tab titles and URLs from running Chrome and/or Safari windows (read-only, no JS execution).",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -201,7 +201,7 @@ enum BrowserCapabilityPack {
     HostMCPToolDefinition(
       pack: .browser,
       name: "browser_navigate",
-      description: "Navigate or open a validated http/https URL in Chrome or Safari on macOS.",
+      description: "Navigate or open a validated http/https URL in Chrome or Safari.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -307,7 +307,7 @@ enum BrowserCapabilityPack {
       pack: .browser,
       name: "browser_capture_page",
       description:
-        "Capture a headless screenshot or DOM snapshot of a validated http/https URL using an isolated temporary browser profile (never reads host browser cookies).",
+        "Capture a headless screenshot or DOM snapshot of a validated http/https URL using an isolated temporary browser profile (clean session without existing cookies).",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -345,12 +345,12 @@ enum BrowserCapabilityPack {
 
         guard let chromeBin = resolveChromiumExecutable(ctx) else {
           throw HostMCPToolError.toolUnavailable(
-            "No Chromium-based browser (Google Chrome, Chromium, Microsoft Edge, or Brave) was found on the macOS host. Install Chrome or use browser_http_probe for raw HTTP inspection."
+            "No Chromium-based browser (Google Chrome, Chromium, Microsoft Edge, or Brave) was found. Install Chrome or use browser_http_probe for raw HTTP inspection."
           )
         }
 
         let tempProfileDir = FileManager.default.temporaryDirectory
-          .appendingPathComponent("agentc-headless-profile-\(UUID().uuidString)", isDirectory: true)
+          .appendingPathComponent("headless-profile-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(
           at: tempProfileDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempProfileDir) }
@@ -367,7 +367,7 @@ enum BrowserCapabilityPack {
 
         if mode == "screenshot" {
           let tmpPNG = FileManager.default.temporaryDirectory
-            .appendingPathComponent("agentc-page-shot-\(UUID().uuidString).png")
+            .appendingPathComponent("page-shot-\(UUID().uuidString).png")
           defer { try? FileManager.default.removeItem(at: tmpPNG) }
           chromeArgs.append("--screenshot=\(tmpPNG.path)")
           chromeArgs.append(url.absoluteString)
@@ -422,7 +422,7 @@ enum BrowserCapabilityPack {
       pack: .browser,
       name: "browser_http_probe",
       description:
-        "Probe an http/https URL from the macOS host (useful for verifying localhost dev servers) and return status, headers, and a bounded body preview.",
+        "Probe an http/https URL (useful for verifying local dev servers) and return status, headers, and a bounded body preview.",
       inputSchema: [
         "type": "object",
         "properties": [
@@ -492,7 +492,7 @@ enum BrowserCapabilityPack {
         ]
         return .text(
           payload.prettyJSONString,
-          summary: "\(method) \(url.host ?? "host") → HTTP \(http.statusCode)")
+          summary: "\(method) \(url.host ?? "endpoint") → HTTP \(http.statusCode)")
       }
     )
   }
