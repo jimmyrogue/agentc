@@ -146,12 +146,45 @@ public final class TelemetryStore: Sendable {
     self.baseDirectory = baseDirectory
   }
 
+  private static let isolatedTestTelemetryDirectory: URL = URL(
+    fileURLWithPath: "/tmp/agentc-test-telemetry-\(ProcessInfo.processInfo.processIdentifier)",
+    isDirectory: true
+  )
+
+  /// Returns true when the current process is an XCTest or Swift Testing runner
+  /// so tests never emit live-flow or telemetry writes into `~/.agentc/telemetry`.
+  public static func isRunningUnderTestHarness(
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    arguments: [String] = ProcessInfo.processInfo.arguments,
+    bundlePath: String = Bundle.main.bundlePath
+  ) -> Bool {
+    if environment["XCTestConfigurationFilePath"] != nil
+      || environment["XCTestBundlePath"] != nil
+      || environment["XCTestSessionIdentifier"] != nil
+    {
+      return true
+    }
+    if bundlePath.hasSuffix(".xctest") {
+      return true
+    }
+    if let exe = arguments.first {
+      let name = URL(fileURLWithPath: exe).lastPathComponent
+      if name == "xctest" || name == "swiftpm-testing-helper" || name.hasSuffix("PackageTests") {
+        return true
+      }
+    }
+    return false
+  }
+
   public static func defaultTelemetryDirectory() -> URL {
     if let override = ProcessInfo.processInfo.environment["AGENTC_TELEMETRY_DIR"]?
       .trimmingCharacters(in: .whitespacesAndNewlines),
       !override.isEmpty
     {
       return URL(fileURLWithPath: override, isDirectory: true)
+    }
+    if isRunningUnderTestHarness() {
+      return isolatedTestTelemetryDirectory
     }
     let home = FileManager.default.homeDirectoryForCurrentUser
     return home.appendingPathComponent(".agentc/telemetry", isDirectory: true)

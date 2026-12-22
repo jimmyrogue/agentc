@@ -111,4 +111,26 @@ struct HostMCPTraceStoreTests {
     #expect(decoded.agent?.hostMCP?.effectiveAutoApproveReadOnly == false)
     #expect(decoded.agent?.hostMCP?.writeApprovalPolicy == "session")
   }
+
+  @Test("Test harness isolates default telemetry directory and live-flow socket away from ~/.agentc")
+  func testHarnessIsolatesDefaultTelemetry() {
+    #expect(TelemetryStore.isRunningUnderTestHarness() == true)
+    #expect(
+      TelemetryStore.isRunningUnderTestHarness(
+        environment: [:],
+        arguments: ["/Applications/agentc.app/Contents/MacOS/agentc"],
+        bundlePath: "/Applications/agentc.app"
+      ) == false)
+
+    let homeTelemetry = FileManager.default.homeDirectoryForCurrentUser
+      .appendingPathComponent(".agentc/telemetry", isDirectory: true)
+      .standardizedFileURL.path
+    let resolvedDir = TelemetryStore.defaultTelemetryDirectory().standardizedFileURL.path
+    #expect(resolvedDir != homeTelemetry)
+    #expect(resolvedDir.hasPrefix("/tmp/agentc-test-telemetry-"))
+
+    let socketPath = LiveFlowSocketConfig.defaultSocketPath()
+    #expect(!socketPath.hasPrefix(homeTelemetry))
+    #expect(socketPath.utf8.count < 100)
+  }
 }
