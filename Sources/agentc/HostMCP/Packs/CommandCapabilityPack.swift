@@ -130,7 +130,9 @@ enum CommandCapabilityPack {
   ) throws -> (executable: String, args: [String], relativeCwd: String?, timeoutSeconds: TimeInterval)
   {
     for key in arguments.keys.sorted() where !allowedArgumentKeys.contains(key) {
-      throw HostMCPToolError.invalidArgument("Unknown argument '\(key)'.")
+      throw HostMCPToolError.invalidArgument(
+        "Unknown argument '\(key)'. Expected structured fields: 'executable' (required), 'args' (string array), 'relative_cwd', 'timeout_seconds' (shell command strings are not supported)."
+      )
     }
 
     guard let rawExecutable = arguments["executable"]?.stringValue else {

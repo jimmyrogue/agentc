@@ -55,6 +55,8 @@ final class HostBridgeBroker: Sendable {
     hostMCPSettings: HostMCPSettings? = nil,
     agentName: String? = nil,
     hostMCPTraceStore: HostMCPTraceStore = .shared,
+    hostMCPTelemetryStore: TelemetryStore? = .shared,
+    emitHostMCPLiveFlow: Bool = true,
     hostMCPApprovalHandler: (@Sendable (HostMCPApprovalContext) -> HostBridgeApprovalDecision)? = nil
   ) throws {
     try Self.validate(declarations)
@@ -118,6 +120,8 @@ final class HostBridgeBroker: Sendable {
         hostEnvironment: sanitizedEnv,
         pathRouter: effectiveMCPRouter,
         traceStore: hostMCPTraceStore,
+        telemetryStore: hostMCPTelemetryStore,
+        emitLiveFlowEvents: emitHostMCPLiveFlow,
         approvalHandler: hostMCPApprovalHandler
       )
     } else {

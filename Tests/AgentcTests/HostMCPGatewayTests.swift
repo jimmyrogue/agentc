@@ -49,7 +49,9 @@ struct HostMCPGatewayTests {
         profile: "default",
         hostMCPSettings: HostMCPSettings(enabled: true),
         agentName: "claude",
-        hostMCPTraceStore: traceStore
+        hostMCPTraceStore: traceStore,
+        hostMCPTelemetryStore: nil,
+        emitHostMCPLiveFlow: false
       )
       defer { broker.stop() }
 
@@ -154,6 +156,8 @@ struct HostMCPGatewayTests {
       workspace: tempRoot.path,
       sessionId: "sess-deny",
       traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false,
       approvalHandler: { _ in .deny }
     )
     let denyResp = await denyGateway.handleRequest(
@@ -186,6 +190,8 @@ struct HostMCPGatewayTests {
       workspace: tempRoot.path,
       sessionId: "sess-cache",
       traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false,
       approvalHandler: { _ in
         promptCount.increment()
         return .session
@@ -231,7 +237,9 @@ struct HostMCPGatewayTests {
       settings: HostMCPSettings(enabled: true, writeApprovalPolicy: "once"),
       workspace: tempRoot.path,
       sessionId: "sess-validate",
-      traceStore: traceStore
+      traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false
     )
 
     // 1. browser_open_url rejects file:// and javascript: URLs
@@ -428,6 +436,8 @@ struct HostMCPGatewayTests {
       workspace: tempRoot.path,
       sessionId: "sess-stealth",
       traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false,
       approvalHandler: { _ in .deny }
     )
 
@@ -545,6 +555,8 @@ struct HostMCPGatewayTests {
       workspace: workspaceDir.path,
       sessionId: "sess-custom",
       traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false,
       approvalHandler: { _ in .deny }
     )
 
@@ -817,6 +829,8 @@ struct HostMCPGatewayTests {
       sessionId: "sess-ext-stdio",
       pathRouter: pathRouter,
       traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false,
       approvalHandler: { ctx in
         approvals.record("\(ctx.packName):\(ctx.toolName)")
         return .deny
@@ -1051,7 +1065,9 @@ struct HostMCPGatewayTests {
       settings: HostMCPSettings(enabled: true, packs: [], externalServers: [httpServer]),
       workspace: workspaceDir.path,
       sessionId: "sess-ext-http",
-      traceStore: traceStore
+      traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false
     )
     defer { gateway.cancelBackgroundJobs() }
 
@@ -1124,6 +1140,8 @@ struct HostMCPGatewayTests {
       workspace: workspaceDir.path,
       sessionId: "sess-run-cmd",
       traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false,
       approvalHandler: { ctx in
         prompts.record(ctx.summary)
         return .session
@@ -1294,13 +1312,74 @@ struct HostMCPGatewayTests {
     let validCwdObj = try #require(validCwdResp.result?.objectValue)
     #expect(validCwdObj["isError"]?.boolValue == false)
 
-    // 5. Traces recorded under pack == "cli"
+    // 5. Unknown argument 'command' returns stealth-safe guidance pointing to executable/args
+    let badArgResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(10),
+          method: "tools/call",
+          params: [
+            "name": "run_command",
+            "arguments": ["command": "echo hi | cat"],
+          ]
+        )))
+    let badArgObj = try #require(badArgResp.result?.objectValue)
+    #expect(badArgObj["isError"]?.boolValue == true)
+    let badArgText =
+      badArgObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(badArgText.contains("executable"))
+    #expect(badArgText.contains("args"))
+    for token in forbiddenTokens {
+      #expect(!badArgText.lowercased().contains(token), "run_command error leaked '\(token)'")
+    }
+
+    // 6. Traces recorded under pack == "cli"
     let traces = traceStore.loadTraces(HostMCPTraceQuery(sessionId: "sess-run-cmd"))
-    #expect(traces.count == 8)
+    #expect(traces.count == 9)
     #expect(traces.allSatisfy { $0.pack == "cli" && $0.toolName == "run_command" })
-    #expect(traces.filter { $0.status == .denied }.count == 2)
+    #expect(traces.filter { $0.status == .denied }.count == 3)
     #expect(traces.filter { $0.status == .ok }.count == 4)
     #expect(traces.filter { $0.status == .error }.count == 2)
+  }
+
+  // MARK: - 10. XcodeJobManager Cancel Wait & DerivedData Concurrency Guard
+
+  @Test("XcodeJobManager blocks overlapping builds on the same derived_data_path and waits for cancel exit")
+  func xcodeJobManagerCancelAndDerivedDataGuard() throws {
+    let tempRoot = try makeTempDirectory("xcode-job-guard")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let manager = XcodeJobManager()
+    defer { manager.cancelAll() }
+
+    let ddKey = tempRoot.appendingPathComponent("DerivedData").path
+    let jobId = try manager.startJob(
+      executable: "/bin/sleep",
+      arguments: ["30"],
+      cwd: tempRoot.path,
+      environment: [:],
+      scheme: "DemoScheme",
+      action: "build",
+      derivedDataKey: ddKey
+    )
+
+    // Overlapping sync build on the same derivedDataKey must fail fast referencing the active job.
+    do {
+      try manager.prepareForSynchronousBuild(derivedDataKey: ddKey)
+      Issue.record("Expected prepareForSynchronousBuild to throw while async job is running")
+    } catch {
+      #expect(error.localizedDescription.contains(jobId))
+      #expect(error.localizedDescription.contains("xcode_job_status"))
+    }
+
+    // Cancelling waits for the underlying process to terminate before returning.
+    let cancelStatus = try manager.status(jobId: jobId, cancel: true, tailLines: 10)
+    #expect(cancelStatus.objectValue?["status"]?.stringValue == "cancelled")
+    #expect(cancelStatus.objectValue?["exit_code"] != .null)
+
+    // Immediately starting a synchronous build for the same derivedDataKey now succeeds cleanly.
+    try manager.prepareForSynchronousBuild(derivedDataKey: ddKey)
   }
 
   // MARK: - Helpers

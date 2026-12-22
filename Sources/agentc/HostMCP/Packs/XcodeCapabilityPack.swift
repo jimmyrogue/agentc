@@ -21,6 +21,7 @@ final class XcodeJobManager: Sendable {
     let id: String
     let action: String
     let scheme: String
+    let derivedDataKey: String
     var status: String  // "running" | "succeeded" | "failed" | "cancelled"
     let startedAt: Date
     var finishedAt: Date?
@@ -28,6 +29,7 @@ final class XcodeJobManager: Sendable {
     var pid: pid_t?
     var lines: [String]
     var partialLine: String
+    let completionGroup: DispatchGroup
   }
 
   private let jobs = Mutex<[String: JobEntry]>([:])
@@ -36,30 +38,40 @@ final class XcodeJobManager: Sendable {
     cancelAll()
   }
 
+  func prepareForSynchronousBuild(derivedDataKey: String) throws {
+    try ensureDerivedDataAvailable(derivedDataKey: derivedDataKey)
+  }
+
   func startJob(
     executable: String,
     arguments: [String],
     cwd: String,
     environment: [String: String],
     scheme: String,
-    action: String
+    action: String,
+    derivedDataKey: String
   ) throws -> String {
     guard HostCommandResolver.isExecutableRegularFile(executable) else {
       throw HostMCPToolError.toolUnavailable("Executable not found: \(executable)")
     }
+    try ensureDerivedDataAvailable(derivedDataKey: derivedDataKey)
 
     let jobId = "xcode-\(UUID().uuidString.prefix(10))"
+    let completionGroup = DispatchGroup()
+    completionGroup.enter()
     let entry = JobEntry(
       id: jobId,
       action: action,
       scheme: scheme,
+      derivedDataKey: derivedDataKey,
       status: "running",
       startedAt: Date(),
       finishedAt: nil,
       exitCode: nil,
       pid: nil,
       lines: [],
-      partialLine: ""
+      partialLine: "",
+      completionGroup: completionGroup
     )
 
     jobs.withLock { store in
@@ -84,6 +96,7 @@ final class XcodeJobManager: Sendable {
     let launchError = LaunchErrorBox()
 
     DispatchQueue(label: "agentc.xcode-job.\(jobId)").async { [self] in
+      defer { completionGroup.leave() }
       let process = Process()
       process.executableURL = URL(fileURLWithPath: executable)
       process.arguments = arguments
@@ -159,25 +172,25 @@ final class XcodeJobManager: Sendable {
   func status(jobId: String, cancel: Bool, tailLines: Int) throws -> JSONValue {
     let clampedTail = min(max(tailLines, 1), 1000)
     var pidToKill: pid_t? = nil
+    var groupToWait: DispatchGroup? = nil
 
-    let snapshot: JobEntry = try jobs.withLock { store in
+    var snapshot: JobEntry = try jobs.withLock { store in
       guard var job = store[jobId] else {
         throw HostMCPToolError.invalidArgument("Unknown Xcode job_id: \(jobId)")
       }
       if cancel && job.status == "running" {
         job.status = "cancelled"
         pidToKill = job.pid
+        groupToWait = job.completionGroup
         store[jobId] = job
       }
       return job
     }
 
     if let pid = pidToKill, pid > 1 {
-      _ = kill(pid, SIGTERM)
-      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(300)) {
-        if kill(pid, 0) == 0 {
-          _ = kill(pid, SIGKILL)
-        }
+      Self.terminateAndWait(pid: pid, completionGroup: groupToWait)
+      if let updated = jobs.withLock({ $0[jobId] }) {
+        snapshot = updated
       }
     }
 
@@ -195,6 +208,74 @@ final class XcodeJobManager: Sendable {
       "total_lines": .int(snapshot.lines.count),
       "tail": .string(tail),
     ]
+  }
+
+  private func ensureDerivedDataAvailable(derivedDataKey: String) throws {
+    let pending = jobs.withLock { store -> (active: String?, windingDown: [DispatchGroup]) in
+      var activeId: String? = nil
+      var groups: [DispatchGroup] = []
+      for job in store.values where job.derivedDataKey == derivedDataKey {
+        if job.status == "running" {
+          activeId = job.id
+          break
+        }
+        if job.status == "cancelled" && job.finishedAt == nil {
+          groups.append(job.completionGroup)
+        }
+      }
+      return (activeId, groups)
+    }
+
+    if let activeId = pending.active {
+      throw HostMCPToolError.executionFailed(
+        "Another xcodebuild job (\(activeId)) is already running for this derived_data_path. Poll or cancel it with xcode_job_status first."
+      )
+    }
+
+    for group in pending.windingDown {
+      _ = group.wait(timeout: .now() + .seconds(3))
+    }
+  }
+
+  private static func terminateAndWait(pid: pid_t, completionGroup: DispatchGroup?) {
+    guard pid > 1 else { return }
+    let selfPgid = getpgrp()
+    let childPgid = getpgid(pid)
+    let canKillGroup = childPgid > 1 && childPgid == pid && childPgid != selfPgid
+
+    if canKillGroup {
+      _ = kill(-childPgid, SIGTERM)
+    } else {
+      _ = kill(pid, SIGTERM)
+    }
+
+    if let completionGroup {
+      if completionGroup.wait(timeout: .now() + .milliseconds(1500)) == .success {
+        return
+      }
+    } else {
+      for _ in 0..<30 {
+        if kill(pid, 0) != 0 { return }
+        usleep(50_000)
+      }
+    }
+
+    if kill(pid, 0) == 0 {
+      if canKillGroup {
+        _ = kill(-childPgid, SIGKILL)
+      } else {
+        _ = kill(pid, SIGKILL)
+      }
+    }
+
+    if let completionGroup {
+      _ = completionGroup.wait(timeout: .now() + .milliseconds(1500))
+    } else {
+      for _ in 0..<20 {
+        if kill(pid, 0) != 0 { return }
+        usleep(50_000)
+      }
+    }
   }
 
   func cancelAll() {
@@ -401,8 +482,10 @@ enum XcodeCapabilityPack {
           let dest = try ctx.validateSafeOptionValue(rawDest, field: "destination")
           cmdArgs.append(contentsOf: ["-destination", dest])
         }
+        var derivedDataKey = "workspace:\(ctx.workspacePath)"
         if let rawDerivedData = args["derived_data_path"]?.stringValue, !rawDerivedData.isEmpty {
           let resolvedDD = try ctx.resolveWorkspaceRelativePath(rawDerivedData, mustExist: false)
+          derivedDataKey = resolvedDD
           cmdArgs.append(contentsOf: ["-derivedDataPath", resolvedDD])
         }
         cmdArgs.append("build")
@@ -415,7 +498,8 @@ enum XcodeCapabilityPack {
             cwd: ctx.workspacePath,
             environment: ctx.hostEnvironment,
             scheme: scheme,
-            action: "build"
+            action: "build",
+            derivedDataKey: derivedDataKey
           )
           let payload: JSONValue = [
             "job_id": .string(jobId),
@@ -426,6 +510,7 @@ enum XcodeCapabilityPack {
           return .text(payload.prettyJSONString, summary: "Started async xcode_build \(jobId)")
         }
 
+        try jobManager.prepareForSynchronousBuild(derivedDataKey: derivedDataKey)
         let out = try ctx.runHostProcess(
           executable: xcodebuild, arguments: cmdArgs, timeoutSeconds: 300,
           maxOutputBytes: 1024 * 1024)
@@ -502,8 +587,10 @@ enum XcodeCapabilityPack {
           let dest = try ctx.validateSafeOptionValue(rawDest, field: "destination")
           cmdArgs.append(contentsOf: ["-destination", dest])
         }
+        var derivedDataKey = "workspace:\(ctx.workspacePath)"
         if let rawDerivedData = args["derived_data_path"]?.stringValue, !rawDerivedData.isEmpty {
           let resolvedDD = try ctx.resolveWorkspaceRelativePath(rawDerivedData, mustExist: false)
+          derivedDataKey = resolvedDD
           cmdArgs.append(contentsOf: ["-derivedDataPath", resolvedDD])
         }
         if let rawOnly = args["onlyTesting"] {
@@ -525,7 +612,8 @@ enum XcodeCapabilityPack {
             cwd: ctx.workspacePath,
             environment: ctx.hostEnvironment,
             scheme: scheme,
-            action: "test"
+            action: "test",
+            derivedDataKey: derivedDataKey
           )
           let payload: JSONValue = [
             "job_id": .string(jobId),
@@ -536,6 +624,7 @@ enum XcodeCapabilityPack {
           return .text(payload.prettyJSONString, summary: "Started async xcode_test \(jobId)")
         }
 
+        try jobManager.prepareForSynchronousBuild(derivedDataKey: derivedDataKey)
         let out = try ctx.runHostProcess(
           executable: xcodebuild, arguments: cmdArgs, timeoutSeconds: 300,
           maxOutputBytes: 1024 * 1024)

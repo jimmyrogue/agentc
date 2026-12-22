@@ -490,6 +490,8 @@ final class HostMCPGateway: Sendable {
   let hostEnvironment: [String: String]
   let pathRouter: PathNATRouter?
   let traceStore: HostMCPTraceStore
+  let telemetryStore: TelemetryStore?
+  let emitLiveFlowEvents: Bool
 
   private let approvalHandler: (@Sendable (HostMCPApprovalContext) -> HostBridgeApprovalDecision)?
   private let toolsByName: [String: HostMCPToolDefinition]
@@ -519,6 +521,8 @@ final class HostMCPGateway: Sendable {
     hostEnvironment: [String: String] = ProcessInfo.processInfo.environment,
     pathRouter: PathNATRouter? = nil,
     traceStore: HostMCPTraceStore = .shared,
+    telemetryStore: TelemetryStore? = .shared,
+    emitLiveFlowEvents: Bool = true,
     approvalHandler: (@Sendable (HostMCPApprovalContext) -> HostBridgeApprovalDecision)? = nil
   ) {
     self.settings = settings
@@ -530,6 +534,8 @@ final class HostMCPGateway: Sendable {
     self.hostEnvironment = hostEnvironment
     self.pathRouter = pathRouter
     self.traceStore = traceStore
+    self.telemetryStore = telemetryStore
+    self.emitLiveFlowEvents = emitLiveFlowEvents
     self.approvalHandler = approvalHandler
 
     let jobManager = XcodeJobManager()
@@ -1214,7 +1220,7 @@ final class HostMCPGateway: Sendable {
     ok: Bool,
     errorMessage: String?
   ) {
-    TelemetryStore.shared.recordEvent(
+    telemetryStore?.recordEvent(
       TelemetryEvent(
         sessionId: sessionId,
         workspacePath: workspace,
@@ -1246,6 +1252,7 @@ final class HostMCPGateway: Sendable {
     resultPreview: String?,
     errorMessage: String?
   ) {
+    guard emitLiveFlowEvents else { return }
     let targetKey = "host-mcp:\(tool.packName)"
     var subParts: [String] = ["Host MCP · \(tool.packDisplayName)"]
     if pathRouter != nil {

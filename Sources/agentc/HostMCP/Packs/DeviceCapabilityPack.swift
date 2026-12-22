@@ -342,14 +342,43 @@ enum DeviceCapabilityPack {
           pngData = data
 
         case .ios:
-          guard let shotBin = ctx.resolveExecutable("idevicescreenshot") else {
-            throw HostMCPToolError.toolUnavailable(
-              "Physical iOS screenshot requires 'idevicescreenshot' (libimobiledevice). For simulators, use simctl_screenshot."
-            )
-          }
           let localFile = FileManager.default.temporaryDirectory
             .appendingPathComponent("ios-shot-\(UUID().uuidString).png")
           defer { try? FileManager.default.removeItem(at: localFile) }
+
+          var devicectlError: String? = nil
+          if let xcrun = ctx.resolveExecutable("xcrun") {
+            let out = try ctx.runHostProcess(
+              executable: xcrun,
+              arguments: [
+                "devicectl", "device", "capture", "screenshot",
+                "--device", deviceId,
+                "--destination", localFile.path,
+              ],
+              timeoutSeconds: 25)
+            if !out.timedOut, out.exitCode == 0,
+              let data = try? Data(contentsOf: localFile), !data.isEmpty
+            {
+              pngData = data
+              break
+            }
+            let detail = out.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !detail.isEmpty {
+              devicectlError = detail
+            }
+            try? FileManager.default.removeItem(at: localFile)
+          }
+
+          guard let shotBin = ctx.resolveExecutable("idevicescreenshot") else {
+            if let devicectlError {
+              throw HostMCPToolError.executionFailed(
+                "xcrun devicectl screenshot failed (\(devicectlError)), and 'idevicescreenshot' (libimobiledevice) is not installed. For simulators, use simctl_screenshot."
+              )
+            }
+            throw HostMCPToolError.toolUnavailable(
+              "Physical iOS screenshot requires Xcode 'xcrun devicectl device capture screenshot' or 'idevicescreenshot' (libimobiledevice). For simulators, use simctl_screenshot."
+            )
+          }
           let out = try ctx.runHostProcess(
             executable: shotBin,
             arguments: ["-u", deviceId, localFile.path],

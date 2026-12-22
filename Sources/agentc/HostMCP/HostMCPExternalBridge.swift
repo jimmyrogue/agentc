@@ -420,12 +420,34 @@ private actor StdioMCPClient {
       var runningPID: pid_t?
       var exitedPIDs: Set<pid_t> = []
       var shutDown: Bool = false
+      var stderrTail: Data = Data()
     }
 
+    private static let maxStderrBytes = 2048
     private let state = Mutex(State())
 
     var isShutDown: Bool {
       state.withLock { $0.shutDown }
+    }
+
+    func appendStderr(_ chunk: Data) {
+      guard !chunk.isEmpty else { return }
+      state.withLock { st in
+        st.stderrTail.append(chunk)
+        if st.stderrTail.count > Self.maxStderrBytes {
+          st.stderrTail = Data(st.stderrTail.suffix(Self.maxStderrBytes))
+        }
+      }
+    }
+
+    func clearStderr() {
+      state.withLock { $0.stderrTail.removeAll(keepingCapacity: false) }
+    }
+
+    func recentStderrSummary() -> String {
+      let data = state.withLock { $0.stderrTail }
+      return String(decoding: data, as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func setRunning(pid: pid_t) {
@@ -692,8 +714,11 @@ private actor StdioMCPClient {
       throw HostMCPToolError.executionFailed("Upstream '\(namespace)' was shut down.")
     }
 
-    // Drain stderr asynchronously so chatty upstream servers cannot stall on a full pipe buffer.
+    // Drain stderr asynchronously so chatty upstream servers cannot stall on a full pipe buffer,
+    // keeping a small bounded tail for diagnostics if the process exits unexpectedly.
+    lifecycle.clearStderr()
     let errFD = errPipe.fileHandleForReading.fileDescriptor
+    let stderrLifecycle = lifecycle
     DispatchQueue(label: "agentc.host-mcp.stdio-err.\(namespace)").async {
       var buf = [UInt8](repeating: 0, count: 4096)
       while true {
@@ -707,6 +732,7 @@ private actor StdioMCPClient {
           #endif
         }
         if n > 0 {
+          stderrLifecycle.appendStderr(Data(buf.prefix(n)))
           continue
         }
         if n < 0 && errno == EINTR {
@@ -925,6 +951,11 @@ private actor StdioMCPClient {
         } else if n == 0 {
           if let found = matchResponse(in: try framing.drainOnEOF()) {
             return found
+          }
+          let stderrDetail = lifecycle.recentStderrSummary()
+          if !stderrDetail.isEmpty {
+            throw HostMCPToolError.executionFailed(
+              "Upstream '\(serverName)' closed connection before responding: \(stderrDetail)")
           }
           throw HostMCPToolError.executionFailed(
             "Upstream '\(serverName)' closed connection before responding.")
