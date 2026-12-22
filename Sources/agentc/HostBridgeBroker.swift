@@ -32,6 +32,8 @@ final class HostBridgeBroker: Sendable {
   private let profile: String?
   private let hostEnvironment: [String: String]
   private let pathRouter: PathNATRouter?
+  private let hostMcpMappingId: String?
+  private let hostMCPGateway: HostMCPGateway?
   private struct State {
     var stopped = false
     var connections: Set<Int32> = []
@@ -49,7 +51,11 @@ final class HostBridgeBroker: Sendable {
     personaLocale: String? = nil,
     pathRouter: PathNATRouter? = nil,
     sessionId: String? = nil,
-    profile: String? = nil
+    profile: String? = nil,
+    hostMCPSettings: HostMCPSettings? = nil,
+    agentName: String? = nil,
+    hostMCPTraceStore: HostMCPTraceStore = .shared,
+    hostMCPApprovalHandler: (@Sendable (HostMCPApprovalContext) -> HostBridgeApprovalDecision)? = nil
   ) throws {
     try Self.validate(declarations)
     self.workspace = workspace
@@ -57,10 +63,11 @@ final class HostBridgeBroker: Sendable {
     self.sessionId = sessionId
     self.profile = profile
     self.pathRouter = pathRouter
-    self.hostEnvironment = Self.sanitizedHostEnvironment(
+    let sanitizedEnv = Self.sanitizedHostEnvironment(
       ProcessInfo.processInfo.environment,
       timezone: personaTimezone,
       locale: personaLocale)
+    self.hostEnvironment = sanitizedEnv
     var mappings: [String: HostBinaryMapping] = [:]
     var entries: [BridgeManifest.Entry] = []
     for mapping in declarations {
@@ -70,6 +77,52 @@ final class HostBridgeBroker: Sendable {
         .init(
           id: id, path: mapping.containerPath, forwardEnvironment: mapping.forwardEnvironment ?? [])
       )
+    }
+    if let hostMCPSettings, hostMCPSettings.effectiveEnabled {
+      let mcpId = UUID().uuidString
+      self.hostMcpMappingId = mcpId
+      if !entries.contains(where: { $0.path == ClaudeMCPInjector.containerExecutablePath }) {
+        entries.append(
+          .init(
+            id: mcpId,
+            path: ClaudeMCPInjector.containerExecutablePath,
+            forwardEnvironment: []
+          )
+        )
+      }
+      let effectiveMCPRouter: PathNATRouter?
+      if let pathRouter {
+        effectiveMCPRouter = pathRouter
+      } else if let containerWorkspacePath, containerWorkspacePath != workspace {
+        let canonicalWorkspace = URL(fileURLWithPath: workspace).resolvingSymlinksInPath().path
+        effectiveMCPRouter = PathNATRouter(
+          configuration: .init(
+            routes: [
+              .init(hostPrefix: workspace, guestPrefix: containerWorkspacePath),
+              .init(hostPrefix: canonicalWorkspace, guestPrefix: containerWorkspacePath),
+            ],
+            hostHomePrefix: nil,
+            homebrewGuestPrefix: nil,
+            redactMacOSTempFolders: false
+          )
+        )
+      } else {
+        effectiveMCPRouter = nil
+      }
+      self.hostMCPGateway = HostMCPGateway(
+        settings: hostMCPSettings,
+        workspace: workspace,
+        sessionId: sessionId ?? UUID().uuidString,
+        profile: profile,
+        agent: agentName,
+        hostEnvironment: sanitizedEnv,
+        pathRouter: effectiveMCPRouter,
+        traceStore: hostMCPTraceStore,
+        approvalHandler: hostMCPApprovalHandler
+      )
+    } else {
+      self.hostMcpMappingId = nil
+      self.hostMCPGateway = nil
     }
     self.mappings = mappings
     manifest = .init(
@@ -210,6 +263,7 @@ final class HostBridgeBroker: Sendable {
   /// Stops accepting, interrupts every IO loop, waits for child reaping, then
   /// removes credentials. Safe to call repeatedly, but never from a worker.
   func stop() {
+    hostMCPGateway?.cancelBackgroundJobs()
     state.withLock {
       $0.stopped = true
       for fd in $0.connections { _ = shutdown(fd, Int32(SHUT_RDWR)) }
@@ -380,6 +434,14 @@ final class HostBridgeBroker: Sendable {
       let request = try connection.readLaunch()
       guard request.version == 1, request.token == manifest.token else {
         throw BridgeError("Unauthorized host bridge launch")
+      }
+      if let hostMcpMappingId, let hostMCPGateway, request.mapping == hostMcpMappingId {
+        try HostMCPBridgeTransport.serve(
+          connection: connection,
+          gateway: hostMCPGateway,
+          isStopped: { [self] in state.withLock { $0.stopped } }
+        )
+        return
       }
       let mapping: HostBinaryMapping
       var emitShimCommand: String? = nil

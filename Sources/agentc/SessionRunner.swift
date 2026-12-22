@@ -305,6 +305,12 @@ enum SessionRunner {
     isolationConfig.ioOverride = context?.io
     isolationConfig.mcpRelayBootstrap = context?.mcpRelayBootstrap
 
+    let knownAgents: Set<String> = ["claude", "codex", "copilot", "agy"]
+    let primaryAgent =
+      entrypoint != nil
+      ? "shell"
+      : (configNames.last(where: { knownAgents.contains($0) }) ?? configNames.last ?? "claude")
+
     let wantsOnDemandHostRequests =
       (projectSettings?.agent?.allowHostCommandRequests != false)
       && (projectSettings?.agent?.respectImageEntrypoint != true)
@@ -314,8 +320,14 @@ enum SessionRunner {
       return bootstrap.capabilities.contains(.hostBridge) || options.bootstrapHostBridge
     }()
     let allowHostRequests = wantsOnDemandHostRequests && bootstrapSupportsHostBridge
+    let hostMCPSettings = projectSettings?.agent?.hostMCP ?? HostMCPSettings()
+    let hostMCPEnabled =
+      hostMCPSettings.effectiveEnabled
+      && bootstrapSupportsHostBridge
+      && (projectSettings?.agent?.respectImageEntrypoint != true)
+      && !options.respectImageEntrypoint
     var bridge: HostBridgeBroker?
-    if !hostBinaries.isEmpty || allowHostRequests {
+    if !hostBinaries.isEmpty || allowHostRequests || hostMCPEnabled {
       guard bootstrapSupportsHostBridge else {
         throw BridgeError(
           "Host binaries require a host-bridge-v1 capable agentc-bootstrap. Update the installed "
@@ -346,11 +358,15 @@ enum SessionRunner {
         personaLocale: guestEnv["LANG"],
         pathRouter: hostBridgeRouter,
         sessionId: sessionId,
-        profile: profileName
+        profile: profileName,
+        hostMCPSettings: hostMCPEnabled ? hostMCPSettings : nil,
+        agentName: primaryAgent
       )
       isolationConfig.hostBridge = bridge?.attachment
     }
     defer { bridge?.stop() }
+
+    try? ClaudeMCPInjector.sync(profileHomeDir: profileHomeDir, enabled: hostMCPEnabled)
 
     if isolationConfig.mountPathScheme != .host,
       GitWorktreeResolver.hasAbsoluteHostGitPointer(at: workspace.resolvingSymlinksInPath())
@@ -360,11 +376,6 @@ enum SessionRunner {
       )
     }
 
-    let knownAgents: Set<String> = ["claude", "codex", "copilot", "agy"]
-    let primaryAgent =
-      entrypoint != nil
-      ? "shell"
-      : (configNames.last(where: { knownAgents.contains($0) }) ?? configNames.last ?? "claude")
     let runtimeName = RuntimeChoice.resolve(explicit: options.runtime).rawValue
     TelemetryStore.shared.recordSessionStart(
       TelemetrySessionRecord(
