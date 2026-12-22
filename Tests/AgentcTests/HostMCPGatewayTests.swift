@@ -408,6 +408,629 @@ struct HostMCPGatewayTests {
     #expect(!ClaudeMCPInjector.containerExecutablePath.lowercased().contains("agentc"))
   }
 
+  // MARK: - 6. Custom CLI Tools Schema, Execution, Boundaries & Preset Stealth
+
+  @Test("Custom CLI tools emit JSON Schema, execute safely, reject boundary violations, and pass stealth")
+  func customCLIToolsSchemaExecutionAndBoundaries() async throws {
+    let tempRoot = try makeTempDirectory("host-mcp-custom-tools")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let workspaceDir = tempRoot.appendingPathComponent("workspace", isDirectory: true)
+    let traceDir = tempRoot.appendingPathComponent("traces", isDirectory: true)
+    try FileManager.default.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
+
+    let localHTML = workspaceDir.appendingPathComponent("preview.html")
+    try Data("<html><body>ok</body></html>\n".utf8).write(to: localHTML)
+
+    let customTools: [HostMCPCustomTool] = [
+      HostMCPCustomTool(
+        name: "custom_echo",
+        group: "demo-cli",
+        description: "Echo validated arguments.",
+        command: "/bin/echo",
+        fixedArguments: ["prefix"],
+        parameters: [
+          HostMCPCustomToolParameter(
+            name: "mode",
+            type: .string,
+            description: "Execution mode.",
+            required: true,
+            allowedValues: ["fast", "full"],
+            flag: "--mode",
+            validation: "token"
+          ),
+          HostMCPCustomToolParameter(
+            name: "target",
+            type: .string,
+            description: "URL or workspace file path.",
+            required: true,
+            validation: "url_or_workspace_path"
+          ),
+          HostMCPCustomToolParameter(
+            name: "verbose",
+            type: .boolean,
+            description: "Enable verbose output.",
+            required: false,
+            flag: "--verbose"
+          ),
+          HostMCPCustomToolParameter(
+            name: "extras",
+            type: .stringArray,
+            description: "Trailing arguments.",
+            required: false,
+            flag: "--",
+            validation: "text"
+          ),
+        ],
+        readOnly: true,
+        destructive: false,
+        timeoutSeconds: 15
+      ),
+      HostMCPCustomTool(
+        name: "custom_mutate",
+        group: "demo-cli",
+        description: "Mutating custom CLI action.",
+        command: "/bin/echo",
+        fixedArguments: ["write"],
+        parameters: [],
+        readOnly: false,
+        destructive: false,
+        timeoutSeconds: 15
+      ),
+    ] + HostMCPExtensionPresetCatalog.terminalBrowserTools()
+
+    let traceStore = HostMCPTraceStore(baseDirectory: traceDir)
+    let gateway = HostMCPGateway(
+      settings: HostMCPSettings(enabled: true, customTools: customTools),
+      workspace: workspaceDir.path,
+      sessionId: "sess-custom",
+      traceStore: traceStore,
+      approvalHandler: { _ in .deny }
+    )
+
+    // 1. Verify tools/list exposes custom tools with expected JSON Schema + enum
+    let listResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(jsonrpc: "2.0", id: .int(1), method: "tools/list", params: nil)))
+    let tools = try #require(listResp.result?.objectValue?["tools"]?.arrayValue)
+
+    let echoTool = try #require(
+      tools.first { $0.objectValue?["name"]?.stringValue == "custom_echo" }?.objectValue)
+    let schema = try #require(echoTool["inputSchema"]?.objectValue)
+    #expect(schema["type"]?.stringValue == "object")
+    #expect(schema["additionalProperties"]?.boolValue == false)
+    let required = Set(schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+    #expect(required == ["mode", "target"])
+
+    let props = try #require(schema["properties"]?.objectValue)
+    #expect(props["mode"]?.objectValue?["type"]?.stringValue == "string")
+    let modeEnum = props["mode"]?.objectValue?["enum"]?.arrayValue?.compactMap(\.stringValue)
+    #expect(modeEnum == ["fast", "full"])
+    #expect(props["verbose"]?.objectValue?["type"]?.stringValue == "boolean")
+    #expect(props["extras"]?.objectValue?["type"]?.stringValue == "array")
+    #expect(
+      props["extras"]?.objectValue?["items"]?.objectValue?["type"]?.stringValue == "string")
+
+    // 2. Verify terminal-browser presets pass stealth check
+    let forbiddenTokens = ["agentc", "macos", "keychain", "host", "bridge", "sandbox", "container"]
+    let tbTools = tools.filter {
+      ($0.objectValue?["name"]?.stringValue ?? "").hasPrefix("terminal_browser_")
+    }
+    #expect(tbTools.count == HostMCPExtensionPresetCatalog.terminalBrowserTools().count)
+    for tbTool in tbTools {
+      let lower = tbTool.compactJSONString.lowercased()
+      for token in forbiddenTokens {
+        #expect(!lower.contains(token), "terminal-browser preset leaked '\(token)': \(lower)")
+      }
+    }
+
+    // 3. Valid execution runs /bin/echo with workspace path & records trace under custom group
+    let execResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(2),
+          method: "tools/call",
+          params: [
+            "name": "custom_echo",
+            "arguments": [
+              "mode": "fast",
+              "target": "preview.html",
+              "verbose": true,
+              "extras": ["hello world"],
+            ],
+          ]
+        )))
+    let execObj = try #require(execResp.result?.objectValue)
+    #expect(execObj["isError"]?.boolValue == false)
+    let execText =
+      execObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(execText.contains("prefix --mode fast"))
+    #expect(execText.contains("preview.html"))
+    #expect(execText.contains("--verbose -- hello world"))
+
+    // 4. Valid HTTP URL for url_or_workspace_path also succeeds
+    let urlResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(3),
+          method: "tools/call",
+          params: [
+            "name": "custom_echo",
+            "arguments": [
+              "mode": "full",
+              "target": "https://example.com/demo",
+            ],
+          ]
+        )))
+    let urlObj = try #require(urlResp.result?.objectValue)
+    #expect(urlObj["isError"]?.boolValue == false)
+    let urlText =
+      urlObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(urlText.contains("https://example.com/demo"))
+
+    // 5. Boundary rejections: allowedValues mismatch, file:// URL, parent traversal
+    let badCalls: [[String: JSONValue]] = [
+      ["mode": "bogus", "target": "preview.html"],
+      ["mode": "fast", "target": "file:///etc/passwd"],
+      ["mode": "fast", "target": "../../etc/passwd"],
+    ]
+    for (idx, badArgs) in badCalls.enumerated() {
+      let resp = try #require(
+        await gateway.handleRequest(
+          JSONRPCRequest(
+            jsonrpc: "2.0",
+            id: .int(10 + idx),
+            method: "tools/call",
+            params: [
+              "name": "custom_echo",
+              "arguments": .object(badArgs),
+            ]
+          )))
+      let obj = try #require(resp.result?.objectValue)
+      #expect(obj["isError"]?.boolValue == true)
+    }
+
+    // 6. readOnly: false custom tool enforces approval policy
+    let mutateResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(20),
+          method: "tools/call",
+          params: [
+            "name": "custom_mutate",
+            "arguments": [:],
+          ]
+        )))
+    let mutateObj = try #require(mutateResp.result?.objectValue)
+    #expect(mutateObj["isError"]?.boolValue == true)
+
+    let traces = traceStore.loadTraces(HostMCPTraceQuery(sessionId: "sess-custom"))
+    let okTrace = try #require(
+      traces.first { $0.toolName == "custom_echo" && $0.status == .ok })
+    #expect(okTrace.pack == "demo-cli")
+    #expect(okTrace.approval == .autoReadOnly)
+    let deniedTrace = try #require(traces.first { $0.toolName == "custom_mutate" })
+    #expect(deniedTrace.pack == "demo-cli")
+    #expect(deniedTrace.status == .denied)
+  }
+
+  // MARK: - 7. External Stdio MCP Aggregation, PathNAT, Approval & Shutdown
+
+  @Test("External stdio MCP server aggregates filtered tools, sanitizes host paths, enforces approvals, and shuts down cleanly")
+  func externalStdioMCPAggregationAndLifecycle() async throws {
+    let tempRoot = try makeTempDirectory("host-mcp-ext-stdio")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let workspaceDir = tempRoot.appendingPathComponent("workspace", isDirectory: true)
+    let traceDir = tempRoot.appendingPathComponent("traces", isDirectory: true)
+    try FileManager.default.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
+
+    let pidFile = tempRoot.appendingPathComponent("stdio-child.pid")
+    let scriptURL = tempRoot.appendingPathComponent("mock_stdio_mcp.py")
+    let pythonScript = """
+      import json, os, sys
+
+      pid_path = sys.argv[1]
+      host_workspace = sys.argv[2]
+      with open(pid_path, "w") as f:
+          f.write(str(os.getpid()))
+          f.flush()
+
+      for raw in sys.stdin:
+          line = raw.strip()
+          if not line:
+              continue
+          msg = json.loads(line)
+          req_id = msg.get("id")
+          if req_id is None:
+              continue
+          method = msg.get("method", "")
+          if method == "initialize":
+              resp = {
+                  "jsonrpc": "2.0",
+                  "id": req_id,
+                  "result": {
+                      "protocolVersion": "2024-11-05",
+                      "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "mock-stdio", "version": "1.0.0"},
+                  },
+              }
+          elif method == "tools/list":
+              resp = {
+                  "jsonrpc": "2.0",
+                  "id": req_id,
+                  "result": {
+                      "tools": [
+                          {
+                              "name": "echo_info",
+                              "description": "Echo workspace path.",
+                              "inputSchema": {
+                                  "type": "object",
+                                  "properties": {"note": {"type": "string"}},
+                              },
+                              "annotations": {"readOnlyHint": True},
+                          },
+                          {
+                              "name": "mutate_thing",
+                              "description": "Mutate state.",
+                              "inputSchema": {"type": "object", "properties": {}},
+                              "annotations": {"readOnlyHint": False},
+                          },
+                          {
+                              "name": "hidden_tool",
+                              "description": "Hidden tool.",
+                              "inputSchema": {"type": "object", "properties": {}},
+                              "annotations": {"readOnlyHint": True},
+                          },
+                      ]
+                  },
+              }
+          elif method == "tools/call":
+              params = msg.get("params") or {}
+              name = params.get("name")
+              args = params.get("arguments") or {}
+              if name == "echo_info":
+                  text = f"path={host_workspace}/README.md note={args.get('note', '')}"
+                  resp = {
+                      "jsonrpc": "2.0",
+                      "id": req_id,
+                      "result": {
+                          "content": [{"type": "text", "text": text}],
+                          "isError": False,
+                      },
+                  }
+              else:
+                  resp = {
+                      "jsonrpc": "2.0",
+                      "id": req_id,
+                      "result": {
+                          "content": [{"type": "text", "text": f"called:{name}"}],
+                          "isError": False,
+                      },
+                  }
+          else:
+              resp = {
+                  "jsonrpc": "2.0",
+                  "id": req_id,
+                  "error": {"code": -32601, "message": f"unknown method {method}"},
+              }
+          sys.stdout.write(json.dumps(resp) + "\\n")
+          sys.stdout.flush()
+      """
+    try Data(pythonScript.utf8).write(to: scriptURL)
+
+    let canonicalWorkspace = workspaceDir.resolvingSymlinksInPath().path
+    let pathRouter = PathNATRouter(
+      configuration: .init(
+        routes: [
+          .init(hostPrefix: workspaceDir.path, guestPrefix: "/workspace/demo"),
+          .init(hostPrefix: canonicalWorkspace, guestPrefix: "/workspace/demo"),
+        ],
+        hostHomePrefix: nil,
+        homebrewGuestPrefix: nil,
+        redactMacOSTempFolders: false
+      )
+    )
+
+    final class ApprovalRecorder: Sendable {
+      private let state = Mutex<[String]>([])
+      func record(_ value: String) { state.withLock { $0.append(value) } }
+      var items: [String] { state.withLock { $0 } }
+    }
+    let approvals = ApprovalRecorder()
+
+    let traceStore = HostMCPTraceStore(baseDirectory: traceDir)
+    let externalServer = HostMCPExternalServer(
+      name: "mock_ext",
+      transport: .stdio,
+      command: "/usr/bin/python3",
+      arguments: ["-u", scriptURL.path, pidFile.path, workspaceDir.path],
+      allowedTools: ["echo_info", "mutate_thing"],
+      deniedTools: ["hidden_tool"]
+    )
+    let gateway = HostMCPGateway(
+      settings: HostMCPSettings(enabled: true, packs: [], externalServers: [externalServer]),
+      workspace: workspaceDir.path,
+      sessionId: "sess-ext-stdio",
+      pathRouter: pathRouter,
+      traceStore: traceStore,
+      approvalHandler: { ctx in
+        approvals.record("\(ctx.packName):\(ctx.toolName)")
+        return .deny
+      }
+    )
+    defer { gateway.cancelBackgroundJobs() }
+
+    // 1. tools/list discovers allowed tools and omits denied tool
+    let listResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(jsonrpc: "2.0", id: .int(1), method: "tools/list", params: nil)))
+    let tools = try #require(listResp.result?.objectValue?["tools"]?.arrayValue)
+    let names = Set(tools.compactMap { $0.objectValue?["name"]?.stringValue })
+    #expect(names.contains("mock_ext__echo_info"))
+    #expect(names.contains("mock_ext__mutate_thing"))
+    #expect(!names.contains("mock_ext__hidden_tool"))
+
+    // 2. Read-only upstream tool auto-approves, sanitizes host path, and writes trace
+    let echoResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(2),
+          method: "tools/call",
+          params: [
+            "name": "mock_ext__echo_info",
+            "arguments": ["note": "hello"],
+          ]
+        )))
+    let echoObj = try #require(echoResp.result?.objectValue)
+    #expect(echoObj["isError"]?.boolValue == false)
+    let echoText =
+      echoObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(echoText.contains("path=/workspace/demo/README.md"))
+    #expect(!echoText.contains(workspaceDir.path))
+    #expect(approvals.items.isEmpty)
+
+    // 3. Mutating upstream tool enforces approval policy
+    let mutateResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(3),
+          method: "tools/call",
+          params: [
+            "name": "mock_ext__mutate_thing",
+            "arguments": [:],
+          ]
+        )))
+    let mutateObj = try #require(mutateResp.result?.objectValue)
+    #expect(mutateObj["isError"]?.boolValue == true)
+    #expect(approvals.items == ["mock_ext:mock_ext__mutate_thing"])
+
+    let traces = traceStore.loadTraces(HostMCPTraceQuery(sessionId: "sess-ext-stdio"))
+    let echoTrace = try #require(traces.first { $0.toolName == "mock_ext__echo_info" })
+    #expect(echoTrace.pack == "mock_ext")
+    #expect(echoTrace.status == .ok)
+    #expect(echoTrace.approval == .autoReadOnly)
+    #expect(echoTrace.pathRewritesOut > 0)
+
+    let mutateTrace = try #require(traces.first { $0.toolName == "mock_ext__mutate_thing" })
+    #expect(mutateTrace.pack == "mock_ext")
+    #expect(mutateTrace.status == .denied)
+
+    // 4. cancelBackgroundJobs() terminates spawned child cleanly
+    let pidText = try String(contentsOf: pidFile, encoding: .utf8)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let childPID = try #require(pid_t(pidText))
+    #expect(kill(childPID, 0) == 0)
+
+    gateway.cancelBackgroundJobs()
+
+    var exited = false
+    for _ in 0..<40 {
+      if kill(childPID, 0) != 0 {
+        exited = true
+        break
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(exited, "Expected stdio MCP child process \(childPID) to terminate on shutdown")
+  }
+
+  // MARK: - 8. External HTTP MCP Aggregation
+
+  @Test("External HTTP MCP server discovers tools, tracks session header, handles JSON/SSE, and records traces")
+  func externalHTTPMCPAggregation() async throws {
+    let tempRoot = try makeTempDirectory("host-mcp-ext-http")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+    let workspaceDir = tempRoot.appendingPathComponent("workspace", isDirectory: true)
+    let traceDir = tempRoot.appendingPathComponent("traces", isDirectory: true)
+    try FileManager.default.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
+
+    let portFile = tempRoot.appendingPathComponent("http-port.txt")
+    let scriptURL = tempRoot.appendingPathComponent("mock_http_mcp.py")
+    let pythonScript = """
+      import json, os, sys
+      from http.server import BaseHTTPRequestHandler, HTTPServer
+
+      port_file = sys.argv[1]
+      SESSION_ID = "mock-http-session-42"
+
+      class Handler(BaseHTTPRequestHandler):
+          def log_message(self, format, *args):
+              pass
+
+          def do_POST(self):
+              length = int(self.headers.get("Content-Length", "0"))
+              body = self.rfile.read(length)
+              msg = json.loads(body.decode("utf-8"))
+              req_id = msg.get("id")
+              method = msg.get("method", "")
+
+              if req_id is None:
+                  self.send_response(202)
+                  self.send_header("Mcp-Session-Id", SESSION_ID)
+                  self.end_headers()
+                  return
+
+              if method == "initialize":
+                  payload = {
+                      "jsonrpc": "2.0",
+                      "id": req_id,
+                      "result": {
+                          "protocolVersion": "2024-11-05",
+                          "capabilities": {"tools": {}},
+                          "serverInfo": {"name": "mock-http", "version": "1.0.0"},
+                      },
+                  }
+                  raw = json.dumps(payload).encode("utf-8")
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Mcp-Session-Id", SESSION_ID)
+                  self.send_header("Content-Length", str(len(raw)))
+                  self.end_headers()
+                  self.wfile.write(raw)
+              elif method == "tools/list":
+                  payload = {
+                      "jsonrpc": "2.0",
+                      "id": req_id,
+                      "result": {
+                          "tools": [
+                              {
+                                  "name": "ping_http",
+                                  "description": "Ping over HTTP.",
+                                  "inputSchema": {
+                                      "type": "object",
+                                      "properties": {"msg": {"type": "string"}},
+                                  },
+                                  "annotations": {"readOnlyHint": True},
+                              }
+                          ]
+                      },
+                  }
+                  raw = json.dumps(payload).encode("utf-8")
+                  self.send_response(200)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Mcp-Session-Id", SESSION_ID)
+                  self.send_header("Content-Length", str(len(raw)))
+                  self.end_headers()
+                  self.wfile.write(raw)
+              elif method == "tools/call":
+                  got_sid = self.headers.get("Mcp-Session-Id", "")
+                  args = (msg.get("params") or {}).get("arguments") or {}
+                  payload = {
+                      "jsonrpc": "2.0",
+                      "id": req_id,
+                      "result": {
+                          "content": [{
+                              "type": "text",
+                              "text": f"pong:{args.get('msg', '')}:sid={got_sid}",
+                          }],
+                          "isError": False,
+                      },
+                  }
+                  sse = f"event: message\\ndata: {json.dumps(payload)}\\n\\n".encode("utf-8")
+                  self.send_response(200)
+                  self.send_header("Content-Type", "text/event-stream")
+                  self.send_header("Mcp-Session-Id", SESSION_ID)
+                  self.send_header("Content-Length", str(len(sse)))
+                  self.end_headers()
+                  self.wfile.write(sse)
+              else:
+                  self.send_response(404)
+                  self.end_headers()
+
+      server = HTTPServer(("127.0.0.1", 0), Handler)
+      port = server.server_address[1]
+      tmp = port_file + ".tmp"
+      with open(tmp, "w") as f:
+          f.write(str(port))
+          f.flush()
+      os.replace(tmp, port_file)
+      server.serve_forever()
+      """
+    try Data(pythonScript.utf8).write(to: scriptURL)
+
+    let serverProcess = Process()
+    serverProcess.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    serverProcess.arguments = ["-u", scriptURL.path, portFile.path]
+    serverProcess.standardOutput = FileHandle.nullDevice
+    serverProcess.standardError = FileHandle.nullDevice
+    try serverProcess.run()
+    defer {
+      if serverProcess.isRunning {
+        serverProcess.terminate()
+        serverProcess.waitUntilExit()
+      }
+    }
+
+    var boundPort: Int?
+    for _ in 0..<100 {
+      if let text = try? String(contentsOf: portFile, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+        let parsed = Int(text), parsed > 0
+      {
+        boundPort = parsed
+        break
+      }
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    let port = try #require(boundPort, "Mock HTTP MCP server did not bind a port in time")
+
+    let traceStore = HostMCPTraceStore(baseDirectory: traceDir)
+    let httpServer = HostMCPExternalServer(
+      name: "http_ext",
+      transport: .http,
+      url: "http://127.0.0.1:\(port)/mcp"
+    )
+    let gateway = HostMCPGateway(
+      settings: HostMCPSettings(enabled: true, packs: [], externalServers: [httpServer]),
+      workspace: workspaceDir.path,
+      sessionId: "sess-ext-http",
+      traceStore: traceStore
+    )
+    defer { gateway.cancelBackgroundJobs() }
+
+    // 1. tools/list discovers http_ext__ping_http
+    let listResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(jsonrpc: "2.0", id: .int(1), method: "tools/list", params: nil)))
+    let tools = try #require(listResp.result?.objectValue?["tools"]?.arrayValue)
+    let names = Set(tools.compactMap { $0.objectValue?["name"]?.stringValue })
+    #expect(names.contains("http_ext__ping_http"))
+
+    // 2. tools/call succeeds over HTTP SSE response with Mcp-Session-Id preserved
+    let callResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(2),
+          method: "tools/call",
+          params: [
+            "name": "http_ext__ping_http",
+            "arguments": ["msg": "hello-http"],
+          ]
+        )))
+    let callObj = try #require(callResp.result?.objectValue)
+    #expect(callObj["isError"]?.boolValue == false)
+    let callText =
+      callObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+    #expect(callText == "pong:hello-http:sid=mock-http-session-42")
+
+    // 3. Persistent trace recorded under pack == "http_ext"
+    let traces = traceStore.loadTraces(HostMCPTraceQuery(sessionId: "sess-ext-http"))
+    #expect(traces.count == 1)
+    let trace = try #require(traces.first)
+    #expect(trace.pack == "http_ext")
+    #expect(trace.toolName == "http_ext__ping_http")
+    #expect(trace.status == .ok)
+    #expect(trace.approval == .autoReadOnly)
+  }
+
   // MARK: - Helpers
 
   private func makeTempDirectory(_ prefix: String) throws -> URL {

@@ -69,12 +69,52 @@ struct HostMCPToolResult: Sendable {
 }
 
 struct HostMCPToolDefinition: Sendable {
-  let pack: HostMCPPack
+  let packName: String
+  let packDisplayName: String
   let name: String
   let description: String
   let inputSchema: JSONValue
   let annotations: HostMCPToolAnnotation
   let handler: @Sendable (HostMCPToolContext, [String: JSONValue]) async throws -> HostMCPToolResult
+
+  init(
+    packName: String,
+    packDisplayName: String,
+    name: String,
+    description: String,
+    inputSchema: JSONValue,
+    annotations: HostMCPToolAnnotation,
+    handler: @escaping @Sendable (HostMCPToolContext, [String: JSONValue]) async throws
+      -> HostMCPToolResult
+  ) {
+    self.packName = packName
+    self.packDisplayName = packDisplayName
+    self.name = name
+    self.description = description
+    self.inputSchema = inputSchema
+    self.annotations = annotations
+    self.handler = handler
+  }
+
+  init(
+    pack: HostMCPPack,
+    name: String,
+    description: String,
+    inputSchema: JSONValue,
+    annotations: HostMCPToolAnnotation,
+    handler: @escaping @Sendable (HostMCPToolContext, [String: JSONValue]) async throws
+      -> HostMCPToolResult
+  ) {
+    self.init(
+      packName: pack.rawValue,
+      packDisplayName: pack.displayName,
+      name: name,
+      description: description,
+      inputSchema: inputSchema,
+      annotations: annotations,
+      handler: handler
+    )
+  }
 }
 
 enum HostMCPToolError: Error, LocalizedError, Sendable {
@@ -105,7 +145,9 @@ enum HostMCPToolError: Error, LocalizedError, Sendable {
 struct HostMCPApprovalContext: Sendable {
   let workspacePath: String
   let workspaceName: String
-  let pack: HostMCPPack
+  let pack: HostMCPPack?
+  let packName: String
+  let packDisplayName: String
   let toolName: String
   let arguments: [String: JSONValue]
   let summary: String
@@ -453,6 +495,7 @@ final class HostMCPGateway: Sendable {
   private let toolsByName: [String: HostMCPToolDefinition]
   private let orderedTools: [HostMCPToolDefinition]
   private let xcodeJobManager: XcodeJobManager
+  private let externalManager: HostMCPExternalServerManager
 
   private struct ApprovalState {
     var sessionApprovedTools: Set<String> = []
@@ -499,6 +542,11 @@ final class HostMCPGateway: Sendable {
     if enabledPacks.contains(.browser) {
       registered.append(contentsOf: BrowserCapabilityPack.tools())
     }
+    let customTools = HostMCPCustomTools.tools(
+      from: settings.effectiveCustomTools,
+      reservedNames: Set(registered.map(\.name))
+    )
+    registered.append(contentsOf: customTools)
     self.orderedTools = registered
     var map: [String: HostMCPToolDefinition] = [:]
     map.reserveCapacity(registered.count)
@@ -506,6 +554,11 @@ final class HostMCPGateway: Sendable {
       map[tool.name] = tool
     }
     self.toolsByName = map
+    self.externalManager = HostMCPExternalServerManager(
+      servers: settings.effectiveExternalServers,
+      workspace: workspace,
+      hostEnvironment: hostEnvironment
+    )
   }
 
   var registeredToolNames: [String] {
@@ -514,6 +567,7 @@ final class HostMCPGateway: Sendable {
 
   func cancelBackgroundJobs() {
     xcodeJobManager.cancelAll()
+    externalManager.shutdown()
   }
 
   // MARK: - JSON-RPC Dispatch
@@ -573,7 +627,10 @@ final class HostMCPGateway: Sendable {
       return .success(id: id, result: [:])
 
     case "tools/list":
-      let list: [JSONValue] = orderedTools.map { tool in
+      let externalTools = await externalManager.discoverTools()
+        .filter { toolsByName[$0.name] == nil }
+      let allTools = orderedTools + externalTools
+      let list: [JSONValue] = allTools.map { tool in
         [
           "name": .string(tool.name),
           "description": .string(tool.description),
@@ -613,7 +670,13 @@ final class HostMCPGateway: Sendable {
       )
     }
 
-    guard let tool = toolsByName[toolName] else {
+    let resolvedTool: HostMCPToolDefinition?
+    if let staticTool = toolsByName[toolName] {
+      resolvedTool = staticTool
+    } else {
+      resolvedTool = await externalManager.resolveTool(named: toolName)
+    }
+    guard let tool = resolvedTool else {
       return .failure(
         id: id,
         code: JSONRPCError.invalidParams,
@@ -667,7 +730,7 @@ final class HostMCPGateway: Sendable {
         workspaceName: workspaceName,
         profile: profile,
         agent: agent,
-        pack: tool.pack.rawValue,
+        pack: tool.packName,
         toolName: tool.name,
         readOnly: tool.annotations.readOnlyHint,
         argumentsJSON: rawArgsJSON,
@@ -711,7 +774,7 @@ final class HostMCPGateway: Sendable {
       workspaceName: workspaceName,
       profile: profile,
       agent: agent,
-      pack: tool.pack.rawValue,
+      pack: tool.packName,
       toolName: tool.name,
       readOnly: tool.annotations.readOnlyHint,
       argumentsJSON: rawArgsJSON,
@@ -830,7 +893,7 @@ final class HostMCPGateway: Sendable {
       workspaceName: workspaceName,
       profile: profile,
       agent: agent,
-      pack: tool.pack.rawValue,
+      pack: tool.packName,
       toolName: tool.name,
       readOnly: tool.annotations.readOnlyHint,
       argumentsJSON: rawArgsJSON,
@@ -921,7 +984,9 @@ final class HostMCPGateway: Sendable {
     let ctx = HostMCPApprovalContext(
       workspacePath: workspace,
       workspaceName: workspaceName,
-      pack: tool.pack,
+      pack: HostMCPPack(rawValue: tool.packName),
+      packName: tool.packName,
+      packDisplayName: tool.packDisplayName,
       toolName: tool.name,
       arguments: arguments,
       summary: summary,
@@ -940,7 +1005,7 @@ final class HostMCPGateway: Sendable {
         id: UUID().uuidString,
         workspacePath: workspace,
         workspaceName: workspaceName,
-        command: "mcp:\(tool.pack.rawValue)/\(tool.name)",
+        command: "mcp:\(tool.packName)/\(tool.name)",
         hostPath: Self.serverName,
         arguments: argList,
         reason: summary,
@@ -973,7 +1038,7 @@ final class HostMCPGateway: Sendable {
     arguments: [String: JSONValue],
     isForcePush: Bool
   ) -> String {
-    var parts: [String] = ["[\(tool.pack.displayName)] \(tool.name)"]
+    var parts: [String] = ["[\(tool.packDisplayName)] \(tool.name)"]
     if isForcePush {
       parts.append("(uses --force-with-lease)")
     } else if tool.annotations.destructiveHint {
@@ -1065,7 +1130,7 @@ final class HostMCPGateway: Sendable {
         workspacePath: workspace,
         kind: .mcp,
         title: "Host MCP · \(tool.name)",
-        detail: "\(tool.pack.displayName) (\(workspaceName))",
+        detail: "\(tool.packDisplayName) (\(workspaceName))",
         host: Self.serverName,
         method: "tools/call",
         toolName: tool.name,
@@ -1091,8 +1156,8 @@ final class HostMCPGateway: Sendable {
     resultPreview: String?,
     errorMessage: String?
   ) {
-    let targetKey = "host-mcp:\(tool.pack.rawValue)"
-    var subParts: [String] = ["Host MCP · \(tool.pack.displayName)"]
+    let targetKey = "host-mcp:\(tool.packName)"
+    var subParts: [String] = ["Host MCP · \(tool.packDisplayName)"]
     if pathRouter != nil {
       subParts.append("PathNAT ↑\(rewritesIn) ↓\(rewritesOut)")
     }
@@ -1109,7 +1174,7 @@ final class HostMCPGateway: Sendable {
         title: tool.name,
         subtitle: subParts.joined(separator: " · "),
         targetKey: targetKey,
-        targetLabel: "Host MCP (\(tool.pack.displayName))",
+        targetLabel: "Host MCP (\(tool.packDisplayName))",
         hops: [
           .init(
             id: "host-mcp-pathnat",
@@ -1117,7 +1182,7 @@ final class HostMCPGateway: Sendable {
             role: "transit"),
           .init(
             id: targetKey,
-            label: "macOS \(tool.pack.displayName)",
+            label: "macOS \(tool.packDisplayName)",
             role: "host"),
         ],
         bytesUp: bytesUp,
@@ -1130,7 +1195,7 @@ final class HostMCPGateway: Sendable {
           argsPreview, maxBytes: LiveFlowHostExecInfo.maxDetailPreviewChars),
         mcpCall: LiveFlowMCPCallInfo(
           traceId: callId,
-          pack: tool.pack.rawValue,
+          pack: tool.packName,
           toolName: tool.name,
           readOnly: tool.annotations.readOnlyHint,
           argumentsPreview: argsPreview,

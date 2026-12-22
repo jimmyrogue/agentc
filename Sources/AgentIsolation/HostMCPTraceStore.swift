@@ -25,6 +25,135 @@ public enum HostMCPPack: String, Codable, Sendable, CaseIterable, Hashable {
   }
 }
 
+public struct HostMCPExternalServer: Codable, Sendable, Equatable, Identifiable {
+  public enum Transport: String, Codable, Sendable, CaseIterable, Hashable {
+    case stdio
+    case http
+  }
+
+  public var name: String
+  public var transport: Transport
+  public var command: String?
+  public var arguments: [String]?
+  public var environment: [String: String]?
+  public var url: String?
+  public var headers: [String: String]?
+  public var enabled: Bool?
+  public var allowedTools: [String]?
+  public var deniedTools: [String]?
+  public var requireApprovalForAll: Bool?
+
+  public var id: String { name }
+  public var effectiveEnabled: Bool { enabled ?? true }
+
+  public init(
+    name: String,
+    transport: Transport,
+    command: String? = nil,
+    arguments: [String]? = nil,
+    environment: [String: String]? = nil,
+    url: String? = nil,
+    headers: [String: String]? = nil,
+    enabled: Bool? = nil,
+    allowedTools: [String]? = nil,
+    deniedTools: [String]? = nil,
+    requireApprovalForAll: Bool? = nil
+  ) {
+    self.name = name
+    self.transport = transport
+    self.command = command
+    self.arguments = arguments
+    self.environment = environment
+    self.url = url
+    self.headers = headers
+    self.enabled = enabled
+    self.allowedTools = allowedTools
+    self.deniedTools = deniedTools
+    self.requireApprovalForAll = requireApprovalForAll
+  }
+}
+
+public struct HostMCPCustomToolParameter: Codable, Sendable, Equatable {
+  public enum Kind: String, Codable, Sendable, CaseIterable, Hashable {
+    case string
+    case integer
+    case boolean
+    case stringArray = "string_array"
+  }
+
+  public var name: String
+  public var type: Kind
+  public var description: String?
+  public var required: Bool?
+  public var allowedValues: [String]?
+  /// Optional CLI flag prefix (e.g. "--split"). When nil, value is appended positionally.
+  public var flag: String?
+  /// Boundary validation mode: "token" (default), "url", "workspace_path", "url_or_workspace_path", or "text".
+  public var validation: String?
+
+  public init(
+    name: String,
+    type: Kind = .string,
+    description: String? = nil,
+    required: Bool? = nil,
+    allowedValues: [String]? = nil,
+    flag: String? = nil,
+    validation: String? = nil
+  ) {
+    self.name = name
+    self.type = type
+    self.description = description
+    self.required = required
+    self.allowedValues = allowedValues
+    self.flag = flag
+    self.validation = validation
+  }
+}
+
+public struct HostMCPCustomTool: Codable, Sendable, Equatable, Identifiable {
+  public var name: String
+  public var group: String?
+  public var description: String
+  public var command: String
+  public var fixedArguments: [String]?
+  public var parameters: [HostMCPCustomToolParameter]?
+  public var readOnly: Bool?
+  public var destructive: Bool?
+  public var timeoutSeconds: Int?
+  public var enabled: Bool?
+
+  public var id: String { name }
+  public var effectiveEnabled: Bool { enabled ?? true }
+  public var effectiveGroup: String {
+    let trimmed = group?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? "custom" : trimmed
+  }
+
+  public init(
+    name: String,
+    group: String? = nil,
+    description: String,
+    command: String,
+    fixedArguments: [String]? = nil,
+    parameters: [HostMCPCustomToolParameter]? = nil,
+    readOnly: Bool? = nil,
+    destructive: Bool? = nil,
+    timeoutSeconds: Int? = nil,
+    enabled: Bool? = nil
+  ) {
+    self.name = name
+    self.group = group
+    self.description = description
+    self.command = command
+    self.fixedArguments = fixedArguments
+    self.parameters = parameters
+    self.readOnly = readOnly
+    self.destructive = destructive
+    self.timeoutSeconds = timeoutSeconds
+    self.enabled = enabled
+  }
+}
+
 public struct HostMCPSettings: Codable, Sendable, Equatable {
   /// Nil defaults to true (out-of-the-box enabled).
   public var enabled: Bool?
@@ -34,22 +163,172 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
   public var autoApproveReadOnly: Bool?
   /// Policy for mutating/write tools: nil/"ask", "once", "session", "always", or "deny".
   public var writeApprovalPolicy: String?
+  /// External stdio/HTTP MCP servers aggregated into the built-in devtools gateway.
+  public var externalServers: [HostMCPExternalServer]?
+  /// Declarative host CLI tools exposed as typed MCP tools with boundary validation.
+  public var customTools: [HostMCPCustomTool]?
 
   public init(
     enabled: Bool? = nil,
     packs: [HostMCPPack]? = nil,
     autoApproveReadOnly: Bool? = nil,
-    writeApprovalPolicy: String? = nil
+    writeApprovalPolicy: String? = nil,
+    externalServers: [HostMCPExternalServer]? = nil,
+    customTools: [HostMCPCustomTool]? = nil
   ) {
     self.enabled = enabled
     self.packs = packs
     self.autoApproveReadOnly = autoApproveReadOnly
     self.writeApprovalPolicy = writeApprovalPolicy
+    self.externalServers = externalServers
+    self.customTools = customTools
   }
 
   public var effectiveEnabled: Bool { enabled ?? true }
   public var effectivePacks: [HostMCPPack] { packs ?? HostMCPPack.allCases }
   public var effectiveAutoApproveReadOnly: Bool { autoApproveReadOnly ?? true }
+  public var effectiveExternalServers: [HostMCPExternalServer] {
+    (externalServers ?? []).filter(\.effectiveEnabled)
+  }
+  public var effectiveCustomTools: [HostMCPCustomTool] {
+    (customTools ?? []).filter(\.effectiveEnabled)
+  }
+}
+
+/// Curated extension presets that users can enable with one click in settings
+/// without hand-authoring JSON schemas.
+public enum HostMCPExtensionPresetCatalog {
+  public static let terminalBrowserGroup = "terminal-browser"
+
+  public static func terminalBrowserTools() -> [HostMCPCustomTool] {
+    [
+      HostMCPCustomTool(
+        name: "terminal_browser_ls",
+        group: terminalBrowserGroup,
+        description: "List running terminal-browser instances and open tabs as JSON.",
+        command: "terminal-browser",
+        fixedArguments: ["ls", "--json"],
+        parameters: [
+          HostMCPCustomToolParameter(
+            name: "all",
+            type: .boolean,
+            description: "List browsers across all terminal tabs.",
+            required: false,
+            flag: "--all"
+          )
+        ],
+        readOnly: true,
+        destructive: false,
+        timeoutSeconds: 15
+      ),
+      HostMCPCustomTool(
+        name: "terminal_browser_open",
+        group: terminalBrowserGroup,
+        description: "Open an HTTP/HTTPS URL or workspace-local HTML file in a terminal-browser split pane.",
+        command: "terminal-browser",
+        fixedArguments: ["open"],
+        parameters: [
+          HostMCPCustomToolParameter(
+            name: "target",
+            type: .string,
+            description: "HTTP/HTTPS URL or workspace-relative HTML file path to open.",
+            required: true,
+            validation: "url_or_workspace_path"
+          ),
+          HostMCPCustomToolParameter(
+            name: "split",
+            type: .string,
+            description: "Split direction beside the current terminal pane.",
+            required: false,
+            allowedValues: ["right", "down", "left", "up"],
+            flag: "--split"
+          ),
+        ],
+        readOnly: false,
+        destructive: false,
+        timeoutSeconds: 20
+      ),
+      HostMCPCustomTool(
+        name: "terminal_browser_action",
+        group: terminalBrowserGroup,
+        description: "Run an interactive action (snapshot, click, fill, eval, webmcp, done) on an open terminal-browser tab.",
+        command: "terminal-browser",
+        fixedArguments: ["action"],
+        parameters: [
+          HostMCPCustomToolParameter(
+            name: "tab",
+            type: .string,
+            description: "Optional tab id from terminal_browser_ls.",
+            required: false,
+            flag: "--tab",
+            validation: "token"
+          ),
+          HostMCPCustomToolParameter(
+            name: "browser",
+            type: .string,
+            description: "Optional browser key from terminal_browser_ls.",
+            required: false,
+            flag: "--browser",
+            validation: "token"
+          ),
+          HostMCPCustomToolParameter(
+            name: "command",
+            type: .string,
+            description: "Action subcommand to execute.",
+            required: true,
+            allowedValues: [
+              "snapshot", "click", "fill", "type", "press", "scroll", "hover",
+              "select", "eval", "wait", "back", "forward", "reload", "screenshot",
+              "console", "network", "webmcp", "done",
+            ],
+            flag: "--",
+            validation: "token"
+          ),
+          HostMCPCustomToolParameter(
+            name: "args",
+            type: .stringArray,
+            description: "Additional arguments for the action subcommand (for example ['@e14'] or ['document.title']).",
+            required: false,
+            validation: "text"
+          ),
+        ],
+        readOnly: false,
+        destructive: false,
+        timeoutSeconds: 45
+      ),
+      HostMCPCustomTool(
+        name: "terminal_browser_done",
+        group: terminalBrowserGroup,
+        description: "Clear the active agent-control indicator on the current terminal-browser tab.",
+        command: "terminal-browser",
+        fixedArguments: ["action", "done"],
+        parameters: [],
+        readOnly: true,
+        destructive: false,
+        timeoutSeconds: 15
+      ),
+    ]
+  }
+
+  public static func chromeDevToolsServer() -> HostMCPExternalServer {
+    HostMCPExternalServer(
+      name: "chrome_devtools",
+      transport: .stdio,
+      command: "npx",
+      arguments: ["-y", "chrome-devtools-mcp@latest"],
+      enabled: true
+    )
+  }
+
+  public static func xcodeIDEServer() -> HostMCPExternalServer {
+    HostMCPExternalServer(
+      name: "xcode_ide",
+      transport: .stdio,
+      command: "/usr/bin/xcrun",
+      arguments: ["mcpbridge"],
+      enabled: true
+    )
+  }
 }
 
 public enum HostMCPCallStatus: String, Codable, Sendable, CaseIterable, Hashable {
