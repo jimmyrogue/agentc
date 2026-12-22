@@ -1613,7 +1613,7 @@
               model.hostMCPStatusFilter = nil
               model.hostMCPSearchText = ""
               model.selectedHostMCPTraceId = info.traceId
-              model.openMonitor(.hostMCP)
+              model.openHostMCP(.traces)
             } label: {
               HStack(spacing: 3) {
                 Text(model.L("完整追踪", "Trace"))

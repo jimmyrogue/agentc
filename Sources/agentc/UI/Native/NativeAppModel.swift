@@ -10,10 +10,17 @@
   enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
     case sandboxes
+    case agents
+    case hostMCP
     case routing
     case monitor
-    case agents
     case proxy
+    var id: String { rawValue }
+  }
+
+  enum NativeHostMCPTab: String, CaseIterable, Identifiable, Hashable {
+    case config
+    case traces
     var id: String { rawValue }
   }
 
@@ -136,6 +143,14 @@
           if route == .agents {
             refreshResourcesIfStale()
           }
+          if route == .hostMCP {
+            if project == nil, !activeWorkspacePath.isEmpty {
+              reloadActiveProject()
+            }
+            if hostMCPTab == .traces {
+              refreshHostMCPTraces()
+            }
+          }
           if route == .routing {
             refreshRoutingIfNeeded()
           } else {
@@ -169,6 +184,17 @@
     }
 
     var agentsTab: NativeAgentsTab = .agents
+
+    var hostMCPTab: NativeHostMCPTab = .config {
+      didSet {
+        if oldValue != hostMCPTab {
+          if hostMCPTab == .traces {
+            refreshHostMCPTraces()
+          }
+          syncPollingLifecycle()
+        }
+      }
+    }
 
     var selectedRoutingProfile: String = ""
     var routingWorkspacePath: String = "" {
@@ -431,6 +457,20 @@
       route = .agents
     }
 
+    func openHostMCP(_ tab: NativeHostMCPTab = .config, workspacePath: String? = nil) {
+      if let workspacePath, !workspacePath.isEmpty, workspacePath != activeWorkspacePath {
+        selectWorkspace(path: workspacePath)
+      } else if project == nil, !activeWorkspacePath.isEmpty {
+        reloadActiveProject()
+      }
+      hostMCPTab = tab
+      route = .hostMCP
+      if tab == .traces {
+        refreshHostMCPTraces()
+      }
+      syncPollingLifecycle()
+    }
+
     func openProxy() {
       route = .proxy
     }
@@ -514,12 +554,17 @@
       }
     }
 
+    private var isViewingHostMCPTraces: Bool {
+      (route == .monitor && monitorTab == .hostMCP)
+        || (route == .hostMCP && hostMCPTab == .traces)
+    }
+
     private func syncPollingLifecycle() {
       let anyVisible = isMainWindowVisible || isPopoverVisible
       let needsVMPoll = anyVisible && (isPopoverVisible || route == .workspaces || route == .sandboxes)
       let needsMonitorPoll = anyVisible && route == .monitor
       let needsEventsPoll = anyVisible && route == .monitor && monitorTab == .feed
-      let needsHostMCPPoll = anyVisible && route == .monitor && monitorTab == .hostMCP
+      let needsHostMCPPoll = anyVisible && isViewingHostMCPTraces
 
       if needsVMPoll {
         startVMPolling()
@@ -2231,8 +2276,7 @@
           try? await Task.sleep(for: .milliseconds(2500))
           guard !Task.isCancelled, let self else { break }
           guard (self.isMainWindowVisible || self.isPopoverVisible)
-            && self.route == .monitor
-            && self.monitorTab == .hostMCP
+            && self.isViewingHostMCPTraces
           else { break }
           self.refreshHostMCPTraces()
         }

@@ -5,6 +5,7 @@
 
   struct NativeHostMCPTracesView: View {
     @Bindable var model: NativeAppModel
+    var showConfigureShortcut: Bool = true
     @State private var containerWidth: CGFloat = 960
     @State private var loadedResultText: String? = nil
     @State private var loadedResultTraceId: String? = nil
@@ -187,6 +188,18 @@
             }
           }
           .fixedSize(horizontal: false, vertical: true)
+
+          if showConfigureShortcut {
+            Button {
+              model.openHostMCP(.config)
+            } label: {
+              HStack(spacing: 4) {
+                PhosphorIcon(.slidersHorizontal, size: 12)
+                Text(model.L("能力配置", "Configure"))
+              }
+            }
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+          }
 
           Button {
             model.refreshHostMCPTraces()
@@ -869,6 +882,8 @@
         return builtIn.displayName
       }
       switch lower {
+      case "cli":
+        return "CLI"
       case HostMCPExtensionPresetCatalog.terminalBrowserGroup, "terminal_browser":
         return "Terminal Browser"
       case "chrome_devtools", "chrome-devtools":
@@ -904,6 +919,8 @@
         return NativePalette.seriesSkills
       case "browser":
         return NativePalette.info
+      case "cli":
+        return NativePalette.enji
       case HostMCPExtensionPresetCatalog.terminalBrowserGroup, "terminal_browser":
         return NativePalette.agentCodex
       case "chrome_devtools", "chrome-devtools":

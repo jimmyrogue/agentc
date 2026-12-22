@@ -252,6 +252,7 @@
       let workspaceCount = model.workspaces?.workspaces.count ?? 0
       let runningCount = model.runningVMCount
       let profileCount = model.profiles?.profiles.count ?? 0
+      let hostMCPEnabled = model.project?.settings.agent?.hostMCP?.effectiveEnabled ?? true
       let activeFlows = model.liveFlowSnapshot.activeCount
       let proxyEnabled = isProxyActive
       let countryCode = currentNetworkCountryCode
@@ -320,6 +321,24 @@
                       : NativePalette.textTertiary
                   )
               }
+            }
+
+            NativeSidebarRow(
+              title: model.L("宿主机 MCP", "Host MCP"),
+              phosphor: .linkSimple,
+              isSelected: model.route == .hostMCP,
+              selectionNamespace: sidebarNamespace,
+              action: { selectRoute(.hostMCP) { model.openHostMCP(model.hostMCPTab) } }
+            ) {
+              Text(hostMCPEnabled ? "devtools" : model.L("已关", "Off"))
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(
+                  model.route == .hostMCP
+                    ? NativePalette.textSecondary
+                    : NativePalette.textTertiary
+                )
             }
 
             NativeSidebarSectionHeader(
@@ -418,6 +437,8 @@
         NativeMonitorView(model: model)
       case .agents:
         NativeAgentsView(model: model)
+      case .hostMCP:
+        NativeHostMCPWorkbenchView(model: model)
       case .proxy:
         GlobalProxySettingsPane(model: model)
       }

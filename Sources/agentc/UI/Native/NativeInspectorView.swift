@@ -181,6 +181,12 @@
             }
             .buttonStyle(NativeRowActionButtonStyle(subtle: true))
 
+            Button(model.L("宿主机 MCP", "Host MCP")) {
+              closePanel()
+              model.openHostMCP(.config, workspacePath: ws.path)
+            }
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+
             Button(model.L("更多设置…", "Settings…")) {
               closePanel()
               model.openProjectSettings(.runtime, workspacePath: ws.path)
