@@ -20,6 +20,7 @@
   enum NativeMonitorTab: String, CaseIterable, Identifiable, Hashable {
     case usage
     case feed
+    case hostMCP
     case diagnostics
     var id: String { rawValue }
   }
@@ -269,6 +270,11 @@
     var monitorActions: [MonitorActionItem] = []
     var monitorOTelFilter: String = "all"
     var monitorOTelSearch: String = ""
+    var hostMCPTraces: [HostMCPTraceRecord] = []
+    var hostMCPPackFilter: String = ""
+    var hostMCPStatusFilter: HostMCPCallStatus? = nil
+    var hostMCPSearchText: String = ""
+    var selectedHostMCPTraceId: String? = nil
     var toast: NativeToast?
     var pendingHostBridgeRequest: HostBridgeApprovalRequest?
     var bridgeApprovalHistory: [HostBridgeApprovalHistoryEntry] = []
@@ -310,6 +316,8 @@
     private var monitorTask: Task<Void, Never>?
     private var monitorRefreshTask: Task<Void, Never>?
     private var monitorActionsAutoRefreshTask: Task<Void, Never>?
+    private var hostMCPTracesRefreshTask: Task<Void, Never>?
+    private var hostMCPTracesAutoRefreshTask: Task<Void, Never>?
     private var vmPollTask: Task<Void, Never>?
     private var vmRefreshTask: Task<Void, Never>?
     private var resourcesRefreshTask: Task<Void, Never>?
@@ -511,6 +519,7 @@
       let needsVMPoll = anyVisible && (isPopoverVisible || route == .workspaces || route == .sandboxes)
       let needsMonitorPoll = anyVisible && route == .monitor
       let needsEventsPoll = anyVisible && route == .monitor && monitorTab == .feed
+      let needsHostMCPPoll = anyVisible && route == .monitor && monitorTab == .hostMCP
 
       if needsVMPoll {
         startVMPolling()
@@ -525,6 +534,7 @@
       }
 
       setMonitorEventsAutoRefresh(needsEventsPoll)
+      setHostMCPTracesAutoRefresh(needsHostMCPPoll)
 
       if !anyVisible {
         stopLiveReplay()
@@ -2138,6 +2148,95 @@
           }
         }
       }
+      refreshHostMCPTraces()
+    }
+
+    private func monitorWindowSinceDate(_ window: String) -> Date? {
+      switch window {
+      case "24h":
+        return Date().addingTimeInterval(-24 * 3600)
+      case "7d":
+        return Date().addingTimeInterval(-7 * 24 * 3600)
+      default:
+        return nil
+      }
+    }
+
+    func refreshHostMCPTraces() {
+      let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
+      let window = monitorWindow
+      let since = monitorWindowSinceDate(window)
+      let pack = hostMCPPackFilter.isEmpty ? nil : hostMCPPackFilter
+      let status = hostMCPStatusFilter
+      let rawSearch = hostMCPSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+      let search = rawSearch.isEmpty ? nil : rawSearch
+      let query = HostMCPTraceQuery(
+        workspacePath: ws,
+        pack: pack,
+        status: status,
+        searchText: search,
+        since: since,
+        limit: 250
+      )
+      hostMCPTracesRefreshTask?.cancel()
+      hostMCPTracesRefreshTask = Task { [weak self] in
+        let fresh = await Task.detached(priority: .userInitiated) {
+          HostMCPTraceStore.shared.loadTraces(query)
+        }.value
+        guard !Task.isCancelled, let self else { return }
+        let currentWs = self.monitorWorkspaceFilter.isEmpty ? nil : self.monitorWorkspaceFilter
+        let currentPack = self.hostMCPPackFilter.isEmpty ? nil : self.hostMCPPackFilter
+        let currentSearchRaw = self.hostMCPSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentSearch = currentSearchRaw.isEmpty ? nil : currentSearchRaw
+        guard self.monitorWindow == window
+          && currentWs == ws
+          && currentPack == pack
+          && self.hostMCPStatusFilter == status
+          && currentSearch == search
+        else { return }
+
+        if self.hostMCPTraces != fresh {
+          self.hostMCPTraces = fresh
+        }
+        if let selected = self.selectedHostMCPTraceId {
+          if !fresh.contains(where: { $0.id == selected }) {
+            self.selectedHostMCPTraceId = fresh.first?.id
+          }
+        } else {
+          self.selectedHostMCPTraceId = fresh.first?.id
+        }
+      }
+    }
+
+    func clearHostMCPTraces() {
+      let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
+      Task { [weak self] in
+        await Task.detached(priority: .userInitiated) {
+          HostMCPTraceStore.shared.clearTraces(workspacePath: ws)
+        }.value
+        guard let self else { return }
+        self.selectedHostMCPTraceId = nil
+        self.refreshHostMCPTraces()
+        self.showToast(self.L("已清空宿主机 MCP 调用记录", "Host MCP traces cleared"))
+      }
+    }
+
+    func setHostMCPTracesAutoRefresh(_ active: Bool) {
+      hostMCPTracesAutoRefreshTask?.cancel()
+      hostMCPTracesAutoRefreshTask = nil
+      guard active else { return }
+      refreshHostMCPTraces()
+      hostMCPTracesAutoRefreshTask = Task { [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(2500))
+          guard !Task.isCancelled, let self else { break }
+          guard (self.isMainWindowVisible || self.isPopoverVisible)
+            && self.route == .monitor
+            && self.monitorTab == .hostMCP
+          else { break }
+          self.refreshHostMCPTraces()
+        }
+      }
     }
 
     func setMonitorEventsAutoRefresh(_ active: Bool) {
@@ -2178,8 +2277,10 @@
       Task { [weak self] in
         await Task.detached(priority: .userInitiated) {
           _ = svc.clearMonitorLogs()
+          HostMCPTraceStore.shared.clearTraces(workspacePath: nil)
         }.value
         guard let self else { return }
+        self.selectedHostMCPTraceId = nil
         self.refreshMonitor()
         self.showToast(self.L("已清空统计日志", "Monitor logs cleared"))
       }

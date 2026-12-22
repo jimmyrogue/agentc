@@ -1215,6 +1215,8 @@
 
         if rec.channel == .hostBridge {
           hostCommandDetailBlock(rec)
+        } else if rec.channel == .mcp, let mcp = rec.mcpCall {
+          mcpCallDetailBlock(rec, info: mcp)
         }
 
         if rec.isFailedOrBlocked, let err = rec.errorMessage, !err.isEmpty {
@@ -1554,6 +1556,176 @@
       }
     }
 
+    @ViewBuilder
+    private func mcpCallDetailBlock(_ rec: LiveFlowRecord, info: LiveFlowMCPCallInfo) -> some View {
+      let packColor: Color = {
+        switch info.pack.lowercased() {
+        case "git": return NativePalette.seriesTokens
+        case "xcode": return NativePalette.accent
+        case "device": return NativePalette.seriesSkills
+        case "browser": return NativePalette.info
+        default: return NativePalette.seriesSkills
+        }
+      }()
+      let rawArgs = info.argumentsPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let displayArgs = masked ? LiveFlowPrivacyMask.maskText(rawArgs) : rawArgs
+      let rawResult = info.resultPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let displayResult = masked ? LiveFlowPrivacyMask.maskText(rawResult) : rawResult
+      let isArgsExpanded = expandedCommandID == rec.id
+      let canExpandArgs = displayArgs.count > 96 || displayArgs.contains("\n")
+
+      VStack(alignment: .leading, spacing: 6) {
+        HStack(spacing: 6) {
+          if !info.pack.isEmpty {
+            Text(info.pack.uppercased())
+              .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+              .foregroundStyle(packColor)
+              .padding(.horizontal, 5.5)
+              .padding(.vertical, 1.5)
+              .background(
+                packColor.opacity(0.11),
+                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              )
+          }
+
+          Text(info.toolName)
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .textSelection(.enabled)
+
+          NativeBadge(
+            text: info.readOnly ? model.L("只读", "R/O") : model.L("写入", "Write"),
+            color: info.readOnly ? NativePalette.info : NativePalette.warning
+          )
+
+          if let approval = info.approval, !approval.isEmpty {
+            let badge = mcpApprovalBadge(approval)
+            NativeBadge(text: badge.text, color: badge.color)
+          }
+
+          Spacer(minLength: 4)
+
+          if !info.traceId.isEmpty {
+            Button {
+              model.hostMCPPackFilter = ""
+              model.hostMCPStatusFilter = nil
+              model.hostMCPSearchText = ""
+              model.selectedHostMCPTraceId = info.traceId
+              model.openMonitor(.hostMCP)
+            } label: {
+              HStack(spacing: 3) {
+                Text(model.L("完整追踪", "Trace"))
+                  .font(.system(size: 10.5, weight: .medium))
+                Image(systemName: "arrow.up.right")
+                  .font(.system(size: 8.5, weight: .semibold))
+              }
+              .foregroundStyle(NativePalette.accent)
+            }
+            .buttonStyle(.plain)
+          }
+        }
+
+        if !displayArgs.isEmpty {
+          HStack(alignment: .top, spacing: 8) {
+            Text(displayArgs)
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(isArgsExpanded ? nil : 2)
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+              .onTapGesture {
+                if canExpandArgs {
+                  NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                    expandedCommandID = isArgsExpanded ? nil : rec.id
+                  }
+                }
+              }
+
+            HStack(spacing: 4) {
+              if canExpandArgs {
+                Button {
+                  NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                    expandedCommandID = isArgsExpanded ? nil : rec.id
+                  }
+                } label: {
+                  Text(isArgsExpanded ? model.L("收起", "Less") : model.L("展开", "More"))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(NativePalette.textTertiary)
+                }
+                .buttonStyle(.plain)
+              }
+
+              Button {
+                model.copyText(displayArgs, toastMessage: model.L("已复制参数", "Arguments copied"))
+              } label: {
+                Image(systemName: "doc.on.doc")
+                  .font(.system(size: 10.5))
+                  .foregroundStyle(NativePalette.textSecondary)
+                  .frame(width: 22, height: 22)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .help(model.L("复制参数", "Copy arguments"))
+            }
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 7)
+          .background(
+            NativePalette.surfaceCode,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .stroke(NativePalette.border, lineWidth: 0.75)
+          )
+        }
+
+        if !displayResult.isEmpty {
+          HStack(alignment: .top, spacing: 8) {
+            Text(displayResult)
+              .font(.system(size: 10.5, design: .monospaced))
+              .foregroundStyle(NativePalette.textSecondary)
+              .lineLimit(3)
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+              model.copyText(displayResult, toastMessage: model.L("已复制结果预览", "Result preview copied"))
+            } label: {
+              Image(systemName: "doc.on.doc")
+                .font(.system(size: 10))
+                .foregroundStyle(NativePalette.textTertiary)
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(model.L("复制结果预览", "Copy result preview"))
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(
+            NativePalette.surfaceSubtle.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+          )
+        }
+      }
+    }
+
+    private func mcpApprovalBadge(_ raw: String) -> (text: String, color: Color) {
+      switch raw {
+      case "auto_readonly": return (model.L("自动只读", "Auto R/O"), NativePalette.info)
+      case "policy_allow": return (model.L("策略允许", "Policy"), NativePalette.success)
+      case "once": return (model.L("单次", "Once"), NativePalette.textSecondary)
+      case "session": return (model.L("本会话", "Session"), NativePalette.accent)
+      case "always": return (model.L("永久", "Always"), NativePalette.success)
+      case "deny": return (model.L("已拒绝", "Denied"), NativePalette.danger)
+      default: return (raw, NativePalette.textSecondary)
+      }
+    }
+
     private func hostAuthorizationLabel(_ raw: String) -> String {
       switch raw {
       case "configured": return model.L("已配置", "Configured")
@@ -1567,6 +1739,23 @@
     }
 
     private func compactRowSubtitle(for rec: LiveFlowRecord) -> String {
+      if rec.channel == .mcp, let mcp = rec.mcpCall {
+        var parts: [String] = []
+        if !mcp.pack.isEmpty {
+          parts.append(mcp.pack.uppercased())
+        }
+        if let args = mcp.argumentsPreview?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !args.isEmpty
+        {
+          parts.append(masked ? LiveFlowPrivacyMask.maskText(args) : args)
+        } else if let approval = mcp.approval, !approval.isEmpty {
+          parts.append(mcpApprovalBadge(approval).text)
+        }
+        if rec.pathRewritesIn > 0 || rec.pathRewritesOut > 0 {
+          parts.append("NAT ↑\(rec.pathRewritesIn) ↓\(rec.pathRewritesOut)")
+        }
+        return parts.isEmpty ? model.L("宿主机 MCP", "Host MCP") : parts.joined(separator: " · ")
+      }
       if rec.channel == .hostBridge {
         var natSuffix = ""
         if rec.pathRewritesIn > 0 || rec.pathRewritesOut > 0 {

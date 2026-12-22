@@ -2536,6 +2536,10 @@
     @State private var hostPresets: [HostBinaryPreset] = []
     @State private var allowHostCommandRequests = true
     @State private var hostApprovalPolicy = "ask"
+    @State private var hostMCPEnabled: Bool = true
+    @State private var hostMCPPacks: Set<HostMCPPack> = Set(HostMCPPack.allCases)
+    @State private var hostMCPAutoApproveReadOnly: Bool = true
+    @State private var hostMCPWriteApprovalPolicy: String = "ask"
     @State private var showCustomHostBinary = false
     @State private var newContainerCmd = ""
     @State private var newHostCmd = ""
@@ -2828,6 +2832,181 @@
           }
         }
 
+        NativeSection(model.L("内置宿主机 MCP 网关", "Built-in Host MCP Gateway")) {
+          HStack(spacing: 12) {
+            Image(systemName: "network")
+              .font(.system(size: 13.5, weight: .medium))
+              .foregroundStyle(NativePalette.accent)
+              .frame(width: 24, height: 24)
+              .background(
+                NativePalette.accentSubtle,
+                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              )
+
+            VStack(alignment: .leading, spacing: 2) {
+              Text(model.L("启用内置宿主机 MCP (agentc-host)", "Enable Built-in Host MCP (agentc-host)"))
+                .font(.callout.weight(.medium))
+                .foregroundStyle(NativePalette.textPrimary)
+              Text(
+                model.L(
+                  "自动注入到 Claude Code 等沙箱代理，安全暴露宿主机结构化能力",
+                  "Auto-injected for Claude Code and sandbox agents for structured host capabilities"
+                )
+              )
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+            }
+
+            Spacer(minLength: 8)
+
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { hostMCPEnabled },
+                set: {
+                  hostMCPEnabled = $0
+                  persistHostMCP(
+                    toast: $0
+                      ? model.L("已启用内置宿主机 MCP 网关", "Enabled Built-in Host MCP Gateway")
+                      : model.L("已关闭内置宿主机 MCP 网关", "Disabled Built-in Host MCP Gateway")
+                  )
+                }
+              )
+            )
+            .toggleStyle(.switch)
+            .labelsHidden()
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 10)
+
+          if hostMCPEnabled {
+            Divider()
+
+            VStack(spacing: 0) {
+              HStack {
+                Text(model.L("能力包", "Capability Packs"))
+                  .font(.caption.weight(.medium))
+                  .foregroundStyle(NativePalette.textSecondary)
+                Spacer()
+                Text("\(hostMCPPacks.count)/\(HostMCPPack.allCases.count)")
+                  .font(.caption2.monospacedDigit())
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+              .padding(.horizontal, NativeMetrics.rowPadH)
+              .padding(.top, 8)
+              .padding(.bottom, 4)
+
+              ForEach(Array(HostMCPPack.allCases.enumerated()), id: \.element.rawValue) { idx, pack in
+                if idx > 0 {
+                  Divider().padding(.leading, NativeMetrics.rowPadH)
+                }
+                let packInfo = hostMCPPackDescription(pack)
+                let isEnabled = hostMCPPacks.contains(pack)
+                HStack(spacing: 12) {
+                  Image(systemName: packInfo.icon)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(isEnabled ? NativePalette.textPrimary : NativePalette.textTertiary)
+                    .frame(width: 24, height: 24)
+                    .background(
+                      NativePalette.surfaceSubtle,
+                      in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+                    )
+
+                  VStack(alignment: .leading, spacing: 1.5) {
+                    Text(pack.displayName)
+                      .font(.callout.weight(.medium))
+                      .foregroundStyle(NativePalette.textPrimary)
+                    Text(packInfo.subtitle)
+                      .font(.caption)
+                      .foregroundStyle(NativePalette.textSecondary)
+                      .lineLimit(1)
+                  }
+
+                  Spacer(minLength: 8)
+
+                  Toggle(
+                    "",
+                    isOn: Binding(
+                      get: { isEnabled },
+                      set: { enabled in
+                        if enabled {
+                          hostMCPPacks.insert(pack)
+                        } else {
+                          hostMCPPacks.remove(pack)
+                        }
+                        persistHostMCP(
+                          toast: enabled
+                            ? model.L("已启用 \(pack.displayName) 能力包", "Enabled \(pack.displayName) pack")
+                            : model.L("已关闭 \(pack.displayName) 能力包", "Disabled \(pack.displayName) pack")
+                        )
+                      }
+                    )
+                  )
+                  .toggleStyle(.switch)
+                  .labelsHidden()
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 8)
+              }
+            }
+
+            Divider()
+
+            NativeSettingRow(
+              model.L("自动放行只读工具", "Auto-Approve Read-Only Tools"),
+              subtitle: model.L(
+                "查询状态、日志与截图等只读调用无需弹窗即可执行",
+                "Allow read-only status, log, and inspection calls without prompting"
+              )
+            ) {
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { hostMCPAutoApproveReadOnly },
+                  set: {
+                    hostMCPAutoApproveReadOnly = $0
+                    persistHostMCP(
+                      toast: $0
+                        ? model.L("已开启只读工具自动放行", "Enabled read-only auto-approval")
+                        : model.L("已关闭只读工具自动放行", "Disabled read-only auto-approval")
+                    )
+                  }
+                )
+              )
+              .toggleStyle(.switch)
+              .labelsHidden()
+            }
+
+            Divider()
+
+            NativeSettingRow(
+              model.L("写入工具审批策略", "Write Tool Approval Policy"),
+              subtitle: model.L(
+                "控制提交代码、修改状态等写入类调用的审批方式",
+                "Approval policy for mutating tools"
+              )
+            ) {
+              NativeSegmentedControl(
+                selection: Binding(
+                  get: { hostMCPWriteApprovalPolicy },
+                  set: {
+                    hostMCPWriteApprovalPolicy = $0
+                    persistHostMCP(
+                      toast: model.L("已更新 MCP 写入审批策略", "Updated Host MCP write approval policy")
+                    )
+                  }
+                ),
+                options: [
+                  .init(value: "ask", title: model.L("每次询问", "Ask")),
+                  .init(value: "session", title: model.L("本会话允许", "Session")),
+                  .init(value: "always", title: model.L("永久允许", "Always")),
+                  .init(value: "deny", title: model.L("拒绝", "Deny")),
+                ]
+              )
+            }
+          }
+        }
+
         NativeSection(model.L("审批记录", "Approval History")) {
           if workspaceApprovalHistory.isEmpty {
             NativeEmptyCardRow(text: model.L("暂无申请记录", "No requests yet"))
@@ -3050,6 +3229,13 @@
       hostBinaries = a?.hostBinaries ?? []
       allowHostCommandRequests = a?.allowHostCommandRequests ?? true
       hostApprovalPolicy = a?.hostCommandApprovalPolicy ?? "ask"
+      let mcp = a?.hostMCP
+      hostMCPEnabled = mcp?.effectiveEnabled ?? true
+      hostMCPPacks = Set(mcp?.effectivePacks ?? HostMCPPack.allCases)
+      hostMCPAutoApproveReadOnly = mcp?.effectiveAutoApproveReadOnly ?? true
+      let rawWritePolicy = mcp?.writeApprovalPolicy ?? "ask"
+      hostMCPWriteApprovalPolicy =
+        ["ask", "session", "always", "deny"].contains(rawWritePolicy) ? rawWritePolicy : "ask"
       mcpUpstream = a?.mcpProxy?.upstream ?? ""
       mcpPort = a?.mcpProxy?.port.map(String.init) ?? ""
       mcpAlias = a?.mcpProxy?.aliasHostname ?? ""
@@ -3155,6 +3341,56 @@
       a.hostBinaries = hostBinaries.isEmpty ? nil : hostBinaries
       a.allowHostCommandRequests = allowHostCommandRequests ? nil : false
       a.hostCommandApprovalPolicy = hostApprovalPolicy == "ask" ? nil : hostApprovalPolicy
+      s.agent = a
+      model.saveProjectSettings(s, toastMessage: toast)
+    }
+
+    private func hostMCPPackDescription(_ pack: HostMCPPack) -> (icon: String, subtitle: String) {
+      switch pack {
+      case .git:
+        return (
+          "arrow.triangle.branch",
+          model.L("仓库状态、diff、日志、分支与提交操作", "Repository status, diff, log, branches & commits")
+        )
+      case .xcode:
+        return (
+          "hammer",
+          model.L("Scheme 发现、xcodebuild 构建与测试", "Scheme discovery, xcodebuild builds & tests")
+        )
+      case .device:
+        return (
+          "iphone",
+          model.L("iOS 模拟器与真机控制、日志与截图", "iOS simulator & device control, logs & screenshots")
+        )
+      case .browser:
+        return (
+          "safari",
+          model.L("宿主机浏览器页面操作、检查与截图", "Host browser automation, inspection & screenshots")
+        )
+      }
+    }
+
+    private func buildHostMCPSettings() -> HostMCPSettings? {
+      let orderedPacks = HostMCPPack.allCases.filter { hostMCPPacks.contains($0) }
+      let isDefaultEnabled = hostMCPEnabled == true
+      let isDefaultPacks = orderedPacks == HostMCPPack.allCases
+      let isDefaultReadOnly = hostMCPAutoApproveReadOnly == true
+      let isDefaultWritePolicy = hostMCPWriteApprovalPolicy == "ask"
+      if isDefaultEnabled && isDefaultPacks && isDefaultReadOnly && isDefaultWritePolicy {
+        return nil
+      }
+      return HostMCPSettings(
+        enabled: isDefaultEnabled ? nil : hostMCPEnabled,
+        packs: isDefaultPacks ? nil : orderedPacks,
+        autoApproveReadOnly: isDefaultReadOnly ? nil : hostMCPAutoApproveReadOnly,
+        writeApprovalPolicy: isDefaultWritePolicy ? nil : hostMCPWriteApprovalPolicy
+      )
+    }
+
+    private func persistHostMCP(toast: String) {
+      var s = currentSettings
+      var a = s.agent ?? ProjectSettings.AgentSettings()
+      a.hostMCP = buildHostMCPSettings()
       s.agent = a
       model.saveProjectSettings(s, toastMessage: toast)
     }

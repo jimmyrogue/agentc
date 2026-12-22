@@ -90,6 +90,7 @@
               options: [
                 .init(value: .usage, title: model.L("用量", "Usage")),
                 .init(value: .feed, title: model.L("命令流", "Commands")),
+                .init(value: .hostMCP, title: model.L("宿主机 MCP", "Host MCP")),
                 .init(
                   value: .diagnostics,
                   title: errorCount > 0
@@ -101,12 +102,16 @@
             )
 
             Group {
-              if let data = model.monitorData {
+              if model.monitorTab == .hostMCP {
+                NativeHostMCPTracesView(model: model)
+              } else if let data = model.monitorData {
                 switch model.monitorTab {
                 case .usage:
                   MonitorUsageAndToolsPane(model: model, data: data)
                 case .feed:
                   MonitorEventsPane(model: model, data: data)
+                case .hostMCP:
+                  NativeHostMCPTracesView(model: model)
                 case .diagnostics:
                   MonitorDiagnosticsPane(model: model, data: data)
                 }

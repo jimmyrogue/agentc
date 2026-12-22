@@ -61,6 +61,7 @@ struct LiveFlowRecord: Sendable, Equatable, Identifiable {
   var errorMessage: String?
   var detail: String?
   var hostExec: LiveFlowHostExecInfo?
+  var mcpCall: LiveFlowMCPCallInfo? = nil
   let startedAt: Date
   var firstResponseAt: Date?
   var endedAt: Date?
@@ -81,6 +82,20 @@ struct LiveFlowRecord: Sendable, Equatable, Identifiable {
   var isActive: Bool { phase.isActive }
   var isFailedOrBlocked: Bool { phase == .failed || phase == .blocked }
   var totalRewrites: Int { pathRewritesIn + pathRewritesOut }
+
+  var mcpPackDisplay: String? {
+    guard let pack = mcpCall?.pack.trimmingCharacters(in: .whitespacesAndNewlines), !pack.isEmpty else {
+      return nil
+    }
+    return pack.uppercased()
+  }
+
+  var mcpToolDisplay: String {
+    if let tool = mcpCall?.toolName.trimmingCharacters(in: .whitespacesAndNewlines), !tool.isEmpty {
+      return tool
+    }
+    return title
+  }
 
   /// Non-empty display command line for hostBridge flows, safely handling legacy events
   /// whose `detail` may be empty or contain only arguments.
@@ -435,6 +450,21 @@ struct LiveFlowStore: Sendable {
           existing.hostExec = incoming
         }
       }
+      if let incomingMCP = event.mcpCall {
+        if let prev = existing.mcpCall {
+          existing.mcpCall = LiveFlowMCPCallInfo(
+            traceId: incomingMCP.traceId.isEmpty ? prev.traceId : incomingMCP.traceId,
+            pack: incomingMCP.pack.isEmpty ? prev.pack : incomingMCP.pack,
+            toolName: incomingMCP.toolName.isEmpty ? prev.toolName : incomingMCP.toolName,
+            readOnly: incomingMCP.readOnly || prev.readOnly,
+            argumentsPreview: incomingMCP.argumentsPreview ?? prev.argumentsPreview,
+            approval: incomingMCP.approval ?? prev.approval,
+            resultPreview: incomingMCP.resultPreview ?? prev.resultPreview
+          )
+        } else {
+          existing.mcpCall = incomingMCP
+        }
+      }
       if event.phase == .responding && existing.firstResponseAt == nil {
         existing.firstResponseAt = event.timestamp
       }
@@ -478,6 +508,7 @@ struct LiveFlowStore: Sendable {
         errorMessage: event.errorMessage,
         detail: event.detail,
         hostExec: event.hostExec,
+        mcpCall: event.mcpCall,
         startedAt: event.timestamp,
         firstResponseAt: event.phase == .responding ? event.timestamp : nil,
         endedAt: event.phase.isTerminal ? event.timestamp : nil,
