@@ -143,6 +143,10 @@ mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
 cp "${BINARY_SRC}" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
+if [[ -d "${SCRIPT_DIR}/Sources/agentc/Resources/Onboarding" ]]; then
+    cp -R "${SCRIPT_DIR}/Sources/agentc/Resources/Onboarding" "${RESOURCES_DIR}/Onboarding"
+fi
+
 BOOTSTRAP_SRC="${BOOTSTRAP_BINARY:-}"
 if [[ -z "${BOOTSTRAP_SRC}" ]]; then
     for candidate in \

@@ -1079,7 +1079,7 @@
 
         Spacer(minLength: 4)
 
-        NativeMenuButton(compact: true) {
+        NativeMenuButton(compact: true, preferSystemMenu: true) {
           var entries: [NativeMenuEntry] = model.orderedAgents.map { agent in
             .item(
               model.L("启动 \(agent.name)", "Launch \(agent.name)"),

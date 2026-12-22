@@ -12,6 +12,7 @@ struct VMProcessMetrics: Sendable, Equatable {
 }
 
 enum VMStaleReason: String, Sendable, Equatable {
+  case workspaceProfileChanged
   case appBinaryUpdated
   case bootstrapUpdated
   case proxyConfigUpdated
@@ -83,7 +84,8 @@ enum VMRuntimeSnapshotBuilder {
     proxyConfigModifiedAt: Date?,
     runtimeName: String,
     now: Date = Date(),
-    recentLimit: Int = 5
+    recentLimit: Int = 5,
+    configuredProfilesByWorkspace: [String: String] = [:]
   ) -> VMRuntimeSnapshot {
     var running: [VMInstanceSnapshot] = []
     var recent: [VMInstanceSnapshot] = []
@@ -112,12 +114,26 @@ enum VMRuntimeSnapshotBuilder {
 
       let staleReason: VMStaleReason?
       if isAlive {
-        staleReason = detectStaleReason(
-          startedAt: rec.startedAt,
-          appBinaryModifiedAt: appBinaryModifiedAt,
-          bootstrapModifiedAt: bootstrapModifiedAt,
-          proxyConfigModifiedAt: proxyConfigModifiedAt
-        )
+        let stdWorkspacePath = rec.workspacePath.isEmpty
+          ? ""
+          : URL(fileURLWithPath: rec.workspacePath).standardizedFileURL.path
+        let configuredProfile =
+          configuredProfilesByWorkspace[stdWorkspacePath]
+          ?? configuredProfilesByWorkspace[rec.workspacePath]
+        if !isInternalEphemeralWorkspace(rec.workspaceName),
+          let configured = configuredProfile,
+          !configured.isEmpty,
+          configured != profileName
+        {
+          staleReason = .workspaceProfileChanged
+        } else {
+          staleReason = detectStaleReason(
+            startedAt: rec.startedAt,
+            appBinaryModifiedAt: appBinaryModifiedAt,
+            bootstrapModifiedAt: bootstrapModifiedAt,
+            proxyConfigModifiedAt: proxyConfigModifiedAt
+          )
+        }
       } else {
         staleReason = nil
       }
@@ -188,6 +204,8 @@ enum VMRuntimeSnapshotBuilder {
       || workspaceName.hasPrefix("agentc-update-")
       || workspaceName.hasPrefix("agentc-log-")
       || workspaceName.hasPrefix("agentc-test-")
+      || workspaceName.hasPrefix("agentc-login-")
+      || workspaceName == "login-workspace"
   }
 
   static func detectStaleReason(

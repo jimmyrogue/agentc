@@ -311,14 +311,17 @@
       mainMenu.addItem(viewMenuItem)
       let viewMenu = NSMenu(title: label(zh: "视图", en: "View"))
       let navItems: [(zh: String, en: String, key: String, tag: Int)] = [
-        ("工作区", "Workspaces", "1", 0),
-        ("沙箱", "Sandboxes", "2", 1),
-        ("路由", "Routing", "3", 2),
-        ("监控", "Monitor", "4", 3),
-        ("Agent", "Agents", "5", 4),
-        ("代理", "Proxy", "6", 5),
+        ("工作台", "Home", "1", 0),
+        ("AI 账号", "AI Accounts", "2", 4),
+        ("防封网络", "Network Shield", "3", 5),
+        ("实时流量与路由", "Live Traffic & Routing", "4", 2),
+        ("历史用量与日志", "Usage & Audit Logs", "5", 3),
+        ("底层沙箱进程", "Sandbox Processes", "6", 1),
       ]
-      for nav in navItems {
+      for (index, nav) in navItems.enumerated() {
+        if index == 3 {
+          viewMenu.addItem(.separator())
+        }
         let item = NSMenuItem(
           title: label(zh: nav.zh, en: nav.en),
           action: #selector(menuSwitchRoute(_:)),

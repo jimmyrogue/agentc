@@ -111,75 +111,102 @@
 
     var body: some View {
       let workspaceOptions = buildWorkspaceOptions()
+      let activeCount = model.liveFlowSnapshot.activeCount
 
-      NativePageScaffold(title: model.L("路由", "Routing")) {
-        HStack(spacing: 8) {
-          if workspaceOptions.count > 1 {
-            NativeDropdown(
-              selection: Binding(
-                get: {
-                  if !model.routingWorkspacePath.isEmpty,
-                    workspaceOptions.contains(where: { $0.value == model.routingWorkspacePath })
-                  {
-                    return model.routingWorkspacePath
-                  }
-                  return model.activeWorkspacePath
-                },
-                set: { newValue in
-                  model.routingWorkspacePath = newValue
+      ZStack(alignment: .top) {
+        NativePalette.canvas
+          .ignoresSafeArea()
+
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+            HStack(alignment: .center, spacing: 10) {
+              HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(model.L("实时流量", "Live Traffic"))
+                  .font(.system(size: 16, weight: .semibold))
+                  .foregroundStyle(NativePalette.textPrimary)
+
+                if activeCount > 0 {
+                  Text("\(activeCount)")
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(NativePalette.textTertiary)
                 }
-              ),
-              options: workspaceOptions,
-              leadingIcon: "folder",
-              placeholder: model.activeWorkspaceName
-            )
-            .frame(width: 168)
-          }
+              }
 
-          Button {
-            model.openProxy()
-          } label: {
-            HStack(spacing: 5) {
-              NativeStatusDot(
-                color: proxyActive ? NativePalette.success : NativePalette.textTertiary,
-                size: 6
-              )
-              Text(proxyActive ? model.L("代理已开", "Proxy On") : model.L("代理关闭", "Proxy Off"))
+              Spacer(minLength: 8)
+
+              HStack(spacing: 8) {
+                if workspaceOptions.count > 1 {
+                  NativeDropdown(
+                    selection: Binding(
+                      get: {
+                        if !model.routingWorkspacePath.isEmpty,
+                          workspaceOptions.contains(where: { $0.value == model.routingWorkspacePath })
+                        {
+                          return model.routingWorkspacePath
+                        }
+                        return model.activeWorkspacePath
+                      },
+                      set: { newValue in
+                        model.routingWorkspacePath = newValue
+                      }
+                    ),
+                    options: workspaceOptions,
+                    leadingIcon: "folder",
+                    placeholder: model.activeWorkspaceName,
+                    dialogTitle: model.L("选择项目", "Select Project")
+                  )
+                  .frame(width: 224)
+                }
+
+                Button {
+                  model.openProxy()
+                } label: {
+                  HStack(spacing: 5) {
+                    PhosphorIcon(proxyActive ? .shieldCheck : .shield, size: 13)
+                      .foregroundStyle(proxyActive ? NativePalette.success : NativePalette.textTertiary)
+                    Text(proxyActive ? model.L("代理已开", "Proxy On") : model.L("代理关闭", "Proxy Off"))
+                  }
+                }
+                .buttonStyle(NativeSecondaryButtonStyle())
+              }
             }
-          }
-          .buttonStyle(NativeSecondaryButtonStyle())
-        }
-      } content: {
-        HStack {
-          NativeSegmentedControl(
-            selection: $model.routingTab,
-            options: [
-              .init(
-                value: .live,
-                title: model.L("实时流量", "Live Traffic"),
-                badgeCount: model.liveFlowSnapshot.activeCount,
-                badgeColor: NativePalette.accent
-              ),
-              .init(value: .topology, title: model.L("出口拓扑", "Exit Topology")),
-              .init(value: .pathNAT, title: model.L("路径 NAT", "Path NAT")),
-            ]
-          )
-          Spacer()
-        }
+            .frame(height: 54)
 
-        Group {
-          switch model.routingTab {
-          case .live:
-            LiveRoutingMapPane(model: model)
-          case .topology:
-            NetworkRoutingMapPane(model: model, snapshot: model.routingSnapshotOrBuild())
-          case .pathNAT:
-            PathNATRoutingMapPane(model: model, snapshot: model.routingSnapshotOrBuild())
+            NativeUnderlineTabBar(
+              selection: $model.routingTab,
+              options: [
+                .init(
+                  value: .live,
+                  title: activeCount > 0
+                    ? model.L("连接 \(activeCount)", "Live \(activeCount)")
+                    : model.L("连接", "Live")
+                ),
+                .init(value: .topology, title: model.L("拓扑", "Topology")),
+                .init(value: .pathNAT, title: model.L("路径 NAT", "Path NAT")),
+              ],
+              horizontalPadding: 0
+            )
+
+            Group {
+              switch model.routingTab {
+              case .live:
+                LiveRoutingMapPane(model: model)
+              case .topology:
+                NetworkRoutingMapPane(model: model, snapshot: model.routingSnapshotOrBuild())
+              case .pathNAT:
+                PathNATRoutingMapPane(model: model, snapshot: model.routingSnapshotOrBuild())
+              }
+            }
+            .id(model.routingTab)
+            .transition(.opacity)
+            .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.routingTab)
           }
+            .padding(.horizontal, NativeMetrics.pagePadding)
+            .padding(.bottom, NativeMetrics.pagePadding)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
-        .id(model.routingTab)
-        .transition(.opacity)
-        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.routingTab)
+        .scrollContentBackground(.hidden)
+        .clipped()
       }
       .onAppear {
         model.refreshRoutingIfNeeded()
@@ -510,9 +537,9 @@
 
     private func networkCenterHub(route: NetworkProfileRouteSnapshot) -> some View {
       let isBlocked = route.health == .blockedDirectNAT
-      let icon = isBlocked
-        ? "shield.slash"
-        : (route.usesDoH443 ? "shield" : "network")
+      let symbol: PhosphorSymbol = isBlocked
+        ? .warning
+        : (route.usesDoH443 ? .shieldCheck : .globe)
       let title: String = {
         if isBlocked { return model.L("已拦截", "Blocked") }
         if route.usesDoH443 { return "Mihomo" }
@@ -529,7 +556,7 @@
 
       return RoutingStageHub(
         anchorID: "net-hub",
-        icon: icon,
+        symbol: symbol,
         title: title,
         subtitle: sub,
         isActive: route.proxyEnabled && !isBlocked,
@@ -861,7 +888,7 @@
 
           RoutingStageHub(
             anchorID: "nat-hub",
-            icon: "arrow.left.arrow.right",
+            symbol: .graph,
             title: "Path NAT",
             subtitle: "SNAT · DNAT",
             isActive: !focused.isEmpty,
@@ -1071,14 +1098,16 @@
             }
             simDirection = next
           } label: {
-            Label(
-              simDirection == .hostToGuest
-                ? model.L("宿主 → 沙箱", "Host → Sandbox")
-                : model.L("沙箱 → 宿主", "Sandbox → Host"),
-              systemImage: "arrow.left.arrow.right"
-            )
+            HStack(spacing: 5) {
+              PhosphorIcon(.arrowsClockwise, size: 11.5)
+              Text(
+                simDirection == .hostToGuest
+                  ? model.L("宿主 → 沙箱", "Host → Sandbox")
+                  : model.L("沙箱 → 宿主", "Sandbox → Host")
+              )
+            }
           }
-          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
         }
 
         NativeTextField(
@@ -1118,8 +1147,7 @@
             .frame(maxWidth: .infinity, alignment: .leading)
 
           if simDirection == .hostToGuest {
-            Image(systemName: clean ? "checkmark.shield" : "exclamationmark.triangle")
-              .font(.system(size: 12, weight: .medium))
+            PhosphorIcon(clean ? .shieldCheck : .warning, size: 13)
               .foregroundStyle(clean ? NativePalette.success : NativePalette.warning)
               .help(
                 clean
@@ -1131,11 +1159,9 @@
           Button {
             model.copyText(result.textOutput, toastMessage: model.L("已复制", "Copied"))
           } label: {
-            Image(systemName: "doc.on.doc")
-              .font(.system(size: 11))
-              .foregroundStyle(NativePalette.textSecondary)
+            PhosphorIcon(.copy, size: 12)
           }
-          .buttonStyle(.plain)
+          .buttonStyle(NativeIconButtonStyle(compact: true))
           .help(model.L("复制", "Copy"))
         }
         .padding(.horizontal, 10)
@@ -1234,7 +1260,7 @@
 
   private struct RoutingStageHub: View {
     let anchorID: String
-    let icon: String
+    let symbol: PhosphorSymbol
     let title: String
     let subtitle: String
     let isActive: Bool
@@ -1243,32 +1269,13 @@
 
     var body: some View {
       VStack(spacing: 5) {
-        ZStack {
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-            .fill(
-              isDanger
-                ? NativePalette.danger.opacity(0.14)
-                : (isActive ? NativePalette.primaryBg : NativePalette.surface)
-            )
-            .frame(width: 28, height: 28)
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                .stroke(
-                  isDanger
-                    ? NativePalette.danger.opacity(0.4)
-                    : (isActive ? Color.clear : NativePalette.borderStrong),
-                  lineWidth: 0.75
-                )
-            )
-          Image(systemName: icon)
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(
-              isDanger
-                ? NativePalette.danger
-                : (isActive ? NativePalette.primaryFg : NativePalette.textPrimary)
-            )
-            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-        }
+        PhosphorIcon(symbol, size: 18)
+          .foregroundStyle(
+            isDanger
+              ? NativePalette.danger
+              : (isActive ? NativePalette.textPrimary : NativePalette.textSecondary)
+          )
+          .frame(width: 24, height: 24)
 
         Text(title)
           .font(.system(size: 11.5, weight: .semibold))
@@ -1284,7 +1291,7 @@
       .padding(.vertical, 12)
       .frame(maxWidth: .infinity)
       .background(
-        NativePalette.surfaceSubtle.opacity(0.85),
+        NativePalette.surface,
         in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
       )
       .overlay(
@@ -1292,8 +1299,8 @@
           .stroke(
             isDanger
               ? NativePalette.danger.opacity(0.50)
-              : (isActive ? NativePalette.accent.opacity(0.42) : NativePalette.borderStrong),
-            lineWidth: isDanger || isActive ? 1.0 : 0.75
+              : (isActive ? NativePalette.borderStrong : NativePalette.border),
+            lineWidth: 1
           )
       )
       .anchorPreference(key: RoutingAnchorKey.self, value: .bounds) {

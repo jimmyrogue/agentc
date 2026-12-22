@@ -56,7 +56,7 @@ struct MonitorCounterItem: Codable, Sendable, Equatable {
   let subtitle: String?
 }
 
-struct MonitorDomainItem: Codable, Sendable, Equatable {
+struct MonitorDomainItem: Codable, Sendable, Equatable, Identifiable {
   let host: String
   let port: Int?
   let kind: String
@@ -65,6 +65,10 @@ struct MonitorDomainItem: Codable, Sendable, Equatable {
   let errorCount: Int
   let totalBytes: Int
   let lastSeenAt: String?
+
+  var id: String {
+    kind == "dns" ? "dns:\(host)" : "\(kind):\(host):\(port ?? 0)"
+  }
 }
 
 struct MonitorErrorItem: Codable, Sendable, Equatable {
@@ -109,6 +113,16 @@ struct MonitorOTelItem: Codable, Sendable, Equatable, Identifiable {
   let markTag: String?
   let markNote: String?
   var sensitiveHints: [MonitorOTelHint] = []
+  var rowID: String = ""
+
+  var uiID: String {
+    rowID.isEmpty ? id : rowID
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, timestamp, sessionId, workspace, path, signalKind, eventName, summary
+    case isError, rawJSON, markTag, markNote, sensitiveHints
+  }
 }
 
 struct MonitorModelHealth: Codable, Sendable, Equatable {
@@ -392,6 +406,7 @@ private struct ClaudeToolInputLiteDTO: Decodable {
 
 private struct ClaudeBlockLiteDTO: Decodable {
   let type: String?
+  let id: String?
   let thinking: String?
   let name: String?
   let input: ClaudeToolInputLiteDTO?
@@ -586,6 +601,7 @@ enum UITelemetry {
     var sessionCwd: String?
     var currentModel: String
     var seenMessageIds: Set<String>
+    var seenToolUseIds: Set<String> = []
     var usages: [UsageSample]
     var thinkings: [ThinkingSample]
     var tools: [ToolSample]
@@ -594,6 +610,7 @@ enum UITelemetry {
 
   private struct CachedOTelRecord: Sendable {
     let id: String
+    let lineOffset: UInt64
     let date: Date
     let timestamp: String
     let sessionId: String?
@@ -1556,6 +1573,10 @@ enum UITelemetry {
       return
     }
 
+    if let lineType = dto.type, lineType != "assistant" && lineType != "user" {
+      return
+    }
+
     guard let message = dto.message else { return }
     let model = message.model ?? "claude-sonnet"
 
@@ -1618,6 +1639,9 @@ enum UITelemetry {
       if blockType == "thinking", let text = block.thinking {
         turnThinkingChars += text.count
       } else if blockType == "tool_use", let name = block.name {
+        if let toolId = block.id, !toolId.isEmpty, !state.seenToolUseIds.insert(toolId).inserted {
+          continue
+        }
         if name == "Skill", let skillName = block.input?.skill, !skillName.isEmpty {
           state.tools.append(
             ToolSample(
@@ -2406,6 +2430,7 @@ enum UITelemetry {
       }
 
       while cursor < endIdx {
+        let recordOffset = readStart + UInt64(chunk.distance(from: chunk.startIndex, to: cursor))
         let lineEnd = chunk[cursor..<endIdx].firstIndex(of: 0x0A) ?? endIdx
         if lineEnd > cursor {
           let lineData = Data(chunk[cursor..<lineEnd])
@@ -2435,6 +2460,7 @@ enum UITelemetry {
             st.records.append(
               CachedOTelRecord(
                 id: fnv1a64Hex(lineData),
+                lineOffset: recordOffset,
                 date: date,
                 timestamp: ts,
                 sessionId: sessionId,
@@ -2485,7 +2511,8 @@ enum UITelemetry {
           rawJSON: rec.prettyJSON,
           markTag: mark?.tag,
           markNote: mark?.note,
-          sensitiveHints: rec.sensitiveHints
+          sensitiveHints: rec.sensitiveHints,
+          rowID: "\(rec.id)@\(rec.lineOffset)"
         )
       ))
     }

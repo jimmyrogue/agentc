@@ -5,30 +5,230 @@
   struct GlobalProxySettingsPane: View {
     @Bindable var model: NativeAppModel
 
+    private var proxy: VMProxyStatusResponse? {
+      model.proxyStatus
+    }
+
+    private var hasNodes: Bool {
+      !(proxy?.nodes.isEmpty ?? true)
+    }
+
     var body: some View {
-      NativePageScaffold(
-        title: model.L("代理", "Proxy"),
-        trailing: {
-          if !(model.proxyStatus?.nodes.isEmpty ?? true) {
-            Button {
-              Task { await model.testProxy() }
-            } label: {
-              if model.isTestingProxy {
-                HStack(spacing: 5) {
-                  ProgressView().controlSize(.mini)
-                  Text(model.L("检测中…", "Checking…"))
+      ZStack(alignment: .top) {
+        NativePalette.canvas
+          .ignoresSafeArea()
+
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+            HStack(alignment: .center, spacing: 10) {
+              Text(model.L("防封网络", "Network Shield"))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(NativePalette.textPrimary)
+
+              Spacer(minLength: 8)
+
+              HStack(spacing: 10) {
+                Button {
+                  Task { await model.testProxy() }
+                } label: {
+                  if model.isTestingProxy {
+                    HStack(spacing: 5) {
+                      ProgressView().controlSize(.mini)
+                      Text(model.L("测速中", "Testing"))
+                    }
+                  } else {
+                    Text(model.L("测速", "Test"))
+                  }
                 }
-              } else {
-                Label(model.L("检测出口", "Check Exit"), systemImage: "network.badge.shield.half.filled")
+                .buttonStyle(NativeSecondaryButtonStyle())
+                .disabled(model.isTestingProxy || !hasNodes)
+
+                Toggle(
+                  "",
+                  isOn: Binding(
+                    get: { proxy?.enabled ?? false },
+                    set: { model.updateProxy(enabled: $0) }
+                  )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(NativePalette.success)
+                .disabled(!hasNodes)
               }
             }
-            .buttonStyle(NativeSecondaryButtonStyle())
-            .disabled(model.isTestingProxy)
+            .frame(height: 54)
+
+            GlobalProxySettingsBlock(model: model)
           }
+          .padding(.horizontal, NativeMetrics.pagePadding)
+          .padding(.bottom, NativeMetrics.pagePadding)
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
-      ) {
-        GlobalProxySettingsBlock(model: model)
+        .scrollContentBackground(.hidden)
+        .clipped()
       }
+    }
+  }
+
+  private struct CountryRegionBucket: Identifiable {
+    let code: String
+    let displayName: String
+    let nodes: [VMProxyNodeSummary]
+    let isUnsupportedRegion: Bool
+    var id: String { code }
+  }
+
+  private struct CountryRegionTile: View {
+    @Bindable var model: NativeAppModel
+    let bucket: CountryRegionBucket
+    let activeNodeName: String
+    let isProxyEnabled: Bool
+    let onSelectNode: (String) -> Void
+
+    @State private var hovered = false
+
+    private var isBucketActive: Bool {
+      isProxyEnabled && bucket.nodes.contains(where: { $0.name == activeNodeName })
+    }
+
+    private var isBucketMatchedWhenOff: Bool {
+      !isProxyEnabled && bucket.nodes.contains(where: { $0.name == activeNodeName })
+    }
+
+    private var representativeNode: String {
+      if bucket.nodes.contains(where: { $0.name == activeNodeName }) {
+        return activeNodeName
+      }
+      return bucket.nodes.first?.name ?? ""
+    }
+
+    private var codeDisplay: String {
+      bucket.code == "OTHER" ? "EXT" : bucket.code
+    }
+
+    private var borderStroke: Color {
+      if isBucketActive {
+        return bucket.isUnsupportedRegion ? NativePalette.warning : NativePalette.textPrimary
+      }
+      if isBucketMatchedWhenOff {
+        return NativePalette.borderStrong
+      }
+      return hovered ? NativePalette.borderStrong : NativePalette.border
+    }
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 4) {
+        Button {
+          guard !representativeNode.isEmpty else { return }
+          onSelectNode(representativeNode)
+        } label: {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
+              Text(codeDisplay)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .foregroundStyle(NativePalette.textPrimary)
+
+              Spacer(minLength: 4)
+
+              if isBucketActive {
+                NativeStatusDot(
+                  color: bucket.isUnsupportedRegion ? NativePalette.warning : NativePalette.success,
+                  size: 6
+                )
+              } else {
+                Text("\(bucket.nodes.count)")
+                  .font(.system(size: 11, design: .monospaced))
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+            }
+
+            Text(bucket.displayName)
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(1)
+
+            if isBucketActive || isBucketMatchedWhenOff {
+              Text(activeNodeName)
+                .font(.system(size: 11))
+                .foregroundStyle(
+                  bucket.isUnsupportedRegion
+                    ? NativePalette.warning
+                    : (isBucketActive ? NativePalette.textSecondary : NativePalette.textTertiary)
+                )
+                .lineLimit(1)
+                .truncationMode(.tail)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(NativeScalePressButtonStyle(scale: 0.985))
+        .focusEffectDisabled()
+
+        Spacer(minLength: 4)
+
+        HStack(alignment: .center) {
+          if isBucketActive && bucket.nodes.count > 1 {
+            NativeMenuButton(
+              compact: true,
+              borderlessAtRest: true,
+              dialogTitle: model.L("\(bucket.displayName) · 切换节点", "\(bucket.displayName) · Switch Node"),
+              entries: buildCountryNodeEntries
+            ) {
+              HStack(spacing: 4) {
+                Text(model.L("切换节点", "Switch Node"))
+                  .font(.system(size: 11, weight: .medium))
+                  .foregroundStyle(NativePalette.textSecondary)
+                PhosphorIcon(.caretDown, size: 9)
+                  .foregroundStyle(NativePalette.textTertiary)
+              }
+            }
+            .padding(.leading, -7)
+          } else {
+            Text(
+              bucket.isUnsupportedRegion
+                ? model.L("受限 · \(bucket.nodes.count) 节点", "Restricted · \(bucket.nodes.count)")
+                : model.L("\(bucket.nodes.count) 个节点", "\(bucket.nodes.count) node(s)")
+            )
+            .font(.system(size: 11))
+            .foregroundStyle(bucket.isUnsupportedRegion ? NativePalette.warning : NativePalette.textTertiary)
+            .lineLimit(1)
+            .frame(height: 26, alignment: .leading)
+          }
+          Spacer(minLength: 0)
+        }
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 11)
+      .frame(maxWidth: .infinity, minHeight: 102, maxHeight: 102, alignment: .topLeading)
+      .background(
+        hovered && !isBucketActive ? NativePalette.surfaceSubtle : NativePalette.surface,
+        in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(borderStroke, lineWidth: 1)
+      )
+      .animation(NativeMotion.hover, value: hovered)
+      .onHover { hovered = $0 }
+    }
+
+    @MainActor
+    private func buildCountryNodeEntries() -> [NativeMenuEntry] {
+      var list: [NativeMenuEntry] = [
+        .header("\(codeDisplay) \(bucket.displayName)")
+      ]
+      for node in bucket.nodes {
+        list.append(
+          .item(
+            "\(node.name) (\(node.type))",
+            checked: node.name == activeNodeName
+          ) {
+            onSelectNode(node.name)
+          }
+        )
+      }
+      return list
     }
   }
 
@@ -38,6 +238,21 @@
     @State private var customLandingInput: String = ""
     @State private var showCustomLanding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let bannerNodeKeywords: [String] = [
+      "剩余流量", "距离下次重置", "套餐到期", "到期时间", "过期时间",
+      "流量重置", "流量到期", "官网", "网址", "公告", "客服", "群组",
+      "频道", "备用域名", "最新地址", "订阅更新", "traffic:", "expire:",
+    ]
+
+    private static let preferredCountryOrder: [String] = [
+      "US", "JP", "SG", "GB", "DE", "CA", "AU", "KR", "TW",
+      "NL", "FR", "CH", "SE", "IE", "IN", "BR",
+    ]
+
+    private let regionGridColumns: [GridItem] = [
+      GridItem(.adaptive(minimum: 152, maximum: 220), spacing: 10)
+    ]
 
     private var proxy: VMProxyStatusResponse {
       model.proxyStatus ?? VMProxyStatusResponse(
@@ -55,269 +270,125 @@
       )
     }
 
+    private var isShieldProtected: Bool {
+      proxy.enabled && !proxy.nodes.isEmpty
+    }
+
+    private var activeNodeName: String {
+      proxy.selectedNode ?? proxy.nodes.first?.name ?? ""
+    }
+
+    private var activeCountryCode: String? {
+      if let testCC = model.proxyTestResult?.countryCode, !testCC.isEmpty, model.proxyTestResult?.ok == true {
+        return testCC.uppercased()
+      }
+      if let cachedCC = proxy.cachedRouteCountryCode, !cachedCC.isEmpty {
+        return cachedCC.uppercased()
+      }
+      if let landing = proxy.landingProxy, !landing.isEmpty,
+        let landingCC = CountryFlagHelper.inferCountryCode(from: landing)
+      {
+        return landingCC.uppercased()
+      }
+      return CountryFlagHelper.inferCountryCode(from: activeNodeName)?.uppercased()
+    }
+
+    private var isActiveUnsupported: Bool {
+      if model.proxyTestResult?.unsupportedRegion == true { return true }
+      if let cc = activeCountryCode {
+        return ProxySidecar.unsupportedRegionCodes.contains(cc)
+      }
+      return false
+    }
+
+    private var activeRouteHumanSummary: String {
+      let baseNode = activeNodeName.isEmpty ? model.L("未选择节点", "No node") : activeNodeName
+      if let landing = proxy.landingProxy, !landing.isEmpty {
+        return "\(baseNode) → \(landing)"
+      }
+      return baseNode
+    }
+
+    private var countryBuckets: [CountryRegionBucket] {
+      var grouped: [String: [VMProxyNodeSummary]] = [:]
+      var uncategorized: [VMProxyNodeSummary] = []
+
+      for node in proxy.nodes where !Self.isBannerInfoNode(node.name) {
+        if let cc = CountryFlagHelper.inferCountryCode(from: node.name)?.uppercased() {
+          grouped[cc, default: []].append(node)
+        } else {
+          uncategorized.append(node)
+        }
+      }
+
+      if !activeNodeName.isEmpty,
+        let selectedSummary = proxy.nodes.first(where: { $0.name == activeNodeName }),
+        !grouped.values.contains(where: { list in list.contains(where: { $0.name == activeNodeName }) }),
+        !uncategorized.contains(where: { $0.name == activeNodeName })
+      {
+        if let cc = CountryFlagHelper.inferCountryCode(from: selectedSummary.name)?.uppercased() {
+          grouped[cc, default: []].append(selectedSummary)
+        } else {
+          uncategorized.insert(selectedSummary, at: 0)
+        }
+      }
+
+      let rankMap = Dictionary(
+        uniqueKeysWithValues: Self.preferredCountryOrder.enumerated().map { ($1, $0) }
+      )
+
+      let sortedCodes = grouped.keys.sorted { lhs, rhs in
+        let lhsUnsupported = ProxySidecar.unsupportedRegionCodes.contains(lhs)
+        let rhsUnsupported = ProxySidecar.unsupportedRegionCodes.contains(rhs)
+        if lhsUnsupported != rhsUnsupported {
+          return !lhsUnsupported
+        }
+        let lhsRank = rankMap[lhs] ?? 999
+        let rhsRank = rankMap[rhs] ?? 999
+        if lhsRank != rhsRank {
+          return lhsRank < rhsRank
+        }
+        return lhs < rhs
+      }
+
+      var result: [CountryRegionBucket] = sortedCodes.compactMap { code in
+        guard let list = grouped[code], !list.isEmpty else { return nil }
+        return CountryRegionBucket(
+          code: code,
+          displayName: CountryFlagHelper.localizedCountryName(for: code, isChinese: model.isChinese),
+          nodes: list,
+          isUnsupportedRegion: ProxySidecar.unsupportedRegionCodes.contains(code)
+        )
+      }
+
+      if !uncategorized.isEmpty {
+        result.append(
+          CountryRegionBucket(
+            code: "OTHER",
+            displayName: model.L("其他专线", "Other Routes"),
+            nodes: uncategorized,
+            isUnsupportedRegion: false
+          )
+        )
+      }
+
+      return result
+    }
+
+    private static func isBannerInfoNode(_ name: String) -> Bool {
+      let lower = name.lowercased()
+      return bannerNodeKeywords.contains { lower.contains($0) }
+    }
+
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        NativeSection {
-          NativeSettingRow(model.L("全局代理", "Global Proxy")) {
-            Toggle(
-              "",
-              isOn: Binding(
-                get: { proxy.enabled },
-                set: { model.updateProxy(enabled: $0) }
-              )
-            )
-            .labelsHidden()
-            .toggleStyle(.switch)
-          }
+        statusStrip
+
+        if !proxy.nodes.isEmpty {
+          countryRegionsSection
         }
 
-        if !model.detectedProxySources.isEmpty {
-          NativeSection(model.L("自动发现", "Detected Local Configs")) {
-            ForEach(Array(model.detectedProxySources.enumerated()), id: \.element.id) { idx, source in
-              if idx > 0 { Divider() }
-              HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(spacing: 6) {
-                    Text(source.appName)
-                      .font(.body.weight(.medium))
-                      .foregroundStyle(NativePalette.textPrimary)
-                    NativeBadge(
-                      text: model.L("\(source.nodeCount) 节点", "\(source.nodeCount) nodes"),
-                      color: NativePalette.accent
-                    )
-                  }
-                  Text(model.shortenPath(source.configPath))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(NativePalette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                }
-                Spacer()
-                Button(model.isImportingProxy ? model.L("导入中…", "Importing…") : model.L("一键导入", "Import")) {
-                  Task {
-                    await model.importDetectedProxy(source)
-                    sourceInput = model.proxyStatus?.sourceInput ?? source.configPath
-                  }
-                }
-                .buttonStyle(NativeSecondaryButtonStyle())
-                .disabled(model.isImportingProxy)
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, NativeMetrics.rowPadV)
-            }
-          }
-        }
-
-        if proxy.enabled || !proxy.nodes.isEmpty {
-          NativeSection(model.L("节点与出口", "Nodes & Exit")) {
-            VStack(alignment: .leading, spacing: 8) {
-              Text(model.L("订阅或配置", "Subscription or YAML"))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(NativePalette.textPrimary)
-              HStack(spacing: 8) {
-                NativeTextField(
-                  model.L("节点链接、订阅 URL 或本地 YAML 路径", "Node URI, subscription URL, or YAML path"),
-                  text: $sourceInput,
-                  monospaced: true
-                ) {
-                  if !sourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Task { await model.importProxy(source: sourceInput) }
-                  }
-                }
-
-                Button(model.L("浏览", "Browse")) {
-                  Task {
-                    await model.pickProxyYAML()
-                    sourceInput = model.proxyStatus?.sourceInput ?? sourceInput
-                  }
-                }
-                .buttonStyle(NativeSecondaryButtonStyle())
-                .fixedSize()
-                .disabled(model.isImportingProxy)
-
-                Button(model.isImportingProxy ? model.L("导入中…", "Importing…") : model.L("导入", "Import")) {
-                  Task { await model.importProxy(source: sourceInput) }
-                }
-                .buttonStyle(NativePrimaryButtonStyle())
-                .disabled(model.isImportingProxy || sourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-              }
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, NativeMetrics.rowPadV)
-
-            Divider()
-
-            NativeSettingRow(model.L("主节点", "Primary Node")) {
-              NativeDropdown(
-                selection: Binding(
-                  get: { proxy.selectedNode ?? proxy.nodes.first?.name ?? "" },
-                  set: { if !$0.isEmpty { model.updateProxy(selectedNode: $0) } }
-                ),
-                options: proxy.nodes.map { .init(value: $0.name, title: "\($0.name) (\($0.type))") },
-                placeholder: model.L("未导入节点", "No nodes"),
-                isDisabled: proxy.nodes.isEmpty
-              )
-              .frame(width: NativeMetrics.controlWidth)
-            }
-
-            Divider()
-
-            NativeSettingRow(model.L("落地节点", "Landing Node")) {
-              NativeDropdown(
-                selection: landingBinding,
-                options: landingDropdownOptions
-              )
-              .frame(width: NativeMetrics.controlWidth)
-            }
-
-            if showCustomLanding {
-              Divider()
-              HStack(spacing: 8) {
-                NativeTextField("socks5://user:pass@ip:port", text: $customLandingInput, monospaced: true)
-                Button(model.L("应用", "Apply")) {
-                  let val = customLandingInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                  model.updateProxy(landingProxy: val)
-                  NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-                    showCustomLanding = false
-                  }
-                }
-                .buttonStyle(NativePrimaryButtonStyle())
-                Button(model.L("取消", "Cancel")) {
-                  NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-                    showCustomLanding = false
-                  }
-                }
-                .buttonStyle(NativeSecondaryButtonStyle())
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 9)
-              .background(NativePalette.surfaceSubtle.opacity(0.5))
-              .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
-            }
-
-            Divider()
-
-            NativeSettingRow(
-              model.L("自动同步时区", "Auto-sync Timezone"),
-              subtitle: proxy.cachedRouteTimezone.map { tz in
-                let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
-                return "\(tz)\(loc)"
-              }
-            ) {
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { proxy.autoSyncTimezone },
-                  set: { model.updateProxy(autoSyncTimezone: $0) }
-                )
-              )
-              .toggleStyle(.switch)
-              .labelsHidden()
-            }
-
-            Divider()
-
-            HStack(alignment: .center, spacing: 16) {
-              VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                  Text(model.L("出口检测", "Exit Verification"))
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(NativePalette.textPrimary)
-                  if let res = model.proxyTestResult {
-                    let (badgeText, badgeColor): (String, Color) = {
-                      switch res.verdict {
-                      case "clean":
-                        return (model.L("住宅 / 推荐", "Clean"), NativePalette.success)
-                      case "datacenter":
-                        return (model.L("机房 / 代理", "Datacenter"), NativePalette.warning)
-                      default:
-                        return (model.L("受限 / 不可用", "Blocked"), NativePalette.danger)
-                      }
-                    }()
-                    NativeBadge(text: badgeText, color: badgeColor)
-                  }
-                }
-
-                if let res = model.proxyTestResult {
-                  if res.ok {
-                    let location = [res.city, res.countryCode].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-                    let ipType: String = {
-                      if res.isProxy == true { return model.L("已知代理 / VPN", "Proxy / VPN") }
-                      if res.isHosting == true { return model.L("机房 IP (Hosting)", "Datacenter (Hosting)") }
-                      if res.isMobile == true { return model.L("移动网络 (Mobile)", "Mobile ISP") }
-                      if res.isHosting == false { return model.L("住宅 / 家宽 ISP", "Residential ISP") }
-                      return model.L("未知类型", "Unknown")
-                    }()
-                    let dualText: String = {
-                      if let eq = res.dualExitConsistent {
-                        return eq
-                          ? model.L("双出口一致（默认 = Cloudflare）", "Dual-exit aligned (Default = Cloudflare)")
-                          : model.L("双出口不一致（默认 \(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-")）", "Split exit (Default \(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-"))")
-                      }
-                      return model.L("出口 \(res.exitIP ?? "-")", "Exit \(res.exitIP ?? "-")")
-                    }()
-                    VStack(alignment: .leading, spacing: 3) {
-                      Text(
-                        model.L(
-                          "出口 \(res.exitIP ?? "-")\(location.isEmpty ? "" : " · \(location)") · \(ipType)",
-                          "Exit \(res.exitIP ?? "-")\(location.isEmpty ? "" : " · \(location)") · \(ipType)"
-                        )
-                      )
-                      .font(.caption.monospaced())
-                      .foregroundStyle(res.unsupportedRegion == true ? NativePalette.danger : NativePalette.textPrimary)
-                      .textSelection(.enabled)
-
-                      if let isp = res.isp, !isp.isEmpty {
-                        Text("\(isp)\(res.asn.map { " · \($0)" } ?? "")")
-                          .font(.caption2.monospaced())
-                          .foregroundStyle(NativePalette.textSecondary)
-                      }
-
-                      Text(
-                        "\(dualText) · DNS \(res.dnsLatencyMs ?? 0)ms · API \(res.apiLatencyMs ?? 0)ms"
-                      )
-                      .font(.caption2.monospaced())
-                      .foregroundStyle(res.dualExitConsistent == false ? NativePalette.warning : NativePalette.textSecondary)
-
-                      if res.unsupportedRegion == true {
-                        Text(model.L("警告：出口位于受限地区，请更换海外节点。", "Warning: exit region is unsupported. Switch node."))
-                          .font(.caption)
-                          .foregroundStyle(NativePalette.danger)
-                      }
-                    }
-                  } else {
-                    Text(res.error ?? model.L("连接失败", "Connection failed"))
-                      .font(.caption.monospaced())
-                      .foregroundStyle(NativePalette.danger)
-                      .textSelection(.enabled)
-                  }
-                } else {
-                  Text(model.L("验证出口 IP 地区、ISP 与双栈一致性", "Verify exit IP country, ISP, and dual-stack match"))
-                    .font(.caption)
-                    .foregroundStyle(NativePalette.textSecondary)
-                }
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-
-              Button {
-                Task { await model.testProxy() }
-              } label: {
-                if model.isTestingProxy {
-                  HStack(spacing: 5) {
-                    ProgressView().controlSize(.small)
-                    Text(model.L("检测中…", "Testing…"))
-                  }
-                } else {
-                  Text(model.L("立即检测", "Check Now"))
-                }
-              }
-              .buttonStyle(NativeSecondaryButtonStyle())
-              .disabled(model.isTestingProxy || proxy.nodes.isEmpty)
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, NativeMetrics.rowPadV)
-          }
-        }
+        uncollapsedPanelsRow
       }
       .onAppear {
         sourceInput = proxy.sourceInput
@@ -327,9 +398,478 @@
       }
     }
 
+    private var statusPrimarySummary: String {
+      guard isShieldProtected else {
+        if proxy.nodes.isEmpty {
+          return model.L("尚未导入代理节点", "No Proxy Nodes Imported")
+        }
+        return model.L("防封已关闭", "Shield Off")
+      }
+
+      var parts: [String] = []
+      if let cc = activeCountryCode {
+        let name = CountryFlagHelper.localizedCountryName(for: cc, isChinese: model.isChinese)
+        parts.append("\(cc) \(name)")
+      }
+      if let res = model.proxyTestResult, res.ok {
+        if res.unsupportedRegion == true {
+          parts.append(model.L("受限地区", "Restricted"))
+        } else if res.verdict == "clean" || (res.isHosting == false && res.isProxy != true) {
+          parts.append(model.L("纯净住宅", "Clean Residential"))
+        } else if res.isMobile == true {
+          parts.append(model.L("移动网络", "Mobile"))
+        } else {
+          parts.append(activeRouteHumanSummary)
+        }
+      } else {
+        parts.append(activeRouteHumanSummary)
+      }
+      return parts.joined(separator: " · ")
+    }
+
+    private var statusMetaSummary: String? {
+      guard isShieldProtected else {
+        return proxy.nodes.isEmpty ? nil : activeRouteHumanSummary
+      }
+      var parts: [String] = []
+      if let res = model.proxyTestResult, res.ok {
+        if let ip = res.exitIP, !ip.isEmpty {
+          parts.append(ip)
+        }
+        if let ms = res.apiLatencyMs ?? res.httpLatencyMs {
+          parts.append("\(ms) ms")
+        }
+      }
+      if let tz = proxy.cachedRouteTimezone, !tz.isEmpty {
+        parts.append(tz)
+      }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var statusStrip: some View {
+      let dotColor: Color = {
+        if !isShieldProtected { return NativePalette.textTertiary }
+        if model.proxyTestResult?.ok == false { return NativePalette.danger }
+        return isActiveUnsupported ? NativePalette.warning : NativePalette.success
+      }()
+
+      return VStack(alignment: .leading, spacing: 0) {
+        HStack(alignment: .center, spacing: 10) {
+          NativeStatusDot(color: dotColor, size: 6)
+
+          Text(statusPrimarySummary)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+
+          if let meta = statusMetaSummary {
+            Text(meta)
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(NativePalette.textTertiary)
+              .lineLimit(1)
+              .truncationMode(.tail)
+              .textSelection(.enabled)
+          }
+
+          Spacer(minLength: 8)
+
+          statusStripTrailing
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+
+        if let res = model.proxyTestResult, !res.ok {
+          Divider()
+          HStack(spacing: 8) {
+            PhosphorIcon(.warning, size: 12.5)
+              .foregroundStyle(NativePalette.danger)
+            Text(
+              res.error ?? model.L("连接未通，请切换下方其他地区节点", "Connection failed — try another region below")
+            )
+            .font(.system(size: 12))
+            .foregroundStyle(NativePalette.danger)
+            .textSelection(.enabled)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 8.5)
+        }
+      }
+      .background(NativePalette.surface)
+      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
+    }
+
+    @ViewBuilder
+    private var statusStripTrailing: some View {
+      if !isShieldProtected {
+        if !proxy.nodes.isEmpty {
+          Button(model.L("开启保护", "Enable")) {
+            model.updateProxy(enabled: true)
+          }
+          .buttonStyle(NativePrimaryButtonStyle(compact: true))
+        } else if let firstSource = model.detectedProxySources.first {
+          Button {
+            Task {
+              await model.importDetectedProxy(firstSource)
+              sourceInput = model.proxyStatus?.sourceInput ?? firstSource.configPath
+            }
+          } label: {
+            Text(
+              model.isImportingProxy
+                ? model.L("导入中…", "Importing…")
+                : model.L("导入 \(firstSource.appName)", "Import \(firstSource.appName)")
+            )
+          }
+          .buttonStyle(NativePrimaryButtonStyle(compact: true))
+          .disabled(model.isImportingProxy)
+        }
+      } else if isActiveUnsupported {
+        NativeBadge(text: model.L("建议换区", "Switch Region"), color: NativePalette.warning)
+      } else if let res = model.proxyTestResult, res.ok, let eq = res.dualExitConsistent {
+        if eq {
+          Text(model.L("双栈一致", "Dual-exit aligned"))
+            .font(.system(size: 11.5))
+            .foregroundStyle(NativePalette.textTertiary)
+        } else {
+          NativeBadge(text: model.L("双栈分流", "Split Exit"), color: NativePalette.warning)
+        }
+      }
+    }
+
+    @ViewBuilder
+    private var countryRegionsSection: some View {
+      if !countryBuckets.isEmpty {
+        LazyVGrid(columns: regionGridColumns, spacing: 10) {
+          ForEach(countryBuckets) { bucket in
+            CountryRegionTile(
+              model: model,
+              bucket: bucket,
+              activeNodeName: activeNodeName,
+              isProxyEnabled: proxy.enabled
+            ) { chosenNode in
+              if !proxy.enabled {
+                model.updateProxy(enabled: true, selectedNode: chosenNode)
+              } else {
+                model.updateProxy(selectedNode: chosenNode)
+              }
+            }
+          }
+        }
+      }
+    }
+
+    private var uncollapsedPanelsRow: some View {
+      HStack(alignment: .top, spacing: 14) {
+        landingAndEnvironmentPanel
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        nodeSourcesPanel
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var landingAndEnvironmentPanel: some View {
+      VStack(alignment: .leading, spacing: 0) {
+        Text(model.L("落地与环境", "Landing & Environment"))
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(NativePalette.textTertiary)
+          .padding(.horizontal, 16)
+          .padding(.top, 12)
+          .padding(.bottom, 6)
+
+        VStack(spacing: 0) {
+          HStack(alignment: .center, spacing: 10) {
+            Text(model.L("住宅落地", "Residential Exit"))
+              .font(.system(size: 12))
+              .foregroundStyle(NativePalette.textSecondary)
+            Spacer(minLength: 8)
+            NativeDropdown(
+              selection: landingBinding,
+              options: landingDropdownOptions,
+              dialogTitle: model.L("选择住宅落地", "Select Residential Exit")
+            )
+            .frame(maxWidth: 220)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 9)
+
+          if showCustomLanding {
+            Divider()
+            HStack(spacing: 6) {
+              NativeTextField("socks5://user:pass@ip:port", text: $customLandingInput, monospaced: true)
+              Button(model.L("应用", "Apply")) {
+                let val = customLandingInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                model.updateProxy(landingProxy: val)
+                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                  showCustomLanding = false
+                }
+              }
+              .buttonStyle(NativePrimaryButtonStyle(compact: true))
+              Button(model.L("取消", "Cancel")) {
+                NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                  showCustomLanding = false
+                }
+              }
+              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .background(NativePalette.canvas)
+            .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
+          }
+
+          Divider()
+
+          HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 1.5) {
+              Text(model.L("自动同步时区", "Auto-sync Timezone"))
+                .font(.system(size: 12))
+                .foregroundStyle(NativePalette.textSecondary)
+              if let tz = proxy.cachedRouteTimezone, !tz.isEmpty {
+                let loc = proxy.cachedRouteLocation.map { " (\($0))" } ?? ""
+                Text("\(tz)\(loc)")
+                  .font(.system(size: 10.5, design: .monospaced))
+                  .foregroundStyle(NativePalette.textTertiary)
+                  .lineLimit(1)
+              }
+            }
+            Spacer(minLength: 8)
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { proxy.autoSyncTimezone },
+                set: { model.updateProxy(autoSyncTimezone: $0) }
+              )
+            )
+            .toggleStyle(.switch)
+            .tint(NativePalette.success)
+            .labelsHidden()
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 9)
+
+          if let res = model.proxyTestResult {
+            Divider()
+            advancedTelemetryReadout(res)
+          }
+        }
+        Spacer(minLength: 0)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(NativePalette.surface)
+      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
+    }
+
+    private var nodeSourcesPanel: some View {
+      VStack(alignment: .leading, spacing: 0) {
+        Text(model.L("节点来源", "Node Sources"))
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(NativePalette.textTertiary)
+          .padding(.horizontal, 16)
+          .padding(.top, 12)
+          .padding(.bottom, 6)
+
+        VStack(spacing: 0) {
+          if !model.detectedProxySources.isEmpty {
+            ForEach(Array(model.detectedProxySources.enumerated()), id: \.element.id) { idx, source in
+              if idx > 0 { Divider() }
+              HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                  Text(source.appName)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(NativePalette.textPrimary)
+                  Text(model.shortenPath(source.configPath))
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(NativePalette.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Button {
+                  Task {
+                    await model.importDetectedProxy(source)
+                    sourceInput = model.proxyStatus?.sourceInput ?? source.configPath
+                  }
+                } label: {
+                  Text(
+                    model.isImportingProxy
+                      ? model.L("导入中…", "Importing…")
+                      : model.L("导入 · \(source.nodeCount)", "Import · \(source.nodeCount)")
+                  )
+                }
+                .buttonStyle(NativeRowActionButtonStyle())
+                .disabled(model.isImportingProxy)
+              }
+              .padding(.horizontal, 16)
+              .padding(.vertical, 9)
+            }
+            Divider()
+          }
+
+          VStack(alignment: .leading, spacing: 7) {
+            Text(model.L("订阅链接 / YAML", "Subscription / YAML"))
+              .font(.system(size: 12))
+              .foregroundStyle(NativePalette.textSecondary)
+
+            HStack(spacing: 6) {
+              NativeTextField(
+                model.L("订阅 URL、节点链接或 YAML 路径", "Subscription URL, node URI, or YAML path"),
+                text: $sourceInput,
+                monospaced: true
+              ) {
+                if !sourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                  Task { await model.importProxy(source: sourceInput) }
+                }
+              }
+
+              Button(model.L("浏览", "Browse")) {
+                Task {
+                  await model.pickProxyYAML()
+                  sourceInput = model.proxyStatus?.sourceInput ?? sourceInput
+                }
+              }
+              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+              .fixedSize()
+              .disabled(model.isImportingProxy)
+
+              let canImport = !model.isImportingProxy
+                && !sourceInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              Button(model.isImportingProxy ? model.L("导入中…", "Importing…") : model.L("导入", "Import")) {
+                Task { await model.importProxy(source: sourceInput) }
+              }
+              .buttonStyle(
+                canImport
+                  ? AnyButtonStyle(NativePrimaryButtonStyle(compact: true))
+                  : AnyButtonStyle(NativeSecondaryButtonStyle(compact: true))
+              )
+              .fixedSize()
+              .disabled(!canImport)
+            }
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 10)
+
+          Divider()
+
+          HStack(alignment: .center, spacing: 10) {
+            Text(model.L("全部原始节点", "All Raw Nodes"))
+              .font(.system(size: 12))
+              .foregroundStyle(NativePalette.textSecondary)
+            Spacer(minLength: 8)
+            NativeDropdown(
+              selection: Binding(
+                get: { activeNodeName },
+                set: {
+                  guard !$0.isEmpty else { return }
+                  if !proxy.enabled {
+                    model.updateProxy(enabled: true, selectedNode: $0)
+                  } else {
+                    model.updateProxy(selectedNode: $0)
+                  }
+                }
+              ),
+              options: proxy.nodes.map { .init(value: $0.name, title: "\($0.name) (\($0.type))") },
+              placeholder: model.L("未导入节点", "No nodes"),
+              dialogTitle: model.L("选择出口节点", "Select Exit Node"),
+              isDisabled: proxy.nodes.isEmpty
+            )
+            .frame(maxWidth: 220)
+          }
+          .padding(.horizontal, 16)
+          .padding(.vertical, 9)
+        }
+        Spacer(minLength: 0)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(NativePalette.surface)
+      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
+    }
+
+    private func advancedTelemetryReadout(_ res: ProxyConnectivityResult) -> some View {
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: 8) {
+          Text(model.L("连通性诊断", "Diagnostics"))
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(NativePalette.textSecondary)
+
+          let (badgeText, badgeColor): (String, Color) = {
+            switch res.verdict {
+            case "clean":
+              return (model.L("住宅 / 推荐", "Clean"), NativePalette.success)
+            case "datacenter":
+              return (model.L("机房 / 代理", "Datacenter"), NativePalette.warning)
+            default:
+              return (model.L("受限 / 不可用", "Blocked"), NativePalette.danger)
+            }
+          }()
+          NativeBadge(text: badgeText, color: badgeColor)
+
+          Spacer(minLength: 6)
+
+          Button {
+            Task { await model.testProxy() }
+          } label: {
+            Text(model.isTestingProxy ? model.L("测速中…", "Testing…") : model.L("重新检测", "Re-test"))
+          }
+          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+          .disabled(model.isTestingProxy || proxy.nodes.isEmpty)
+        }
+
+        if res.ok {
+          let dualText: String = {
+            if let eq = res.dualExitConsistent {
+              return eq
+                ? model.L("双栈一致（默认 = Cloudflare）", "Dual-exit aligned")
+                : model.L(
+                  "双栈分流（默认 \(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-")）",
+                  "Split exit (\(res.exitIP ?? "-") / CF \(res.cloudflareExitIP ?? "-"))"
+                )
+            }
+            return model.L("出口 \(res.exitIP ?? "-")", "Exit \(res.exitIP ?? "-")")
+          }()
+
+          if let isp = res.isp, !isp.isEmpty {
+            Text("ISP: \(isp)\(res.asn.map { " · \($0)" } ?? "")")
+              .font(.system(size: 11, design: .monospaced))
+              .foregroundStyle(NativePalette.textSecondary)
+              .textSelection(.enabled)
+          }
+
+          Text(
+            "\(dualText) · DNS \(res.dnsLatencyMs ?? 0)ms · HTTP \(res.httpLatencyMs ?? 0)ms · API \(res.apiLatencyMs ?? 0)ms"
+          )
+          .font(.system(size: 10.5, design: .monospaced))
+          .foregroundStyle(
+            res.dualExitConsistent == false ? NativePalette.warning : NativePalette.textTertiary
+          )
+          .textSelection(.enabled)
+        } else {
+          Text(res.error ?? model.L("连接测试未通过", "Connectivity test failed"))
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(NativePalette.danger)
+            .textSelection(.enabled)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 10)
+      .background(NativePalette.canvas)
+    }
+
     private var landingDropdownOptions: [NativeDropdown<String>.Option] {
       var opts: [NativeDropdown<String>.Option] = [
-        .init(value: "", title: model.L("不使用", "None"))
+        .init(value: "", title: model.L("不使用住宅落地", "None"))
       ]
       for node in proxy.nodes where node.name != proxy.selectedNode {
         opts.append(.init(value: node.name, title: "\(node.name) (\(node.type))"))
@@ -383,67 +923,45 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        HStack(spacing: 10) {
-          WorkspaceIconBadge(
-            icon: activeSummary?.icon,
-            colorToken: activeSummary?.iconColor,
-            size: 28
-          )
-
-          VStack(alignment: .leading, spacing: 1.5) {
-            HStack(spacing: 7) {
-              Text(model.L("项目配置", "Project Settings"))
-                .font(.headline)
-                .foregroundStyle(NativePalette.textPrimary)
-              NativeBadge(text: model.activeWorkspaceName, color: NativePalette.accent)
-            }
-            Text(model.shortenPath(model.activeWorkspacePath))
-              .font(.caption.monospaced())
-              .foregroundStyle(NativePalette.textSecondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-          }
-
-          Spacer(minLength: 8)
-
-          if (model.workspaces?.workspaces.count ?? 0) > 1 {
-            NativeDropdown(
-              selection: workspaceBinding,
-              options: (model.workspaces?.workspaces ?? []).map {
-                .init(value: $0.path, title: $0.name)
-              },
-              leadingIcon: "folder"
+        NativeDialogHeader(
+          model.L("项目设置", "Project Settings"),
+          subtitle: model.shortenPath(model.activeWorkspacePath),
+          showDivider: false,
+          onClose: { dismiss() },
+          leading: {
+            WorkspaceIconBadge(
+              icon: activeSummary?.icon,
+              colorToken: activeSummary?.iconColor,
+              size: 26
             )
-            .frame(width: 176)
+          },
+          trailing: {
+            if (model.workspaces?.workspaces.count ?? 0) > 1 {
+              NativeDropdown(
+                selection: workspaceBinding,
+                options: (model.workspaces?.workspaces ?? []).map {
+                  .init(value: $0.path, title: $0.name)
+                },
+                leadingIcon: "folder",
+                dialogTitle: model.L("切换项目", "Switch Project")
+              )
+              .frame(width: 196)
+            }
           }
+        )
 
-          Button(model.L("完成", "Done")) {
-            dismiss()
-          }
-          .buttonStyle(NativePrimaryButtonStyle())
-          .keyboardShortcut(.defaultAction)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
-
-        HStack {
-          NativeSegmentedControl(
-            selection: $model.projectSettingsTab,
-            options: [
-              .init(value: .runtime, title: model.L("运行", "Runtime")),
-              .init(value: .files, title: model.L("目录", "Files")),
-              .init(value: .tools, title: model.L("桥接", "Bridge")),
-              .init(value: .identity, title: model.L("身份", "Identity")),
-              .init(value: .json, title: "JSON"),
-            ]
-          )
-          Spacer()
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
-
-        Divider()
+        NativeUnderlineTabBar(
+          selection: $model.projectSettingsTab,
+          options: [
+            .init(value: .runtime, title: model.L("运行", "Runtime")),
+            .init(value: .files, title: model.L("目录", "Files")),
+            .init(value: .tools, title: model.L("命令授权", "Commands")),
+            .init(value: .identity, title: model.L("身份与防护", "Identity")),
+            .init(value: .json, title: "JSON"),
+          ],
+          horizontalPadding: 18
+        )
+        .background(NativePalette.surface)
 
         ScrollView(.vertical) {
           Group {
@@ -462,12 +980,21 @@
           }
           .id(model.projectSettingsTab)
           .transition(.opacity)
-          .padding(20)
+          .padding(18)
           .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .scrollContentBackground(.hidden)
         .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.projectSettingsTab)
+
+        NativeDialogFooter {
+          Button(model.L("完成", "Done")) {
+            dismiss()
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .keyboardShortcut(.defaultAction)
+        }
       }
-      .frame(width: 720, height: 560)
+      .frame(width: 700, height: 496)
       .background(NativePalette.canvas)
     }
   }
@@ -558,7 +1085,7 @@
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         NativeSection(model.L("运行环境", "Environment")) {
-          NativeSettingRow(model.L("默认助手", "Default Agent")) {
+          NativeSettingRow(model.L("默认 AI", "Default AI")) {
             HStack(spacing: 6) {
               ForEach(model.orderedAgents.prefix(4)) { agent in
                 let active = selectedDefaultAgentID == agent.id
@@ -579,7 +1106,7 @@
                   )
                   .overlay(
                     RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                      .strokeBorder(active ? NativePalette.accent.opacity(0.6) : NativePalette.border, lineWidth: 1)
+                      .strokeBorder(active ? NativePalette.textPrimary.opacity(0.55) : NativePalette.border, lineWidth: active ? 1.25 : 1)
                   )
                 }
                 .buttonStyle(.plain)
@@ -592,9 +1119,10 @@
           NativeSettingRow(model.L("容器镜像", "Container Image")) {
             NativeDropdown(
               selection: imageBinding,
-              options: imageDropdownOptions
+              options: imageDropdownOptions,
+              dialogTitle: model.L("选择容器镜像", "Select Container Image")
             )
-            .frame(width: 280)
+            .frame(width: 268)
           }
 
           if showCustomImageInput {
@@ -623,37 +1151,47 @@
           }
         }
 
-        NativeSection(model.L("资源与账号", "Resources & Profile")) {
+        NativeSection(model.L("资源与账号", "Resources & Account")) {
           NativeSettingRow(model.L("CPU 与内存", "CPU & Memory")) {
             HStack(spacing: 8) {
-              NativeDropdown(selection: cpuBinding, options: cpuDropdownOptions)
-                .frame(width: 112)
-              NativeDropdown(selection: memBinding, options: memDropdownOptions)
-                .frame(width: 112)
+              NativeDropdown(
+                selection: cpuBinding,
+                options: cpuDropdownOptions,
+                dialogTitle: model.L("选择 CPU 核数", "Select CPU Cores")
+              )
+                .frame(width: 130)
+              NativeDropdown(
+                selection: memBinding,
+                options: memDropdownOptions,
+                dialogTitle: model.L("选择内存大小", "Select Memory")
+              )
+                .frame(width: 130)
             }
           }
 
           Divider()
 
           NativeSettingRow(
-            model.L("账号方案", "Account Profile"),
+            model.L("绑定账号", "Account"),
             subtitle: model.activeProfileIdentity?.boundCountryCode.map { cc in
-              model.L("绑定地区 \(cc.uppercased())", "Bound region \(cc.uppercased())")
+              model.L("地区 \(cc.uppercased())", "Region \(cc.uppercased())")
             }
           ) {
             HStack(spacing: 8) {
               NativeDropdown(
                 selection: profileBinding,
                 options: profileDropdownOptions,
-                leadingIcon: "person.crop.circle"
+                leadingIcon: "person.crop.circle",
+                dialogTitle: model.L("选择绑定账号", "Select Account")
               )
               .frame(width: 184)
 
-              Button(model.L("管理方案", "Profiles")) {
+              Button(model.L("管理账号", "Accounts")) {
                 model.isShowingProjectSettings = false
                 model.openAgents(.profiles, profile: model.activeProfileName)
               }
               .buttonStyle(NativeSecondaryButtonStyle())
+              .frame(width: 76)
             }
           }
         }
@@ -671,9 +1209,12 @@
             Button {
               model.copyText(cliPreviewCommand, toastMessage: model.L("已复制 CLI 命令", "Copied CLI command"))
             } label: {
-              Label(model.L("复制命令", "Copy"), systemImage: "doc.on.doc")
+              HStack(spacing: 4) {
+                PhosphorIcon(.copy, size: 12)
+                Text(model.L("复制命令", "Copy"))
+              }
             }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
           }
           .padding(.horizontal, NativeMetrics.rowPadH)
           .padding(.vertical, 10)
@@ -845,6 +1386,12 @@
           )
         )
       }
+      opts.append(
+        .init(
+          value: "__open_account_wizard__",
+          title: model.L("＋ 向导新建独立账号…", "+ Guided New Account…")
+        )
+      )
       return opts
     }
 
@@ -855,6 +1402,12 @@
           return p == "default" ? "" : p
         },
         set: { newValue in
+          if newValue == "__open_account_wizard__" {
+            let wsPath = model.activeWorkspacePath
+            model.isShowingProjectSettings = false
+            model.openAccountWizard(preselectedWorkspacePath: wsPath)
+            return
+          }
           var s = currentSettings
           var a = s.agent ?? ProjectSettings.AgentSettings()
           if newValue == "__create_isolated__" {
@@ -872,6 +1425,7 @@
               : nil
           )
           model.refreshActiveProfileIdentity()
+          model.refreshVMs()
         }
       )
     }
@@ -922,12 +1476,12 @@
 
             NativeTokenListEditor(
               items: $mountsList,
-              placeholder: model.L("宿主机路径（如 ~/.gitconfig 或 ~/docs）", "Host path (e.g. ~/.gitconfig or ~/docs)"),
+              placeholder: model.L("宿主机目录（如 ~/Downloads/资料 或 /opt/data）", "Host folder (e.g. ~/Downloads/docs or /opt/data)"),
               addLabel: model.L("添加", "Add"),
               pickFolderLabel: model.L("选择目录…", "Choose Folder…"),
               onPickFolder: {
                 if let url = await UIWindow.pickFolder() {
-                  return model.shortenPath(url.path)
+                  return url.path
                 }
                 return nil
               },
@@ -967,7 +1521,8 @@
                 .init(value: "", title: model.L("默认隔离 (/workspace)", "Default Isolated (/workspace)")),
                 .init(value: "workspace", title: "/workspace"),
                 .init(value: "host", title: model.L("保持宿主机原路径", "Mirror Host Path")),
-              ]
+              ],
+              dialogTitle: model.L("选择容器路径映射", "Select Mount Path Scheme")
             )
             .frame(width: NativeMetrics.controlWidth)
           }
@@ -1149,7 +1704,8 @@
                 .init(value: "minimal", title: model.L("精简过滤（推荐）", "Minimal (Recommended)")),
                 .init(value: "silent", title: model.L("全静默拦截", "Silent (Block All)")),
                 .init(value: "default", title: model.L("保持上游默认", "Upstream Default")),
-              ]
+              ],
+              dialogTitle: model.L("选择遥测过滤策略", "Select Telemetry Filter")
             )
             .frame(width: NativeMetrics.controlWidth)
           }
@@ -1157,8 +1713,8 @@
           Divider()
 
           NativeSettingRow(
-            model.L("出口地区启动保护", "Exit-Region Guard"),
-            subtitle: model.L("出口未验证或与账号地区不一致时阻止启动", "Block launch on unverified or mismatched exit region")
+            model.L("出口地区保护", "Exit-Region Guard"),
+            subtitle: model.L("出口与账号地区不一致时阻止启动", "Block launch on mismatched exit region")
           ) {
             Toggle(
               "",
@@ -1171,6 +1727,7 @@
               )
             )
             .toggleStyle(.switch)
+            .tint(NativePalette.success)
             .labelsHidden()
           }
 
@@ -1188,6 +1745,7 @@
               )
             )
             .toggleStyle(.switch)
+            .tint(NativePalette.success)
             .labelsHidden()
           }
         }
@@ -1494,7 +2052,8 @@
                   .init(value: "always", title: model.L("自动永久允许", "Auto-Allow Permanently")),
                   .init(value: "once", title: model.L("自动仅本次允许", "Auto-Allow Once")),
                   .init(value: "deny", title: model.L("自动拒绝", "Auto-Deny")),
-                ]
+                ],
+                dialogTitle: model.L("选择审批策略", "Select Approval Policy")
               )
               .frame(width: 210)
             }
@@ -2058,16 +2617,22 @@
             Button {
               model.revealPath(path)
             } label: {
-              Label(model.L("在访达中显示", "Reveal"), systemImage: "folder")
+              HStack(spacing: 4) {
+                PhosphorIcon(.folderSimple, size: 12)
+                Text(model.L("在访达中显示", "Reveal"))
+              }
             }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
           }
           Button {
             model.copyText(model.project?.rawJSON ?? "{}", toastMessage: model.L("已复制 JSON", "Copied JSON"))
           } label: {
-            Label(model.L("复制 JSON", "Copy JSON"), systemImage: "doc.on.doc")
+            HStack(spacing: 4) {
+              PhosphorIcon(.copy, size: 12)
+              Text(model.L("复制 JSON", "Copy JSON"))
+            }
           }
-          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
         }
 
         NativeSection {
@@ -2117,41 +2682,27 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        HStack(spacing: 10) {
-          Text(model.L("设置", "Settings"))
-            .font(.headline)
-            .foregroundStyle(NativePalette.textPrimary)
-          Spacer()
-          Button(model.L("完成", "Done")) {
-            dismiss()
-          }
-          .buttonStyle(NativePrimaryButtonStyle())
-          .keyboardShortcut(.defaultAction)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
+        NativeDialogHeader(
+          model.L("设置", "Settings"),
+          showDivider: false,
+          onClose: { dismiss() }
+        )
 
-        HStack {
-          NativeSegmentedControl(
-            selection: $model.preferencesTab,
-            options: [
-              .init(value: .general, title: model.L("通用", "General")),
-              .init(value: .images, title: model.L("镜像", "Images")),
-              .init(
-                value: .about,
-                title: model.L("关于", "About"),
-                badgeCount: model.availableUpdate != nil ? 1 : 0,
-                badgeColor: NativePalette.accent
-              ),
-            ]
-          )
-          Spacer()
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
-
-        Divider()
+        NativeUnderlineTabBar(
+          selection: $model.preferencesTab,
+          options: [
+            .init(value: .general, title: model.L("通用", "General")),
+            .init(value: .images, title: model.L("镜像", "Images")),
+            .init(
+              value: .about,
+              title: model.availableUpdate != nil
+                ? model.L("关于 · 有更新", "About · Update")
+                : model.L("关于", "About")
+            ),
+          ],
+          horizontalPadding: 18
+        )
+        .background(NativePalette.surface)
 
         ScrollView(.vertical) {
           Group {
@@ -2166,12 +2717,21 @@
           }
           .id(model.preferencesTab)
           .transition(.opacity)
-          .padding(20)
+          .padding(18)
           .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .scrollContentBackground(.hidden)
         .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.preferencesTab)
+
+        NativeDialogFooter {
+          Button(model.L("完成", "Done")) {
+            dismiss()
+          }
+          .buttonStyle(NativePrimaryButtonStyle())
+          .keyboardShortcut(.defaultAction)
+        }
       }
-      .frame(width: 600, height: 470)
+      .frame(width: 580, height: 462)
       .background(NativePalette.canvas)
       .alert(
         model.L("清理未使用容器镜像？", "Prune Unused Container Images?"),
@@ -2193,8 +2753,13 @@
     }
 
     private var generalTabContent: some View {
-      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        NativeSection(model.L("常规", "General")) {
+      let hasLoginItem = model.launchAtLogin?.available == true
+      return VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        NativeSection(
+          hasLoginItem
+            ? model.L("外观与启动", "Appearance & Startup")
+            : model.L("外观与显示", "Appearance")
+        ) {
           NativeSettingRow(model.L("界面语言", "Language")) {
             NativeSegmentedControl(
               selection: $model.isChinese,
@@ -2207,7 +2772,7 @@
 
           Divider()
 
-          NativeSettingRow(model.L("在程序坞中显示图标", "Show Icon in Dock")) {
+          NativeSettingRow(model.L("程序坞图标", "Show in Dock")) {
             Toggle(
               "",
               isOn: Binding(
@@ -2217,14 +2782,15 @@
             )
             .labelsHidden()
             .toggleStyle(.switch)
+            .tint(NativePalette.success)
           }
 
           if let login = model.launchAtLogin, login.available {
             Divider()
             NativeSettingRow(
-              model.L("登录时自动启动", "Launch at Login"),
+              model.L("开机启动", "Launch at Login"),
               subtitle: login.requiresApproval
-                ? model.L("请在系统设置 → 通用 → 登录项中允许 agentc", "Approve agentc in System Settings -> General -> Login Items")
+                ? model.L("需在系统设置 → 登录项中允许", "Approve in System Settings -> Login Items")
                 : nil
             ) {
               Toggle(
@@ -2236,11 +2802,12 @@
               )
               .labelsHidden()
               .toggleStyle(.switch)
+              .tint(NativePalette.success)
             }
           }
         }
 
-        NativeSection(model.L("终端与命令行", "Terminal & CLI")) {
+        NativeSection(model.L("终端与工具", "Terminal & CLI")) {
           NativeSettingRow(model.L("默认终端", "Default Terminal")) {
             NativeDropdown(
               selection: Binding(
@@ -2254,7 +2821,8 @@
                 )
               },
               leadingIcon: "apple.terminal",
-              placeholder: "Terminal"
+              placeholder: "Terminal",
+              dialogTitle: model.L("选择默认终端", "Select Default Terminal")
             )
             .frame(width: 200)
           }
@@ -2319,9 +2887,12 @@
               Button {
                 showPruneImagesAlert = true
               } label: {
-                Label(model.L("清理未使用", "Prune Unused"), systemImage: "sparkles")
+                HStack(spacing: 4) {
+                  PhosphorIcon(.sparkle, size: 12)
+                  Text(model.L("清理未使用", "Prune Unused"))
+                }
               }
-              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
             }
           }
         ) {
@@ -2357,9 +2928,10 @@
                 Button(role: .destructive) {
                   Task { await model.deleteImage(reference: img.reference) }
                 } label: {
-                  Image(systemName: "trash")
+                  PhosphorIcon(.trash, size: 14)
                 }
-                .buttonStyle(NativeDestructiveButtonStyle(compact: true))
+                .buttonStyle(NativeIconButtonStyle(destructive: true))
+                .help(model.L("删除镜像", "Delete Image"))
               }
               .padding(.horizontal, NativeMetrics.rowPadH)
               .padding(.vertical, NativeMetrics.rowPadV)
@@ -2402,7 +2974,10 @@
                   Text(model.L("检查中…", "Checking…"))
                 }
               } else {
-                Label(model.L("检查更新", "Check Updates"), systemImage: "arrow.triangle.2.circlepath")
+                HStack(spacing: 5) {
+                  PhosphorIcon(.arrowsClockwise, size: 12)
+                  Text(model.L("检查更新", "Check Updates"))
+                }
               }
             }
             .buttonStyle(NativeSecondaryButtonStyle())
@@ -2425,7 +3000,7 @@
                   .tint(NativePalette.accent)
               } else if let update = model.availableUpdate {
                 HStack(spacing: 8) {
-                  Image(systemName: "arrow.down.circle.fill")
+                  PhosphorIcon(.downloadSimple, size: 14)
                     .foregroundStyle(NativePalette.accent)
                   Text(model.L("发现新版本 \(update.displayVersion)", "Update available: \(update.displayVersion)"))
                     .font(.callout.weight(.medium))

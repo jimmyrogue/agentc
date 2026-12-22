@@ -513,6 +513,7 @@ struct ProfileItem: Codable, Sendable, Equatable {
   let installedAgents: [String]
   let agentDetails: [InstalledAgentInfo]
   let usedByWorkspaces: [String]
+  let browserInitialized: Bool
 }
 
 struct InstalledAgentInfo: Codable, Sendable, Equatable, Identifiable {
@@ -1157,7 +1158,20 @@ final class UIService: Sendable {
     let profileNames = Set(records.map { $0.profile.isEmpty ? "default" : $0.profile })
     for name in profileNames {
       let dir = config.profilesDir.appendingPathComponent(name, isDirectory: true)
-      identitiesByProfile[name] = ProfileIdentityStore.loadOrCreate(in: dir)
+      var isDir: ObjCBool = false
+      if FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
+        identitiesByProfile[name] = ProfileIdentityStore.loadOrCreate(in: dir)
+      }
+    }
+
+    var configuredProfilesByWorkspace: [String: String] = [:]
+    for rec in records where rec.endedAt == nil && !rec.workspacePath.isEmpty {
+      let stdPath = URL(fileURLWithPath: rec.workspacePath).standardizedFileURL.path
+      guard configuredProfilesByWorkspace[stdPath] == nil else { continue }
+      let rawProf = (try? ProjectSettings.findLocatedValidated(from: URL(fileURLWithPath: stdPath))?.settings.agent?.profile)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let normalized = (rawProf?.isEmpty == false) ? rawProf! : "default"
+      configuredProfilesByWorkspace[stdPath] = normalized
     }
 
     let fm = FileManager.default
@@ -1182,7 +1196,8 @@ final class UIService: Sendable {
       appBinaryModifiedAt: appMod,
       bootstrapModifiedAt: bootMod,
       proxyConfigModifiedAt: proxyMod,
-      runtimeName: runtimeName
+      runtimeName: runtimeName,
+      configuredProfilesByWorkspace: configuredProfilesByWorkspace
     )
   }
 
@@ -1213,7 +1228,11 @@ final class UIService: Sendable {
   func getProfileIdentity(profileName: String?) -> ProfileIdentity {
     let name = (profileName?.isEmpty == false) ? profileName! : "default"
     let dir = config.profilesDir.appendingPathComponent(name, isDirectory: true)
-    return ProfileIdentityStore.loadOrCreate(in: dir)
+    var isDir: ObjCBool = false
+    if FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
+      return ProfileIdentityStore.loadOrCreate(in: dir)
+    }
+    return ProfileIdentityStore.load(in: dir) ?? ProfileIdentity.generate()
   }
 
   func resetProfileIdentity(profileName: String?) -> ProfileIdentity {
@@ -1601,11 +1620,68 @@ final class UIService: Sendable {
     return try listProfiles()
   }
 
+  func renameProfile(from oldName: String, to newName: String) throws -> ProfilesResponse {
+    let trimmedOld = oldName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedOld.isEmpty, Self.isValidNewProfileName(trimmedOld) else {
+      throw UIServiceError(.badRequest, "Invalid profile name '\(oldName)'.")
+    }
+    guard trimmedOld != "default" else {
+      throw UIServiceError(.badRequest, "The 'default' profile cannot be renamed.")
+    }
+    if trimmedOld == trimmedNew {
+      return try listProfiles()
+    }
+    guard Self.isValidNewProfileName(trimmedNew), trimmedNew != "default" else {
+      throw UIServiceError(.badRequest, "Invalid profile name '\(newName)'.")
+    }
+
+    let fm = FileManager.default
+    let oldDir = config.profilesDir.appendingPathComponent(trimmedOld, isDirectory: true)
+    let newDir = config.profilesDir.appendingPathComponent(trimmedNew, isDirectory: true)
+    guard fm.fileExists(atPath: oldDir.path) else {
+      throw UIServiceError(.notFound, "Profile '\(trimmedOld)' was not found.")
+    }
+    if fm.fileExists(atPath: newDir.path) {
+      throw UIServiceError(.conflict, "Profile '\(trimmedNew)' already exists.")
+    }
+
+    let activeSidecar = oauthSidecars.withLock { dict in
+      dict.removeValue(forKey: trimmedOld)
+    }
+    activeSidecar?.stop()
+
+    do {
+      try fm.moveItem(at: oldDir, to: newDir)
+    } catch {
+      throw UIServiceError(.internalServerError, error.localizedDescription)
+    }
+
+    let recentPaths = stateLock.withLock { _ in loadPersistedState().recentWorkspaces }
+    for wsPath in recentPaths {
+      let wsURL = URL(fileURLWithPath: wsPath).standardizedFileURL
+      let folderURL = wsURL.appendingPathComponent(".agentc", isDirectory: true)
+      if var loaded = ProjectSettings.load(fromFolder: folderURL),
+        loaded.agent?.profile?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmedOld
+      {
+        loaded.agent?.profile = trimmedNew
+        _ = try? saveProject(
+          request: SaveProjectSettingsRequest(workspacePath: wsURL.path, settings: loaded)
+        )
+      }
+    }
+
+    Self.invalidateProfileSizeCache(for: oldDir.path)
+    Self.invalidateProfileSizeCache(for: newDir.path)
+    return try listProfiles()
+  }
+
   func launch(
     mode: String,
     configurations: String? = nil,
     terminal: String? = nil,
-    workspacePath workspaceOverride: String? = nil
+    workspacePath workspaceOverride: String? = nil,
+    profileOverride: String? = nil
   ) async throws -> LaunchResponse {
     let trimmed = mode.trimmingCharacters(in: .whitespacesAndNewlines)
     guard trimmed == "run" || trimmed == "sh" else {
@@ -1629,6 +1705,12 @@ final class UIService: Sendable {
     {
       execArgs += ["-c", configs]
       execCmd += " -c \(Self.shellQuoteIfNeeded(configs))"
+    }
+    if let prof = profileOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !prof.isEmpty
+    {
+      execArgs += ["-p", prof]
+      execCmd += " -p \(Self.shellQuoteIfNeeded(prof))"
     }
     let projectSettings = try? getProject(workspacePath: workspacePath).settings
     if !(projectSettings?.agent?.hostBinaries ?? []).isEmpty {
@@ -1879,6 +1961,40 @@ final class UIService: Sendable {
     #endif
   }
 
+  func launchProfileLoginTerminal(
+    profileName: String,
+    agentId: String,
+    terminal: String? = nil
+  ) async throws -> LaunchResponse {
+    let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedAgent = agentId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmedProfile.isEmpty, Self.isValidNewProfileName(trimmedProfile) else {
+      throw UIServiceError(.badRequest, "Invalid profile name '\(profileName)'.")
+    }
+    guard !trimmedAgent.isEmpty else {
+      throw UIServiceError(.badRequest, "Agent ID cannot be empty.")
+    }
+
+    let fm = FileManager.default
+    let profileDir = config.profilesDir.appendingPathComponent(trimmedProfile, isDirectory: true)
+    let homeDir = profileDir.appendingPathComponent("home", isDirectory: true)
+    let loginWorkspace = profileDir.appendingPathComponent("login-workspace", isDirectory: true)
+    do {
+      try fm.createDirectory(at: homeDir, withIntermediateDirectories: true)
+      try fm.createDirectory(at: loginWorkspace, withIntermediateDirectories: true)
+    } catch {
+      throw UIServiceError(.internalServerError, error.localizedDescription)
+    }
+
+    return try await launch(
+      mode: "run",
+      configurations: trimmedAgent,
+      terminal: terminal,
+      workspacePath: loginWorkspace.path,
+      profileOverride: trimmedProfile
+    )
+  }
+
   func reveal(path: String) async throws -> RevealResponse {
     let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else {
@@ -2014,6 +2130,9 @@ final class UIService: Sendable {
           fm: fm
         )
         let installed = agentDetails.filter(\.installed).map(\.id)
+        let browserInitialized = fm.fileExists(
+          atPath: details.path.appendingPathComponent("oauth-browser/Default", isDirectory: true).path
+        )
         items.append(
           ProfileItem(
             name: details.name,
@@ -2034,7 +2153,8 @@ final class UIService: Sendable {
             loggedInAgents: agents,
             installedAgents: installed,
             agentDetails: agentDetails,
-            usedByWorkspaces: workspacesByProfile[details.name] ?? []
+            usedByWorkspaces: workspacesByProfile[details.name] ?? [],
+            browserInitialized: browserInitialized
           ))
       }
     }
@@ -2061,6 +2181,21 @@ final class UIService: Sendable {
     return try listProfiles()
   }
 
+  static func defaultWebURL(for agentId: String?) -> String {
+    switch agentId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "claude":
+      return "https://claude.ai"
+    case "codex":
+      return "https://chatgpt.com"
+    case "copilot":
+      return "https://github.com/copilot"
+    case "agy":
+      return "https://idx.google.com"
+    default:
+      return "https://claude.ai"
+    }
+  }
+
   static func buildOAuthBrowserLaunchSpec(
     appPath: String,
     executablePath: String?,
@@ -2068,9 +2203,12 @@ final class UIService: Sendable {
     browserDataDir: URL,
     timezone: String,
     locale: String = OverseasPersona.defaultLocale,
-    baseEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+    initialURL: String = "https://claude.ai"
   ) -> OAuthBrowserLaunchSpec {
     let socksURL = "socks5://127.0.0.1:\(socks5Port)"
+    let trimmedURL = initialURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    let targetURL = trimmedURL.isEmpty ? "https://claude.ai" : trimmedURL
     let browserArgs = [
       "--proxy-server=\(socksURL)",
       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
@@ -2079,7 +2217,7 @@ final class UIService: Sendable {
       "--accept-lang=en-US,en",
       "--user-data-dir=\(browserDataDir.path)",
       "--no-first-run",
-      "https://claude.ai",
+      targetURL,
     ]
     let resolvedExecutable: String
     let resolvedArguments: [String]
@@ -2137,7 +2275,7 @@ final class UIService: Sendable {
     }
   }
 
-  func launchOAuthBrowser(profileName: String) async throws -> String {
+  func launchOAuthBrowser(profileName: String, initialURL: String? = nil) async throws -> String {
     let dir = config.profilesDir.appendingPathComponent(profileName, isDirectory: true)
     let identity = ProfileIdentityStore.loadOrCreate(in: dir)
     let cfg = VMProxyStore.load(from: config.proxyConfigFile).resolved(for: identity)
@@ -2176,7 +2314,8 @@ final class UIService: Sendable {
           socks5Port: sidecar.socks5Proxy.port,
           browserDataDir: browserDataDir,
           timezone: targetTZ,
-          locale: OverseasPersona.defaultLocale
+          locale: OverseasPersona.defaultLocale,
+          initialURL: initialURL ?? "https://claude.ai"
         )
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: spec.executablePath)
@@ -2802,14 +2941,56 @@ final class UIService: Sendable {
   }
 
   func deleteProfile(name: String) throws -> ProfilesResponse {
-    let targetPath = config.profilesDir.appendingPathComponent(name, isDirectory: true).path
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let targetDir = config.profilesDir.appendingPathComponent(trimmed, isDirectory: true)
+    let targetPath = targetDir.path
+    let oldSidecar = oauthSidecars.withLock { dict -> ProxySidecar? in
+      dict.removeValue(forKey: trimmed)
+    }
+    oldSidecar?.stop()
+    AgentQuotaService.invalidateCache(
+      for: targetDir.appendingPathComponent("home", isDirectory: true)
+    )
+
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     do {
-      try manager.delete(name: name)
+      try manager.delete(name: trimmed)
       Self.invalidateProfileSizeCache(for: targetPath)
     } catch let error as ProfileManagerError {
       throw mapProfileError(error)
     }
+
+    let remaining = (try? manager.list().map(\.name)) ?? []
+    let fallbackExplicitProfile: String? = {
+      if remaining.contains("default") {
+        return nil
+      }
+      return remaining.first
+    }()
+
+    let persisted = loadPersistedState()
+    for path in persisted.recentWorkspaces {
+      let wsURL = URL(fileURLWithPath: path)
+      var isDir: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: wsURL.path, isDirectory: &isDir), isDir.boolValue else {
+        continue
+      }
+      let located = try? ProjectSettings.findLocatedValidated(from: wsURL)
+      let rawProfile = located?.settings.agent?.profile?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let effectiveProfile = (rawProfile?.isEmpty == false) ? rawProfile! : "default"
+      guard effectiveProfile == trimmed else { continue }
+      if rawProfile == nil && fallbackExplicitProfile == nil {
+        continue
+      }
+      var updatedSettings = located?.settings ?? ProjectSettings()
+      var agent = updatedSettings.agent ?? ProjectSettings.AgentSettings()
+      agent.profile = fallbackExplicitProfile
+      updatedSettings.agent = agent
+      _ = try? saveProject(
+        request: SaveProjectSettingsRequest(workspacePath: wsURL.path, settings: updatedSettings)
+      )
+    }
+
     return try listProfiles()
   }
 
@@ -3088,11 +3269,12 @@ final class UIService: Sendable {
     configurationItems().map(\.name)
   }
 
-  private static func resolveProjectRelativeURL(_ raw: String, workspaceURL: URL) -> URL {
-    if raw.hasPrefix("/") {
-      return URL(fileURLWithPath: raw).standardizedFileURL
-    }
-    return workspaceURL.appendingPathComponent(raw).standardizedFileURL
+  private static func resolveProjectRelativeURL(
+    _ raw: String,
+    workspaceURL: URL,
+    homeDirectory: URL = MigrationCheck.homeDir
+  ) -> URL {
+    SharedOptions.resolvePath(raw, relativeTo: workspaceURL, homeDirectory: homeDirectory)
   }
 
   private static func collectProjectIssues(
@@ -3104,10 +3286,18 @@ final class UIService: Sendable {
 
     for raw in settings.agent?.additionalMounts ?? [] where !raw.isEmpty {
       let resolved = resolveProjectRelativeURL(raw, workspaceURL: workspaceURL)
-      if !fm.fileExists(atPath: resolved.path) {
+      var isDir: ObjCBool = false
+      if !fm.fileExists(atPath: resolved.path, isDirectory: &isDir) {
         issues.append(
           ProjectIssue(
             kind: "missing_mount",
+            rawValue: raw,
+            resolvedPath: resolved.path
+          ))
+      } else if !isDir.boolValue {
+        issues.append(
+          ProjectIssue(
+            kind: "not_directory_mount",
             rawValue: raw,
             resolvedPath: resolved.path
           ))

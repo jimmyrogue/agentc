@@ -141,6 +141,7 @@ private struct ClaudeActionMessageDTO: Decodable {
 private struct ClaudeActionLineDTO: Decodable {
   let timestamp: String?
   let cwd: String?
+  let type: String?
   let message: ClaudeActionMessageDTO?
 }
 
@@ -232,6 +233,7 @@ extension UITelemetry {
     var byteOffset: UInt64
     var sessionCwd: String?
     var seq: Int
+    var seenCallIds: Set<String> = []
     var callIdToActionId: [String: String]
     var actions: [RawAgentAction]
   }
@@ -575,6 +577,9 @@ extension UITelemetry {
     if let cwd = dto.cwd, !cwd.isEmpty {
       state.sessionCwd = cwd
     }
+    if let lineType = dto.type, lineType != "assistant" && lineType != "user" {
+      return
+    }
     guard case .blocks(let content) = dto.message?.content else { return }
     let ts = FastISO8601.parse(dto.timestamp) ?? fallbackDate
     let cwd = dto.cwd ?? state.sessionCwd
@@ -583,8 +588,11 @@ extension UITelemetry {
     for block in content {
       guard let blockType = block.type else { continue }
       if blockType == "tool_use", let name = block.name, !name.isEmpty {
-        let input = block.input ?? [:]
         let callId = block.id
+        if let callId, !callId.isEmpty, !state.seenCallIds.insert(callId).inserted {
+          continue
+        }
+        let input = block.input ?? [:]
         let extracted = extractClaudeTool(name: name, input: input)
         state.seq += 1
         let actionId = "cl-\(filePrefix)-\(callId ?? String(state.seq))"
@@ -792,6 +800,9 @@ extension UITelemetry {
       let name = payload.name, !name.isEmpty
     {
       let callId = payload.call_id
+      if let callId, !callId.isEmpty, !state.seenCallIds.insert(callId).inserted {
+        return
+      }
       let rawArgsStr = payload.arguments?.stringValue ?? payload.input?.stringValue
       let argsDict: [String: ActionJSONValue] = {
         if let d = payload.arguments?.objectValue { return d }

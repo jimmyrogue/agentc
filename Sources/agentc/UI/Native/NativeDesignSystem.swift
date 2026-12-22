@@ -20,41 +20,56 @@
       })
     }
 
-    static let canvas = dynamic(light: 0xF5F6F8, dark: 0x0E0F11)
-    static let surface = dynamic(light: 0xFFFFFF, dark: 0x16181C)
-    static let surfaceSubtle = dynamic(light: 0xEEF0F4, dark: 0x1D2026)
-    static let surfaceHover = dynamic(light: 0xE5E8EE, dark: 0x242830)
-    static let surfaceCode = dynamic(light: 0xF2F4F7, dark: 0x121418)
-    static let sidebarSelection = dynamic(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.075, darkAlpha: 0.095)
-    static let sidebarHover = dynamic(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.04, darkAlpha: 0.05)
+    static let sidebar = dynamic(light: 0xF2F2F3, dark: 0x1F1F22)
+    static let canvas = dynamic(light: 0xFAFAFA, dark: 0x252528)
+    static let surface = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
+    static let onboardingArtSurface = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
+    static let surfaceSubtle = dynamic(light: 0xF3F3F4, dark: 0x35353A)
+    static let surfaceHover = dynamic(light: 0xEBEBEC, dark: 0x3D3D43)
+    static let surfaceCode = dynamic(light: 0xF5F5F6, dark: 0x212124)
+    static let sidebarSelection = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
+    static let sidebarHover = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.04, darkAlpha: 0.055)
 
-    static let border = dynamic(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.085)
-    static let borderStrong = dynamic(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.17, darkAlpha: 0.15)
-    static let track = dynamic(light: 0x0F172A, dark: 0xFFFFFF, lightAlpha: 0.07, darkAlpha: 0.09)
+    static let border = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.085, darkAlpha: 0.095)
+    static let borderStrong = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.165, darkAlpha: 0.18)
+    static let track = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.075, darkAlpha: 0.10)
 
-    static let textPrimary = dynamic(light: 0x111827, dark: 0xEFF1F5)
-    static let textSecondary = dynamic(light: 0x5B667A, dark: 0x9BA3B0)
-    static let textTertiary = dynamic(light: 0x8C96A8, dark: 0x69717E)
+    static let textPrimary = dynamic(light: 0x18181A, dark: 0xF2F2F4)
+    static let textSecondary = dynamic(light: 0x626268, dark: 0xA6A6AE)
+    static let textTertiary = dynamic(light: 0x92929A, dark: 0x787882)
 
-    static let primaryBg = dynamic(light: 0x18181B, dark: 0xF3F4F6)
-    static let primaryFg = dynamic(light: 0xFFFFFF, dark: 0x111214)
-    static let monogramBg = dynamic(light: 0x1E1F24, dark: 0x25272E)
-    static let monogramFg = dynamic(light: 0xFFFFFF, dark: 0xF9FAFB)
+    static let primaryBg = dynamic(light: 0x1C1C1E, dark: 0xF2F2F4)
+    static let primaryFg = dynamic(light: 0xFFFFFF, dark: 0x1C1C1E)
+    static let monogramBg = dynamic(light: 0x1C1C1E, dark: 0x2C2C30)
+    static let monogramFg = dynamic(light: 0xFFFFFF, dark: 0xF2F2F4)
 
-    static let accent = dynamic(light: 0x4F46E5, dark: 0x818CF8)
-    static let accentSubtle = dynamic(light: 0x4F46E5, dark: 0x818CF8, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let enji = dynamic(light: 0x8C2D2B, dark: 0xD87773)
+    static let accent = dynamic(light: 0x3563C7, dark: 0x6EA0F7)
+    static let accentSubtle = dynamic(light: 0x3563C7, dark: 0x6EA0F7, lightAlpha: 0.10, darkAlpha: 0.14)
 
-    static let success = dynamic(light: 0x15803D, dark: 0x34D399)
-    static let warning = dynamic(light: 0xB45309, dark: 0xFBBF24)
-    static let danger = dynamic(light: 0xDC2626, dark: 0xF87171)
+    static let success = dynamic(light: 0x1E7A50, dark: 0x4CC38A)
+    static let successSubtle = dynamic(light: 0x1E7A50, dark: 0x4CC38A, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let warning = dynamic(light: 0xB56914, dark: 0xE6AD55)
+    static let warningSubtle = dynamic(light: 0xB56914, dark: 0xE6AD55, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let danger = dynamic(light: 0xC23A34, dark: 0xEE7B75)
+    static let dangerSubtle = dynamic(light: 0xC23A34, dark: 0xEE7B75, lightAlpha: 0.10, darkAlpha: 0.14)
     static let info = dynamic(light: 0x0E7490, dark: 0x38BDF8)
     static let seriesTokens = dynamic(light: 0xC25E0C, dark: 0xFB923C)
     static let seriesSkills = dynamic(light: 0x6D28D9, dark: 0xA78BFA)
 
-    static let agentClaude = dynamic(light: 0xD97352, dark: 0xE58565)
-    static let agentCodex = dynamic(light: 0x148F6E, dark: 0x2DD4BF)
-    static let agentCopilot = dynamic(light: 0x6166EB, dark: 0x818CF8)
-    static let agentAntigravity = dynamic(light: 0x3B82F6, dark: 0x60A5FA)
+    static let agentClaude = dynamic(light: 0xD46B48, dark: 0xE68565)
+    static let agentCodex = dynamic(light: 0x158A6C, dark: 0x36C9A8)
+    static let agentCopilot = dynamic(light: 0x5E63DF, dark: 0x898EF2)
+    static let agentAntigravity = dynamic(light: 0x2F74E6, dark: 0x64A0F8)
+
+    static let tileActiveFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
+    static let tileActiveBorder = dynamic(light: 0x1E7A50, dark: 0x4CC38A, lightAlpha: 0.34, darkAlpha: 0.36)
+    static let tileStaleFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
+    static let tileStaleBorder = dynamic(light: 0xB56914, dark: 0xE6AD55, lightAlpha: 0.38, darkAlpha: 0.38)
+    static let shieldProtectedFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
+    static let shieldProtectedBorder = dynamic(light: 0x1E7A50, dark: 0x4CC38A, lightAlpha: 0.30, darkAlpha: 0.34)
+    static let shieldWarningFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
+    static let shieldWarningBorder = dynamic(light: 0xB56914, dark: 0xE6AD55, lightAlpha: 0.34, darkAlpha: 0.36)
 
     static let workspaceColorTokens: [(id: String, color: Color)] = [
       ("gray", textSecondary),
@@ -76,20 +91,21 @@
   }
 
   enum NativeMetrics {
-    static let pagePadding: CGFloat = 24
-    static let pageMaxWidth: CGFloat = 860
-    static let sectionSpacing: CGFloat = 16
+    static let pagePadding: CGFloat = 20
+    static let pageMaxWidth: CGFloat = 1040
+    static let sectionSpacing: CGFloat = 14
 
     static let badgeRadius: CGFloat = 4
     static let controlRadius: CGFloat = 5
-    static let cardRadius: CGFloat = 8
-    static let stageRadius: CGFloat = 10
+    static let cardRadius: CGFloat = 7
+    static let stageRadius: CGFloat = 7
+    static let tileRadius: CGFloat = 7
 
-    static let controlHeight: CGFloat = 28
-    static let controlHeightSmall: CGFloat = 24
+    static let controlHeight: CGFloat = 26
+    static let controlHeightSmall: CGFloat = 26
     static let rowPadH: CGFloat = 14
     static let rowPadV: CGFloat = 10
-    static let controlWidth: CGFloat = 240
+    static let controlWidth: CGFloat = 236
     static let controlWidthSmall: CGFloat = 148
   }
 
@@ -278,6 +294,7 @@
 
   struct NativeSidebarRow<Trailing: View>: View {
     let title: String
+    let phosphorSymbol: PhosphorSymbol?
     let systemName: String
     let selectedSystemName: String?
     let isSelected: Bool
@@ -301,6 +318,7 @@
       @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
       self.title = title
+      self.phosphorSymbol = nil
       self.systemName = systemName
       self.selectedSystemName = selectedSystemName
       self.isSelected = isSelected
@@ -311,26 +329,54 @@
       self.trailing = trailing
     }
 
+    init(
+      title: String,
+      phosphor: PhosphorSymbol,
+      isSelected: Bool,
+      iconTint: Color? = nil,
+      selectionNamespace: Namespace.ID? = nil,
+      action: @escaping () -> Void,
+      @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
+    ) {
+      self.title = title
+      self.phosphorSymbol = phosphor
+      self.systemName = ""
+      self.selectedSystemName = nil
+      self.isSelected = isSelected
+      self.iconTint = iconTint
+      self.iconEffect = .none
+      self.selectionNamespace = selectionNamespace
+      self.action = action
+      self.trailing = trailing
+    }
+
     var body: some View {
       Button(action: action) {
         HStack(spacing: 8) {
-          NativeSidebarIcon(
-            systemName: systemName,
-            selectedSystemName: selectedSystemName,
-            isSelected: isSelected,
-            tint: iconTint,
-            effect: iconEffect
-          )
+          if let phosphorSymbol {
+            PhosphorIcon(phosphorSymbol, size: 15)
+              .foregroundStyle(iconTint ?? (isSelected ? NativePalette.textPrimary : NativePalette.textTertiary))
+              .frame(width: 16, height: 16)
+          } else {
+            NativeSidebarIcon(
+              systemName: systemName,
+              selectedSystemName: selectedSystemName,
+              isSelected: isSelected,
+              tint: iconTint,
+              effect: iconEffect
+            )
+          }
           Text(title)
-            .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
             .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(1)
           Spacer(minLength: 4)
           trailing()
         }
-        .padding(.horizontal, 8)
-        .frame(height: 28)
+        .padding(.horizontal, 9)
+        .frame(height: 30)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
           ZStack {
@@ -338,10 +384,18 @@
               if let ns = selectionNamespace, !reduceMotion {
                 RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                   .fill(NativePalette.sidebarSelection)
+                  .overlay(
+                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                      .strokeBorder(NativePalette.border, lineWidth: 1)
+                  )
                   .matchedGeometryEffect(id: "sidebarActivePill", in: ns)
               } else {
                 RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
                   .fill(NativePalette.sidebarSelection)
+                  .overlay(
+                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+                      .strokeBorder(NativePalette.border, lineWidth: 1)
+                  )
               }
             } else if hovered {
               RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
@@ -516,12 +570,12 @@
     var body: some View {
       ZStack {
         RoundedRectangle(cornerRadius: max(4, size * 0.22))
-          .fill(descriptor.tint.opacity(dimmed ? 0.06 : 0.11))
+          .fill(descriptor.tint.opacity(dimmed ? 0.36 : 1.0))
           .frame(width: size, height: size)
-        Image(nsImage: AgentBrandIcon.nsImage(for: agentId, size: size * 0.72))
+        Image(nsImage: AgentBrandIcon.nsImage(for: agentId, size: size * 0.64, color: .white))
           .renderingMode(.original)
-          .opacity(dimmed ? 0.48 : 1.0)
-          .frame(width: size * 0.72, height: size * 0.72)
+          .opacity(dimmed ? 0.72 : 1.0)
+          .frame(width: size * 0.64, height: size * 0.64)
       }
     }
   }
@@ -552,6 +606,122 @@
           .opacity(isEnabled ? 1.0 : 0.42)
           .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
           .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+      }
+    }
+  }
+
+  struct NativeSuccessButtonStyle: ButtonStyle {
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+      BodyView(configuration: configuration, compact: compact)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      let compact: Bool
+      @Environment(\.isEnabled) private var isEnabled
+      @Environment(\.accessibilityReduceMotion) private var reduceMotion
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+          .foregroundStyle(NativePalette.onboardingArtSurface)
+          .padding(.horizontal, compact ? 9 : 12)
+          .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .fill(
+                NativePalette.success.opacity(
+                  configuration.isPressed
+                    ? 0.82
+                    : ((hovered && isEnabled) ? 0.91 : 1.0)
+                )
+              )
+          )
+          .opacity(isEnabled ? 1.0 : 0.42)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
+          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+          .animation(NativeMotion.hover, value: hovered)
+          .onHover { hovered = $0 }
+      }
+    }
+  }
+
+  struct NativeWarningButtonStyle: ButtonStyle {
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+      BodyView(configuration: configuration, compact: compact)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      let compact: Bool
+      @Environment(\.isEnabled) private var isEnabled
+      @Environment(\.accessibilityReduceMotion) private var reduceMotion
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+          .foregroundStyle(NativePalette.onboardingArtSurface)
+          .padding(.horizontal, compact ? 9 : 12)
+          .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .fill(
+                NativePalette.warning.opacity(
+                  configuration.isPressed
+                    ? 0.82
+                    : ((hovered && isEnabled) ? 0.91 : 1.0)
+                )
+              )
+          )
+          .opacity(isEnabled ? 1.0 : 0.42)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
+          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+          .animation(NativeMotion.hover, value: hovered)
+          .onHover { hovered = $0 }
+      }
+    }
+  }
+
+  struct NativeOnboardingPillButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      BodyView(configuration: configuration)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      @Environment(\.isEnabled) private var isEnabled
+      @Environment(\.accessibilityReduceMotion) private var reduceMotion
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .font(.system(size: 13.5, weight: .semibold))
+          .foregroundStyle(NativePalette.primaryFg)
+          .padding(.horizontal, 18)
+          .frame(maxWidth: .infinity)
+          .frame(height: 40)
+          .background(
+            Capsule()
+              .fill(
+                NativePalette.primaryBg.opacity(
+                  configuration.isPressed
+                    ? 0.84
+                    : ((hovered && isEnabled) ? 0.92 : 1.0)
+                )
+              )
+          )
+          .contentShape(Capsule())
+          .opacity(isEnabled ? 1.0 : 0.44)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.98 : 1.0)
+          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+          .animation(NativeMotion.hover, value: hovered)
+          .onHover { hovered = $0 }
       }
     }
   }
@@ -639,17 +809,135 @@
     }
   }
 
+  struct NativeRowActionButtonStyle: ButtonStyle {
+    var subtle: Bool = false
+    var fixedWidth: CGFloat? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+      BodyView(configuration: configuration, subtle: subtle, fixedWidth: fixedWidth)
+    }
+
+    private struct BodyView: View {
+      let configuration: Configuration
+      let subtle: Bool
+      let fixedWidth: CGFloat?
+      @Environment(\.isEnabled) private var isEnabled
+      @Environment(\.accessibilityReduceMotion) private var reduceMotion
+      @State private var hovered = false
+
+      var body: some View {
+        configuration.label
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(subtle ? (hovered ? NativePalette.textPrimary : NativePalette.textSecondary) : NativePalette.textPrimary)
+          .padding(.horizontal, fixedWidth == nil ? 9 : 6)
+          .frame(width: fixedWidth, height: NativeMetrics.controlHeight)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .fill(
+                !isEnabled
+                  ? Color.clear
+                  : (configuration.isPressed
+                    ? NativePalette.surfaceHover
+                    : (hovered
+                      ? (subtle ? NativePalette.surface : NativePalette.surfaceSubtle)
+                      : (subtle ? Color.clear : NativePalette.surface)))
+              )
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .strokeBorder(
+                (hovered && isEnabled)
+                  ? NativePalette.borderStrong
+                  : (subtle ? NativePalette.border : NativePalette.borderStrong),
+                lineWidth: 1
+              )
+          )
+          .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
+          .opacity(isEnabled ? 1.0 : 0.42)
+          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.98 : 1.0)
+          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
+          .animation(NativeMotion.hover, value: hovered)
+          .onHover { hovered = $0 }
+      }
+    }
+  }
+
+  struct NativeUnderlineTabBar<Selection: Hashable>: View {
+    struct Option: Identifiable {
+      let value: Selection
+      let title: String
+      var id: Selection { value }
+    }
+
+    @Binding var selection: Selection
+    let options: [Option]
+    var horizontalPadding: CGFloat = 16
+    var height: CGFloat = 34
+    @Namespace private var underlineNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+      VStack(spacing: 0) {
+        HStack(spacing: 18) {
+          ForEach(options) { opt in
+            let isSelected = selection == opt.value
+            Button {
+              NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
+                selection = opt.value
+              }
+            } label: {
+              VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Text(opt.title)
+                  .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                  .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
+                  .lineLimit(1)
+                Spacer(minLength: 0)
+                ZStack {
+                  Color.clear.frame(height: 1.5)
+                  if isSelected {
+                    if reduceMotion {
+                      Rectangle()
+                        .fill(NativePalette.textPrimary)
+                        .frame(height: 1.5)
+                    } else {
+                      Rectangle()
+                        .fill(NativePalette.textPrimary)
+                        .frame(height: 1.5)
+                        .matchedGeometryEffect(id: "underlineTab", in: underlineNamespace)
+                    }
+                  }
+                }
+              }
+              .frame(height: height)
+              .fixedSize(horizontal: true, vertical: false)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+          }
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, horizontalPadding)
+
+        Divider()
+      }
+    }
+  }
+
   struct NativeIconButtonStyle: ButtonStyle {
     var isActive: Bool = false
     var bordered: Bool = false
     var compact: Bool = false
+    var destructive: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
       BodyView(
         configuration: configuration,
         isActive: isActive,
         bordered: bordered,
-        compact: compact
+        compact: compact,
+        destructive: destructive
       )
     }
 
@@ -658,34 +946,40 @@
       let isActive: Bool
       let bordered: Bool
       let compact: Bool
+      let destructive: Bool
       @Environment(\.isEnabled) private var isEnabled
       @Environment(\.accessibilityReduceMotion) private var reduceMotion
       @State private var hovered = false
 
       var body: some View {
         let side = compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight
+        let fg: Color = {
+          if destructive && hovered { return NativePalette.danger }
+          if isActive { return NativePalette.textPrimary }
+          return hovered ? NativePalette.textPrimary : NativePalette.textSecondary
+        }()
         configuration.label
           .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
           .symbolRenderingMode(.hierarchical)
-          .foregroundStyle(isActive ? NativePalette.accent : (hovered ? NativePalette.textPrimary : NativePalette.textSecondary))
+          .foregroundStyle(fg)
           .frame(width: side, height: side)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .fill(
                 isActive
-                  ? NativePalette.accentSubtle
+                  ? NativePalette.surfaceHover
                   : (configuration.isPressed
                     ? NativePalette.surfaceHover
                     : (hovered
                       ? NativePalette.surfaceSubtle
-                      : (bordered ? NativePalette.surface : Color.clear)))
+                      : Color.clear))
               )
           )
           .overlay(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .strokeBorder(
                 isActive
-                  ? NativePalette.accent.opacity(0.32)
+                  ? NativePalette.borderStrong
                   : (bordered
                     ? (hovered ? NativePalette.borderStrong : NativePalette.border)
                     : Color.clear),
@@ -1184,33 +1478,48 @@
   struct NativeMenuButton<LabelContent: View>: View {
     var compact: Bool = false
     var iconOnly: Bool = false
+    var borderlessAtRest: Bool = false
+    var dialogTitle: String? = nil
+    var preferSystemMenu: Bool = false
     let entries: () -> [NativeMenuEntry]
     @ViewBuilder let label: () -> LabelContent
 
     @State private var hovered = false
     @State private var isOpen = false
     @State private var anchorView: NSView?
+    @State private var builtEntries: [NativeMenuEntry] = []
 
     var body: some View {
       let height = compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight
       Button {
-        presentMenu()
+        let items = entries()
+        guard !items.isEmpty else { return }
+        if preferSystemMenu {
+          presentSystemMenu(items)
+        } else {
+          builtEntries = items
+          isOpen = true
+        }
       } label: {
         label()
-          .padding(.horizontal, iconOnly ? 0 : (compact ? 8 : 10))
+          .padding(.horizontal, iconOnly ? 0 : (borderlessAtRest ? 7 : (compact ? 8 : 10)))
           .frame(width: iconOnly ? height : nil, height: height)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .fill(
                 isOpen
                   ? NativePalette.surfaceHover
-                  : (hovered ? NativePalette.surfaceSubtle : NativePalette.surface)
+                  : (hovered
+                    ? NativePalette.surfaceSubtle
+                    : (borderlessAtRest ? Color.clear : NativePalette.surface))
               )
           )
           .overlay(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .strokeBorder(
-                (isOpen || hovered) ? NativePalette.borderStrong : NativePalette.border,
+                (isOpen || hovered)
+                  ? (borderlessAtRest ? NativePalette.border : NativePalette.borderStrong)
+                  : (borderlessAtRest ? Color.clear : NativePalette.border),
                 lineWidth: 1
               )
           )
@@ -1222,11 +1531,17 @@
       .animation(NativeMotion.hover, value: hovered)
       .animation(NativeMotion.hover, value: isOpen)
       .onHover { hovered = $0 }
+      .sheet(isPresented: $isOpen) {
+        NativeMenuSelectionDialog(
+          fallbackTitle: dialogTitle ?? "选择",
+          entries: builtEntries,
+          onDismiss: { isOpen = false }
+        )
+      }
     }
 
     @MainActor
-    private func presentMenu() {
-      let built = entries()
+    private func presentSystemMenu(_ built: [NativeMenuEntry]) {
       guard let anchorView, !built.isEmpty else { return }
       let menu = NSMenu()
       menu.autoenablesItems = false
@@ -1285,6 +1600,331 @@
     }
   }
 
+  struct NativeDialogHeader<Leading: View, Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    var showDivider: Bool = true
+    var onClose: (() -> Void)? = nil
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    init(
+      _ title: String,
+      subtitle: String? = nil,
+      showDivider: Bool = true,
+      onClose: (() -> Void)? = nil,
+      @ViewBuilder leading: @escaping () -> Leading,
+      @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+      self.title = title
+      self.subtitle = subtitle
+      self.showDivider = showDivider
+      self.onClose = onClose
+      self.leading = leading
+      self.trailing = trailing
+    }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        HStack(spacing: 10) {
+          leading()
+
+          VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+              .font(.system(size: 14, weight: .semibold))
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(1)
+              .truncationMode(.tail)
+
+            if let subtitle, !subtitle.isEmpty {
+              Text(subtitle)
+                .font(.system(size: 11.5))
+                .foregroundStyle(NativePalette.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            }
+          }
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+
+          trailing()
+
+          if let onClose {
+            Button(action: onClose) {
+              PhosphorIcon(.x, size: 13)
+            }
+            .buttonStyle(NativeIconButtonStyle())
+            .keyboardShortcut(.cancelAction)
+            .focusEffectDisabled()
+          }
+        }
+        .padding(.horizontal, 18)
+        .frame(height: (subtitle?.isEmpty == false) ? 56 : 48)
+        .background(NativePalette.surface)
+
+        if showDivider {
+          Divider()
+        }
+      }
+    }
+  }
+
+  extension NativeDialogHeader where Leading == EmptyView, Trailing == EmptyView {
+    init(
+      _ title: String,
+      subtitle: String? = nil,
+      showDivider: Bool = true,
+      onClose: (() -> Void)? = nil
+    ) {
+      self.title = title
+      self.subtitle = subtitle
+      self.showDivider = showDivider
+      self.onClose = onClose
+      self.leading = { EmptyView() }
+      self.trailing = { EmptyView() }
+    }
+  }
+
+  extension NativeDialogHeader where Leading == EmptyView {
+    init(
+      _ title: String,
+      subtitle: String? = nil,
+      showDivider: Bool = true,
+      onClose: (() -> Void)? = nil,
+      @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+      self.title = title
+      self.subtitle = subtitle
+      self.showDivider = showDivider
+      self.onClose = onClose
+      self.leading = { EmptyView() }
+      self.trailing = trailing
+    }
+  }
+
+  extension NativeDialogHeader where Trailing == EmptyView {
+    init(
+      _ title: String,
+      subtitle: String? = nil,
+      showDivider: Bool = true,
+      onClose: (() -> Void)? = nil,
+      @ViewBuilder leading: @escaping () -> Leading
+    ) {
+      self.title = title
+      self.subtitle = subtitle
+      self.showDivider = showDivider
+      self.onClose = onClose
+      self.leading = leading
+      self.trailing = { EmptyView() }
+    }
+  }
+
+  struct NativeDialogFooter<Leading: View, Trailing: View>: View {
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+      VStack(spacing: 0) {
+        Divider()
+        HStack(spacing: 8) {
+          leading()
+          Spacer(minLength: 10)
+          trailing()
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 50)
+        .background(NativePalette.surface)
+      }
+    }
+  }
+
+  extension NativeDialogFooter where Leading == EmptyView {
+    init(@ViewBuilder trailing: @escaping () -> Trailing) {
+      self.leading = { EmptyView() }
+      self.trailing = trailing
+    }
+  }
+
+  struct NativeMenuSelectionDialog: View {
+    let fallbackTitle: String
+    let entries: [NativeMenuEntry]
+    let onDismiss: () -> Void
+    @State private var searchQuery = ""
+    @State private var hoveredIndex: Int? = nil
+
+    private var resolvedTitle: String {
+      if case .header(let title) = entries.first?.kind, !title.isEmpty {
+        return title
+      }
+      return fallbackTitle
+    }
+
+    private var bodyEntries: [(index: Int, entry: NativeMenuEntry)] {
+      let start = (entries.first.map { if case .header = $0.kind { return 1 } else { return 0 } }) ?? 0
+      return entries.dropFirst(start).enumerated().map { (index: $0.offset, entry: $0.element) }
+    }
+
+    private var actionCount: Int {
+      bodyEntries.reduce(into: 0) { count, pair in
+        if case .action = pair.entry.kind { count += 1 }
+      }
+    }
+
+    private var filteredEntries: [(index: Int, entry: NativeMenuEntry)] {
+      let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      guard !q.isEmpty else { return bodyEntries }
+      return bodyEntries.filter { pair in
+        switch pair.entry.kind {
+        case .action(let title, _, _, _, _, _, _):
+          return title.lowercased().contains(q)
+        case .header, .divider:
+          return false
+        }
+      }
+    }
+
+    private var exactListHeight: CGFloat {
+      guard !filteredEntries.isEmpty else { return 76 }
+      var total: CGFloat = 16
+      for (offset, pair) in filteredEntries.enumerated() {
+        if offset > 0 { total += 2 }
+        switch pair.entry.kind {
+        case .action:
+          total += 34
+        case .header:
+          total += 24
+        case .divider:
+          total += 9
+        }
+      }
+      return min(max(total, 58), 340)
+    }
+
+    var body: some View {
+      VStack(spacing: 0) {
+        HStack(spacing: 10) {
+          Text(resolvedTitle)
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(NativePalette.textPrimary)
+            .lineLimit(1)
+          Spacer(minLength: 8)
+          Button {
+            onDismiss()
+          } label: {
+            PhosphorIcon(.x, size: 12.5)
+          }
+          .buttonStyle(NativeIconButtonStyle())
+          .keyboardShortcut(.cancelAction)
+          .focusEffectDisabled()
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .background(NativePalette.surface)
+
+        if actionCount >= 6 {
+          NativeSearchField(placeholder: "搜索选项…", text: $searchQuery)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
+            .background(NativePalette.surface)
+        }
+
+        Divider()
+
+        ScrollView(.vertical) {
+          VStack(spacing: 2) {
+            if filteredEntries.isEmpty {
+              Text("无匹配项")
+                .font(.system(size: 12))
+                .foregroundStyle(NativePalette.textTertiary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 22)
+            } else {
+              ForEach(filteredEntries, id: \.index) { pair in
+                entryRow(pair.entry, rowIndex: pair.index)
+              }
+            }
+          }
+          .padding(8)
+        }
+        .scrollContentBackground(.hidden)
+        .frame(height: exactListHeight)
+      }
+      .frame(width: 360)
+      .background(NativePalette.surface)
+    }
+
+    @ViewBuilder
+    private func entryRow(_ entry: NativeMenuEntry, rowIndex: Int) -> some View {
+      switch entry.kind {
+      case .divider:
+        Divider()
+          .padding(.vertical, 4)
+          .padding(.horizontal, 8)
+      case .header(let title):
+        Text(title)
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(NativePalette.textTertiary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 10)
+          .padding(.top, 6)
+          .padding(.bottom, 2)
+      case .action(let title, let checked, let destructive, let image, let systemImage, let enabled, let handler):
+        let isHovered = hoveredIndex == rowIndex
+        Button {
+          onDismiss()
+          handler()
+        } label: {
+          HStack(spacing: 9) {
+            if let image {
+              Image(nsImage: image)
+                .renderingMode(.original)
+                .frame(width: 16, height: 16)
+            } else if let systemImage {
+              Image(systemName: systemImage)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(destructive ? NativePalette.danger : NativePalette.textSecondary)
+                .frame(width: 16, height: 16)
+            }
+
+            Text(title)
+              .font(.system(size: 12.5, weight: checked ? .semibold : .regular))
+              .foregroundStyle(
+                destructive
+                  ? NativePalette.danger
+                  : (enabled ? NativePalette.textPrimary : NativePalette.textTertiary)
+              )
+              .lineLimit(1)
+              .truncationMode(.middle)
+
+            Spacer(minLength: 8)
+
+            if checked {
+              PhosphorIcon(.check, size: 13)
+                .foregroundStyle(NativePalette.success)
+            }
+          }
+          .padding(.horizontal, 10)
+          .frame(height: 34)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .background(
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .fill(
+                checked
+                  ? NativePalette.surfaceSubtle
+                  : (isHovered && enabled ? NativePalette.surfaceSubtle.opacity(0.65) : Color.clear)
+              )
+          )
+          .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .focusEffectDisabled()
+        .onHover { hovering in
+          hoveredIndex = hovering ? rowIndex : (hoveredIndex == rowIndex ? nil : hoveredIndex)
+        }
+      }
+    }
+  }
+
   struct NativeDropdown<Selection: Hashable>: View {
     struct Option: Identifiable {
       let value: Selection
@@ -1296,11 +1936,11 @@
     let options: [Option]
     var leadingIcon: String? = nil
     var placeholder: String = ""
+    var dialogTitle: String? = nil
     var isDisabled: Bool = false
 
     @State private var hovered = false
     @State private var isOpen = false
-    @State private var anchorView: NSView?
 
     private var selectedTitle: String {
       options.first(where: { $0.value == selection })?.title ?? placeholder
@@ -1308,7 +1948,8 @@
 
     var body: some View {
       Button {
-        presentMenu()
+        guard !isDisabled, !options.isEmpty else { return }
+        isOpen = true
       } label: {
         HStack(spacing: 6) {
           if let leadingIcon {
@@ -1322,8 +1963,7 @@
             .lineLimit(1)
             .truncationMode(.tail)
           Spacer(minLength: 6)
-          Image(systemName: "chevron.up.chevron.down")
-            .font(.system(size: 9.5, weight: .medium))
+          PhosphorIcon(.caretDown, size: 10)
             .foregroundStyle(isDisabled ? NativePalette.textTertiary : NativePalette.textSecondary)
         }
         .padding(.horizontal, 10)
@@ -1348,58 +1988,35 @@
       }
       .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
       .focusEffectDisabled()
-      .background(NativeDropdownAnchor(anchorView: $anchorView))
       .disabled(isDisabled)
       .opacity(isDisabled ? 0.5 : 1.0)
       .animation(NativeMotion.hover, value: hovered)
       .animation(NativeMotion.hover, value: isOpen)
       .onHover { hovered = $0 }
-    }
-
-    @MainActor
-    private func presentMenu() {
-      guard !isDisabled, let anchorView, !options.isEmpty else { return }
-      let menu = NSMenu()
-      menu.autoenablesItems = false
-      menu.minimumWidth = max(anchorView.bounds.width, 120)
-
-      let trampoline = NativeMenuActionTrampoline { idx in
-        guard options.indices.contains(idx) else { return }
-        selection = options[idx].value
-      }
-
-      for (idx, opt) in options.enumerated() {
-        let item = NSMenuItem(
-          title: opt.title,
-          action: #selector(NativeMenuActionTrampoline.didSelectItem(_:)),
-          keyEquivalent: ""
-        )
-        item.target = trampoline
-        item.tag = idx
-        item.state = (opt.value == selection) ? .on : .off
-        menu.addItem(item)
-      }
-
-      isOpen = true
-      withExtendedLifetime(trampoline) {
-        _ = menu.popUp(
-          positioning: nil,
-          at: NSPoint(x: 0, y: anchorView.bounds.height + 4),
-          in: anchorView
+      .sheet(isPresented: $isOpen) {
+        NativeMenuSelectionDialog(
+          fallbackTitle: dialogTitle ?? (placeholder.isEmpty ? "选择" : placeholder),
+          entries: options.map { opt in
+            .item(opt.title, checked: opt.value == selection) {
+              selection = opt.value
+            }
+          },
+          onDismiss: { isOpen = false }
         )
       }
-      isOpen = false
     }
   }
 
   struct NativePageScaffold<Trailing: View, Content: View>: View {
     let title: String
+    let countText: String?
     let subtitle: String?
     @ViewBuilder let trailing: () -> Trailing
     @ViewBuilder let content: () -> Content
 
     init(
       title: String,
+      countText: String? = nil,
       scopeBadge: String? = nil,
       scopeIsGlobal: Bool = false,
       subtitle: String? = nil,
@@ -1407,6 +2024,7 @@
       @ViewBuilder content: @escaping () -> Content
     ) {
       self.title = title
+      self.countText = countText
       self.subtitle = subtitle
       self.trailing = trailing
       self.content = content
@@ -1418,12 +2036,19 @@
           .ignoresSafeArea()
 
         ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+          VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
               VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                  .font(.system(size: 19, weight: .semibold))
-                  .foregroundStyle(NativePalette.textPrimary)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                  Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(NativePalette.textPrimary)
+                  if let countText, !countText.isEmpty {
+                    Text(countText)
+                      .font(.system(size: 12, weight: .regular).monospacedDigit())
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                }
                 if let subtitle, !subtitle.isEmpty {
                   Text(subtitle)
                     .font(.caption)
@@ -1433,13 +2058,15 @@
               Spacer(minLength: 8)
               trailing()
             }
-            .frame(minHeight: NativeMetrics.controlHeight)
+            .frame(height: 54)
 
-            content()
+            VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+              content()
+            }
           }
-          .padding(NativeMetrics.pagePadding)
-          .frame(minWidth: 0, maxWidth: NativeMetrics.pageMaxWidth, alignment: .leading)
-          .frame(maxWidth: .infinity, alignment: .top)
+          .padding(.horizontal, NativeMetrics.pagePadding)
+          .padding(.bottom, NativeMetrics.pagePadding)
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
         .scrollContentBackground(.hidden)
         .clipped()
@@ -1721,6 +2348,181 @@
         .foregroundStyle(NativePalette.textSecondary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 22)
+    }
+  }
+
+  enum CountryFlagHelper {
+    private static let supportedISOCodes: Set<String> = [
+      "US", "JP", "SG", "GB", "DE", "HK", "TW", "KR", "NL", "FR",
+      "CA", "AU", "CH", "SE", "IE", "IN", "BR",
+    ]
+
+    private static let regionKeywordMappings: [(keyword: String, code: String)] = [
+      ("澳大利亚", "AU"),
+      ("法兰克福", "DE"),
+      ("新加坡", "SG"),
+      ("加拿大", "CA"),
+      ("美国", "US"),
+      ("美西", "US"),
+      ("美东", "US"),
+      ("日本", "JP"),
+      ("东京", "JP"),
+      ("大阪", "JP"),
+      ("狮城", "SG"),
+      ("英国", "GB"),
+      ("伦敦", "GB"),
+      ("德国", "DE"),
+      ("香港", "HK"),
+      ("台湾", "TW"),
+      ("台北", "TW"),
+      ("韩国", "KR"),
+      ("首尔", "KR"),
+      ("澳洲", "AU"),
+      ("法国", "FR"),
+      ("荷兰", "NL"),
+      ("瑞士", "CH"),
+      ("瑞典", "SE"),
+      ("爱尔兰", "IE"),
+      ("印度", "IN"),
+      ("巴西", "BR"),
+    ]
+
+    private static func normalizeCode(_ code: String) -> String {
+      let upper = code.uppercased()
+      return upper == "UK" ? "GB" : upper
+    }
+
+    static func flag(forCountryCode code: String?) -> String {
+      guard let raw = code?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+        return "🌐"
+      }
+      let normalized = normalizeCode(raw)
+      let scalars = Array(normalized.unicodeScalars)
+      guard scalars.count == 2,
+        scalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 })
+      else {
+        return "🌐"
+      }
+      var result = String.UnicodeScalarView()
+      for scalar in scalars {
+        if let regional = UnicodeScalar(0x1F1E6 + (scalar.value - 65)) {
+          result.append(regional)
+        }
+      }
+      return result.count == 2 ? String(result) : "🌐"
+    }
+
+    static func inferCountryCode(from raw: String?) -> String? {
+      guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
+      else {
+        return nil
+      }
+
+      if trimmed.count == 2 {
+        let normalized = normalizeCode(trimmed)
+        let scalars = Array(normalized.unicodeScalars)
+        if scalars.count == 2, scalars.allSatisfy({ $0.value >= 65 && $0.value <= 90 }) {
+          if supportedISOCodes.contains(normalized) {
+            return normalized
+          }
+          if normalized != "OK" && normalized != "NA" {
+            return normalized
+          }
+        }
+      }
+
+      let scalars = Array(trimmed.unicodeScalars)
+      if scalars.count >= 2 {
+        var idx = 0
+        while idx + 1 < scalars.count {
+          let first = scalars[idx].value
+          let second = scalars[idx + 1].value
+          if (0x1F1E6...0x1F1FF).contains(first), (0x1F1E6...0x1F1FF).contains(second) {
+            if let a = UnicodeScalar(65 + (first - 0x1F1E6)),
+              let b = UnicodeScalar(65 + (second - 0x1F1E6))
+            {
+              return normalizeCode(String(String.UnicodeScalarView([a, b])))
+            }
+          }
+          idx += 1
+        }
+      }
+
+      for mapping in regionKeywordMappings where trimmed.contains(mapping.keyword) {
+        return mapping.code
+      }
+
+      let tokens = trimmed.split { ch in
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else {
+          return true
+        }
+        let v = scalar.value
+        return !((48...57).contains(v) || (65...90).contains(v) || (97...122).contains(v))
+      }.map(String.init)
+
+      for token in tokens where token.count == 2 && token == token.uppercased() {
+        let normalized = normalizeCode(token)
+        if supportedISOCodes.contains(normalized) {
+          return normalized
+        }
+      }
+
+      for token in tokens where token.count == 2 && token != "in" {
+        let normalized = normalizeCode(token)
+        if supportedISOCodes.contains(normalized) {
+          return normalized
+        }
+      }
+
+      let lower = trimmed.lowercased()
+      let englishKeywords: [(String, String)] = [
+        ("united states", "US"), ("los angeles", "US"), ("seattle", "US"), ("silicon valley", "US"), ("san jose", "US"),
+        ("tokyo", "JP"), ("osaka", "JP"), ("japan", "JP"),
+        ("singapore", "SG"),
+        ("united kingdom", "GB"), ("london", "GB"),
+        ("frankfurt", "DE"), ("germany", "DE"),
+        ("hong kong", "HK"), ("hongkong", "HK"),
+        ("taiwan", "TW"), ("taipei", "TW"),
+        ("seoul", "KR"), ("korea", "KR"),
+        ("amsterdam", "NL"), ("netherlands", "NL"),
+        ("paris", "FR"), ("france", "FR"),
+        ("canada", "CA"), ("toronto", "CA"), ("vancouver", "CA"),
+        ("australia", "AU"), ("sydney", "AU"),
+        ("zurich", "CH"), ("switzerland", "CH"),
+        ("stockholm", "SE"), ("sweden", "SE"),
+        ("dublin", "IE"), ("ireland", "IE"),
+        ("mumbai", "IN"), ("india", "IN"),
+        ("brazil", "BR"), ("sao paulo", "BR"),
+      ]
+      for (kw, code) in englishKeywords where lower.contains(kw) {
+        return code
+      }
+
+      return nil
+    }
+
+    static func localizedCountryName(for code: String, isChinese: Bool) -> String {
+      let normalized = normalizeCode(code.trimmingCharacters(in: .whitespacesAndNewlines))
+      switch normalized {
+      case "US": return isChinese ? "美国" : "United States"
+      case "JP": return isChinese ? "日本" : "Japan"
+      case "SG": return isChinese ? "新加坡" : "Singapore"
+      case "GB": return isChinese ? "英国" : "United Kingdom"
+      case "DE": return isChinese ? "德国" : "Germany"
+      case "HK": return isChinese ? "香港" : "Hong Kong"
+      case "TW": return isChinese ? "台湾" : "Taiwan"
+      case "KR": return isChinese ? "韩国" : "South Korea"
+      case "CA": return isChinese ? "加拿大" : "Canada"
+      case "AU": return isChinese ? "澳大利亚" : "Australia"
+      case "FR": return isChinese ? "法国" : "France"
+      case "NL": return isChinese ? "荷兰" : "Netherlands"
+      case "CH": return isChinese ? "瑞士" : "Switzerland"
+      case "SE": return isChinese ? "瑞典" : "Sweden"
+      case "IE": return isChinese ? "爱尔兰" : "Ireland"
+      case "IN": return isChinese ? "印度" : "India"
+      case "BR": return isChinese ? "巴西" : "Brazil"
+      default: return normalized
+      }
     }
   }
 #endif

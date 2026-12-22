@@ -27,15 +27,21 @@ struct ACPWorkspace {
         throw ACPError("ACP cwd is outside --workspace: \(path)")
       }
     }
+    let located: ProjectSettings.Located?
     let settings: ProjectSettings?
     if let explicitFolder = options.agentcFolder {
-      settings = try ProjectSettings.loadValidated(fromFolder: URL(fileURLWithPath: explicitFolder))
+      let folderURL = SharedOptions.resolvePath(explicitFolder, relativeTo: cwd)
+      settings = try ProjectSettings.loadValidated(fromFolder: folderURL)
+      located = nil
     } else {
-      settings = try ProjectSettings.findLocatedValidated(from: cwd)?.settings
+      located = try ProjectSettings.findLocatedValidated(from: cwd)
+      settings = located?.settings
     }
-    let mounts = (options.additionalMount + (settings?.agent?.additionalMounts ?? [])).map {
-      URL(fileURLWithPath: $0, relativeTo: cwd).absoluteURL
-    }
+    let mounts = options.resolveAdditionalMounts(
+      projectSettings: settings,
+      projectRoot: located?.projectRoot,
+      currentDirectory: cwd
+    )
     for mount in [cwd] + mounts {
       guard
         !AgentIsolationPathUtils.isReservedHostMountDestination(

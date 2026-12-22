@@ -166,4 +166,34 @@ struct WorkspaceResolutionTests {
     #expect(resolved.workspace.path == child.path)
     #expect(resolved.workingSubdirectory == nil)
   }
+
+  @Test("Tilde-prefixed additionalMounts (including Unicode folder names from UI picker) expand against homeDirectory instead of projectRoot")
+  func tildeAdditionalMountsExpandToHomeDirectory() throws {
+    let root = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let fakeHome = root.appendingPathComponent("Users/jimmy")
+    let projectRoot = fakeHome.appendingPathComponent("Desktop/HTX/Time_sentinel_monorepo")
+    let downloadsUnicode = fakeHome.appendingPathComponent("Downloads/星座档案-9语种")
+    for dir in [projectRoot, downloadsUnicode] {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    try writeSettings(
+      #"{"agent":{"additionalMounts":["~/Downloads/星座档案-9语种"]}}"#,
+      in: projectRoot
+    )
+
+    let options = try SharedOptions.parse(["--additional-mount", "~/Downloads/星座档案-9语种"])
+    let located = try #require(
+      try options.loadLocatedProjectSettings(currentDirectory: projectRoot)
+    )
+    let mounts = options.resolveAdditionalMounts(
+      projectSettings: located.settings,
+      projectRoot: located.projectRoot,
+      currentDirectory: projectRoot,
+      homeDirectory: fakeHome
+    )
+    #expect(mounts.map(\.path) == [downloadsUnicode.path, downloadsUnicode.path])
+  }
 }

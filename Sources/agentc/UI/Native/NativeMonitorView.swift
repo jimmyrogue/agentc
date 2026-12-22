@@ -11,92 +11,158 @@
     var body: some View {
       let errorCount = model.monitorData?.totals.errorCount ?? 0
 
-      NativePageScaffold(title: model.L("监控", "Monitor")) {
-        HStack(spacing: 8) {
-          NativeDropdown(
-            selection: $model.monitorWorkspaceFilter,
-            options: [
-              .init(value: "", title: model.L("全部项目", "All Projects"))
-            ] + (model.workspaces?.workspaces ?? []).map {
-              .init(value: $0.path, title: $0.name)
-            },
-            leadingIcon: "folder"
-          )
-          .frame(width: 148)
-          .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
+      ZStack(alignment: .top) {
+        NativePalette.canvas
+          .ignoresSafeArea()
 
-          NativeSegmentedControl(
-            selection: $model.monitorWindow,
-            options: [
-              .init(value: "24h", title: "24h"),
-              .init(value: "7d", title: model.L("7天", "7d")),
-              .init(value: "all", title: model.L("全部", "All")),
-            ]
-          )
-          .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+            HStack(alignment: .center, spacing: 10) {
+              Text(model.L("用量日志", "Usage & Logs"))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(NativePalette.textPrimary)
 
-          NativeMenuButton(iconOnly: true, entries: {
-            [
-              .item(model.L("导出审计 JSON…", "Export Audit JSON…"), systemImage: "square.and.arrow.up") {
-                Task { await model.exportMonitorAudit() }
-              },
-              .item(model.L("打开日志目录", "Reveal Logs Folder"), systemImage: "folder") {
-                if let dir = model.monitorData?.telemetryDir {
-                  model.revealPath(dir)
+              Spacer(minLength: 8)
+
+              HStack(spacing: 10) {
+                NativeDropdown(
+                  selection: $model.monitorWorkspaceFilter,
+                  options: [
+                    .init(value: "", title: model.L("全部项目", "All Projects"))
+                  ] + (model.workspaces?.workspaces ?? []).map {
+                    .init(value: $0.path, title: $0.name)
+                  },
+                  leadingIcon: "folder",
+                  dialogTitle: model.L("筛选项目", "Filter Project")
+                )
+                .frame(width: 148)
+                .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
+
+                NativeSegmentedControl(
+                  selection: $model.monitorWindow,
+                  options: [
+                    .init(value: "24h", title: "24h"),
+                    .init(value: "7d", title: model.L("7天", "7d")),
+                    .init(value: "all", title: model.L("全部", "All")),
+                  ]
+                )
+                .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
+
+                NativeMenuButton(
+                  dialogTitle: model.L("日志操作", "Log Actions"),
+                  entries: {
+                  [
+                    .item(model.L("导出审计 JSON…", "Export Audit JSON…"), systemImage: "square.and.arrow.up") {
+                      Task { await model.exportMonitorAudit() }
+                    },
+                    .item(model.L("打开日志目录", "Reveal Logs Folder"), systemImage: "folder") {
+                      if let dir = model.monitorData?.telemetryDir {
+                        model.revealPath(dir)
+                      }
+                    },
+                    .divider,
+                    .item(model.L("清空统计日志", "Clear Logs"), destructive: true, systemImage: "trash") {
+                      model.clearMonitorLogs()
+                    },
+                  ]
+                }) {
+                  HStack(spacing: 5) {
+                    PhosphorIcon(.downloadSimple, size: 12)
+                      .foregroundStyle(NativePalette.textSecondary)
+                    Text(model.L("导出", "Export"))
+                      .font(.system(size: 12, weight: .medium))
+                      .foregroundStyle(NativePalette.textPrimary)
+                      .lineLimit(1)
+                      .fixedSize(horizontal: true, vertical: false)
+                    PhosphorIcon(.caretDown, size: 9)
+                      .foregroundStyle(NativePalette.textTertiary)
+                  }
+                  .fixedSize(horizontal: true, vertical: false)
                 }
-              },
-              .divider,
-              .item(model.L("清空统计日志", "Clear Logs"), destructive: true, systemImage: "trash") {
-                model.clearMonitorLogs()
-              },
-            ]
-          }) {
-            Image(systemName: "ellipsis")
-              .font(.system(size: 12, weight: .semibold))
-              .foregroundStyle(NativePalette.textSecondary)
-          }
-        }
-      } content: {
-        kpiSummaryStrip(errorCount: errorCount)
-
-        HStack {
-          NativeSegmentedControl(
-            selection: $model.monitorTab,
-            options: [
-              .init(value: .usage, title: model.L("用量", "Usage")),
-              .init(value: .feed, title: model.L("命令流", "Commands")),
-              .init(
-                value: .diagnostics,
-                title: model.L("诊断", "Diagnostics"),
-                badgeCount: errorCount,
-                badgeColor: NativePalette.danger
-              ),
-            ]
-          )
-          Spacer()
-        }
-
-        Group {
-          if let data = model.monitorData {
-            switch model.monitorTab {
-            case .usage:
-              MonitorUsageAndToolsPane(model: model, data: data)
-            case .feed:
-              MonitorEventsPane(model: model, data: data)
-            case .diagnostics:
-              MonitorDiagnosticsPane(model: model, data: data)
+              }
             }
-          } else {
-            loadingCard
+            .frame(height: 54)
+
+            kpiSummaryStrip(errorCount: errorCount)
+
+            NativeUnderlineTabBar(
+              selection: $model.monitorTab,
+              options: [
+                .init(value: .usage, title: model.L("用量", "Usage")),
+                .init(value: .feed, title: model.L("命令流", "Commands")),
+                .init(
+                  value: .diagnostics,
+                  title: errorCount > 0
+                    ? model.L("诊断 \(errorCount)", "Diagnostics \(errorCount)")
+                    : model.L("诊断", "Diagnostics")
+                ),
+              ],
+              horizontalPadding: 0
+            )
+
+            Group {
+              if let data = model.monitorData {
+                switch model.monitorTab {
+                case .usage:
+                  MonitorUsageAndToolsPane(model: model, data: data)
+                case .feed:
+                  MonitorEventsPane(model: model, data: data)
+                case .diagnostics:
+                  MonitorDiagnosticsPane(model: model, data: data)
+                }
+              } else {
+                loadingCard
+              }
+            }
+            .id(model.monitorTab)
+            .transition(.opacity)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.monitorTab)
           }
+          .padding(.horizontal, NativeMetrics.pagePadding)
+          .padding(.bottom, NativeMetrics.pagePadding)
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
-        .id(model.monitorTab)
-        .transition(.opacity)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap, value: model.monitorTab)
+        .scrollContentBackground(.hidden)
+        .clipped()
       }
       .onAppear {
         model.refreshMonitor()
+      }
+    }
+
+    private var monitorRangeUnderlineBar: some View {
+      let ranges: [(value: String, title: String)] = [
+        ("24h", "24h"),
+        ("7d", model.L("7天", "7d")),
+        ("all", model.L("全部", "All")),
+      ]
+      return HStack(spacing: 12) {
+        ForEach(ranges, id: \.value) { item in
+          let active = model.monitorWindow == item.value
+          Button {
+            guard model.monitorWindow != item.value else { return }
+            NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
+              model.monitorWindow = item.value
+            }
+            model.refreshMonitor()
+          } label: {
+            VStack(spacing: 0) {
+              Spacer(minLength: 0)
+              Text(item.title)
+                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? NativePalette.textPrimary : NativePalette.textSecondary)
+              Spacer(minLength: 0)
+              Rectangle()
+                .fill(active ? NativePalette.textPrimary : Color.clear)
+                .frame(height: 1.5)
+            }
+            .frame(height: NativeMetrics.controlHeight)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .focusEffectDisabled()
+        }
       }
     }
 
@@ -121,7 +187,7 @@
           model.monitorTab = .usage
         }
 
-        Divider().frame(height: 36)
+        Rectangle().fill(NativePalette.border).frame(width: 1)
 
         NativeKPICell(
           title: model.L("预估费用", "Est. Cost"),
@@ -133,7 +199,7 @@
           model.monitorTab = .usage
         }
 
-        Divider().frame(height: 36)
+        Rectangle().fill(NativePalette.border).frame(width: 1)
 
         NativeKPICell(
           title: model.L("缓存命中", "Cache Hit"),
@@ -145,7 +211,7 @@
           model.monitorTab = .usage
         }
 
-        Divider().frame(height: 36)
+        Rectangle().fill(NativePalette.border).frame(width: 1)
 
         NativeKPICell(
           title: model.L("异常", "Errors"),
@@ -157,6 +223,7 @@
           model.monitorTab = .diagnostics
         }
       }
+      .fixedSize(horizontal: false, vertical: true)
       .background(NativePalette.surface)
       .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
       .overlay(
@@ -350,8 +417,8 @@
             )
           } else {
             let topDomains = Array(data.domains.prefix(40))
-            LazyVStack(spacing: 0) {
-              ForEach(Array(topDomains.enumerated()), id: \.element.host) { idx, dom in
+            VStack(spacing: 0) {
+              ForEach(Array(topDomains.enumerated()), id: \.element.id) { idx, dom in
                 if idx > 0 { Divider() }
                 let target = dom.host + ((dom.port != nil && dom.port != 53) ? ":\(dom.port!)" : "")
                 DebugExpandableRow(
@@ -873,7 +940,8 @@
         }
         entries.sort { $0.timestamp > $1.timestamp }
       }
-      return entries
+      var seenEntryIDs = Set<String>()
+      return entries.filter { seenEntryIDs.insert($0.id).inserted }
     }
 
     var body: some View {
@@ -901,7 +969,7 @@
             )
           } else {
             let visibleItems = Array(entries.prefix(visibleLimit))
-            LazyVStack(spacing: 0) {
+            VStack(spacing: 0) {
               ForEach(Array(visibleItems.enumerated()), id: \.element.id) { idx, entry in
                 if idx > 0 { Divider().opacity(0.6) }
                 switch entry {
@@ -1058,13 +1126,9 @@
               Button {
                 model.copyText(fullText, toastMessage: model.L("已复制", "Copied"))
               } label: {
-                Image(systemName: "doc.on.doc")
-                  .font(.system(size: 10.5))
-                  .foregroundStyle(NativePalette.textSecondary)
-                  .frame(width: 22, height: 22)
-                  .contentShape(Rectangle())
+                PhosphorIcon(.copy, size: 12)
               }
-              .buttonStyle(.plain)
+              .buttonStyle(NativeIconButtonStyle(compact: true))
               .help(model.L("复制完整内容", "Copy full text"))
             }
             .padding(.horizontal, 10)
@@ -1195,6 +1259,7 @@
   private struct MonitorDiagnosticsPane: View {
     @Bindable var model: NativeAppModel
     let data: MonitorResponse
+    @State private var visibleOTelLimit = 60
 
     private var markedRecords: [MonitorOTelItem] {
       data.otelRecords.filter { $0.markTag != nil }
@@ -1235,7 +1300,7 @@
           if data.errors.isEmpty {
             NativeEmptyCardRow(text: model.L("当前时间窗口内没有报错记录", "No errors recorded in this window"))
           } else {
-            LazyVStack(spacing: 0) {
+            VStack(spacing: 0) {
               ForEach(Array(data.errors.enumerated()), id: \.offset) { idx, e in
                 if idx > 0 { Divider() }
                 DebugExpandableRow(
@@ -1285,35 +1350,43 @@
         ) {
           VStack(spacing: 0) {
             VStack(spacing: 8) {
-              HStack(spacing: 8) {
-                NativeSegmentedControl(
-                  selection: $model.monitorOTelFilter,
-                  options: [
-                    .init(value: "all", title: model.L("全部", "All")),
-                    .init(value: "marked", title: model.L("已标记", "Marked")),
-                    .init(value: "suspicious", title: model.L("可疑", "Flagged")),
-                    .init(value: "error", title: model.L("错误", "Error")),
-                  ]
-                )
-                .fixedSize(horizontal: true, vertical: false)
+              HStack(spacing: 6) {
+                NativeFilterChip(title: model.L("全部", "All"), isSelected: model.monitorOTelFilter == "all") {
+                  model.monitorOTelFilter = "all"
+                }
+                NativeFilterChip(title: model.L("已标记", "Marked"), isSelected: model.monitorOTelFilter == "marked") {
+                  model.monitorOTelFilter = "marked"
+                }
+                NativeFilterChip(title: model.L("可疑", "Flagged"), isSelected: model.monitorOTelFilter == "suspicious") {
+                  model.monitorOTelFilter = "suspicious"
+                }
+                NativeFilterChip(title: model.L("错误", "Error"), isSelected: model.monitorOTelFilter == "error") {
+                  model.monitorOTelFilter = "error"
+                }
 
                 Spacer(minLength: 8)
 
                 Button {
                   copyMarkedRecords()
                 } label: {
-                  Label(model.L("复制已标记", "Copy Marked"), systemImage: "doc.on.doc")
+                  HStack(spacing: 4) {
+                    PhosphorIcon(.copy, size: 12)
+                    Text(model.L("复制已标记", "Copy Marked"))
+                  }
                 }
-                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+                .buttonStyle(NativeRowActionButtonStyle(subtle: true))
                 .disabled(markedRecords.isEmpty)
 
                 Button {
                   let rawPath = URL(fileURLWithPath: data.telemetryDir).appendingPathComponent("otel-raw.jsonl").path
                   model.revealPath(FileManager.default.fileExists(atPath: rawPath) ? rawPath : data.telemetryDir)
                 } label: {
-                  Label(model.L("原始文件", "Raw File"), systemImage: "doc.text")
+                  HStack(spacing: 4) {
+                    PhosphorIcon(.folderSimple, size: 12)
+                    Text(model.L("原始文件", "Raw File"))
+                  }
                 }
-                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+                .buttonStyle(NativeRowActionButtonStyle(subtle: true))
               }
 
               NativeSearchField(
@@ -1323,6 +1396,8 @@
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
             .padding(.vertical, 10)
+            .onChange(of: model.monitorOTelFilter) { _, _ in visibleOTelLimit = 60 }
+            .onChange(of: model.monitorOTelSearch) { _, _ in visibleOTelLimit = 60 }
 
             Divider()
 
@@ -1336,10 +1411,32 @@
                   : model.L("当前筛选条件下无匹配记录", "No OTel records match your filter")
               )
             } else {
-              LazyVStack(spacing: 0) {
-                ForEach(Array(filteredOTel.enumerated()), id: \.element.id) { idx, item in
+              let visibleOTel = Array(filteredOTel.prefix(visibleOTelLimit))
+              VStack(spacing: 0) {
+                ForEach(Array(visibleOTel.enumerated()), id: \.element.uiID) { idx, item in
                   if idx > 0 { Divider().padding(.leading, NativeMetrics.rowPadH) }
                   OTelExpandableRow(model: model, item: item)
+                }
+
+                if filteredOTel.count > visibleOTelLimit {
+                  Divider()
+                  Button {
+                    visibleOTelLimit += 80
+                  } label: {
+                    Text(
+                      model.L(
+                        "加载更多（剩余 \(filteredOTel.count - visibleOTelLimit) 条）",
+                        "Load More (\(filteredOTel.count - visibleOTelLimit) remaining)"
+                      )
+                    )
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(NativePalette.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                  }
+                  .buttonStyle(.plain)
+                  .focusEffectDisabled()
                 }
               }
             }
@@ -1499,8 +1596,7 @@
             if !hints.isEmpty {
               VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                  Image(systemName: "exclamationmark.shield.fill")
-                    .font(.caption)
+                  PhosphorIcon(.warning, size: 12)
                     .foregroundStyle(NativePalette.warning)
                   Text(model.L("命中的疑似敏感字段", "Matched Potentially Sensitive Fields"))
                     .font(.caption2.weight(.semibold))
@@ -1694,9 +1790,12 @@
                 Button {
                   showFullDetailSheet = true
                 } label: {
-                  Label(L("展开全文", "Expand"), systemImage: "arrow.up.left.and.arrow.down.right")
+                  HStack(spacing: 4) {
+                    PhosphorIcon(.arrowSquareOut, size: 11.5)
+                    Text(L("展开全文", "Expand"))
+                  }
                 }
-                .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+                .buttonStyle(NativeRowActionButtonStyle(subtle: true))
               }
               Button(copyLabel, action: copyAction)
                 .buttonStyle(NativeSecondaryButtonStyle(compact: true))
@@ -1774,79 +1873,72 @@
             let resolvedFields = nonEmptyFields(from: fieldsProvider())
             let metaFields = resolvedFields.filter { !isLongDetailField($0) }
             let detailFields = resolvedFields.filter { isLongDetailField($0) }
-            VStack(alignment: .leading, spacing: 12) {
-              HStack {
-                Text(L("诊断详情", "Details"))
-                  .font(.headline)
-                  .foregroundStyle(NativePalette.textPrimary)
-                Spacer()
-                Button(copyLabel, action: copyAction)
-                  .buttonStyle(NativeSecondaryButtonStyle())
-                Button(L("关闭", "Close")) {
+            VStack(spacing: 0) {
+              NativeDialogHeader(
+                L("日志详情", "Event Details"),
+                onClose: { showFullDetailSheet = false },
+                trailing: {
+                  Button(copyLabel, action: copyAction)
+                    .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+                }
+              )
+
+              VStack(alignment: .leading, spacing: 12) {
+                if !metaFields.isEmpty {
+                  NativeSection(L("基本信息", "Metadata")) {
+                    Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 6) {
+                      ForEach(Array(metaFields.enumerated()), id: \.offset) { _, pair in
+                        GridRow {
+                          Text(pair.0)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(NativePalette.textSecondary)
+                          Text(pair.1)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(NativePalette.textPrimary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                      }
+                    }
+                    .padding(12)
+                  }
+                }
+
+                NativeSection(L("原始记录", "Payload")) {
+                  ScrollView([.vertical, .horizontal]) {
+                    VStack(alignment: .leading, spacing: 12) {
+                      ForEach(Array(detailFields.enumerated()), id: \.offset) { _, pair in
+                        VStack(alignment: .leading, spacing: 4) {
+                          Text(pair.0)
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(NativePalette.textSecondary)
+                          Text(pair.1)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundStyle(NativePalette.textPrimary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                      }
+                    }
+                    .padding(12)
+                  }
+                  .frame(maxWidth: .infinity, maxHeight: .infinity)
+                  .background(NativePalette.surfaceCode)
+                }
+              }
+              .padding(16)
+
+              NativeDialogFooter {
+                Button(L("完成", "Done")) {
                   showFullDetailSheet = false
                 }
                 .buttonStyle(NativePrimaryButtonStyle())
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(.defaultAction)
               }
-
-              if !metaFields.isEmpty {
-                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 4) {
-                  ForEach(Array(metaFields.enumerated()), id: \.offset) { _, pair in
-                    GridRow {
-                      Text(pair.0)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(NativePalette.textSecondary)
-                      Text(pair.1)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(NativePalette.textPrimary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                  }
-                }
-                .padding(10)
-                .background(
-                  NativePalette.surface,
-                  in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                )
-                .overlay(
-                  RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                    .strokeBorder(NativePalette.border, lineWidth: 1)
-                )
-              }
-
-              ScrollView([.vertical, .horizontal]) {
-                VStack(alignment: .leading, spacing: 12) {
-                  ForEach(Array(detailFields.enumerated()), id: \.offset) { _, pair in
-                    VStack(alignment: .leading, spacing: 4) {
-                      Text(pair.0)
-                        .font(.caption.monospaced().weight(.semibold))
-                        .foregroundStyle(NativePalette.textSecondary)
-                      Text(pair.1)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(NativePalette.textPrimary)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                  }
-                }
-                .padding(12)
-              }
-              .frame(maxWidth: .infinity, maxHeight: .infinity)
-              .background(
-                NativePalette.surfaceCode,
-                in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-              )
-              .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
-              .overlay(
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                  .strokeBorder(NativePalette.border, lineWidth: 1)
-              )
             }
-            .padding(18)
-            .frame(minWidth: 640, idealWidth: 720, minHeight: 420, idealHeight: 500)
+            .frame(minWidth: 620, idealWidth: 700, minHeight: 420, idealHeight: 500)
             .background(NativePalette.canvas)
           }
         }

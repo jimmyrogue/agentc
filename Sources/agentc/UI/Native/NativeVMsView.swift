@@ -3,11 +3,10 @@
 
   struct NativeVMsView: View {
     @Bindable var model: NativeAppModel
-    @State private var expandedSessionID: String?
+    @State private var inspectedVM: VMInstanceSnapshot?
     @State private var showRecentExited = false
     @State private var confirmStopAll = false
     @State private var pendingForceKillVM: VMInstanceSnapshot?
-    @State private var refreshSymbolTrigger = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -15,89 +14,83 @@
       let running = snapshot?.running ?? []
       let recent = snapshot?.recent ?? []
 
-      NativePageScaffold(title: model.L("沙箱", "Sandboxes")) {
-        HStack(spacing: 8) {
-          if let snapshot, !running.isEmpty {
-            let memLabel = snapshot.totalMemoryMB >= 1024
-              ? String(format: "%.1f GB", snapshot.totalMemoryMB / 1024.0)
-              : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
-            Text("\(running.count) \(model.L("运行中", "active")) · \(memLabel)")
-              .font(.system(size: 12, design: .monospaced))
-              .foregroundStyle(NativePalette.textSecondary)
-          }
+      ZStack(alignment: .top) {
+        NativePalette.canvas
+          .ignoresSafeArea()
 
-          if running.count > 1 {
-            Button(model.L("全部停止", "Stop All")) {
-              confirmStopAll = true
-            }
-            .buttonStyle(NativeDestructiveButtonStyle())
-          }
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+            pageHeader(snapshot: snapshot, running: running)
 
-          Button {
-            if !reduceMotion {
-              refreshSymbolTrigger &+= 1
-            }
-            model.refreshVMs()
-          } label: {
-            Image(systemName: "arrow.clockwise")
-              .symbolEffect(.rotate.byLayer, options: .nonRepeating, value: refreshSymbolTrigger)
-          }
-          .buttonStyle(NativeIconButtonStyle(bordered: true))
-          .help(model.L("刷新", "Refresh"))
-        }
-      } content: {
-        if let snapshot {
-          if let staleCount = Optional(snapshot.staleRunningCount), staleCount > 0 {
-            NativeCalloutBanner(
-              icon: "arrow.triangle.2.circlepath",
-              tone: NativePalette.warning,
-              message: model.L(
-                "\(staleCount) 台沙箱配置已更新，重启后生效。",
-                "\(staleCount) sandbox(es) need a restart to apply updated config."
-              )
-            )
-          }
-
-          NativeSection(model.L("运行中", "Running")) {
-            if running.isEmpty {
-              NativeEmptyState(
-                icon: "terminal",
-                title: model.L("暂无运行中的沙箱", "No Running Sandboxes"),
-                subtitle: model.L("在工作区选择项目即可启动隔离沙箱。", "Launch a project from Workspaces to start a sandbox."),
-                primaryTitle: model.L("前往工作区", "Open Workspaces"),
-                primaryAction: { model.route = .workspaces }
-              )
-            } else {
-              ForEach(Array(running.enumerated()), id: \.element.sessionId) { idx, vm in
-                if idx > 0 { Divider() }
-                runningVMRow(vm)
+            if let snapshot {
+              if snapshot.staleRunningCount > 0 {
+                let staleCount = snapshot.staleRunningCount
+                let profileChangedCount = running.filter { $0.staleReason == .workspaceProfileChanged }.count
+                NativeCalloutBanner(
+                  icon: "arrow.triangle.2.circlepath",
+                  tone: NativePalette.warning,
+                  message: profileChangedCount > 0
+                    ? model.L(
+                      "\(profileChangedCount) 台沙箱所属项目已切换账号，点「重启换号」立即生效。",
+                      "\(profileChangedCount) sandbox(es) switched accounts. Click 'Switch & Restart' to apply."
+                    )
+                    : model.L(
+                      "\(staleCount) 台沙箱配置已更新，重启后生效。",
+                      "\(staleCount) sandbox(es) need a restart to apply updated config."
+                    )
+                )
               }
+
+              NativeSection {
+                if running.isEmpty {
+                  NativeEmptyState(
+                    icon: "terminal",
+                    title: model.L("暂无运行中的沙箱", "No Running Sandboxes"),
+                    subtitle: model.L("在项目列表启动任意工作区即可创建隔离沙箱。", "Launch a project from Workspaces to start a sandbox."),
+                    primaryTitle: model.L("前往项目", "Open Workspaces"),
+                    primaryAction: { model.route = .workspaces }
+                  )
+                } else {
+                  ForEach(Array(running.enumerated()), id: \.element.sessionId) { idx, vm in
+                    if idx > 0 { Divider() }
+                    runningVMRow(vm)
+                  }
+                }
+              }
+
+              if !recent.isEmpty {
+                recentVMsCard(recent: recent)
+              }
+            } else {
+              VStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(model.L("加载中…", "Loading…"))
+                  .font(.caption)
+                  .foregroundStyle(NativePalette.textSecondary)
+              }
+              .frame(maxWidth: .infinity, minHeight: 160)
+              .background(
+                NativePalette.surface,
+                in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+                  .strokeBorder(NativePalette.border, lineWidth: 1)
+              )
             }
           }
-
-          if !recent.isEmpty {
-            recentVMsCard(recent: recent)
-          }
-        } else {
-          VStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            Text(model.L("加载中…", "Loading…"))
-              .font(.caption)
-              .foregroundStyle(NativePalette.textSecondary)
-          }
-          .frame(maxWidth: .infinity, minHeight: 160)
-          .background(
-            NativePalette.surface,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-              .strokeBorder(NativePalette.border, lineWidth: 1)
-          )
+          .padding(.horizontal, NativeMetrics.pagePadding)
+          .padding(.bottom, NativeMetrics.pagePadding)
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
+        .scrollContentBackground(.hidden)
+        .clipped()
       }
       .onAppear {
         model.refreshVMs()
+      }
+      .sheet(item: $inspectedVM) { vm in
+        vmDetailDialog(vm)
       }
       .alert(
         model.L("停止全部 \(running.count) 台沙箱？", "Stop all \(running.count) sandboxes?"),
@@ -130,81 +123,154 @@
       }
     }
 
+    private func pageHeader(snapshot: VMRuntimeSnapshot?, running: [VMInstanceSnapshot]) -> some View {
+      HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Text(model.L("运行沙箱", "Sandboxes"))
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(NativePalette.textPrimary)
+
+          if let snapshot, !running.isEmpty {
+            let memLabel = snapshot.totalMemoryMB >= 1024
+              ? String(format: "%.2f GB", snapshot.totalMemoryMB / 1024.0)
+              : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
+            Text("\(running.count) · \(memLabel)")
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(NativePalette.textTertiary)
+          }
+        }
+
+        Spacer(minLength: 8)
+
+        HStack(spacing: 8) {
+          Button {
+            model.refreshVMs()
+          } label: {
+            PhosphorIcon(.arrowsClockwise, size: 14)
+          }
+          .buttonStyle(NativeIconButtonStyle(bordered: true))
+          .help(model.L("刷新", "Refresh"))
+
+          if !running.isEmpty {
+            Button(model.L("全部停止", "Stop All")) {
+              confirmStopAll = true
+            }
+            .buttonStyle(NativeSecondaryButtonStyle())
+          }
+        }
+      }
+      .frame(height: 54)
+    }
+
     private func runningVMRow(_ vm: VMInstanceSnapshot) -> some View {
-      let isExpanded = expandedSessionID == vm.sessionId
       let isStopping = model.stoppingSessionIDs.contains(vm.sessionId)
       let isRestarting = model.restartingSessionIDs.contains(vm.sessionId)
+      let isProfileChanged = vm.staleReason == .workspaceProfileChanged
+      let isStale = vm.staleReason != nil
       let busy = isStopping || isRestarting
 
-      return VStack(spacing: 0) {
-        HStack(spacing: 10) {
-          Button {
-            NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-              expandedSessionID = isExpanded ? nil : vm.sessionId
-            }
-          } label: {
-            HStack(spacing: 10) {
-              NativeDisclosureChevron(isExpanded: isExpanded, style: .trailing, size: 9.5)
-                .frame(width: 10)
+      return HStack(spacing: 10) {
+        Button {
+          inspectedVM = vm
+        } label: {
+          HStack(spacing: 10) {
+            NativeStatusDot(
+              color: isStale ? NativePalette.warning : NativePalette.success,
+              size: 6
+            )
 
-              NativeStatusDot(
-                color: vm.staleReason != nil ? NativePalette.warning : NativePalette.success,
-                size: 6.5
-              )
+            AgentBrandBadge(agentId: vm.primaryAgent, size: 20)
 
-              AgentBrandBadge(agentId: vm.primaryAgent, size: 20)
-
-              VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 6) {
-                  Text(vm.workspaceName)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(NativePalette.textPrimary)
-                    .lineLimit(1)
-
-                  NativeBadge(text: vm.profile, color: NativePalette.textSecondary)
-
-                  if let reason = vm.staleReason {
-                    NativeBadge(text: staleShortLabel(reason), color: NativePalette.warning)
-                  }
-                }
-
-                Text(runningMetaLine(vm))
-                  .font(.system(size: 11.5, design: .monospaced))
-                  .foregroundStyle(NativePalette.textSecondary)
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
+                Text(vm.workspaceName)
+                  .font(.system(size: 13, weight: .semibold))
+                  .foregroundStyle(NativePalette.textPrimary)
                   .lineLimit(1)
+
+                NativeBadge(text: vm.profile, color: NativePalette.textSecondary)
+
+                if let reason = vm.staleReason {
+                  NativeBadge(text: staleShortLabel(reason), color: NativePalette.warning)
+                }
               }
 
-              Spacer(minLength: 8)
+              Text(runningMetaLine(vm))
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(NativePalette.textSecondary)
+                .lineLimit(1)
             }
-            .contentShape(Rectangle())
+
+            Spacer(minLength: 8)
           }
-          .buttonStyle(.plain)
-          .focusEffectDisabled()
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
 
           HStack(spacing: 6) {
-            Button("Shell") {
-              Task { await model.launch(workspacePath: vm.workspacePath, mode: "sh") }
+            if isStale {
+              Button {
+                Task { await model.restartVM(vm) }
+              } label: {
+                HStack(spacing: 5) {
+                  PhosphorIcon(.arrowsClockwise, size: 12)
+                    .foregroundStyle(NativePalette.warning)
+                  Text(
+                    isProfileChanged
+                      ? (isRestarting ? model.L("换号中…", "Switching…") : model.L("重启换号", "Switch & Restart"))
+                      : (isRestarting ? model.L("重启中…", "Restarting…") : model.L("重启", "Restart"))
+                  )
+                }
+              }
+              .buttonStyle(NativeRowActionButtonStyle())
+              .disabled(busy)
             }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-            .disabled(busy)
 
             Button {
-              Task { await model.restartVM(vm) }
+              Task { await model.launch(workspacePath: vm.workspacePath, mode: "sh") }
             } label: {
-              Text(isRestarting ? model.L("重启中", "Restarting") : model.L("重启", "Restart"))
+              HStack(spacing: 5) {
+                PhosphorIcon(.terminal, size: 12)
+                  .foregroundStyle(isStale ? NativePalette.textSecondary : NativePalette.textPrimary)
+                Text("Shell")
+              }
             }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+            .buttonStyle(NativeRowActionButtonStyle(subtle: isStale))
             .disabled(busy)
+
+            if !isStale {
+              Button {
+                Task { await model.restartVM(vm) }
+              } label: {
+                HStack(spacing: 4) {
+                  PhosphorIcon(.arrowsClockwise, size: 12)
+                  Text(isRestarting ? model.L("重启中", "Restarting") : model.L("重启", "Restart"))
+                }
+              }
+              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+              .disabled(busy)
+            }
 
             Button {
               model.stopVM(sessionId: vm.sessionId)
             } label: {
-              Text(isStopping ? model.L("停止中", "Stopping") : model.L("停止", "Stop"))
+              if isStopping {
+                ProgressView().controlSize(.mini)
+              } else {
+                PhosphorIcon(.power, size: 14)
+              }
             }
-            .buttonStyle(NativeDestructiveButtonStyle(compact: true))
+            .buttonStyle(NativeIconButtonStyle(destructive: true))
             .disabled(busy)
+            .help(model.L("停止沙箱", "Stop Sandbox"))
 
-            NativeMenuButton(compact: true, iconOnly: true, entries: {
+            NativeMenuButton(
+              compact: true,
+              iconOnly: true,
+              borderlessAtRest: true,
+              dialogTitle: model.L("沙箱操作", "Sandbox Actions"),
+              entries: {
               [
                 .item(model.L("查看实时流量", "View Live Traffic"), systemImage: "point.3.connected.trianglepath.dotted") {
                   model.inspectVMRouting(vm)
@@ -229,17 +295,9 @@
         }
         .padding(.horizontal, NativeMetrics.rowPadH)
         .padding(.vertical, 10.5)
-
-        if isExpanded {
-          Divider()
-          vmDetailStrip(vm)
-            .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
-        }
-      }
-      .clipped()
     }
 
-    private func vmDetailStrip(_ vm: VMInstanceSnapshot) -> some View {
+    private func vmDetailDialog(_ vm: VMInstanceSnapshot) -> some View {
       let exitText: String = {
         if let cc = vm.exitCountryCode, let ip = vm.exitIP, !ip.isEmpty {
           return "\(cc) · \(ip)"
@@ -249,38 +307,96 @@
         }
         return vm.usesDoH443 ? "DoH 443" : model.L("直连", "Direct")
       }()
+      let compactImage = vm.image.split(separator: "/").last.map(String.init) ?? vm.image
 
-      return VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 18) {
-          detailKV(model.L("主机名", "Host"), vm.guestHostname)
-          detailKV("IP", vm.guestIP)
-          detailKV(model.L("出口", "Exit"), exitText)
+      return VStack(spacing: 0) {
+        NativeDialogHeader(
+          vm.workspaceName,
+          subtitle: runningMetaLine(vm),
+          onClose: { inspectedVM = nil },
+          leading: {
+            NativeStatusDot(
+              color: vm.staleReason != nil ? NativePalette.warning : NativePalette.success,
+              size: 6
+            )
+          }
+        )
+
+        VStack(alignment: .leading, spacing: 14) {
+          NativeSection(model.L("实例信息", "Instance")) {
+            vmDetailKVRow(model.L("绑定账号", "Account"), vm.profile)
+            Divider()
+            vmDetailKVRow(model.L("容器镜像", "Image"), compactImage, help: vm.image)
+            Divider()
+            vmDetailKVRow(model.L("启动时间", "Started"), Self.timeFormatter.string(from: vm.startedAt))
+            Divider()
+            vmDetailKVRow(model.L("会话 ID", "Session"), String(vm.sessionId.prefix(8)))
+            Divider()
+            vmDetailKVRow(
+              model.L("项目目录", "Path"),
+              model.shortenPath(vm.workspacePath),
+              help: vm.workspacePath
+            )
+          }
+
+          NativeSection(model.L("网络与出口", "Network")) {
+            vmDetailKVRow(model.L("容器地址", "Container"), "\(vm.guestHostname) · \(vm.guestIP)")
+            Divider()
+            vmDetailKVRow(model.L("当前出口", "Exit"), exitText)
+          }
         }
-        HStack(spacing: 18) {
-          detailKV(model.L("镜像", "Image"), vm.image)
-          detailKV(model.L("启动", "Started"), Self.timeFormatter.string(from: vm.startedAt))
-          detailKV("ID", String(vm.sessionId.prefix(8)))
-        }
-        detailKV(model.L("路径", "Path"), model.shortenPath(vm.workspacePath))
+        .padding(16)
+
+        NativeDialogFooter(
+          leading: {
+            Button(model.L("复制信息", "Copy")) {
+              copyVMDetail(vm)
+            }
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+
+            Button(model.L("查看流量", "Traffic")) {
+              inspectedVM = nil
+              model.inspectVMRouting(vm)
+            }
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+
+            Button(model.L("访达打开", "Finder")) {
+              model.revealPath(vm.workspacePath)
+            }
+            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+          },
+          trailing: {
+            Button(model.L("完成", "Done")) {
+              inspectedVM = nil
+            }
+            .buttonStyle(NativePrimaryButtonStyle())
+            .keyboardShortcut(.defaultAction)
+          }
+        )
       }
-      .padding(.horizontal, NativeMetrics.rowPadH)
-      .padding(.vertical, 10)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(NativePalette.surfaceSubtle.opacity(0.55))
+      .frame(width: 468)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(NativePalette.canvas)
     }
 
-    private func detailKV(_ label: String, _ value: String) -> some View {
-      HStack(spacing: 5) {
+    private func vmDetailKVRow(_ label: String, _ value: String, help: String? = nil) -> some View {
+      HStack(alignment: .center, spacing: 12) {
         Text(label)
-          .font(.system(size: 11, weight: .medium))
-          .foregroundStyle(NativePalette.textTertiary)
-        Text(value)
-          .font(.system(size: 11, design: .monospaced))
+          .font(.system(size: 12.5, weight: .medium))
           .foregroundStyle(NativePalette.textPrimary)
+          .lineLimit(1)
+        Spacer(minLength: 8)
+        Text(value)
+          .font(.system(size: 12, weight: .regular))
+          .monospacedDigit()
+          .foregroundStyle(NativePalette.textSecondary)
           .lineLimit(1)
           .truncationMode(.middle)
           .textSelection(.enabled)
+          .help(help ?? value)
       }
+      .padding(.horizontal, NativeMetrics.rowPadH)
+      .frame(minHeight: 37)
     }
 
     private func recentVMsCard(recent: [VMInstanceSnapshot]) -> some View {
@@ -375,9 +491,12 @@
         Button {
           Task { await model.restartVM(vm) }
         } label: {
-          Text(isLaunching ? model.L("启动中", "Starting") : model.L("启动", "Relaunch"))
+          HStack(spacing: 4) {
+            PhosphorIcon(.play, size: 11)
+            Text(isLaunching ? model.L("启动中", "Starting") : model.L("启动", "Relaunch"))
+          }
         }
-        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+        .buttonStyle(NativeRowActionButtonStyle(subtle: true))
         .disabled(isLaunching)
       }
       .padding(.horizontal, NativeMetrics.rowPadH)
@@ -410,6 +529,8 @@
 
     private func staleShortLabel(_ reason: VMStaleReason) -> String {
       switch reason {
+      case .workspaceProfileChanged:
+        return model.L("账号已变更，待重启", "Account changed")
       case .appBinaryUpdated:
         return model.L("应用已更新", "App updated")
       case .bootstrapUpdated:

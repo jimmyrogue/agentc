@@ -46,6 +46,13 @@
     var id: String { rawValue }
   }
 
+  enum NativeInspectorTab: String, CaseIterable, Identifiable, Hashable {
+    case config
+    case files
+    case json
+    var id: String { rawValue }
+  }
+
   enum NativePreferencesTab: String, CaseIterable, Identifiable, Hashable {
     case general
     case images
@@ -122,6 +129,9 @@
     var route: NativeRoute = .workspaces {
       didSet {
         if oldValue != route {
+          if route == .workspaces {
+            refreshVMs()
+          }
           if route == .agents {
             refreshResourcesIfStale()
           }
@@ -173,12 +183,21 @@
     }
 
     var selectedInspectedProfile: String = "default"
+    var isInspectorPresented: Bool = false
+    var showOverviewDialog: Bool = false
+    var isShowingWorkspaceDetailDialog: Bool = false
+    var inspectedWorkspacePath: String? = nil
+    var didDismissWorkspaceInspectorSelection: Bool = false
+    var inspectorTab: NativeInspectorTab = .config
     var projectSettingsTab: NativeProjectSettingsTab = .runtime
     var isShowingProjectSettings = false
     var preferencesTab: NativePreferencesTab = .general
     var showPreferencesSheet = false
     var showReadinessGuide = false
     var isOnboardingCompleted = false
+    var isShowingAccountWizard = false
+    var accountWizardPreselectedWorkspace: String? = nil
+    var accountWizardSuggestedAgentId: String = "claude"
 
     var liveFlowSocketReady = false
     var liveFlowPaused = false
@@ -266,14 +285,16 @@
       isInstallingUpdate || (availableUpdate != nil && dismissedUpdateVersion != availableUpdate?.version)
     }
 
-    var shouldDisplayReadinessCard: Bool {
-      if showReadinessGuide || !isOnboardingCompleted {
-        return true
-      }
+    var shouldDisplayCompactReadinessBanner: Bool {
+      guard !showReadinessGuide else { return false }
       if let setup = setupStatus, (!setup.ready || setup.running || setup.error != nil) {
         return true
       }
       return false
+    }
+
+    var shouldDisplayReadinessCard: Bool {
+      shouldDisplayCompactReadinessBanner
     }
 
     var runningVMCount: Int {
@@ -319,6 +340,37 @@
 
     func L(_ zh: String, _ en: String) -> String {
       isChinese ? zh : en
+    }
+
+    func inspectWorkspace(
+      _ workspacePath: String?,
+      tab: NativeInspectorTab? = nil,
+      presentInspector: Bool = true
+    ) {
+      didDismissWorkspaceInspectorSelection = (workspacePath == nil)
+      inspectedWorkspacePath = workspacePath
+      if let tab {
+        inspectorTab = tab
+      }
+      if presentInspector {
+        if let workspacePath, !workspacePath.isEmpty {
+          isShowingWorkspaceDetailDialog = true
+        } else {
+          isShowingWorkspaceDetailDialog = false
+          showOverviewDialog = true
+        }
+      }
+      if let workspacePath, !workspacePath.isEmpty {
+        if workspacePath != activeWorkspacePath {
+          selectWorkspace(path: workspacePath)
+        } else if project == nil {
+          reloadActiveProject()
+        }
+      }
+    }
+
+    func ensureDefaultInspectedWorkspace() {
+      // Detail and overview now present as modal dialogs on demand rather than a pinned drawer.
     }
 
     func openProjectSettings(
@@ -433,7 +485,10 @@
         }
       }
 
-      if let setup = setupStatus, !setup.ready, !setup.running, setup.error == nil, !didAutoStartSetup {
+      let shouldDeferSetupForFirstRunProxy = !service.isOnboardingCompleted() && (proxyStatus?.enabled != true)
+      if !shouldDeferSetupForFirstRunProxy,
+        let setup = setupStatus, !setup.ready, !setup.running, setup.error == nil, !didAutoStartSetup
+      {
         didAutoStartSetup = true
         await prepareSetup()
       }
@@ -453,7 +508,7 @@
 
     private func syncPollingLifecycle() {
       let anyVisible = isMainWindowVisible || isPopoverVisible
-      let needsVMPoll = anyVisible && (isPopoverVisible || route == .sandboxes)
+      let needsVMPoll = anyVisible && (isPopoverVisible || route == .workspaces || route == .sandboxes)
       let needsMonitorPoll = anyVisible && route == .monitor
       let needsEventsPoll = anyVisible && route == .monitor && monitorTab == .feed
 
@@ -1353,6 +1408,39 @@
       route = .workspaces
     }
 
+    func openAccountWizard(
+      preselectedWorkspacePath: String? = nil,
+      suggestedAgentId: String? = nil
+    ) {
+      let trimmedWs = preselectedWorkspacePath?.trimmingCharacters(in: .whitespacesAndNewlines)
+      accountWizardPreselectedWorkspace = (trimmedWs?.isEmpty == false) ? trimmedWs : nil
+      let trimmedAgent = suggestedAgentId?.trimmingCharacters(in: .whitespacesAndNewlines)
+      if let trimmedAgent, !trimmedAgent.isEmpty {
+        accountWizardSuggestedAgentId = trimmedAgent
+      } else if let wsPath = accountWizardPreselectedWorkspace,
+        let match = workspaces?.workspaces.first(where: { $0.path == wsPath })
+      {
+        accountWizardSuggestedAgentId = match.defaultAgent
+      } else {
+        accountWizardSuggestedAgentId = "claude"
+      }
+      isShowingAccountWizard = true
+    }
+
+    func handoffFirstRunToAccountWizard(workspacePath: String?) {
+      dismissReadinessGuide(markCompleted: true)
+      openAccountWizard(preselectedWorkspacePath: workspacePath)
+    }
+
+    func autoConfigureCLIAndShellPathSilently() {
+      cliStatus = service.ensureCLILinked()
+      if cliStatus?.installed == true && cliStatus?.inShellPath == false {
+        if let updated = try? service.addCLIToShellProfile() {
+          cliStatus = updated
+        }
+      }
+    }
+
     func installCLILink() {
       cliStatus = service.ensureCLILinked()
       if cliStatus?.installed == true {
@@ -1554,11 +1642,17 @@
         switch result {
         case .success(let updated):
           self.profiles = updated
+          self.agentQuotasByProfile.removeValue(forKey: name)
+          self.projectCache.removeAll()
+          self.workspaces = svc.listWorkspaces()
+          self.reloadActiveProject()
           if self.selectedInspectedProfile == name {
-            self.selectedInspectedProfile = "default"
+            self.selectedInspectedProfile = updated.profiles.first?.name ?? "default"
           }
+          self.refreshActiveProfileIdentity()
+          self.refreshVMs()
           self.scheduleDerivedStateRefresh()
-          self.showToast(self.L("已删除方案 \(name)", "Deleted profile \(name)"))
+          self.showToast(self.L("已删除账号「\(name)」", "Deleted account '\(name)'"))
         case .failure(let err as UIServiceError):
           self.showToast(err.message, isError: true)
         case .failure(let err):
@@ -1588,15 +1682,227 @@
       }
     }
 
-    func launchOAuthBrowser(profileName: String) async {
+    func launchOAuthBrowser(
+      profileName: String,
+      agentId: String? = nil,
+      initialURL: String? = nil
+    ) async {
+      let trimmedURL = initialURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+      let url = (trimmedURL?.isEmpty == false) ? trimmedURL! : UIService.defaultWebURL(for: agentId)
       do {
-        let info = try await service.launchOAuthBrowser(profileName: profileName)
-        showToast(L("已用同出口线路打开浏览器：\(info)", "Opened OAuth browser via \(info)"))
+        _ = try await service.launchOAuthBrowser(profileName: profileName, initialURL: url)
+        let svc = service
+        if let refreshed = await Task.detached(priority: .utility, operation: { try? svc.listProfiles() }).value {
+          self.profiles = refreshed
+        }
+        showToast(
+          L(
+            "已打开「\(profileName)」专属浏览器",
+            "Opened dedicated browser for '\(profileName)'"
+          )
+        )
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {
         showToast(error.localizedDescription, isError: true)
       }
+    }
+
+    @discardableResult
+    func ensureProfileCreatedAndRouted(
+      name: String,
+      proxyNode: String?,
+      landingProxy: String?
+    ) async throws -> ProfilesResponse {
+      let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+      let svc = service
+      let updated = try await Task.detached(priority: .userInitiated) {
+        let existing = try svc.listProfiles()
+        if !existing.profiles.contains(where: { $0.name == trimmed }) {
+          _ = try svc.createProfile(name: trimmed)
+        }
+        return try svc.updateProfileRoute(
+          name: trimmed,
+          proxyNode: proxyNode,
+          landingProxy: landingProxy
+        )
+      }.value
+      self.profiles = updated
+      self.selectedInspectedProfile = trimmed
+      self.refreshActiveProfileIdentity()
+      self.scheduleDerivedStateRefresh()
+      return updated
+    }
+
+    @discardableResult
+    func renameProfileAsync(from oldName: String, to newName: String) async throws -> String {
+      let trimmedOld = oldName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmedNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let svc = service
+      let updated = try await Task.detached(priority: .userInitiated) {
+        try svc.renameProfile(from: trimmedOld, to: trimmedNew)
+      }.value
+      if let oldQuotas = self.agentQuotasByProfile.removeValue(forKey: trimmedOld) {
+        self.agentQuotasByProfile[trimmedNew] = oldQuotas
+      }
+      self.projectCache.removeAll()
+      self.profiles = updated
+      self.workspaces = service.listWorkspaces()
+      self.selectedInspectedProfile = trimmedNew
+      if !self.activeWorkspacePath.isEmpty, let proj = try? service.getProject(workspacePath: nil) {
+        self.project = proj
+        self.projectCache[proj.workspacePath] = proj
+      }
+      self.refreshActiveProfileIdentity()
+      self.scheduleDerivedStateRefresh()
+      self.refreshVMs()
+      return trimmedNew
+    }
+
+    func launchProfileLoginTerminal(profileName: String, agentId: String) async {
+      do {
+        let res = try await service.launchProfileLoginTerminal(
+          profileName: profileName,
+          agentId: agentId,
+          terminal: terminals?.selectedTerminal
+        )
+        if res.copyOnly {
+          copyText(res.command, toastMessage: L("已复制登录命令", "Copied sign-in command"))
+        } else {
+          showToast(
+            L(
+              "已在终端打开登录窗口，登录完成后会自动识别",
+              "Opened terminal for sign-in"
+            )
+          )
+        }
+      } catch let err as UIServiceError {
+        showToast(err.message, isError: true)
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func refreshProfilesSnapshotSilently() async {
+      let svc = service
+      if let fresh = await Task.detached(priority: .utility, operation: { try? svc.listProfiles() }).value {
+        if self.profiles != fresh {
+          self.profiles = fresh
+        }
+        self.lastResourcesRefreshAt = Date()
+      }
+    }
+
+    func assignWorkspaceProfile(
+      workspacePath: String,
+      profileName: String,
+      defaultAgentId: String? = nil,
+      showFeedback: Bool = true
+    ) {
+      let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let displayProfile = trimmedProfile.isEmpty ? "default" : trimmedProfile
+      var settings = loadProject(for: workspacePath)?.settings ?? ProjectSettings()
+      var agent = settings.agent ?? ProjectSettings.AgentSettings()
+      agent.profile = (trimmedProfile.isEmpty || trimmedProfile == "default") ? nil : trimmedProfile
+      if let rawAgent = defaultAgentId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !rawAgent.isEmpty
+      {
+        let envLayers = (agent.configurations ?? []).filter {
+          !interactiveAgentIDs.contains($0)
+        }
+        agent.configurations = envLayers + [rawAgent]
+      }
+      settings.agent = agent
+      saveProjectSettings(
+        settings,
+        workspacePath: workspacePath,
+        toastMessage: showFeedback
+          ? L("已切换至账号「\(displayProfile)」", "Switched to profile '\(displayProfile)'")
+          : nil
+      )
+      if let refreshed = try? service.listProfiles() {
+        self.profiles = refreshed
+      }
+      self.refreshActiveProfileIdentity()
+      self.refreshVMs()
+    }
+
+    func setWorkspacesForProfile(
+      profileName: String,
+      selectedWorkspacePaths: Set<String>,
+      defaultAgentId: String? = nil
+    ) {
+      let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let effectiveTarget = trimmedProfile.isEmpty ? "default" : trimmedProfile
+      let normalizedSelected = Set(
+        selectedWorkspacePaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+      ).union(selectedWorkspacePaths)
+
+      let currentList = workspaces?.workspaces ?? service.listWorkspaces().workspaces
+      for ws in currentList {
+        let stdWsPath = URL(fileURLWithPath: ws.path).standardizedFileURL.path
+        let isSelected = normalizedSelected.contains(ws.path) || normalizedSelected.contains(stdWsPath)
+        var settings = loadProject(for: ws.path)?.settings ?? ProjectSettings()
+        let currentRaw = settings.agent?.profile?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let currentEffective = currentRaw.isEmpty ? "default" : currentRaw
+
+        if isSelected {
+          var agent = settings.agent ?? ProjectSettings.AgentSettings()
+          agent.profile = (effectiveTarget == "default") ? nil : effectiveTarget
+          if let rawAgent = defaultAgentId?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !rawAgent.isEmpty
+          {
+            let envLayers = (agent.configurations ?? []).filter {
+              !interactiveAgentIDs.contains($0)
+            }
+            agent.configurations = envLayers + [rawAgent]
+          }
+          settings.agent = agent
+          if let saved = try? service.saveProject(
+            request: SaveProjectSettingsRequest(workspacePath: ws.path, settings: settings)
+          ) {
+            projectCache[saved.workspacePath] = saved
+            if saved.workspacePath == activeWorkspacePath {
+              self.project = saved
+            }
+          }
+        } else if effectiveTarget != "default" && currentEffective == effectiveTarget {
+          var agent = settings.agent ?? ProjectSettings.AgentSettings()
+          agent.profile = nil
+          settings.agent = agent
+          if let saved = try? service.saveProject(
+            request: SaveProjectSettingsRequest(workspacePath: ws.path, settings: settings)
+          ) {
+            projectCache[saved.workspacePath] = saved
+            if saved.workspacePath == activeWorkspacePath {
+              self.project = saved
+            }
+          }
+        }
+      }
+
+      self.workspaces = service.listWorkspaces()
+      if let refreshed = try? service.listProfiles() {
+        self.profiles = refreshed
+      }
+      self.refreshActiveProfileIdentity()
+      self.scheduleDerivedStateRefresh()
+      self.refreshVMs()
+    }
+
+    func runningVMs(forWorkspacePath path: String) -> [VMInstanceSnapshot] {
+      guard !path.isEmpty, let running = vmSnapshot?.running, !running.isEmpty else {
+        return []
+      }
+      let targetStd = URL(fileURLWithPath: path).standardizedFileURL.path
+      return running.filter { vm in
+        !vm.workspacePath.isEmpty
+          && URL(fileURLWithPath: vm.workspacePath).standardizedFileURL.path == targetStd
+      }
+    }
+
+    func staleProfileChangedVM(forWorkspacePath path: String) -> VMInstanceSnapshot? {
+      runningVMs(forWorkspacePath: path).first { $0.staleReason == .workspaceProfileChanged }
     }
 
     func updateProfileAgents(profileName: String, agentId: String? = nil) async {
@@ -1723,6 +2029,68 @@
       if !fetched.isEmpty {
         self.agentQuotasByProfile[trimmed] = fetched
       }
+    }
+
+    func refreshBoundProfileQuotas(force: Bool = false) async {
+      var seen = Set<String>()
+      var ordered: [String] = []
+      func appendUnique(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { return }
+        ordered.append(trimmed)
+      }
+
+      for ws in workspaces?.workspaces ?? [] {
+        appendUnique(ws.profile)
+      }
+      let allProfileNames = (profiles?.profiles ?? []).map(\.name)
+      if allProfileNames.isEmpty {
+        appendUnique("default")
+      } else {
+        for name in allProfileNames {
+          appendUnique(name)
+        }
+      }
+
+      let targets = Array(ordered.prefix(8))
+      let tasks = targets.map { name in
+        Task {
+          await self.refreshAgentQuotas(profileName: name, force: force)
+        }
+      }
+      for task in tasks {
+        await task.value
+      }
+    }
+
+    func primaryQuotaSummary(
+      forProfile profileName: String,
+      preferredAgentId: String? = nil
+    ) -> (remainingPercent: Int, windowLabel: String, resetsAt: Date?)? {
+      let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let key = trimmed.isEmpty ? "default" : trimmed
+      guard let map = agentQuotasByProfile[key] else { return nil }
+
+      var candidateIds: [String] = []
+      if let preferred = preferredAgentId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !preferred.isEmpty
+      {
+        candidateIds.append(preferred)
+      }
+      for id in AgentQuotaService.supportedQuotaAgentIds where !candidateIds.contains(id) {
+        candidateIds.append(id)
+      }
+
+      for agentId in candidateIds {
+        guard let snapshot = map[agentId],
+          snapshot.status == .ok,
+          let win = snapshot.windows.min(by: { $0.remainingPercent < $1.remainingPercent })
+        else {
+          continue
+        }
+        return (Int(win.remainingPercent.rounded()), win.label, win.resetsAt)
+      }
+      return nil
     }
 
     func deleteImage(reference: String) async {

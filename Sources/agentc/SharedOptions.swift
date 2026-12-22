@@ -252,8 +252,21 @@ struct SharedOptions: ParsableArguments {
 // MARK: - Project Settings
 
 extension SharedOptions {
-  private static func resolvePath(_ path: String, relativeTo base: URL) -> URL {
-    let combined = path.hasPrefix("/") ? path : base.appendingPathComponent(path).path
+  static func resolvePath(
+    _ path: String,
+    relativeTo base: URL,
+    homeDirectory: URL = MigrationCheck.homeDir
+  ) -> URL {
+    let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+    let expanded: String
+    if trimmed == "~" {
+      expanded = homeDirectory.path
+    } else if trimmed.hasPrefix("~/") {
+      expanded = homeDirectory.appendingPathComponent(String(trimmed.dropFirst(2))).path
+    } else {
+      expanded = trimmed
+    }
+    let combined = expanded.hasPrefix("/") ? expanded : base.appendingPathComponent(expanded).path
     var components: [Substring] = []
     for component in combined.split(separator: "/", omittingEmptySubsequences: true) {
       switch component {
@@ -351,7 +364,7 @@ extension SharedOptions {
     homeDirectory: URL = MigrationCheck.homeDir
   ) -> (workspace: URL, workingSubdirectory: String?) {
     if let ws = workspace, !ws.isEmpty {
-      return (Self.resolvePath(ws, relativeTo: currentDirectory), nil)
+      return (Self.resolvePath(ws, relativeTo: currentDirectory, homeDirectory: homeDirectory), nil)
     }
     if agentcFolder == nil || agentcFolder?.isEmpty == true,
       let projectRoot = located?.projectRoot,
@@ -453,7 +466,7 @@ extension SharedOptions {
     }
     if let path = bootstrapScript, !path.isEmpty {
       return ResolvedBootstrap(
-        mode: .file(Self.resolvePath(path, relativeTo: currentDirectory)),
+        mode: .file(Self.resolvePath(path, relativeTo: currentDirectory, homeDirectory: homeDirectory)),
         capabilities: [])
     }
     if let agent = projectSettings?.agent {
@@ -468,7 +481,7 @@ extension SharedOptions {
           settingsBase = currentDirectory
         }
         return ResolvedBootstrap(
-          mode: .file(Self.resolvePath(path, relativeTo: settingsBase)),
+          mode: .file(Self.resolvePath(path, relativeTo: settingsBase, homeDirectory: homeDirectory)),
           capabilities: [])
       }
     }
@@ -531,7 +544,10 @@ extension SharedOptions {
     currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
     homeDirectory: URL = MigrationCheck.homeDir
   ) -> [URL] {
-    var result = additionalMount.map { Self.resolvePath($0, relativeTo: currentDirectory) }
+    var result = additionalMount
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .map { Self.resolvePath($0, relativeTo: currentDirectory, homeDirectory: homeDirectory) }
     if let extras = projectSettings?.agent?.additionalMounts {
       let settingsBase: URL
       if let projectRoot, Self.isUsableProjectRoot(projectRoot, homeDirectory: homeDirectory) {
@@ -539,7 +555,12 @@ extension SharedOptions {
       } else {
         settingsBase = currentDirectory
       }
-      result.append(contentsOf: extras.map { Self.resolvePath($0, relativeTo: settingsBase) })
+      result.append(
+        contentsOf: extras
+          .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .filter { !$0.isEmpty }
+          .map { Self.resolvePath($0, relativeTo: settingsBase, homeDirectory: homeDirectory) }
+      )
     }
     return result
   }
