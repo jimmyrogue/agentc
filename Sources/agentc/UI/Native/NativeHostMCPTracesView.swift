@@ -11,7 +11,23 @@
     @State private var loadedScreenshot: NSImage? = nil
     @State private var showScreenshotSheet = false
     @State private var searchDebounceTask: Task<Void, Never>? = nil
+    @State private var discoveredExtraPacks: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let builtInPackIds: Set<String> = Set(HostMCPPack.allCases.map(\.rawValue))
+
+    private static let dynamicPackPalette: [Color] = [
+      NativePalette.agentCodex,
+      NativePalette.agentCopilot,
+      NativePalette.agentClaude,
+      NativePalette.success,
+      NativePalette.enji,
+      NativePalette.warning,
+    ]
+
+    private static let uppercasePackTokens: Set<String> = [
+      "mcp", "ide", "cli", "api", "http", "https", "json", "sql", "ios", "ui", "db", "url",
+    ]
 
     private static let clockFormatter: DateFormatter = {
       let f = DateFormatter()
@@ -43,9 +59,24 @@
     private var packCounts: [String: Int] {
       var counts: [String: Int] = [:]
       for trace in model.hostMCPTraces {
-        counts[trace.pack.lowercased(), default: 0] += 1
+        let key = trace.pack.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !key.isEmpty {
+          counts[key, default: 0] += 1
+        }
       }
       return counts
+    }
+
+    private var extraPackIds: [String] {
+      var ids = discoveredExtraPacks
+      for key in packCounts.keys where !Self.builtInPackIds.contains(key) {
+        ids.insert(key)
+      }
+      let activeFilter = model.hostMCPPackFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if !activeFilter.isEmpty && !Self.builtInPackIds.contains(activeFilter) {
+        ids.insert(activeFilter)
+      }
+      return ids.sorted()
     }
 
     var body: some View {
@@ -99,10 +130,17 @@
         }
       }
       .onAppear {
+        recordDiscoveredExtraPacks()
         model.refreshHostMCPTraces()
       }
       .onDisappear {
         searchDebounceTask?.cancel()
+      }
+      .onChange(of: model.hostMCPTraces) { _, _ in
+        recordDiscoveredExtraPacks()
+      }
+      .onChange(of: model.hostMCPPackFilter) { _, _ in
+        recordDiscoveredExtraPacks()
       }
       .onChange(of: model.hostMCPSearchText) { _, _ in
         searchDebounceTask?.cancel()
@@ -126,18 +164,29 @@
 
     private var filterStrip: some View {
       VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 6) {
-          packChip(id: "", title: model.L("全部", "All"), count: model.hostMCPPackFilter.isEmpty ? model.hostMCPTraces.count : nil)
-          ForEach(HostMCPPack.allCases, id: \.rawValue) { pack in
-            let count = packCounts[pack.rawValue]
-            packChip(
-              id: pack.rawValue,
-              title: pack.displayName,
-              count: (count ?? 0) > 0 ? count : nil
-            )
+        HStack(spacing: 8) {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+              packChip(id: "", title: model.L("全部", "All"), count: model.hostMCPPackFilter.isEmpty ? model.hostMCPTraces.count : nil)
+              ForEach(HostMCPPack.allCases, id: \.rawValue) { pack in
+                let count = packCounts[pack.rawValue]
+                packChip(
+                  id: pack.rawValue,
+                  title: pack.displayName,
+                  count: (count ?? 0) > 0 ? count : nil
+                )
+              }
+              ForEach(extraPackIds, id: \.self) { packId in
+                let count = packCounts[packId]
+                packChip(
+                  id: packId,
+                  title: packDisplayName(packId),
+                  count: (count ?? 0) > 0 ? count : nil
+                )
+              }
+            }
           }
-
-          Spacer(minLength: 8)
+          .fixedSize(horizontal: false, vertical: true)
 
           Button {
             model.refreshHostMCPTraces()
@@ -150,6 +199,7 @@
           .buttonStyle(NativeRowActionButtonStyle(subtle: true))
 
           Button {
+            discoveredExtraPacks.removeAll()
             model.clearHostMCPTraces()
           } label: {
             HStack(spacing: 4) {
@@ -188,12 +238,26 @@
 
     private func packChip(id: String, title: String, count: Int?) -> some View {
       let label = count.map { "\(title) \($0)" } ?? title
+      let normalizedFilter = model.hostMCPPackFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       return NativeFilterChip(
         title: label,
-        isSelected: model.hostMCPPackFilter == id
+        isSelected: normalizedFilter == id
       ) {
         model.hostMCPPackFilter = id
         model.refreshHostMCPTraces()
+      }
+    }
+
+    private func recordDiscoveredExtraPacks() {
+      for trace in model.hostMCPTraces {
+        let key = trace.pack.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !key.isEmpty && !Self.builtInPackIds.contains(key) {
+          discoveredExtraPacks.insert(key)
+        }
+      }
+      let active = model.hostMCPPackFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      if !active.isEmpty && !Self.builtInPackIds.contains(active) {
+        discoveredExtraPacks.insert(active)
       }
     }
 
@@ -798,20 +862,74 @@
 
     // MARK: - Formatting & Badges
 
-    private func packBadge(_ pack: String) -> some View {
-      let lower = pack.lowercased()
-      let color: Color = {
-        switch lower {
-        case "git": return NativePalette.seriesTokens
-        case "xcode": return NativePalette.accent
-        case "device": return NativePalette.seriesSkills
-        case "browser": return NativePalette.info
-        default: return NativePalette.textSecondary
+    private func packDisplayName(_ pack: String) -> String {
+      let trimmed = pack.trimmingCharacters(in: .whitespacesAndNewlines)
+      let lower = trimmed.lowercased()
+      if let builtIn = HostMCPPack(rawValue: lower) {
+        return builtIn.displayName
+      }
+      switch lower {
+      case HostMCPExtensionPresetCatalog.terminalBrowserGroup, "terminal_browser":
+        return "Terminal Browser"
+      case "chrome_devtools", "chrome-devtools":
+        return "Chrome DevTools"
+      case "xcode_ide", "xcode-ide":
+        return "Xcode IDE"
+      case "custom":
+        return model.L("自定义", "Custom")
+      case "external":
+        return model.L("外部 MCP", "External")
+      default:
+        let words = trimmed
+          .split(whereSeparator: { $0 == "_" || $0 == "-" || $0.isWhitespace })
+          .map { segment -> String in
+            let s = String(segment)
+            if Self.uppercasePackTokens.contains(s.lowercased()) {
+              return s.uppercased()
+            }
+            return s.prefix(1).uppercased() + s.dropFirst()
+          }
+        return words.isEmpty ? trimmed : words.joined(separator: " ")
+      }
+    }
+
+    private func packColor(_ pack: String) -> Color {
+      let lower = pack.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      switch lower {
+      case "git":
+        return NativePalette.seriesTokens
+      case "xcode":
+        return NativePalette.accent
+      case "device":
+        return NativePalette.seriesSkills
+      case "browser":
+        return NativePalette.info
+      case HostMCPExtensionPresetCatalog.terminalBrowserGroup, "terminal_browser":
+        return NativePalette.agentCodex
+      case "chrome_devtools", "chrome-devtools":
+        return NativePalette.agentAntigravity
+      case "xcode_ide", "xcode-ide":
+        return NativePalette.agentCopilot
+      case "custom":
+        return NativePalette.agentClaude
+      default:
+        guard !lower.isEmpty else { return NativePalette.textSecondary }
+        var hash: UInt64 = 14695981039346656037
+        for byte in lower.utf8 {
+          hash ^= UInt64(byte)
+          hash &*= 1099511628211
         }
-      }()
-      return Text(pack.uppercased())
-        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+        return Self.dynamicPackPalette[Int(hash % UInt64(Self.dynamicPackPalette.count))]
+      }
+    }
+
+    private func packBadge(_ pack: String) -> some View {
+      let color = packColor(pack)
+      return Text(packDisplayName(pack))
+        .font(.system(size: 9.5, weight: .semibold))
         .foregroundStyle(color)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 5.5)
         .padding(.vertical, 1.5)
         .background(
