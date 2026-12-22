@@ -356,7 +356,7 @@ final class HostMCPExternalServerManager: Sendable {
     return result
   }
 
-  fileprivate static func parseUpstreamToolResult(_ result: JSONValue?) -> HostMCPToolResult {
+  static func parseUpstreamToolResult(_ result: JSONValue?) -> HostMCPToolResult {
     guard let obj = result?.objectValue else {
       return .text("")
     }

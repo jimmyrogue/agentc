@@ -321,6 +321,12 @@ cat > "${CONTENTS_DIR}/Info.plist" <<PLIST
   <true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key>
   <true/>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>agentc needs access to your Desktop folder so mounted workspaces and host development tools (such as Xcode builds) can read project files.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>agentc needs access to your Documents folder so mounted workspaces and host development tools can read project files.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>agentc needs access to your Downloads folder so mounted workspaces and host development tools can read project files.</string>
 </dict>
 </plist>
 PLIST

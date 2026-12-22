@@ -198,7 +198,7 @@ final class XcodeJobManager: Sendable {
       0, Int((snapshot.finishedAt ?? Date()).timeIntervalSince(snapshot.startedAt) * 1000))
     let tail = snapshot.lines.suffix(clampedTail).joined(separator: "\n")
 
-    return [
+    var payload: [String: JSONValue] = [
       "job_id": .string(snapshot.id),
       "action": .string(snapshot.action),
       "scheme": .string(snapshot.scheme),
@@ -208,6 +208,37 @@ final class XcodeJobManager: Sendable {
       "total_lines": .int(snapshot.lines.count),
       "tail": .string(tail),
     ]
+    if snapshot.status == "failed" {
+      let extractedErrors = Self.extractErrorLines(from: snapshot.lines)
+      if !extractedErrors.isEmpty {
+        payload["errors"] = .array(extractedErrors.map(JSONValue.string))
+      }
+    }
+    return .object(payload)
+  }
+
+  static func extractErrorLines(from lines: [String], maxCount: Int = 12) -> [String] {
+    var result: [String] = []
+    var seen: Set<String> = []
+    for raw in lines {
+      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { continue }
+      let lower = trimmed.lowercased()
+      let isMatch =
+        lower.contains("error:")
+        || lower.contains("fatal error")
+        || lower.contains("operation not permitted")
+        || lower.contains("database is locked")
+        || lower.contains("you don't have permission")
+        || lower.contains("you don’t have permission")
+      if isMatch && seen.insert(trimmed).inserted {
+        result.append(trimmed)
+        if result.count >= maxCount {
+          break
+        }
+      }
+    }
+    return result
   }
 
   private func ensureDerivedDataAvailable(derivedDataKey: String) throws {
@@ -354,6 +385,41 @@ enum XcodeCapabilityPack {
     return path
   }
 
+  private static func appendBuildSettingsArgs(
+    _ args: [String: JSONValue],
+    ctx: HostMCPToolContext,
+    into out: inout [String]
+  ) throws {
+    guard let rawSettings = args["build_settings"], rawSettings != .null else { return }
+    guard let dict = rawSettings.objectValue else {
+      throw HostMCPToolError.invalidArgument("'build_settings' must be a JSON object of string values.")
+    }
+    for key in dict.keys.sorted() {
+      guard isValidBuildSettingKey(key) else {
+        throw HostMCPToolError.invalidArgument(
+          "Invalid build setting key '\(key)'. Keys must be uppercase letters, digits, and underscores (e.g. ENABLE_ON_DEMAND_RESOURCES)."
+        )
+      }
+      guard let rawVal = dict[key]?.stringValue else {
+        throw HostMCPToolError.invalidArgument("Build setting '\(key)' value must be a string.")
+      }
+      let safeVal = try ctx.validateSafeOptionValue(rawVal, field: "build_settings.\(key)")
+      out.append("\(key)=\(safeVal)")
+    }
+  }
+
+  private static func isValidBuildSettingKey(_ key: String) -> Bool {
+    guard let first = key.unicodeScalars.first,
+      first.value >= 0x41 && first.value <= 0x5A,
+      key.count <= 96
+    else { return false }
+    return key.unicodeScalars.allSatisfy { s in
+      (s.value >= 0x41 && s.value <= 0x5A)
+        || (s.value >= 0x30 && s.value <= 0x39)
+        || s == "_"
+    }
+  }
+
   private static func appendProjectOrWorkspaceArgs(
     _ args: [String: JSONValue],
     ctx: HostMCPToolContext,
@@ -448,6 +514,11 @@ enum XcodeCapabilityPack {
             "type": "string",
             "description": "Optional workspace-relative -derivedDataPath (e.g. '.build/xcode-dd') so built artifacts remain inside the workspace.",
           ],
+          "build_settings": [
+            "type": "object",
+            "additionalProperties": ["type": "string"],
+            "description": "Optional Xcode build setting overrides (e.g. {\"ENABLE_ON_DEMAND_RESOURCES\": \"NO\"}).",
+          ],
           "async": [
             "type": "boolean",
             "description": "Run asynchronously and return a job_id (default: false).",
@@ -488,6 +559,7 @@ enum XcodeCapabilityPack {
           derivedDataKey = resolvedDD
           cmdArgs.append(contentsOf: ["-derivedDataPath", resolvedDD])
         }
+        try appendBuildSettingsArgs(args, ctx: ctx, into: &cmdArgs)
         cmdArgs.append("build")
 
         let xcodebuild = try xcodebuildExecutable(ctx)
@@ -560,6 +632,11 @@ enum XcodeCapabilityPack {
             "type": "string",
             "description": "Optional workspace-relative -derivedDataPath so test/build outputs stay inside the workspace.",
           ],
+          "build_settings": [
+            "type": "object",
+            "additionalProperties": ["type": "string"],
+            "description": "Optional Xcode build setting overrides (e.g. {\"ENABLE_ON_DEMAND_RESOURCES\": \"NO\"}).",
+          ],
           "async": [
             "type": "boolean",
             "description": "Run asynchronously and return a job_id (default: false).",
@@ -602,6 +679,7 @@ enum XcodeCapabilityPack {
             cmdArgs.append("-only-testing:\(valid)")
           }
         }
+        try appendBuildSettingsArgs(args, ctx: ctx, into: &cmdArgs)
         cmdArgs.append("test")
 
         let xcodebuild = try xcodebuildExecutable(ctx)
@@ -671,7 +749,8 @@ enum XcodeCapabilityPack {
         let cancel = args["cancel"]?.boolValue ?? false
         let tailLines = args["tail_lines"]?.intValue ?? 120
         let status = try jobManager.status(jobId: jobId, cancel: cancel, tailLines: tailLines)
-        return .text(status.prettyJSONString, summary: "Xcode job \(jobId)")
+        let stateLabel = status.objectValue?["status"]?.stringValue ?? "unknown"
+        return .text(status.prettyJSONString, summary: "Xcode job \(jobId) (\(stateLabel))")
       }
     )
   }

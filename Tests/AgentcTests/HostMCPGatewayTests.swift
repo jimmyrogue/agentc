@@ -1382,6 +1382,166 @@ struct HostMCPGatewayTests {
     try manager.prepareForSynchronousBuild(derivedDataKey: ddKey)
   }
 
+  @Test("XcodeJobManager extracts diagnostic errors on failure even with tiny tail_lines")
+  func xcodeJobManagerExtractsErrorsOnFailure() throws {
+    let lines = [
+      "Build description path: /tmp/demo.xcbuilddata",
+      "warning: CommonUI isn't code signed",
+      "error: failed to read asset tags: actool exited with status 1",
+      "The operation couldn't be completed. Operation not permitted",
+      "** BUILD FAILED **",
+      "The following build commands failed:",
+      "\tBuilding project Demo with scheme App",
+      "(1 failure)",
+    ]
+    let extracted = XcodeJobManager.extractErrorLines(from: lines)
+    #expect(extracted.count == 2)
+    #expect(extracted[0].contains("failed to read asset tags"))
+    #expect(extracted[1].contains("Operation not permitted"))
+  }
+
+  // MARK: - 11. HostMCPPermissionChecker Protected Folder & Xcode MCP Status Parsing
+
+  @Test("HostMCPPermissionChecker detects macOS protected folders and parses Xcode MCP status JSON")
+  func hostMCPPermissionCheckerDetectionAndParsing() throws {
+    let home = "/Users/tester"
+    #expect(
+      HostMCPPermissionChecker.detectProtectedFolder(
+        workspacePath: "/Users/tester/Desktop/Projects/App",
+        homeDirectory: home
+      ) == .desktop
+    )
+    #expect(
+      HostMCPPermissionChecker.detectProtectedFolder(
+        workspacePath: "/Users/tester/Documents/Work",
+        homeDirectory: home
+      ) == .documents
+    )
+    #expect(
+      HostMCPPermissionChecker.detectProtectedFolder(
+        workspacePath: "/Users/tester/Downloads/Sample",
+        homeDirectory: home
+      ) == .downloads
+    )
+    #expect(
+      HostMCPPermissionChecker.detectProtectedFolder(
+        workspacePath: "/Users/tester/Developer/App",
+        homeDirectory: home
+      ) == nil
+    )
+
+    let sampleJSON = """
+      {
+        "running": true,
+        "permission": {
+          "enabled": true,
+          "unsafeAlwaysAllowAllAgents": false,
+          "permittedAgents": [
+            {
+              "id": "AGENT-1",
+              "trust": {
+                "signed": {
+                  "signingIdentifier": "sb.lao.agentc",
+                  "teamIdentifier": "TEAM123456"
+                }
+              }
+            }
+          ],
+          "permittedFolders": [
+            {
+              "id": "FOLDER-1",
+              "subtreeRoot": "/Users/tester/Desktop/Projects/App/iOS"
+            }
+          ],
+          "pendingRequests": [
+            {
+              "id": "PENDING-99",
+              "description": "agentc"
+            }
+          ]
+        }
+      }
+      """
+    let parsed = try #require(
+      HostMCPPermissionChecker.parseXcodeMCPStatusJSON(Data(sampleJSON.utf8))
+    )
+    #expect(parsed.running == true)
+    #expect(parsed.permittedAgents.count == 1)
+    #expect(parsed.permittedFolders == ["/Users/tester/Desktop/Projects/App/iOS"])
+    #expect(parsed.pendingRequests.first?.id == "PENDING-99")
+
+    // Ad-hoc signature -> error
+    let adHocItem = HostMCPPermissionChecker.evaluateXcodeMCPAuthorization(
+      workspacePath: "/Users/tester/Desktop/Projects/App",
+      signature: HostCodeSignatureInfo(signingIdentifier: "sb.lao.agentc", teamIdentifier: nil, isAdHoc: true),
+      serverStatus: parsed
+    )
+    #expect(adHocItem.status == .error)
+
+    // Matching signature & matching subfolder -> ok
+    let okItem = HostMCPPermissionChecker.evaluateXcodeMCPAuthorization(
+      workspacePath: "/Users/tester/Desktop/Projects/App",
+      signature: HostCodeSignatureInfo(
+        signingIdentifier: "sb.lao.agentc", teamIdentifier: "TEAM123456", isAdHoc: false),
+      serverStatus: parsed
+    )
+    #expect(okItem.status == .ok)
+
+    // Matching signature & unapproved folder -> warning with allow-folder command
+    let folderWarnItem = HostMCPPermissionChecker.evaluateXcodeMCPAuthorization(
+      workspacePath: "/Users/tester/Developer/OtherApp",
+      signature: HostCodeSignatureInfo(
+        signingIdentifier: "sb.lao.agentc", teamIdentifier: "TEAM123456", isAdHoc: false),
+      serverStatus: parsed
+    )
+    #expect(folderWarnItem.status == .warning)
+
+    // Unapproved signed team -> warning with requestXcodeApproval + approve command from pendingRequests
+    let unapprovedItem = HostMCPPermissionChecker.evaluateXcodeMCPAuthorization(
+      workspacePath: "/Users/tester/Desktop/Projects/App",
+      signature: HostCodeSignatureInfo(
+        signingIdentifier: "sb.lao.agentc", teamIdentifier: "OTHERTEAM", isAdHoc: false),
+      serverStatus: parsed
+    )
+    #expect(unapprovedItem.status == .warning)
+    #expect(
+      unapprovedItem.actions.contains { action in
+        if case .requestXcodeApproval = action { return true }
+        return false
+      }
+    )
+    #expect(
+      unapprovedItem.actions.contains { action in
+        if case .copyCommand(let cmd, _, _) = action {
+          return cmd.contains("PENDING-99")
+        }
+        return false
+      }
+    )
+
+    // findXcodeWorkspaceOrProject prefers .xcworkspace, skips project.xcworkspace and .build
+    let scanRoot = try makeTempDirectory("xcode-scan")
+    defer { try? FileManager.default.removeItem(at: scanRoot) }
+    let nestedProj = scanRoot.appendingPathComponent("iOS/Demo.xcodeproj", isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: nestedProj.appendingPathComponent("project.xcworkspace", isDirectory: true),
+      withIntermediateDirectories: true
+    )
+    let ignoredBuildWS = scanRoot.appendingPathComponent(".build/Ignored.xcworkspace", isDirectory: true)
+    try FileManager.default.createDirectory(at: ignoredBuildWS, withIntermediateDirectories: true)
+    #expect(
+      HostMCPPermissionChecker.findXcodeWorkspaceOrProject(in: scanRoot.path)
+        == nestedProj.resolvingSymlinksInPath().path
+    )
+
+    let topWS = scanRoot.appendingPathComponent("App.xcworkspace", isDirectory: true)
+    try FileManager.default.createDirectory(at: topWS, withIntermediateDirectories: true)
+    #expect(
+      HostMCPPermissionChecker.findXcodeWorkspaceOrProject(in: scanRoot.path)
+        == topWS.resolvingSymlinksInPath().path
+    )
+  }
+
   // MARK: - Helpers
 
   private func makeTempDirectory(_ prefix: String) throws -> URL {

@@ -247,6 +247,9 @@
     @State private var hostMCPCustomTools: [HostMCPCustomTool] = []
     @State private var showAddExternalMCPSheet = false
     @State private var showAddCustomToolSheet = false
+    @State private var permissionReport: HostMCPPermissionReport? = nil
+    @State private var isCheckingPermissions = false
+    @State private var isRequestingXcodeApproval = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum CommandDraftValidation: Equatable {
@@ -335,13 +338,16 @@
       }
       .onAppear {
         loadFromModel()
+        refreshPermissions()
       }
       .onChange(of: model.project?.workspacePath) { _, _ in
         newAllowedCommandDraft = ""
         loadFromModel()
+        refreshPermissions()
       }
       .onChange(of: model.project?.settings.agent?.hostMCP) { _, _ in
         loadFromModel()
+        refreshPermissions()
       }
       .sheet(isPresented: $showAddExternalMCPSheet) {
         AddExternalMCPServerSheet(
@@ -506,6 +512,243 @@
               ]
             )
           }
+        }
+
+        // 4. Host macOS TCC & Xcode authorization readiness checks
+        permissionsReadinessSection
+      }
+    }
+
+    private var permissionsReadinessSection: some View {
+      NativeSection {
+        VStack(alignment: .leading, spacing: 0) {
+          HStack(alignment: .center, spacing: 8) {
+            Text(model.L("本机授权与环境检查", "Host Permissions & Readiness"))
+              .font(.system(size: 12.5, weight: .semibold))
+              .foregroundStyle(NativePalette.textPrimary)
+
+            if let report = permissionReport {
+              let badgeColor: Color =
+                report.hasErrors
+                ? NativePalette.danger
+                : (report.hasIssues ? NativePalette.warning : NativePalette.success)
+              let badgeText: String =
+                report.hasErrors
+                ? model.L("需处理", "Action Needed")
+                : (report.hasIssues ? model.L("有提醒", "Attention") : model.L("正常", "Ready"))
+              HStack(spacing: 4) {
+                NativeStatusDot(color: badgeColor, size: 6)
+                Text(badgeText)
+                  .font(.system(size: 11, weight: .medium))
+                  .foregroundStyle(badgeColor)
+              }
+              .padding(.horizontal, 7)
+              .padding(.vertical, 2)
+              .background(badgeColor.opacity(0.10), in: Capsule())
+            }
+
+            Spacer(minLength: 8)
+
+            Button {
+              refreshPermissions()
+            } label: {
+              HStack(spacing: 4) {
+                if isCheckingPermissions {
+                  ProgressView()
+                    .controlSize(.mini)
+                } else {
+                  Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 10.5, weight: .medium))
+                }
+                Text(model.L("重新检测", "Recheck"))
+              }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+            .disabled(isCheckingPermissions)
+          }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, 10)
+
+          if let report = permissionReport {
+            ForEach(Array(report.items.enumerated()), id: \.element.id) { index, item in
+              Divider()
+              permissionItemRow(item)
+            }
+          } else {
+            Divider()
+            HStack(spacing: 8) {
+              ProgressView()
+                .controlSize(.small)
+              Text(model.L("正在检测 macOS 文件夹权限与工具链状态…", "Checking macOS folder permissions and tooling…"))
+                .font(.caption)
+                .foregroundStyle(NativePalette.textSecondary)
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .padding(.vertical, 12)
+          }
+        }
+      }
+    }
+
+    private func permissionItemRow(_ item: HostPermissionCheckItem) -> some View {
+      let dotColor: Color = {
+        switch item.status {
+        case .ok: return NativePalette.success
+        case .warning: return NativePalette.warning
+        case .error: return NativePalette.danger
+        }
+      }()
+
+      return HStack(alignment: .top, spacing: 10) {
+        NativeStatusDot(color: dotColor, size: 7)
+          .padding(.top, 5)
+
+        VStack(alignment: .leading, spacing: 3) {
+          Text(model.L(item.titleZh, item.titleEn))
+            .font(.system(size: 12.5, weight: .medium))
+            .foregroundStyle(NativePalette.textPrimary)
+
+          Text(model.L(item.detailZh, item.detailEn))
+            .font(.system(size: 11.5))
+            .foregroundStyle(NativePalette.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+          if !item.actions.isEmpty {
+            HStack(spacing: 6) {
+              ForEach(Array(item.actions.enumerated()), id: \.offset) { _, action in
+                permissionActionButton(action)
+              }
+            }
+            .padding(.top, 4)
+          }
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, NativeMetrics.rowPadH)
+      .padding(.vertical, 10)
+    }
+
+    @ViewBuilder
+    private func permissionActionButton(_ action: HostPermissionCheckItem.Action) -> some View {
+      switch action {
+      case .openSystemSettings(let urlString, let labelZh, let labelEn):
+        Button {
+          if let url = URL(string: urlString) {
+            NSWorkspace.shared.open(url)
+          }
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "gearshape")
+              .font(.system(size: 10.5))
+            Text(model.L(labelZh, labelEn))
+          }
+        }
+        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+
+      case .copyCommand(let command, let labelZh, let labelEn):
+        Button {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(command, forType: .string)
+          model.showToast(model.L("已复制命令", "Copied command"))
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "doc.on.doc")
+              .font(.system(size: 10.5))
+            Text(model.L(labelZh, labelEn))
+          }
+        }
+        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+
+      case .requestFolderAccess(let path, let labelZh, let labelEn):
+        Button {
+          let granted = HostMCPPermissionChecker.requestFolderAccess(path: path)
+          refreshPermissions()
+          if granted {
+            model.showToast(model.L("目录访问已放行", "Folder access granted"))
+          } else {
+            model.showToast(
+              model.L("系统未放行，请点击「文件与文件夹」在系统设置中勾选", "Access not granted yet. Open Files & Folders in System Settings.")
+            )
+          }
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "hand.raised")
+              .font(.system(size: 10.5))
+            Text(model.L(labelZh, labelEn))
+          }
+        }
+        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+
+      case .requestXcodeApproval(let wsPath, let labelZh, let labelEn):
+        Button {
+          guard !isRequestingXcodeApproval else { return }
+          isRequestingXcodeApproval = true
+          model.showToast(
+            model.L("正在向 Xcode 发起审批请求，留意弹窗…", "Requesting Xcode approval — check for a system prompt…")
+          )
+          Task.detached(priority: .userInitiated) {
+            let result = HostMCPPermissionChecker.requestXcodeMCPApproval(workspacePath: wsPath)
+            await MainActor.run {
+              self.isRequestingXcodeApproval = false
+              self.refreshPermissions()
+              switch result.outcome {
+              case .approved:
+                self.model.showToast(
+                  self.model.L("Xcode 已批准 agentc", "Xcode approved agentc")
+                )
+              case .pending(_, let command):
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command, forType: .string)
+                self.model.showToast(
+                  self.model.L("已生成待审批请求，批准命令已复制，在终端运行即可", "Pending request created; approve command copied to clipboard")
+                )
+              case .triggered:
+                self.model.showToast(
+                  self.model.L("已向 Xcode 发送审批请求，请在 Xcode 弹窗或终端中确认后点「重新检测」", "Approval request sent; confirm in Xcode or terminal, then click Recheck")
+                )
+              case .failed(let message):
+                self.model.showToast(message, isError: true)
+              }
+            }
+          }
+        } label: {
+          HStack(spacing: 4) {
+            if isRequestingXcodeApproval {
+              ProgressView()
+                .controlSize(.mini)
+            } else {
+              Image(systemName: "checkmark.shield")
+                .font(.system(size: 10.5))
+            }
+            Text(
+              isRequestingXcodeApproval
+                ? model.L("等待 Xcode 响应…", "Requesting…")
+                : model.L(labelZh, labelEn)
+            )
+          }
+        }
+        .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+        .disabled(isRequestingXcodeApproval)
+      }
+    }
+
+    private func refreshPermissions() {
+      let wsPath = model.activeWorkspacePath
+      guard !wsPath.isEmpty else {
+        permissionReport = nil
+        return
+      }
+      let currentMCP = buildHostMCPSettings() ?? HostMCPSettings()
+      isCheckingPermissions = true
+      Task.detached(priority: .userInitiated) {
+        let report = HostMCPPermissionChecker.inspect(
+          workspacePath: wsPath,
+          settings: currentMCP,
+          includeXcodeServerProbe: true
+        )
+        await MainActor.run {
+          self.permissionReport = report
+          self.isCheckingPermissions = false
         }
       }
     }

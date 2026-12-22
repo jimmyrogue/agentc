@@ -368,6 +368,17 @@ enum SessionRunner {
 
     try? ClaudeMCPInjector.sync(profileHomeDir: profileHomeDir, enabled: hostMCPEnabled)
 
+    if hostMCPEnabled || !hostBinaries.isEmpty {
+      let permReport = HostMCPPermissionChecker.inspect(
+        workspacePath: workspace.path,
+        settings: hostMCPSettings,
+        includeXcodeServerProbe: false
+      )
+      for item in permReport.items where item.status == .error {
+        logger.warning("Host permission check: \(item.titleEn) — \(item.detailEn)")
+      }
+    }
+
     if isolationConfig.mountPathScheme != .host,
       GitWorktreeResolver.hasAbsoluteHostGitPointer(at: workspace.resolvingSymlinksInPath())
     {
