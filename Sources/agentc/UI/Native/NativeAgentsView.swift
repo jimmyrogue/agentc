@@ -34,7 +34,8 @@
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: 0) {
             pageHeader
-              .frame(height: 54)
+              .padding(.top, 12)
+              .padding(.bottom, 12)
 
             VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
               if model.profiles == nil {
@@ -121,17 +122,14 @@
 
     private var pageHeader: some View {
       HStack(alignment: .center, spacing: 10) {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(model.L("AI 账号", "AI Accounts"))
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(NativePalette.textPrimary)
-
-          if !availableProfiles.isEmpty {
-            Text("\(availableProfiles.count)")
-              .font(.system(size: 12).monospacedDigit())
-              .foregroundStyle(NativePalette.textTertiary)
-          }
-        }
+        Text(
+          availableProfiles.isEmpty
+            ? model.L("创建独立防封账号与浏览器登录态", "Isolated anti-ban accounts and sessions")
+            : model.L("\(availableProfiles.count) 个独立防封账号", "\(availableProfiles.count) isolated accounts")
+        )
+        .font(.system(size: 12))
+        .foregroundStyle(NativePalette.textSecondary)
+        .lineLimit(1)
 
         Spacer(minLength: 8)
 

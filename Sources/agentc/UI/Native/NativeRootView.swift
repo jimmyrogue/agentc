@@ -71,6 +71,63 @@
       model.setupStatus?.ready != false
     }
 
+    private var currentRouteTitle: String {
+      switch model.route {
+      case .workspaces:
+        return model.L("项目", "Projects")
+      case .sandboxes:
+        return model.L("运行沙箱", "Sandboxes")
+      case .agents:
+        return model.L("AI 账号", "AI Accounts")
+      case .hostMCP:
+        return model.L("宿主机 MCP", "Host MCP")
+      case .translator:
+        return model.L("Claude 扩展", "Claude Extensions")
+      case .proxy:
+        return model.L("防封网络", "Network Shield")
+      case .routing:
+        return model.L("实时流量", "Live Traffic")
+      case .monitor:
+        return model.L("用量日志", "Usage & Logs")
+      }
+    }
+
+    private var currentRouteMeta: String? {
+      switch model.route {
+      case .workspaces:
+        let count = model.workspaces?.workspaces.count ?? 0
+        return count > 0 ? "\(count)" : nil
+      case .sandboxes:
+        guard let snapshot = model.vmSnapshot else { return nil }
+        let runningCount = snapshot.running.count
+        guard runningCount > 0 else { return nil }
+        let memLabel = snapshot.totalMemoryMB >= 1024
+          ? String(format: "%.2f GB", snapshot.totalMemoryMB / 1024.0)
+          : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
+        return "\(runningCount) · \(memLabel)"
+      case .agents:
+        let count = model.profiles?.profiles.count ?? 0
+        return count > 0 ? "\(count)" : nil
+      case .hostMCP:
+        return nil
+      case .translator:
+        let enabledCount = [
+          model.translatorConfig.enabled,
+          model.extensionsConfig.privacy.enabled,
+          model.extensionsConfig.statusLine.enabled,
+          model.extensionsConfig.notifications.enabled,
+        ].filter { $0 }.count
+        return "\(enabledCount)/4"
+      case .proxy:
+        return isProxyActive ? currentNetworkCountryCode : nil
+      case .routing:
+        let active = model.liveFlowSnapshot.activeCount
+        return active > 0 ? "\(active)" : nil
+      case .monitor:
+        return nil
+      }
+    }
+
     var body: some View {
       ZStack(alignment: .bottom) {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -113,16 +170,33 @@
       .frame(minWidth: 960, minHeight: 620)
       .toolbar {
         ToolbarItem(placement: .navigation) {
-          Button {
-            NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-              columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
+          HStack(spacing: 10) {
+            Button {
+              NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+                columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
+              }
+            } label: {
+              PhosphorIcon(.sidebarSimple, size: 15)
             }
-          } label: {
-            PhosphorIcon(.sidebarSimple, size: 15)
+            .buttonStyle(NativeIconButtonStyle())
+            .focusEffectDisabled()
+            .help(model.L("切换侧边栏", "Toggle Sidebar"))
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              Text(currentRouteTitle)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(NativePalette.textPrimary)
+                .lineLimit(1)
+
+              if let meta = currentRouteMeta, !meta.isEmpty {
+                Text(meta)
+                  .font(.system(size: 11.5).monospacedDigit())
+                  .foregroundStyle(NativePalette.textTertiary)
+                  .lineLimit(1)
+              }
+            }
+            .fixedSize(horizontal: true, vertical: false)
           }
-          .buttonStyle(NativeIconButtonStyle())
-          .focusEffectDisabled()
-          .help(model.L("切换侧边栏", "Toggle Sidebar"))
         }
 
         ToolbarItem(placement: .principal) {
@@ -253,7 +327,12 @@
       let runningCount = model.runningVMCount
       let profileCount = model.profiles?.profiles.count ?? 0
       let hostMCPEnabled = model.project?.settings.agent?.hostMCP?.effectiveEnabled ?? true
-      let translatorEnabled = model.translatorConfig.enabled
+      let enabledExtensionsCount = [
+        model.translatorConfig.enabled,
+        model.extensionsConfig.privacy.enabled,
+        model.extensionsConfig.statusLine.enabled,
+        model.extensionsConfig.notifications.enabled,
+      ].filter { $0 }.count
       let activeFlows = model.liveFlowSnapshot.activeCount
       let proxyEnabled = isProxyActive
       let countryCode = currentNetworkCountryCode
@@ -317,14 +396,14 @@
             }
 
             NativeSidebarRow(
-              title: model.L("双向翻译", "Translator"),
-              phosphor: .translate,
+              title: model.L("Claude 扩展", "Extensions"),
+              phosphor: .sparkle,
               isSelected: model.route == .translator,
               selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.translator) { model.openTranslator() } }
+              action: { selectRoute(.translator) { model.openExtensions() } }
             ) {
               sidebarTrailingLabel(
-                translatorEnabled ? model.L("已开", "On") : model.L("已关", "Off"),
+                enabledExtensionsCount > 0 ? "\(enabledExtensionsCount)/4" : model.L("未开", "Off"),
                 isSelected: model.route == .translator
               )
             }

@@ -22,9 +22,22 @@
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
             HStack(alignment: .center, spacing: 10) {
-              Text(model.L("防封网络", "Network Shield"))
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(NativePalette.textPrimary)
+              HStack(spacing: 7) {
+                NativeStatusDot(
+                  color: (proxy?.enabled == true && hasNodes) ? NativePalette.success : NativePalette.textTertiary,
+                  size: 6
+                )
+                Text(
+                  hasNodes
+                    ? (proxy?.enabled == true
+                      ? model.L("防封代理已启用 · \(proxy?.nodes.count ?? 0) 个节点", "Shield active · \(proxy?.nodes.count ?? 0) nodes")
+                      : model.L("已导入 \(proxy?.nodes.count ?? 0) 个节点（未启用）", "\(proxy?.nodes.count ?? 0) nodes imported (Off)"))
+                    : model.L("尚未导入代理节点", "No proxy nodes imported")
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(NativePalette.textSecondary)
+                .lineLimit(1)
+              }
 
               Spacer(minLength: 8)
 
@@ -72,7 +85,7 @@
                 .disabled(!hasNodes)
               }
             }
-            .frame(height: 54)
+            .padding(.top, 12)
 
             GlobalProxySettingsBlock(
               model: model,

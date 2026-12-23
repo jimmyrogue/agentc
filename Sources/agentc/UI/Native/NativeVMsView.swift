@@ -125,18 +125,27 @@
 
     private func pageHeader(snapshot: VMRuntimeSnapshot?, running: [VMInstanceSnapshot]) -> some View {
       HStack(alignment: .center, spacing: 10) {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Text(model.L("运行沙箱", "Sandboxes"))
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(NativePalette.textPrimary)
-
+        HStack(spacing: 7) {
+          NativeStatusDot(
+            color: running.isEmpty ? NativePalette.textTertiary : NativePalette.success,
+            size: 6
+          )
           if let snapshot, !running.isEmpty {
             let memLabel = snapshot.totalMemoryMB >= 1024
               ? String(format: "%.2f GB", snapshot.totalMemoryMB / 1024.0)
               : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
-            Text("\(running.count) · \(memLabel)")
-              .font(.system(size: 12, design: .monospaced))
-              .foregroundStyle(NativePalette.textTertiary)
+            Text(
+              model.L(
+                "\(running.count) 台沙箱运行中 · 内存 \(memLabel)",
+                "\(running.count) running · \(memLabel)"
+              )
+            )
+            .font(.system(size: 12).monospacedDigit())
+            .foregroundStyle(NativePalette.textSecondary)
+          } else {
+            Text(model.L("暂无运行中的沙箱", "No active sandboxes"))
+              .font(.system(size: 12))
+              .foregroundStyle(NativePalette.textSecondary)
           }
         }
 
@@ -159,7 +168,7 @@
           }
         }
       }
-      .frame(height: 54)
+      .padding(.top, 12)
     }
 
     private func runningVMRow(_ vm: VMInstanceSnapshot) -> some View {

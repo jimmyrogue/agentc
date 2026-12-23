@@ -862,7 +862,7 @@
     }
   }
 
-  struct NativeUnderlineTabBar<Selection: Hashable>: View {
+  struct NativeUnderlineTabBar<Selection: Hashable, Trailing: View>: View {
     struct Option: Identifiable {
       let value: Selection
       let title: String
@@ -873,8 +873,23 @@
     let options: [Option]
     var horizontalPadding: CGFloat = 16
     var height: CGFloat = 34
+    @ViewBuilder let trailing: () -> Trailing
     @Namespace private var underlineNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+      selection: Binding<Selection>,
+      options: [Option],
+      horizontalPadding: CGFloat = 16,
+      height: CGFloat = 34,
+      @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+      self._selection = selection
+      self.options = options
+      self.horizontalPadding = horizontalPadding
+      self.height = height
+      self.trailing = trailing
+    }
 
     var body: some View {
       VStack(spacing: 0) {
@@ -917,11 +932,27 @@
             .focusEffectDisabled()
           }
           Spacer(minLength: 0)
+          trailing()
         }
         .padding(.horizontal, horizontalPadding)
 
         Divider()
       }
+    }
+  }
+
+  extension NativeUnderlineTabBar where Trailing == EmptyView {
+    init(
+      selection: Binding<Selection>,
+      options: [Option],
+      horizontalPadding: CGFloat = 16,
+      height: CGFloat = 34
+    ) {
+      self._selection = selection
+      self.options = options
+      self.horizontalPadding = horizontalPadding
+      self.height = height
+      self.trailing = { EmptyView() }
     }
   }
 
@@ -2037,28 +2068,36 @@
 
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 12) {
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                  Text(title)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(NativePalette.textPrimary)
-                  if let countText, !countText.isEmpty {
-                    Text(countText)
-                      .font(.system(size: 12, weight: .regular).monospacedDigit())
-                      .foregroundStyle(NativePalette.textTertiary)
+            if !title.isEmpty || subtitle != nil {
+              HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title)
+                      .font(.system(size: 16, weight: .semibold))
+                      .foregroundStyle(NativePalette.textPrimary)
+                    if let countText, !countText.isEmpty {
+                      Text(countText)
+                        .font(.system(size: 12, weight: .regular).monospacedDigit())
+                        .foregroundStyle(NativePalette.textTertiary)
+                    }
+                  }
+                  if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                      .font(.caption)
+                      .foregroundStyle(NativePalette.textSecondary)
                   }
                 }
-                if let subtitle, !subtitle.isEmpty {
-                  Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(NativePalette.textSecondary)
-                }
+                Spacer(minLength: 8)
+                trailing()
               }
-              Spacer(minLength: 8)
-              trailing()
+              .frame(height: 54)
+            } else {
+              HStack(alignment: .center, spacing: 12) {
+                trailing()
+              }
+              .padding(.top, 12)
+              .padding(.bottom, 12)
             }
-            .frame(height: 54)
 
             VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
               content()

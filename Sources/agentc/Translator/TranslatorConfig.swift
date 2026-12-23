@@ -208,13 +208,24 @@ struct TranslatorConfig: Codable, Sendable, Equatable {
   }
 
   /// Generates the TypeScript runtime configuration module written into the session's
-  /// staged read-only plugin copy. API keys are intentionally excluded and stay on macOS.
-  func runtimeConfigTypeScript(bridgePath: String = TranslatorGateway.containerExecutablePath)
-    -> String
-  {
+  /// staged read-only plugin copy. API keys and custom masked words stay strictly on macOS.
+  func runtimeConfigTypeScript(
+    translationEnabled: Bool = true,
+    extensions: ClaudeExtensionsConfig = ClaudeExtensionsConfig(),
+    workspaceName: String = "",
+    bridgePath: String = TranslatorGateway.containerExecutablePath
+  ) -> String {
     let n = normalized()
+    let ext = extensions.normalized()
     let modelLabel = n.model.isEmpty ? "Host Translator" : n.model
     let payload: [String: Any] = [
+      "translationEnabled": translationEnabled,
+      "privacyEnabled": ext.privacy.enabled,
+      "notificationsEnabled": ext.notifications.enabled,
+      "notifyOnTurnComplete": ext.notifications.notifyOnTurnComplete,
+      "notifyMinDurationSeconds": ext.notifications.minDurationSeconds,
+      "notifyOnQuestion": ext.notifications.notifyOnQuestion,
+      "workspaceName": workspaceName,
       "backend": "host-bridge",
       "bridgePath": bridgePath,
       "modelLabel": modelLabel,
@@ -232,8 +243,15 @@ struct TranslatorConfig: Codable, Sendable, Equatable {
       ?? Data("{}".utf8)
     let json = String(decoding: jsonData, as: UTF8.self)
     return """
-      // Auto-generated per-session by agentc. Non-sensitive settings only; API keys stay on macOS.
+      // Auto-generated per-session by agentc. Non-sensitive settings only; keys & masked words stay on macOS.
       export interface AgentcTranslatorRuntimeConfig {
+        translationEnabled?: boolean
+        privacyEnabled?: boolean
+        notificationsEnabled?: boolean
+        notifyOnTurnComplete?: boolean
+        notifyMinDurationSeconds?: number
+        notifyOnQuestion?: boolean
+        workspaceName?: string
         backend?: "host-bridge" | "api"
         bridgePath?: string
         modelLabel?: string
@@ -332,11 +350,14 @@ enum TranslatorPluginManager {
   }
 
   /// Copies the bundled plugin directory to a session-private staging directory and writes
-  /// the current non-sensitive runtime configuration (languages, trigger, mode, timeout).
+  /// the current non-sensitive runtime configuration (translation, privacy, notifications).
   static func stageSessionPlugin(
     from sourceDir: URL,
     to destinationDir: URL,
-    config: TranslatorConfig
+    config: TranslatorConfig,
+    translationEnabled: Bool = true,
+    extensions: ClaudeExtensionsConfig = ClaudeExtensionsConfig(),
+    workspaceName: String = ""
   ) throws {
     let fm = FileManager.default
     if fm.fileExists(atPath: destinationDir.path) {
@@ -345,7 +366,13 @@ enum TranslatorPluginManager {
     try fm.copyItem(at: sourceDir, to: destinationDir)
     try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destinationDir.path)
     let runtimeConfigURL = destinationDir.appendingPathComponent("hooks/agentc-runtime-config.ts")
-    try Data(config.runtimeConfigTypeScript().utf8).write(to: runtimeConfigURL, options: .atomic)
+    try Data(
+      config.runtimeConfigTypeScript(
+        translationEnabled: translationEnabled,
+        extensions: extensions,
+        workspaceName: workspaceName
+      ).utf8
+    ).write(to: runtimeConfigURL, options: .atomic)
     try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: runtimeConfigURL.path)
 
     // Keep plugin.json userConfig defaults aligned with agentc settings as well.

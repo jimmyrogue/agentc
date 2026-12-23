@@ -45,16 +45,43 @@
 
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-            headerBar
-
             NativeUnderlineTabBar(
               selection: $model.hostMCPTab,
               options: [
                 .init(value: .overview, title: model.L("配置", "Settings")),
                 .init(value: .traces, title: model.L("调用记录", "Activity")),
               ],
-              horizontalPadding: 0
-            )
+              horizontalPadding: 0,
+              height: 42
+            ) {
+              HStack(spacing: 10) {
+                if !availableWorkspaces.isEmpty {
+                  NativeDropdown(
+                    selection: workspaceBinding,
+                    options: workspaceOptions,
+                    leadingIcon: "folder",
+                    dialogTitle: model.L("切换项目", "Switch Project")
+                  )
+                  .frame(width: 196)
+                }
+
+                if hasActiveWorkspace {
+                  Toggle(
+                    "",
+                    isOn: Binding(
+                      get: { isHostMCPEnabled },
+                      set: { enabled in
+                        toggleHostMCPEnabled(enabled)
+                      }
+                    )
+                  )
+                  .toggleStyle(.switch)
+                  .tint(NativePalette.success)
+                  .labelsHidden()
+                }
+              }
+            }
+            .padding(.top, 6)
 
             Group {
               switch model.hostMCPTab {
@@ -87,42 +114,6 @@
           model.reloadActiveProject()
         }
       }
-    }
-
-    private var headerBar: some View {
-      HStack(alignment: .center, spacing: 10) {
-        Text(model.L("宿主机 MCP", "Host MCP"))
-          .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(NativePalette.textPrimary)
-
-        Spacer(minLength: 8)
-
-        if !availableWorkspaces.isEmpty {
-          NativeDropdown(
-            selection: workspaceBinding,
-            options: workspaceOptions,
-            leadingIcon: "folder",
-            dialogTitle: model.L("切换项目", "Switch Project")
-          )
-          .frame(width: 196)
-        }
-
-        if hasActiveWorkspace {
-          Toggle(
-            "",
-            isOn: Binding(
-              get: { isHostMCPEnabled },
-              set: { enabled in
-                toggleHostMCPEnabled(enabled)
-              }
-            )
-          )
-          .toggleStyle(.switch)
-          .tint(NativePalette.success)
-          .labelsHidden()
-        }
-      }
-      .frame(height: 54)
     }
 
     private func toggleHostMCPEnabled(_ enabled: Bool) {

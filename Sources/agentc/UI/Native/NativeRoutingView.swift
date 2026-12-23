@@ -119,21 +119,21 @@
 
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-            HStack(alignment: .center, spacing: 10) {
-              HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(model.L("实时流量", "Live Traffic"))
-                  .font(.system(size: 16, weight: .semibold))
-                  .foregroundStyle(NativePalette.textPrimary)
-
-                if activeCount > 0 {
-                  Text("\(activeCount)")
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(NativePalette.textTertiary)
-                }
-              }
-
-              Spacer(minLength: 8)
-
+            NativeUnderlineTabBar(
+              selection: $model.routingTab,
+              options: [
+                .init(
+                  value: .live,
+                  title: activeCount > 0
+                    ? model.L("连接 \(activeCount)", "Live \(activeCount)")
+                    : model.L("连接", "Live")
+                ),
+                .init(value: .topology, title: model.L("拓扑", "Topology")),
+                .init(value: .pathNAT, title: model.L("路径 NAT", "Path NAT")),
+              ],
+              horizontalPadding: 0,
+              height: 42
+            ) {
               HStack(spacing: 8) {
                 if workspaceOptions.count > 1 {
                   NativeDropdown(
@@ -155,7 +155,7 @@
                     placeholder: model.activeWorkspaceName,
                     dialogTitle: model.L("选择项目", "Select Project")
                   )
-                  .frame(width: 224)
+                  .frame(width: 210)
                 }
 
                 Button {
@@ -170,22 +170,7 @@
                 .buttonStyle(NativeSecondaryButtonStyle())
               }
             }
-            .frame(height: 54)
-
-            NativeUnderlineTabBar(
-              selection: $model.routingTab,
-              options: [
-                .init(
-                  value: .live,
-                  title: activeCount > 0
-                    ? model.L("连接 \(activeCount)", "Live \(activeCount)")
-                    : model.L("连接", "Live")
-                ),
-                .init(value: .topology, title: model.L("拓扑", "Topology")),
-                .init(value: .pathNAT, title: model.L("路径 NAT", "Path NAT")),
-              ],
-              horizontalPadding: 0
-            )
+            .padding(.top, 6)
 
             Group {
               switch model.routingTab {

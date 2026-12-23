@@ -17,14 +17,23 @@
 
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-            HStack(alignment: .center, spacing: 10) {
-              Text(model.L("用量日志", "Usage & Logs"))
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(NativePalette.textPrimary)
-
-              Spacer(minLength: 8)
-
-              HStack(spacing: 10) {
+            NativeUnderlineTabBar(
+              selection: $model.monitorTab,
+              options: [
+                .init(value: .usage, title: model.L("用量", "Usage")),
+                .init(value: .feed, title: model.L("命令流", "Commands")),
+                .init(value: .hostMCP, title: model.L("宿主机 MCP", "Host MCP")),
+                .init(
+                  value: .diagnostics,
+                  title: errorCount > 0
+                    ? model.L("诊断 \(errorCount)", "Diagnostics \(errorCount)")
+                    : model.L("诊断", "Diagnostics")
+                ),
+              ],
+              horizontalPadding: 0,
+              height: 42
+            ) {
+              HStack(spacing: 8) {
                 NativeDropdown(
                   selection: $model.monitorWorkspaceFilter,
                   options: [
@@ -35,7 +44,7 @@
                   leadingIcon: "folder",
                   dialogTitle: model.L("筛选项目", "Filter Project")
                 )
-                .frame(width: 148)
+                .frame(width: 140)
                 .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
 
                 NativeSegmentedControl(
@@ -81,25 +90,9 @@
                 }
               }
             }
-            .frame(height: 54)
+            .padding(.top, 6)
 
             kpiSummaryStrip(errorCount: errorCount)
-
-            NativeUnderlineTabBar(
-              selection: $model.monitorTab,
-              options: [
-                .init(value: .usage, title: model.L("用量", "Usage")),
-                .init(value: .feed, title: model.L("命令流", "Commands")),
-                .init(value: .hostMCP, title: model.L("宿主机 MCP", "Host MCP")),
-                .init(
-                  value: .diagnostics,
-                  title: errorCount > 0
-                    ? model.L("诊断 \(errorCount)", "Diagnostics \(errorCount)")
-                    : model.L("诊断", "Diagnostics")
-                ),
-              ],
-              horizontalPadding: 0
-            )
 
             Group {
               if model.monitorTab == .hostMCP {

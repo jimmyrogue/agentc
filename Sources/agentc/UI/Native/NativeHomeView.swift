@@ -40,15 +40,16 @@
 
     var body: some View {
       NativePageScaffold(
-        title: model.L("项目", "Projects"),
-        countText: "\(allWorkspaces.count)",
+        title: "",
         trailing: {
           HStack(spacing: 8) {
             NativeSearchField(
               placeholder: model.L("搜索项目", "Search projects"),
               text: $model.workspaceSearchQuery
             )
-            .frame(width: 164)
+            .frame(width: 200)
+
+            Spacer(minLength: 8)
 
             Button {
               Task { await model.pickAndAddWorkspace() }

@@ -25,6 +25,15 @@
     var id: String { rawValue }
   }
 
+  enum NativeExtensionsTab: String, CaseIterable, Identifiable, Hashable {
+    case overview
+    case translator
+    case privacy
+    case statusLine
+    case notifications
+    var id: String { rawValue }
+  }
+
   enum NativeMonitorTab: String, CaseIterable, Identifiable, Hashable {
     case usage
     case feed
@@ -188,6 +197,9 @@
     }
 
     var agentsTab: NativeAgentsTab = .agents
+    var extensionsTab: NativeExtensionsTab = .overview
+    var extensionsWindow: String = "24h"
+    var extensionsStats: ClaudeExtensionStatsSnapshot = .empty
 
     var hostMCPTab: NativeHostMCPTab = .overview {
       didSet {
@@ -269,6 +281,8 @@
     var translatorTestResult: TranslatorConnectivityResult?
     var isTestingTranslator = false
     var translatorPluginAvailable: Bool = TranslatorPluginManager.resolvePluginDirectory() != nil
+    var extensionsConfig: ClaudeExtensionsConfig = ClaudeExtensionsStore.load()
+    var statusLineScriptAvailable: Bool = ClaudeStatusLineManager.resolveScriptDirectory() != nil
     var personaDetection: PersonaDetectionResult?
     var activeProfileIdentity: ProfileIdentity?
     var monitorData: MonitorResponse?
@@ -484,6 +498,13 @@
     }
 
     func openTranslator() {
+      openExtensions(nil)
+    }
+
+    func openExtensions(_ tab: NativeExtensionsTab? = nil) {
+      if let tab {
+        extensionsTab = tab
+      }
       reloadTranslatorConfig()
       route = .translator
     }
@@ -491,6 +512,64 @@
     func reloadTranslatorConfig() {
       translatorConfig = TranslatorStore.load()
       translatorPluginAvailable = TranslatorPluginManager.resolvePluginDirectory() != nil
+      extensionsConfig = ClaudeExtensionsStore.load()
+      statusLineScriptAvailable = ClaudeStatusLineManager.resolveScriptDirectory() != nil
+      refreshExtensionsStats()
+    }
+
+    func refreshExtensionsStats() {
+      let window = extensionsWindow
+      Task.detached(priority: .utility) {
+        let snap = ClaudeExtensionActivityStore.shared.snapshot(window: window)
+        await MainActor.run {
+          if self.extensionsWindow == window {
+            self.extensionsStats = snap
+          }
+        }
+      }
+    }
+
+    func clearExtensionsActivity() {
+      ClaudeExtensionActivityStore.shared.clear()
+      extensionsStats = ClaudeExtensionActivityStore.shared.snapshot(window: extensionsWindow)
+      showToast(L("已清空扩展活动记录", "Cleared extension activity logs"))
+    }
+
+    func saveExtensionsConfig(_ config: ClaudeExtensionsConfig, showToast: Bool = true) {
+      let normalized = config.normalized()
+      do {
+        try ClaudeExtensionsStore.save(normalized)
+        extensionsConfig = ClaudeExtensionsStore.load()
+        if showToast {
+          self.showToast(L("扩展配置已保存", "Extension settings saved"))
+        }
+      } catch {
+        self.showToast(
+          L("保存扩展配置失败：\(error.localizedDescription)", "Failed to save extension settings: \(error.localizedDescription)"),
+          isError: true
+        )
+      }
+    }
+
+    func sendTestExtensionNotification() {
+      let playSound = extensionsConfig.notifications.playSound
+      let title = L("agentc · Claude 通知测试", "agentc · Claude Notification Test")
+      let body = L("长任务完成或等待确认时将通过此处提醒你。", "You will be notified here when a long task finishes or needs input.")
+      Task.detached(priority: .userInitiated) {
+        ClaudeHostNotifier.send(title: title, body: body, playSound: playSound)
+        ClaudeExtensionActivityStore.shared.record(
+          ClaudeExtensionActivityRecord(
+            kind: .notification,
+            ok: true,
+            workspaceName: "Test",
+            summary: body
+          )
+        )
+        await MainActor.run {
+          self.refreshExtensionsStats()
+        }
+      }
+      showToast(L("已发送测试通知", "Test notification sent"))
     }
 
     func saveTranslatorConfig(_ config: TranslatorConfig, showToast: Bool = true) {
@@ -864,6 +943,9 @@
       self.proxyStatus = svc.getProxyStatus()
       self.translatorConfig = TranslatorStore.load()
       self.translatorPluginAvailable = TranslatorPluginManager.resolvePluginDirectory() != nil
+      self.extensionsConfig = ClaudeExtensionsStore.load()
+      self.statusLineScriptAvailable = ClaudeStatusLineManager.resolveScriptDirectory() != nil
+      self.refreshExtensionsStats()
       self.cliStatus = svc.getCLIInstallStatus()
       self.launchAtLogin = svc.getLaunchAtLoginStatus()
       self.projectCache.removeAll()

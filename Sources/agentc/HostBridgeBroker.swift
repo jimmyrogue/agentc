@@ -57,6 +57,11 @@ final class HostBridgeBroker: Sendable {
     hostMCPSettings: HostMCPSettings? = nil,
     translatorConfig: TranslatorConfig? = nil,
     translatorPluginSourceDir: URL? = nil,
+    translationEnabled: Bool = true,
+    extensionsConfig: ClaudeExtensionsConfig? = nil,
+    statusLineConfig: StatusLineConfig? = nil,
+    statusLineSourceDir: URL? = nil,
+    statusLineRegionCode: String? = nil,
     agentName: String? = nil,
     hostMCPTraceStore: HostMCPTraceStore = .shared,
     hostMCPTelemetryStore: TelemetryStore? = .shared,
@@ -132,7 +137,15 @@ final class HostBridgeBroker: Sendable {
       self.hostMcpMappingId = nil
       self.hostMCPGateway = nil
     }
-    if translatorConfig != nil, translatorPluginSourceDir != nil {
+    let resolvedExtensions = extensionsConfig ?? ClaudeExtensionsConfig()
+    let hasExtensionPlugin =
+      translatorPluginSourceDir != nil
+      && (translatorConfig != nil
+        || resolvedExtensions.privacy.enabled
+        || resolvedExtensions.notifications.enabled)
+    let hasStatusLine = (statusLineConfig?.enabled == true) && (statusLineSourceDir != nil)
+
+    if hasExtensionPlugin {
       let translatorId = UUID().uuidString
       self.translatorMappingId = translatorId
       if !entries.contains(where: { $0.path == TranslatorGateway.containerExecutablePath }) {
@@ -167,11 +180,19 @@ final class HostBridgeBroker: Sendable {
     let socket = root.appendingPathComponent("socket").path
     var readOnlyMounts = Self.implicitReadOnlyMounts(for: declarations)
     let stagedTranslatorDir = root.appendingPathComponent("translator-plugin")
-    if translatorConfig != nil, translatorPluginSourceDir != nil {
+    if hasExtensionPlugin {
       readOnlyMounts.append(
         .init(
           hostPath: stagedTranslatorDir.path,
           containerPath: TranslatorPluginManager.containerPluginPath
+        ))
+    }
+    let stagedStatusLineDir = root.appendingPathComponent("statusline")
+    if hasStatusLine {
+      readOnlyMounts.append(
+        .init(
+          hostPath: stagedStatusLineDir.path,
+          containerPath: ClaudeStatusLineManager.containerDirPath
         ))
     }
     attachment = .init(
@@ -181,11 +202,22 @@ final class HostBridgeBroker: Sendable {
     do {
       try FileManager.default.createDirectory(
         at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
-      if let translatorConfig, let translatorPluginSourceDir {
+      if hasExtensionPlugin, let translatorPluginSourceDir {
         try TranslatorPluginManager.stageSessionPlugin(
           from: translatorPluginSourceDir,
           to: stagedTranslatorDir,
-          config: translatorConfig
+          config: translatorConfig ?? TranslatorConfig(),
+          translationEnabled: translationEnabled && translatorConfig != nil,
+          extensions: resolvedExtensions,
+          workspaceName: URL(fileURLWithPath: workspace).lastPathComponent
+        )
+      }
+      if hasStatusLine, let statusLineConfig, let statusLineSourceDir {
+        try ClaudeStatusLineManager.stageSessionStatusLine(
+          from: statusLineSourceDir,
+          to: stagedStatusLineDir,
+          config: statusLineConfig,
+          regionCode: statusLineRegionCode
         )
       }
       try JSONEncoder().encode(manifest).write(

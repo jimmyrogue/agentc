@@ -1,6 +1,13 @@
 // Auto-generated / overridden per-session by agentc on container launch.
-// Contains only non-sensitive language, display, and bridge settings; API keys remain on macOS.
+// Contains only non-sensitive settings; API keys and masked words stay strictly on macOS.
 export interface AgentcTranslatorRuntimeConfig {
+  translationEnabled?: boolean
+  privacyEnabled?: boolean
+  notificationsEnabled?: boolean
+  notifyOnTurnComplete?: boolean
+  notifyMinDurationSeconds?: number
+  notifyOnQuestion?: boolean
+  workspaceName?: string
   backend?: "host-bridge" | "api"
   bridgePath?: string
   modelLabel?: string
@@ -14,6 +21,13 @@ export interface AgentcTranslatorRuntimeConfig {
 }
 
 export const AGENTC_RUNTIME_CONFIG: AgentcTranslatorRuntimeConfig = {
+  translationEnabled: true,
+  privacyEnabled: false,
+  notificationsEnabled: false,
+  notifyOnTurnComplete: true,
+  notifyMinDurationSeconds: 15,
+  notifyOnQuestion: true,
+  workspaceName: "",
   backend: "host-bridge",
   bridgePath: "/usr/local/bin/agentc-translator",
   modelLabel: "Host Translator",

@@ -23,6 +23,8 @@ import { beginFinalStep, beginFinalSubmission, clearFinalOutput, completeFinalOu
 import type { FinalOutputState, FinalStep } from "./final-output"
 import { queuedInput } from "./queued-input"
 import { bilingualInputEcho, clearInputEcho, createInputEchoState, recordInputEcho } from "./input-echo"
+import { AGENTC_RUNTIME_CONFIG } from "./agentc-runtime-config"
+import { clearRedactionState, createRedactionState, extractRedactedTokens, notifyHost, redactViaHostBridge, restoreRedactedText } from "./agentc-extensions"
 
 export { LANGUAGES, languageCode, translationPrompt } from "./languages"
 export { protectText, restoreText } from "./protected-text"
@@ -35,6 +37,12 @@ export { envToken, translatedText } from "./translation-client"
 
 export function register(on: On, rawOptions: PluginOptions) {
   const options = mergeAgentcRuntimeOptions(rawOptions)
+  const translationEnabled = AGENTC_RUNTIME_CONFIG.translationEnabled !== false
+  const privacyEnabled = AGENTC_RUNTIME_CONFIG.privacyEnabled === true
+  const notificationsEnabled = AGENTC_RUNTIME_CONFIG.notificationsEnabled === true
+  const notifyOnTurnComplete = AGENTC_RUNTIME_CONFIG.notifyOnTurnComplete !== false
+  const notifyMinSeconds = typeof AGENTC_RUNTIME_CONFIG.notifyMinDurationSeconds === "number" ? AGENTC_RUNTIME_CONFIG.notifyMinDurationSeconds : 15
+  const notifyOnQuestion = AGENTC_RUNTIME_CONFIG.notifyOnQuestion !== false
   const useCodex = options.backend === "codex-cli"
   const useHostBridge = options.backend === "host-bridge" || !options.backend
   const languages = languageSettings(options)
@@ -45,6 +53,8 @@ export function register(on: On, rawOptions: PluginOptions) {
   const finalOutput = createFinalOutputState()
   const interruptedDrains = new Set<string>()
   const inputEcho = createInputEchoState()
+  const redaction = createRedactionState()
+  const turnStartTimes = new Map<string, number>()
 
   on("command.run", { command: /^(?:plugin|config)$/ }, async ($, e, next) => {
     const target = configurationTarget(e.command, e.args, $.plugin.name)
@@ -60,12 +70,14 @@ export function register(on: On, rawOptions: PluginOptions) {
     clearInputEcho(inputEcho)
     clearDisplay(display)
     clearFinalOutput(finalOutput)
+    clearRedactionState(redaction)
+    turnStartTimes.clear()
     feedback.interactive = e.isInteractive
     if (!e.isInteractive && feedback.current) clearFeedback($, feedback)
     const result = await next(e)
     // Native resume may mount history before raising session.start. Replace
     // those pre-clear button closures with current entries after the reset.
-    if (manualDisplay(options) && e.isInteractive) {
+    if (translationEnabled && manualDisplay(options) && e.isInteractive) {
       try { $.ui.invalidate("ui.render") } catch { /* A later attachment will draw its own current controls. */ }
     }
     return result
@@ -75,10 +87,13 @@ export function register(on: On, rawOptions: PluginOptions) {
     clearInputEcho(inputEcho)
     clearDisplay(display)
     clearFinalOutput(finalOutput)
+    clearRedactionState(redaction)
+    turnStartTimes.clear()
     return next(e)
   })
 
   on("session.append", { door: "response" }, async ($, e, next) => {
+    if (!translationEnabled) return next(e)
     const epoch = display.epoch
     const step = !e.agentId && finalDisplay(options) ? finalOutput.lastStep : undefined
     const stored = await next(e)
@@ -97,19 +112,38 @@ export function register(on: On, rawOptions: PluginOptions) {
     clearInputEcho(inputEcho)
     clearDisplay(display)
     clearFinalOutput(finalOutput)
+    clearRedactionState(redaction)
+    turnStartTimes.clear()
     if (feedback.current) clearFeedback($, feedback)
     await clearPreparedInputs($)
     return next(e)
   })
 
-  on("turn.start", (_, e, next) => {
-    if (finalDisplay(options) && !e.agentId) recordFinalStart(finalOutput, e.turnId)
+  on("turn.start", async ($, e, next) => {
+    if (!e.agentId) {
+      if (notificationsEnabled && notifyOnTurnComplete) {
+        try { turnStartTimes.set(e.turnId, await $.clock.now()) } catch { /* optional */ }
+      }
+      if (translationEnabled && finalDisplay(options)) recordFinalStart(finalOutput, e.turnId)
+    }
     return next(e)
   })
 
   on("turn.complete", async ($, e, next) => {
-    const step = finalDisplay(options) && !e.agentId ? finalOutput.steps.get(e.turnId) : undefined
+    const step = translationEnabled && finalDisplay(options) && !e.agentId ? finalOutput.steps.get(e.turnId) : undefined
+    const startedAt = !e.agentId ? turnStartTimes.get(e.turnId) : undefined
+    if (!e.agentId) turnStartTimes.delete(e.turnId)
     const result = await next(e)
+    if (!e.agentId && notificationsEnabled && notifyOnTurnComplete && !next.signal.aborted) {
+      let elapsedSeconds = 0
+      if (startedAt !== undefined) {
+        try { elapsedSeconds = Math.max(0, Math.round((await $.clock.now() - startedAt) / 1000)) } catch { /* optional */ }
+      }
+      if (elapsedSeconds >= notifyMinSeconds) {
+        const detail = elapsedSeconds > 0 ? `本轮任务已完成（耗时 ${elapsedSeconds}s）` : "本轮任务已完成"
+        notifyHost($, { kind: "turn-complete", body: detail, durationSeconds: elapsedSeconds })
+      }
+    }
     if (!step || !feedback.interactive || next.signal.aborted) return result
     // Observe completion before an asynchronous queue read, allowing a failed
     // concurrent submission to release this same candidate without a race.
@@ -119,6 +153,7 @@ export function register(on: On, rawOptions: PluginOptions) {
   })
 
   on("session.append", { door: "prompt" }, async ($, e, next) => {
+    if (!translationEnabled && !privacyEnabled) return next(e)
     if (e.origin.kind !== "composer" || e.agentId || e.message.type !== "user" || e.message.isMeta) return next(e)
     const echoEpoch = inputEcho.epoch
     const texts = e.message.content.flatMap(block => block.type === "text" && typeof block.text === "string" ? [block.text] : [])
@@ -131,6 +166,7 @@ export function register(on: On, rawOptions: PluginOptions) {
     try { prepared = await takePreparedInput($, [...unique, joined], e.uuid) }
     catch { /* A state failure must not forward untranslated source text. */ }
     if (!prepared) {
+      if (!translationEnabled) return next(e)
       try {
         const current = await startFeedback($, feedback, "input", languages.input, code, next.signal)
         await finishFeedback($, feedback, current, false, "无法匹配输入正文，原文未发送。请重新提交；若持续出现，请重启会话。")
@@ -162,6 +198,7 @@ export function register(on: On, rawOptions: PluginOptions) {
   })
 
   on("session.append", { door: "delivery" }, async ($, e, next) => {
+    if (!translationEnabled && !privacyEnabled) return next(e)
     if (e.origin.kind !== "composer" || e.agentId || e.message.type !== "attachment" || e.message.name !== "queued_command" || e.message.isMeta) return next(e)
     const echoEpoch = inputEcho.epoch
     const frames = e.message.content.flatMap((block, index) => {
@@ -180,6 +217,7 @@ export function register(on: On, rawOptions: PluginOptions) {
       catch { /* Unknown handoff state must not expose the untranslated body. */ }
     }
     if (!prepared) {
+      if (!translationEnabled) return next(e)
       try {
         const current = await startFeedback($, feedback, "input", languages.input, code, next.signal)
         await finishFeedback($, feedback, current, false, "无法匹配追问正文，原文未发送。请重新提交；若持续出现，请重启会话。")
@@ -215,11 +253,19 @@ export function register(on: On, rawOptions: PluginOptions) {
 
   on("ui.render", { component: "UserMessage" }, (_, e, next) => {
     if (e.props.origin.kind !== "composer") return next(e)
-    const text = bilingualInputEcho(inputEcho, e.requestId, e.props.text)
-    return text === undefined ? next(e) : next({ ...e, props: { ...e.props, text } })
+    let text: string | undefined
+    if (translationEnabled) {
+      text = bilingualInputEcho(inputEcho, e.requestId, e.props.text)
+    }
+    const candidate = text ?? e.props.text
+    const restored = privacyEnabled ? restoreRedactedText(candidate, redaction) : candidate
+    return restored === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text: restored } })
   })
 
-  on("tool.call", { tool: "AskUserQuestion" }, async (_, e, next) => {
+  on("tool.call", { tool: "AskUserQuestion" }, async ($, e, next) => {
+    if (notificationsEnabled && notifyOnQuestion) {
+      notifyHost($, { kind: "question", body: "Claude 正在等待你的选择确认" })
+    }
     const epoch = display.epoch
     const close = () => closeQuestionDisplay(display, e.tool_use_id, epoch)
     if (next.signal.aborted) close()
@@ -232,7 +278,7 @@ export function register(on: On, rawOptions: PluginOptions) {
   })
 
   on("ui.render", { component: "AskUserQuestion" }, async ($, e, next) => {
-    if (e.props.tool !== "AskUserQuestion" || languages.reply === languages.output || display.closedQuestions.has(e.requestId)) return next(e)
+    if (!translationEnabled || e.props.tool !== "AskUserQuestion" || languages.reply === languages.output || display.closedQuestions.has(e.requestId)) return next(e)
     const source = questionSource(e.props.questions)
     if (source === undefined || !displaySourceAllowed(source)) return next(e)
     feedback.interactive = true
@@ -262,7 +308,15 @@ export function register(on: On, rawOptions: PluginOptions) {
   })
 
   on("ui.render", { component: "AssistantMessage" }, async ($, e, next) => {
-    if (!displayOnly(options) || languages.reply === languages.output) return next(e)
+    const restoreForDisplay = (value: string) => privacyEnabled ? restoreRedactedText(value, redaction) : value
+    if (!translationEnabled) {
+      const restored = restoreForDisplay(e.props.text)
+      return restored === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text: restored } })
+    }
+    if (!displayOnly(options) || languages.reply === languages.output) {
+      const restored = restoreForDisplay(e.props.text)
+      return restored === e.props.text ? next(e) : next({ ...e, props: { ...e.props, text: restored } })
+    }
     const manual = manualDisplay(options)
     if (!manual && !assistantDisplayAllowed(display, e.surface, e.requestId, Boolean(e.props.isSummary), languages.output)) return next(e)
     if (!e.props.text.trim() || (displaySourceAllowed(e.props.text) && (incompleteCode(e.props.text) || displayCodeOnly(e.props.text)))) {
@@ -280,7 +334,8 @@ export function register(on: On, rawOptions: PluginOptions) {
     }
     const classic = e.surface === "terminal" && e.viewport?.isFullscreen === false
     if (entry?.phase === "ready" && entry.translated !== undefined) {
-      const response = showingDisplayTranslation(entry) ? { ...e, props: { ...e.props, text: entry.translated } } : e
+      const shownText = showingDisplayTranslation(entry) ? restoreForDisplay(entry.translated) : restoreForDisplay(e.props.text)
+      const response = shownText === e.props.text ? e : { ...e, props: { ...e.props, text: shownText } }
       if (classic || !canToggleDisplay(entry)) return next(response)
       const { Box, Button } = $.ui.resolve(e)
       const toggle = Button({ key: "toggle-output-view", label: displayToggleLabel(languages.output, entry),
@@ -378,6 +433,7 @@ export function register(on: On, rawOptions: PluginOptions) {
   })
 
   on("prompt.submit", async ($, e, next) => {
+    if (!translationEnabled && !privacyEnabled) return next(e)
     if (e.origin.kind === "composer") {
       feedback.interactive = true
       clearFeedback($, feedback)
@@ -390,7 +446,37 @@ export function register(on: On, rawOptions: PluginOptions) {
     ) return next(e)
 
     const leadingTag = /^[A-Z][A-Z0-9_-]{2,}:[ \t]*/.exec(e.text)?.[0] ?? ""
-    const source = e.text.slice(leadingTag.length)
+    const rawSource = e.text.slice(leadingTag.length)
+
+    // Privacy redaction runs first (reversible placeholders stay out of both translator API and Claude).
+    let source = rawSource
+    let redactedCount = 0
+    if (privacyEnabled) {
+      const redacted = await redactViaHostBridge($, redaction, rawSource, next.signal)
+      if (next.signal.aborted) return { drop: "Prompt submission cancelled." }
+      source = redacted.text
+      redactedCount = redacted.count
+    }
+
+    // Privacy-only mode (translation disabled): forward redacted text silently if anything matched.
+    if (!translationEnabled) {
+      if (redactedCount === 0) return next(e)
+      const finalRedacted = leadingTag + source
+      let preparedId: number | undefined
+      if (e.origin.kind === "composer") {
+        const prepared = await prepareInput($, e.text, finalRedacted, code, false)
+        if (prepared) preparedId = prepared.id
+      }
+      const accepted = await next({
+        ...e,
+        text: e.origin.kind === "composer" && preparedId !== undefined ? e.text : finalRedacted,
+      })
+      if (accepted.drop && preparedId !== undefined) {
+        try { await discardPreparedInput($, preparedId) } catch { /* ignore */ }
+      }
+      return accepted
+    }
+
     const queuedMedia = e.origin.kind === "composer" && Boolean(e.turnId && e.attachments?.length)
     const queuedImages = queuedMedia && e.attachments?.every(item => item.type === "image")
     const prose = queuedImages ? source.replace(IMAGE_CHIP, "") : source
@@ -413,7 +499,8 @@ export function register(on: On, rawOptions: PluginOptions) {
     let preparedId: number | undefined
     let inputAccepted = false
     const chips = translateBeforeQueue ? [...new Set(source.match(IMAGE_CHIP) ?? [])] : []
-    const protectedText = protectText(source, chips)
+    const redactedTokens = privacyEnabled ? extractRedactedTokens(source) : []
+    const protectedText = protectText(source, [...chips, ...redactedTokens])
     const questionTarget = (code === "en" || code === "fr") && isChineseSettingQuestion(source) ? code : undefined
     let errorHint = "请检查网络后重试。"
     let inputFailure: TranslationFailure | undefined
@@ -496,6 +583,7 @@ export function register(on: On, rawOptions: PluginOptions) {
   })
 
   on("turn.step", async function* ($, e, next) {
+    if (!translationEnabled) return yield* next(e)
     if (displayOnly(options)) {
       const step = finalDisplay(options) ? beginFinalStep(finalOutput, e) : undefined
       if (finalDisplay(options) && !e.agentId) cancelFinalDisplay(display)

@@ -19,6 +19,11 @@ struct TranslatorBridgeRequest: Codable, Sendable {
   let text: String?
   let maxTokens: Int?
   let stage: String?
+  let existingMap: [String: String]?
+  let title: String?
+  let body: String?
+  let kind: String?
+  let durationSeconds: Int?
 }
 
 struct TranslatorBridgeResponse: Codable, Sendable, Equatable {
@@ -30,8 +35,16 @@ struct TranslatorBridgeResponse: Codable, Sendable, Equatable {
   let status: Int?
   let message: String?
   let partialText: String?
+  let replacements: [String: String]?
+  let redactedCount: Int?
 
-  static func success(text: String, model: String, latencyMs: Int) -> TranslatorBridgeResponse {
+  static func success(
+    text: String,
+    model: String,
+    latencyMs: Int,
+    replacements: [String: String]? = nil,
+    redactedCount: Int? = nil
+  ) -> TranslatorBridgeResponse {
     .init(
       ok: true,
       text: text,
@@ -40,7 +53,9 @@ struct TranslatorBridgeResponse: Codable, Sendable, Equatable {
       errorKind: nil,
       status: nil,
       message: nil,
-      partialText: nil
+      partialText: nil,
+      replacements: replacements,
+      redactedCount: redactedCount
     )
   }
 
@@ -59,7 +74,9 @@ struct TranslatorBridgeResponse: Codable, Sendable, Equatable {
       errorKind: kind,
       status: status,
       message: message,
-      partialText: partialText
+      partialText: partialText,
+      replacements: nil,
+      redactedCount: nil
     )
   }
 }
@@ -84,6 +101,8 @@ final class TranslatorGateway: Sendable {
   private static let maxRequestBytes = 1024 * 1024
 
   private let configURL: URL
+  private let extensionsConfigURL: URL
+  private let activityStore: ClaudeExtensionActivityStore
   private let sessionId: String?
   private let workspacePath: String?
   private let profile: String?
@@ -91,12 +110,16 @@ final class TranslatorGateway: Sendable {
 
   init(
     configURL: URL = TranslatorStore.defaultConfigURL,
+    extensionsConfigURL: URL = ClaudeExtensionsStore.defaultConfigURL,
+    activityStore: ClaudeExtensionActivityStore = .shared,
     sessionId: String? = nil,
     workspacePath: String? = nil,
     profile: String? = nil,
     urlSession: URLSession? = nil
   ) {
     self.configURL = configURL
+    self.extensionsConfigURL = extensionsConfigURL
+    self.activityStore = activityStore
     self.sessionId = sessionId
     self.workspacePath = workspacePath
     self.profile = profile
@@ -117,24 +140,127 @@ final class TranslatorGateway: Sendable {
     }
 
     let action = req.action ?? "translate"
-    guard action == "translate" else {
+    switch action {
+    case "translate":
+      let config = TranslatorStore.load(from: configURL)
+      let systemPrompt = req.systemPrompt ?? ""
+      let text = req.text ?? ""
+      let maxTokens = min(max(req.maxTokens ?? 1024, 64), 8192)
+      let stage = req.stage ?? "translate"
+
+      let result = await performTranslation(
+        config: config,
+        systemPrompt: systemPrompt,
+        text: text,
+        maxTokens: maxTokens
+      )
+      recordTelemetry(stage: stage, config: config, result: result)
+      let wsName = workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
+      let isInput = stage.lowercased().contains("input") || stage.lowercased().contains("prompt")
+      let lat = result.latencyMs
+      let outLen = result.text?.count ?? 0
+      activityStore.record(
+        ClaudeExtensionActivityRecord(
+          kind: isInput ? .translateInput : .translateOutput,
+          ok: result.ok,
+          workspaceName: wsName,
+          profile: profile,
+          model: result.model ?? config.model,
+          latencyMs: lat,
+          inputChars: text.count,
+          outputChars: outLen,
+          summary: result.ok
+            ? "\(result.model ?? config.model) · \(text.count)→\(outLen) chars"
+            : "\(config.model) · \(result.errorKind ?? "error")",
+          errorMessage: result.ok ? nil : result.message
+        )
+      )
+      return result
+
+    case "redact":
+      let startedAt = Date()
+      let extCfg = ClaudeExtensionsStore.load(from: extensionsConfigURL)
+      let result = PrivacyRedactor.redact(
+        req.text ?? "",
+        config: extCfg.privacy,
+        existingMap: req.existingMap ?? [:]
+      )
+      let latencyMs = max(0, Int(Date().timeIntervalSince(startedAt) * 1000))
+      if result.count > 0 {
+        let wsName = workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
+        var categories: [String] = []
+        for token in result.replacements.keys {
+          if token.hasPrefix("__REDACTED_SECRET_") {
+            categories.append("SECRET")
+          } else if token.hasPrefix("__REDACTED_PII_") {
+            categories.append("PII")
+          } else if token.hasPrefix("__REDACTED_WORD_") {
+            categories.append("WORD")
+          }
+        }
+        let uniqueCats = Array(Set(categories)).sorted()
+        activityStore.record(
+          ClaudeExtensionActivityRecord(
+            kind: .privacyRedact,
+            ok: true,
+            workspaceName: wsName,
+            profile: profile,
+            latencyMs: latencyMs,
+            redactedCount: result.count,
+            redactedCategories: categories,
+            summary: "\(result.count) masked (\(uniqueCats.joined(separator: ", ")))"
+          )
+        )
+      }
+      return .success(
+        text: result.text,
+        model: "privacy-redactor",
+        latencyMs: latencyMs,
+        replacements: result.replacements,
+        redactedCount: result.count
+      )
+
+    case "notify":
+      let extCfg = ClaudeExtensionsStore.load(from: extensionsConfigURL).notifications
+      guard extCfg.enabled else {
+        return .success(text: "disabled", model: "notifier", latencyMs: 0)
+      }
+      let kind = req.kind ?? "turn-complete"
+      if kind == "turn-complete" {
+        guard extCfg.notifyOnTurnComplete else {
+          return .success(text: "skipped", model: "notifier", latencyMs: 0)
+        }
+        let elapsed = req.durationSeconds ?? 0
+        guard elapsed >= extCfg.minDurationSeconds else {
+          return .success(text: "below-threshold", model: "notifier", latencyMs: 0)
+        }
+      } else if kind == "question" {
+        guard extCfg.notifyOnQuestion else {
+          return .success(text: "skipped", model: "notifier", latencyMs: 0)
+        }
+      }
+      let wsName = workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Claude Code"
+      let title = req.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        ? req.title!
+        : "agentc · \(wsName)"
+      let body = req.body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        ? req.body!
+        : (kind == "question" ? "等待你的选择确认" : "本轮任务已完成")
+      ClaudeHostNotifier.send(title: title, body: body, playSound: extCfg.playSound)
+      activityStore.record(
+        ClaudeExtensionActivityRecord(
+          kind: .notification,
+          ok: true,
+          workspaceName: wsName,
+          profile: profile,
+          summary: kind == "question" ? "AskUserQuestion · \(body)" : body
+        )
+      )
+      return .success(text: "sent", model: "notifier", latencyMs: 0)
+
+    default:
       return .failure(kind: "api-request", message: "Unsupported translator action: \(action)")
     }
-
-    let config = TranslatorStore.load(from: configURL)
-    let systemPrompt = req.systemPrompt ?? ""
-    let text = req.text ?? ""
-    let maxTokens = min(max(req.maxTokens ?? 1024, 64), 8192)
-    let stage = req.stage ?? "translate"
-
-    let result = await performTranslation(
-      config: config,
-      systemPrompt: systemPrompt,
-      text: text,
-      maxTokens: maxTokens
-    )
-    recordTelemetry(stage: stage, config: config, result: result)
-    return result
   }
 
   /// Sends a short Chinese -> English probe to verify endpoint, model, and API key.

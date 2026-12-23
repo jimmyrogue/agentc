@@ -330,37 +330,72 @@ enum SessionRunner {
     let globalTranslatorConfig = TranslatorStore.load()
     let translatorRequested =
       projectSettings?.agent?.translatorEnabled ?? globalTranslatorConfig.enabled
+    let extensionsConfig = ClaudeExtensionsStore.load()
+    let isClaudeEligible =
+      entrypoint == nil
+      && primaryAgent == "claude"
+      && bootstrapSupportsHostBridge
+      && projectSettings?.agent?.respectImageEntrypoint != true
+      && !options.respectImageEntrypoint
+
+    let wantsClaudeExtensionPlugin =
+      translatorRequested
+      || extensionsConfig.privacy.enabled
+      || extensionsConfig.notifications.enabled
+
     let translatorPluginSourceDir: URL?
     let activeTranslatorConfig: TranslatorConfig?
-    if translatorRequested,
-      entrypoint == nil,
-      primaryAgent == "claude",
-      bootstrapSupportsHostBridge,
-      projectSettings?.agent?.respectImageEntrypoint != true,
-      !options.respectImageEntrypoint
-    {
+    let activeExtensionPlugin: Bool
+    if wantsClaudeExtensionPlugin, isClaudeEligible {
       if let pluginDir = TranslatorPluginManager.resolvePluginDirectory() {
         translatorPluginSourceDir = pluginDir
-        activeTranslatorConfig = globalTranslatorConfig
-        if !globalTranslatorConfig.isConfigured {
+        activeTranslatorConfig = translatorRequested ? globalTranslatorConfig : nil
+        activeExtensionPlugin = true
+        if translatorRequested && !globalTranslatorConfig.isConfigured {
           logger.warning(
-            "Built-in translator is enabled, but API endpoint/model/key is incomplete. Configure it in agentc.app → Translator."
+            "Built-in translator is enabled, but API endpoint/model/key is incomplete. Configure it in agentc.app → Claude Extensions."
           )
         }
       } else {
         translatorPluginSourceDir = nil
         activeTranslatorConfig = nil
+        activeExtensionPlugin = false
         logger.warning(
-          "Built-in translator is enabled, but bundled plugin resources were not found."
+          "Built-in Claude extension plugin is enabled, but bundled plugin resources were not found."
         )
       }
     } else {
       translatorPluginSourceDir = nil
       activeTranslatorConfig = nil
+      activeExtensionPlugin = false
     }
 
+    let statusLineSourceDir: URL?
+    let activeStatusLineConfig: StatusLineConfig?
+    if extensionsConfig.statusLine.enabled, isClaudeEligible {
+      if let slDir = ClaudeStatusLineManager.resolveScriptDirectory() {
+        statusLineSourceDir = slDir
+        activeStatusLineConfig = extensionsConfig.statusLine
+      } else {
+        statusLineSourceDir = nil
+        activeStatusLineConfig = nil
+        logger.warning(
+          "Built-in Claude status line is enabled, but bundled script resources were not found."
+        )
+      }
+    } else {
+      statusLineSourceDir = nil
+      activeStatusLineConfig = nil
+    }
+    let effectiveRegionCode = resolvedExitCountry ?? profileIdentity.boundCountryCode?.uppercased()
+
     var bridge: HostBridgeBroker?
-    if !hostBinaries.isEmpty || allowHostRequests || hostMCPEnabled || activeTranslatorConfig != nil {
+    if !hostBinaries.isEmpty
+      || allowHostRequests
+      || hostMCPEnabled
+      || activeExtensionPlugin
+      || activeStatusLineConfig != nil
+    {
       guard bootstrapSupportsHostBridge else {
         throw BridgeError(
           "Host binaries require a host-bridge-v1 capable agentc-bootstrap. Update the installed "
@@ -395,20 +430,41 @@ enum SessionRunner {
         hostMCPSettings: hostMCPEnabled ? hostMCPSettings : nil,
         translatorConfig: activeTranslatorConfig,
         translatorPluginSourceDir: translatorPluginSourceDir,
+        translationEnabled: translatorRequested,
+        extensionsConfig: extensionsConfig,
+        statusLineConfig: activeStatusLineConfig,
+        statusLineSourceDir: statusLineSourceDir,
+        statusLineRegionCode: effectiveRegionCode,
         agentName: primaryAgent
       )
       isolationConfig.hostBridge = bridge?.attachment
     }
-    if activeTranslatorConfig != nil {
+    if activeExtensionPlugin {
       isolationConfig.arguments = TranslatorPluginManager.injectPluginArguments(
         into: isolationConfig.arguments)
-      logger.info(
-        "Enabled built-in Claude Code translator plugin (trigger=\(activeTranslatorConfig!.outputTrigger), mode=\(activeTranslatorConfig!.outputMode))"
-      )
+      var features: [String] = []
+      if activeTranslatorConfig != nil {
+        features.append(
+          "translator(trigger=\(activeTranslatorConfig!.outputTrigger), mode=\(activeTranslatorConfig!.outputMode))"
+        )
+      }
+      if extensionsConfig.privacy.enabled {
+        features.append("privacy")
+      }
+      if extensionsConfig.notifications.enabled {
+        features.append("notifications")
+      }
+      logger.info("Enabled built-in Claude Code extensions: \(features.joined(separator: ", "))")
     }
     defer { bridge?.stop() }
 
     try? ClaudeMCPInjector.sync(profileHomeDir: profileHomeDir, enabled: hostMCPEnabled)
+    if entrypoint == nil && primaryAgent == "claude" {
+      try? ClaudeStatusLineManager.syncSettings(
+        profileHomeDir: profileHomeDir,
+        enabled: activeStatusLineConfig != nil
+      )
+    }
 
     if hostMCPEnabled || !hostBinaries.isEmpty {
       let permReport = HostMCPPermissionChecker.inspect(
