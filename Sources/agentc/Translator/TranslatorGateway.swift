@@ -18,6 +18,7 @@ struct TranslatorBridgeRequest: Codable, Sendable {
   let systemPrompt: String?
   let text: String?
   let maxTokens: Int?
+  let timeoutMs: Int?
   let stage: String?
   let existingMap: [String: String]?
   let title: String?
@@ -152,7 +153,8 @@ final class TranslatorGateway: Sendable {
         config: config,
         systemPrompt: systemPrompt,
         text: text,
-        maxTokens: maxTokens
+        maxTokens: maxTokens,
+        timeoutMs: req.timeoutMs
       )
       recordTelemetry(stage: stage, config: config, result: result)
       let wsName = workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -316,7 +318,8 @@ final class TranslatorGateway: Sendable {
     config rawConfig: TranslatorConfig,
     systemPrompt: String,
     text: String,
-    maxTokens: Int
+    maxTokens: Int,
+    timeoutSecondsOverride: TimeInterval? = nil
   ) -> RequestBuildResult {
     let config = rawConfig.normalized()
     guard let url = URL(string: config.apiUrl),
@@ -366,9 +369,12 @@ final class TranslatorGateway: Sendable {
         .failure(kind: "api-request", message: "Failed to encode translation request JSON."))
     }
 
+    let effectiveTimeout =
+      timeoutSecondsOverride.map { min(TimeInterval(config.timeoutSeconds), max(1.0, $0)) }
+      ?? TimeInterval(config.timeoutSeconds)
     var request = URLRequest(url: url)
     request.httpMethod = "POST"
-    request.timeoutInterval = TimeInterval(config.timeoutSeconds)
+    request.timeoutInterval = effectiveTimeout
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     if !config.apiKey.isEmpty {
       request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
@@ -472,15 +478,27 @@ final class TranslatorGateway: Sendable {
     config rawConfig: TranslatorConfig,
     systemPrompt: String,
     text: String,
-    maxTokens: Int
+    maxTokens: Int,
+    timeoutMs: Int? = nil
   ) async -> TranslatorBridgeResponse {
     let startedAt = Date()
     let config = rawConfig.normalized()
+    let timeoutOverride: TimeInterval? = timeoutMs.flatMap { ms in
+      guard ms > 0 else { return nil }
+      return max(1.0, Double(ms) / 1000.0)
+    }
+    let effectiveTimeoutSeconds = Int(
+      ceil(
+        timeoutOverride.map { min(TimeInterval(config.timeoutSeconds), $0) }
+          ?? TimeInterval(config.timeoutSeconds)
+      )
+    )
     let requestResult = Self.buildURLRequest(
       config: config,
       systemPrompt: systemPrompt,
       text: text,
-      maxTokens: maxTokens
+      maxTokens: maxTokens,
+      timeoutSecondsOverride: timeoutOverride
     )
     let request: URLRequest
     switch requestResult {
@@ -517,7 +535,7 @@ final class TranslatorGateway: Sendable {
       if urlErr.code == .timedOut {
         return .failure(
           kind: "timeout",
-          message: "Translation request timed out after \(config.timeoutSeconds)s.",
+          message: "Translation request timed out after \(effectiveTimeoutSeconds)s.",
           latencyMs: latencyMs
         )
       }

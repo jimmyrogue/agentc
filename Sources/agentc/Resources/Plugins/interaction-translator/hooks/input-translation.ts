@@ -18,7 +18,7 @@ export async function translatePromptInput($: EngineInterface, options: PluginOp
   const mayRepair = !standaloneQuestion && (target === "en" || target === "fr")
   const useCodex = options.backend === "codex-cli"
   const startedAt = useCodex && mayRepair ? await diagnosticTime($) : undefined
-  const result = await translateProtectedText($, options, configuration, prompt, protectedText, MAX_INPUT_TOKENS, signal, direction)
+  const result = await translateProtectedText($, options, configuration, prompt, protectedText, MAX_INPUT_TOKENS, signal, direction, { stage: "input" })
   if (!mayRepair || signal.aborted || "drop" in result || !hasUntranslatedCjkInput(result.text, target)) return result
 
   let remainingMs: number | undefined
@@ -30,5 +30,5 @@ export async function translatePromptInput($: EngineInterface, options: PluginOp
     if (remainingMs <= 0) return result
   }
   const repair = `\nThe previous translation was rejected because its prose remained in Chinese or Japanese. Translate the original input into ${LANGUAGES[target].name}. Do not paraphrase in the source language. Preserve protected material and the specified output format.`
-  return translateProtectedText($, options, configuration, prompt + repair, protectedText, MAX_INPUT_TOKENS, signal, direction, { singleRequest: { remainingMs } })
+  return translateProtectedText($, options, configuration, prompt + repair, protectedText, MAX_INPUT_TOKENS, signal, direction, { singleRequest: { remainingMs }, stage: "input" })
 }

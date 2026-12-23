@@ -364,6 +364,9 @@
       #if canImport(UserNotifications)
         ClaudeHostNotifier.startGUIHost()
       #endif
+      DispatchQueue.global(qos: .utility).async {
+        ProxySidecar.cleanupOrphanedSidecars()
+      }
       setupStatusBarItem()
       installOverlayScrollerObserver()
 

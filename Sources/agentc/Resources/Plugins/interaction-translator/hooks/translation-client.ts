@@ -67,7 +67,8 @@ const segmentSchemaFiles = {
   "no-ellipsis": "translation-segments-no-ellipsis.schema.json",
 }
 export type CodexSegmentSchema = keyof typeof segmentSchemaFiles
-type CodexRequestOptions = { remainingMs?: number; segmentSchema?: CodexSegmentSchema }
+export type TranslationStage = "input" | "output" | "question"
+type CodexRequestOptions = { remainingMs?: number; segmentSchema?: CodexSegmentSchema; stage?: TranslationStage }
 
 function canRetryCodexLaunch(error: unknown, executable: string): boolean {
   // Moving the child would reinterpret an executable specified relative to its original cwd.
@@ -156,6 +157,7 @@ async function translateWithHostBridge(
   maxTokens: number,
   signal: AbortSignal,
   remainingMs?: number,
+  stage?: TranslationStage,
 ): Promise<TranslationResult> {
   if (signal.aborted) return { drop: "Translation cancelled; this text was not forwarded." }
   const bridgePath =
@@ -166,21 +168,27 @@ async function translateWithHostBridge(
     typeof options.agentc_timeout_seconds === "number" && Number.isFinite(options.agentc_timeout_seconds)
       ? Math.min(Math.max(Math.round(options.agentc_timeout_seconds), 5), 300)
       : 60
-  const timeoutMs = Math.min(
+  const budgetMs = Math.min(
     timeoutSeconds * 1000,
     typeof remainingMs === "number" && Number.isFinite(remainingMs) && remainingMs > 0 ? remainingMs : Infinity,
   )
+  // Give the host bridge process a small grace buffer beyond the HTTP timeout budget
+  // so host-side URLSession timeouts return structured `{ errorKind: "timeout" }`
+  // instead of being misrecorded as `cancelled` when the guest kills the bridge first.
+  const processTimeoutMs = budgetMs + 3000
   const payload = JSON.stringify({
     action: "translate",
     systemPrompt: prompt,
     text,
     maxTokens,
+    timeoutMs: Math.round(budgetMs),
+    ...(stage ? { stage } : {}),
   })
   let startedAt: number | undefined
   try {
     try { startedAt = await $.clock.now() } catch { /* timing optional */ }
     if (signal.aborted) return { drop: "Translation cancelled; this text was not forwarded." }
-    const result = await $.process.run([bridgePath], { stdin: payload, timeoutMs })
+    const result = await $.process.run([bridgePath], { stdin: payload, timeoutMs: processTimeoutMs })
     if (signal.aborted) return { drop: "Translation cancelled; this text was not forwarded." }
     if (result.exitCode !== 0) {
       return translationFailure({ kind: "api-request" })
@@ -238,7 +246,7 @@ async function translateWithHostBridge(
       try {
         const elapsed = await $.clock.now() - startedAt
         if (signal.aborted) return { drop: "Translation cancelled; this text was not forwarded." }
-        if (elapsed >= timeoutMs) return translationFailure({ kind: "timeout", seconds: timeoutSeconds })
+        if (elapsed >= budgetMs) return translationFailure({ kind: "timeout", seconds: timeoutSeconds })
       } catch { /* ignore clock error */ }
     }
     return translationFailure({ kind: "api-request" })
@@ -252,7 +260,7 @@ export async function requestTranslation($: EngineInterface, rawOptions: PluginO
   if ("drop" in resolved) return { ...resolved, drop: `[TR_CONFIG] ${resolved.drop}`, failure: { kind: "configuration" } }
   const options = resolved.value
   if (options.backend === "host-bridge" || !options.backend) {
-    return translateWithHostBridge($, options, prompt, text, maxTokens, signal, codexRequest.remainingMs)
+    return translateWithHostBridge($, options, prompt, text, maxTokens, signal, codexRequest.remainingMs, codexRequest.stage)
   }
   if (options.backend === "codex-cli") {
     return translateWithCodex($, options, prompt, text, signal, codexRequest)

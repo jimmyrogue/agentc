@@ -148,6 +148,40 @@ struct HostBridgeTests {
     #expect(HostCommandResolver.containerSafePath(for: "xcrun") == "/usr/local/bin/xcrun")
   }
 
+  @Test func resolverFindsAndroidAndHarmonySDKToolchains() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(
+      "agentc-sdk-resolve-\(UUID().uuidString)", isDirectory: true)
+    defer { try? fm.removeItem(at: root) }
+
+    let fakeHome = root.appendingPathComponent("home", isDirectory: true)
+    let androidTools = fakeHome.appendingPathComponent("Library/Android/sdk/platform-tools", isDirectory: true)
+    let devecoRoot = root.appendingPathComponent("deveco-sdk", isDirectory: true)
+    let hdcDir = devecoRoot.appendingPathComponent("default/openharmony/toolchains", isDirectory: true)
+    try fm.createDirectory(at: androidTools, withIntermediateDirectories: true)
+    try fm.createDirectory(at: hdcDir, withIntermediateDirectories: true)
+
+    let fakeAdb = androidTools.appendingPathComponent("fake-adb-tool")
+    let fakeHdc = hdcDir.appendingPathComponent("fake-hdc-tool")
+    for bin in [fakeAdb, fakeHdc] {
+      try Data("#!/bin/sh\nexit 0\n".utf8).write(to: bin)
+      try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
+    }
+
+    let env = [
+      "PATH": "/usr/bin:/bin",
+      "DEVECO_SDK_HOME": devecoRoot.path,
+    ]
+    #expect(
+      HostCommandResolver.resolve("fake-adb-tool", environment: env, home: fakeHome.path)
+        == fakeAdb.path
+    )
+    #expect(
+      HostCommandResolver.resolve("fake-hdc-tool", environment: env, home: fakeHome.path)
+        == fakeHdc.path
+    )
+  }
+
   @Test func onDemandRequestReusesPreconfiguredMapping() async throws {
     try await blockingIO {
       let directory = try temporaryLogDirectory()

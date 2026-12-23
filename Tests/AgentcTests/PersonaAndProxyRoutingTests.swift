@@ -264,4 +264,25 @@ struct PersonaAndProxyRoutingTests {
     )
     #expect(GitWorktreeResolver.hasAbsoluteHostGitPointer(at: absoluteWT))
   }
+
+  #if os(macOS)
+    @Test("ProxySidecar identifies only agentc-proxy mihomo arguments and reads current process argv")
+    func orphanedMihomoArgumentMatching() {
+      #expect(
+        ProxySidecar.isOrphanedAgentcMihomoArguments([
+          "/Applications/agentc.app/Contents/Resources/mihomo",
+          "-d", "/var/folders/xx/T/agentc-proxy-61F9B301-6A13-4EF3-93F1-EA209913FB69",
+          "-f", "/var/folders/xx/T/agentc-proxy-61F9B301-6A13-4EF3-93F1-EA209913FB69/config.yaml",
+        ])
+      )
+      #expect(
+        !ProxySidecar.isOrphanedAgentcMihomoArguments([
+          "/Applications/Clash Party.app/Contents/Resources/sidecar/mihomo",
+          "-d", "/Users/alice/Library/Application Support/mihomo-party/work",
+        ])
+      )
+      let selfArgs = ProxySidecar.processArguments(for: getpid())
+      #expect(selfArgs != nil && !(selfArgs ?? []).isEmpty)
+    }
+  #endif
 }

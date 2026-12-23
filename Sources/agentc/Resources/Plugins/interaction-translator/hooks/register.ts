@@ -29,7 +29,11 @@ import { clearRedactionState, createRedactionState, extractRedactedTokens, notif
 export { LANGUAGES, languageCode, translationPrompt } from "./languages"
 export { protectText, restoreText } from "./protected-text"
 
-const BYPASS = /^\s*(?:[!/#]\S*|\/(?:translate|locale)\b)/i
+// Bypass shell escapes (`!...`), memory notes (`#...`), and single-segment slash
+// commands (`/help`, `/compact`, `/plugin`, `/translate`, `/locale`), while allowing
+// multi-segment Unix file paths (e.g. `/tmp/attachments/attachment-1.mp4 ...`) to
+// go through privacy redaction and input translation normally.
+const BYPASS = /^\s*(?:[!#]\S*|\/[^/\s]*(?=\s|$))/i
 const MODEL = DEFAULT_API_MODEL
 const INPUT_UNAVAILABLE = "Input translation is unavailable. Do not act on this request or its attachments. Ask the user to retry their prompt."
 export { envToken, translatedText } from "./translation-client"
@@ -679,7 +683,7 @@ export function register(on: On, rawOptions: PluginOptions) {
       let rejected: RejectedTranslation | undefined
       try {
         const translated = await translateProtectedText($, options, configuration,
-          translationPrompt(languages.output, languages.reply, "response", protectedTextFormat(protectedText)), protectedText, 8192, next.signal, { source: languages.reply, target: languages.output })
+          translationPrompt(languages.output, languages.reply, "response", protectedTextFormat(protectedText)), protectedText, 8192, next.signal, { source: languages.reply, target: languages.output }, { stage: "output" })
         if (next.signal.aborted) return { ...result, answer: "" }
         if ("text" in translated) {
           rewritten = rewriteOutput(chunks, plan, translated.text)

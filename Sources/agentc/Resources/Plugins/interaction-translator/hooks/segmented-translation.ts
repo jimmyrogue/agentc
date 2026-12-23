@@ -5,7 +5,7 @@ import type { protectText } from "./protected-text"
 import { assembleProtectedBatch, hasEllipsis, hasTranslationStructure, minimumTranslatedProseLength, parseSegmentResponse, prepareProtectedBatch, segmentRequest, unresolvedSegments } from "./protected-segments"
 import type { ProtectedField, SegmentRejection, SegmentValidation } from "./protected-segments"
 import { requestTranslation, translationFailure } from "./translation-client"
-import type { CodexSegmentSchema, TranslationResult } from "./translation-client"
+import type { CodexSegmentSchema, TranslationResult, TranslationStage } from "./translation-client"
 import { diagnosticTime, rejectedTranslation } from "./translation-diagnostics"
 import { DEFAULT_CODEX_TIMEOUT_SECONDS } from "./configuration"
 
@@ -44,9 +44,9 @@ const REPAIR_GUIDANCE: Record<Exclude<SegmentRejection, "responseShape" | "unkno
   ellipsis: "remove added ellipses ('...', '…', '……') and preserve any ellipses already in the source. Where an inline code position is given, rephrase the fragment to read naturally with the value restored on that side. If the usual word order puts the value inside the phrase, recast the phrase to keep the value on its original side",
 }
 
-type ProtectedTranslationOptions = { includePartial?: boolean; singleRequest?: { remainingMs?: number } }
+type ProtectedTranslationOptions = { includePartial?: boolean; singleRequest?: { remainingMs?: number }; stage?: TranslationStage }
 
-export async function translateProtectedFields($: EngineInterface, options: PluginOptions, configuration: ConfigurationState, prompt: string, fields: readonly ProtectedField[], maxTokens: number, signal: AbortSignal, direction?: TranslationDirection, { includePartial = false, singleRequest }: ProtectedTranslationOptions = {}): Promise<{ texts: string[] } | Exclude<TranslationResult, { text: string }>> {
+export async function translateProtectedFields($: EngineInterface, options: PluginOptions, configuration: ConfigurationState, prompt: string, fields: readonly ProtectedField[], maxTokens: number, signal: AbortSignal, direction?: TranslationDirection, { includePartial = false, singleRequest, stage }: ProtectedTranslationOptions = {}): Promise<{ texts: string[] } | Exclude<TranslationResult, { text: string }>> {
   if (signal.aborted) return { drop: "Translation cancelled; this text was not forwarded." }
   const plan = prepareProtectedBatch(fields, direction)
   if (!plan) return translationFailure({ kind: "capacity" })
@@ -95,7 +95,7 @@ export async function translateProtectedFields($: EngineInterface, options: Plug
       : `${prompt}\nTranslate a JSON array of numbered nonempty prose spans. ${responseFormat}\n${SEGMENT_INSTRUCTIONS}${predicateExamples}${repairGuidance}`
     // Start the first request before awaiting its diagnostic clock so a
     // prioritized question cannot be overtaken by a plain assistant request.
-    const pending = requestTranslation($, options, configuration, instructions, singleSpan?.text ?? segmentRequest(plan, ids), Math.min(8192, maxTokens + ids.length * 24), signal, { remainingMs, segmentSchema: repairSchema })
+    const pending = requestTranslation($, options, configuration, instructions, singleSpan?.text ?? segmentRequest(plan, ids), Math.min(8192, maxTokens + ids.length * 24), signal, { remainingMs, segmentSchema: repairSchema, stage })
     if (started) startedAt = await started
     const result = await pending
     if ("drop" in result) return result
@@ -242,7 +242,7 @@ export function protectedTextFormat(protectedText: ReturnType<typeof protectText
 }
 
 export async function translateProtectedText($: EngineInterface, options: PluginOptions, configuration: ConfigurationState, prompt: string, protectedText: ReturnType<typeof protectText>, maxTokens: number, signal: AbortSignal, direction?: TranslationDirection, settings: ProtectedTranslationOptions = {}): Promise<TranslationResult> {
-  if (protectedTextFormat(protectedText) === "text") return requestTranslation($, options, configuration, prompt, protectedText.text, maxTokens, signal, settings.singleRequest)
+  if (protectedTextFormat(protectedText) === "text") return requestTranslation($, options, configuration, prompt, protectedText.text, maxTokens, signal, { ...settings.singleRequest, stage: settings.stage })
   const result = await translateProtectedFields($, options, configuration, prompt, [{ protectedText, field: "prose" }], maxTokens, signal, direction, settings)
   if (!("texts" in result)) return result
   return result.texts[0] === undefined ? translationFailure({ kind: "unknown" }) : { text: result.texts[0] }

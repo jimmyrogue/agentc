@@ -54,19 +54,14 @@ enum HostCommandResolver {
     return "/usr/local/bin/\(command)"
   }
 
-  static func resolve(_ nameOrPath: String) -> String? {
-    let trimmed = nameOrPath.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
-    if trimmed.hasPrefix("/") {
-      return isExecutableRegularFile(trimmed) ? trimmed : nil
-    }
-    guard !trimmed.contains("/") else { return nil }
-
+  static func defaultSearchDirectories(
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    home: String = FileManager.default.homeDirectoryForCurrentUser.path
+  ) -> [String] {
     var searchDirs: [String] = []
-    if let envPath = ProcessInfo.processInfo.environment["PATH"] {
+    if let envPath = environment["PATH"] {
       searchDirs.append(contentsOf: envPath.split(separator: ":").map(String.init))
     }
-    let home = FileManager.default.homeDirectoryForCurrentUser.path
     searchDirs.append(contentsOf: [
       "/opt/homebrew/bin",
       "/opt/homebrew/sbin",
@@ -80,6 +75,41 @@ enum HostCommandResolver {
       "\(home)/.asdf/shims",
       "\(home)/.cargo/bin",
     ])
+    // Android SDK toolchains (adb, fastboot, emulator, sdkmanager)
+    var androidRoots: [String] = []
+    for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+      if let raw = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !raw.isEmpty
+      {
+        androidRoots.append(raw)
+      }
+    }
+    androidRoots.append("\(home)/Library/Android/sdk")
+    for root in androidRoots {
+      let cleanRoot = root.hasSuffix("/") ? String(root.dropLast()) : root
+      searchDirs.append(contentsOf: [
+        "\(cleanRoot)/platform-tools",
+        "\(cleanRoot)/emulator",
+        "\(cleanRoot)/cmdline-tools/latest/bin",
+      ])
+    }
+    // HarmonyOS / OpenHarmony DevEco Studio toolchains (hdc, hvigorw, ohpm)
+    for key in ["DEVECO_SDK_HOME", "OHOS_SDK_HOME"] {
+      if let raw = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !raw.isEmpty
+      {
+        let cleanRoot = raw.hasSuffix("/") ? String(raw.dropLast()) : raw
+        searchDirs.append("\(cleanRoot)/default/openharmony/toolchains")
+        searchDirs.append("\(cleanRoot)/openharmony/toolchains")
+        searchDirs.append("\(cleanRoot)/toolchains")
+      }
+    }
+    searchDirs.append(contentsOf: [
+      "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains",
+      "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin",
+      "/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin",
+      "/Applications/DevEco-Studio.app/Contents/tools/node/bin",
+    ])
     // Check nvm Node versions (latest first) so `node`/`pnpm`/`npm` resolve even
     // when launched from a GUI app whose PATH does not include nvm.
     let nvmVersionsDir = "\(home)/.nvm/versions/node"
@@ -88,7 +118,22 @@ enum HostCommandResolver {
         searchDirs.append("\(nvmVersionsDir)/\(ver)/bin")
       }
     }
+    return searchDirs
+  }
 
+  static func resolve(
+    _ nameOrPath: String,
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    home: String = FileManager.default.homeDirectoryForCurrentUser.path
+  ) -> String? {
+    let trimmed = nameOrPath.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
+    if trimmed.hasPrefix("/") {
+      return isExecutableRegularFile(trimmed) ? trimmed : nil
+    }
+    guard !trimmed.contains("/") else { return nil }
+
+    let searchDirs = defaultSearchDirectories(environment: environment, home: home)
     var seen: Set<String> = []
     for dir in searchDirs where !dir.isEmpty && seen.insert(dir).inserted {
       let candidate = dir.hasSuffix("/") ? "\(dir)\(trimmed)" : "\(dir)/\(trimmed)"

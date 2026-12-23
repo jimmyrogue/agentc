@@ -491,6 +491,112 @@ enum XcodeCapabilityPack {
     }
   }
 
+  private static let discoverySkippedDirectoryNames: Set<String> = [
+    ".git", ".build", ".swiftpm", ".claude", "DerivedData", "node_modules", "Pods", "Carthage",
+    "build", "dist", "vendor",
+  ]
+
+  private static let discoveryBundleExtensions: Set<String> = [
+    "xcworkspace", "xcodeproj", "xcframework", "app", "bundle", "framework", "playground",
+  ]
+
+  enum XcodeContainerDiscovery: Equatable {
+    case useRoot
+    case workspace(relativePath: String, resolvedPath: String)
+    case project(relativePath: String, resolvedPath: String)
+    case ambiguous(candidates: [String])
+    case none
+  }
+
+  /// Breadth-first discovery (depth 0 -> 1 -> 2) of Xcode containers in a workspace so
+  /// monorepos with e.g. `MyApp_iOS/MyApp.xcodeproj` work when `xcode_list_schemes` is
+  /// called without explicit `workspace`/`project` arguments.
+  static func discoverDefaultXcodeContainer(
+    in workspacePath: String,
+    maxDepth: Int = 2
+  ) -> XcodeContainerDiscovery {
+    let fm = FileManager.default
+    let rootURL = URL(fileURLWithPath: workspacePath).resolvingSymlinksInPath().standardizedFileURL
+
+    func listChildren(of dir: URL) -> [URL] {
+      (try? fm.contentsOfDirectory(
+        at: dir,
+        includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+        options: [.skipsHiddenFiles]
+      ))?.sorted { $0.lastPathComponent < $1.lastPathComponent } ?? []
+    }
+
+    // Depth 0: if workspace root already holds an Xcode container or Swift package, let
+    // xcodebuild run at root without overriding.
+    let rootEntries = listChildren(of: rootURL)
+    if rootEntries.contains(where: { entry in
+      let name = entry.lastPathComponent
+      return name.hasSuffix(".xcworkspace") || name.hasSuffix(".xcodeproj") || name == "Package.swift"
+    }) {
+      return .useRoot
+    }
+
+    var frontier: [(url: URL, relPrefix: String)] = rootEntries.compactMap { entry in
+      let vals = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+      guard vals?.isDirectory == true, vals?.isSymbolicLink != true else { return nil }
+      let name = entry.lastPathComponent
+      guard !name.hasPrefix("."),
+        !discoverySkippedDirectoryNames.contains(name),
+        !discoveryBundleExtensions.contains(entry.pathExtension)
+      else { return nil }
+      return (entry, name)
+    }
+
+    for depth in 1...max(1, maxDepth) {
+      var workspaces: [(rel: String, full: String)] = []
+      var projects: [(rel: String, full: String)] = []
+      var nextFrontier: [(url: URL, relPrefix: String)] = []
+
+      for item in frontier {
+        let children = listChildren(of: item.url)
+        for child in children {
+          let name = child.lastPathComponent
+          let rel = "\(item.relPrefix)/\(name)"
+          if name.hasSuffix(".xcworkspace") {
+            workspaces.append((rel, rootURL.appendingPathComponent(rel).path))
+            continue
+          }
+          if name.hasSuffix(".xcodeproj") {
+            projects.append((rel, rootURL.appendingPathComponent(rel).path))
+            continue
+          }
+          if depth < maxDepth {
+            let vals = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if vals?.isDirectory == true, vals?.isSymbolicLink != true,
+              !name.hasPrefix("."),
+              !discoverySkippedDirectoryNames.contains(name),
+              !discoveryBundleExtensions.contains(child.pathExtension)
+            {
+              nextFrontier.append((child, rel))
+            }
+          }
+        }
+      }
+
+      if workspaces.count == 1 {
+        return .workspace(relativePath: workspaces[0].rel, resolvedPath: workspaces[0].full)
+      }
+      if workspaces.count > 1 {
+        return .ambiguous(candidates: workspaces.map(\.rel))
+      }
+      if projects.count == 1 {
+        return .project(relativePath: projects[0].rel, resolvedPath: projects[0].full)
+      }
+      if projects.count > 1 {
+        return .ambiguous(candidates: projects.map(\.rel))
+      }
+      frontier = nextFrontier
+      if frontier.isEmpty { break }
+    }
+
+    return .none
+  }
+
   // MARK: - xcode_list_schemes
 
   private static func xcodeListSchemesTool() -> HostMCPToolDefinition {
@@ -517,7 +623,28 @@ enum XcodeCapabilityPack {
       handler: { ctx, args in
         let xcodebuild = try xcodebuildExecutable(ctx)
         var cmdArgs = ["-list", "-json"]
-        try appendProjectOrWorkspaceArgs(args, ctx: ctx, into: &cmdArgs)
+        let explicitTarget =
+          !(args["workspace"]?.stringValue ?? "").isEmpty
+          || !(args["project"]?.stringValue ?? "").isEmpty
+        var summarySuffix = ""
+        if explicitTarget {
+          try appendProjectOrWorkspaceArgs(args, ctx: ctx, into: &cmdArgs)
+        } else {
+          switch discoverDefaultXcodeContainer(in: ctx.workspacePath) {
+          case .useRoot, .none:
+            break
+          case .workspace(let rel, let resolved):
+            cmdArgs.append(contentsOf: ["-workspace", resolved])
+            summarySuffix = " (\(rel))"
+          case .project(let rel, let resolved):
+            cmdArgs.append(contentsOf: ["-project", resolved])
+            summarySuffix = " (\(rel))"
+          case .ambiguous(let candidates):
+            throw HostMCPToolError.invalidArgument(
+              "Multiple Xcode projects/workspaces found; pass 'workspace' or 'project' explicitly: \(candidates.joined(separator: ", "))"
+            )
+          }
+        }
 
         let out = try ctx.runHostProcess(
           executable: xcodebuild, arguments: cmdArgs, timeoutSeconds: 45)
@@ -528,7 +655,7 @@ enum XcodeCapabilityPack {
           throw HostMCPToolError.processFailed(
             command: "xcodebuild -list", exitCode: out.exitCode, stderr: out.combinedText)
         }
-        return .text(out.stdoutText, summary: "Listed Xcode schemes")
+        return .text(out.stdoutText, summary: "Listed Xcode schemes\(summarySuffix)")
       }
     )
   }

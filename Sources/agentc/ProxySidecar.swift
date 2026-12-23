@@ -1043,42 +1043,143 @@ final class ProxySidecar: Sendable {
     return false
   }
 
+  /// Sends SIGTERM and escalates to SIGKILL if the target mihomo process does not exit promptly.
+  private static func terminateMihomoProcess(_ pid: Int32, graceSeconds: TimeInterval = 0.35) {
+    guard isProcessNamed(pid, matching: "mihomo") else { return }
+    _ = kill(pid, SIGTERM)
+    let deadline = Date().addingTimeInterval(graceSeconds)
+    while Date() < deadline {
+      if kill(pid, 0) != 0 && errno == ESRCH { return }
+      usleep(20_000)
+    }
+    if isProcessNamed(pid, matching: "mihomo") {
+      _ = kill(pid, SIGKILL)
+    }
+  }
+
+  #if os(macOS)
+    /// Extracts argv tokens for a running macOS process via `KERN_PROCARGS2`.
+    static func processArguments(for pid: Int32) -> [String]? {
+      guard pid > 1 else { return nil }
+      var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+      var size: Int = 0
+      guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+        return nil
+      }
+      var buffer = [UInt8](repeating: 0, count: size)
+      guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else {
+        return nil
+      }
+      let argc: Int32 = buffer.withUnsafeBytes { raw in
+        raw.load(as: Int32.self)
+      }
+      guard argc > 0, argc < 4096 else { return nil }
+
+      var index = MemoryLayout<Int32>.size
+      let end = min(size, buffer.count)
+      while index < end && buffer[index] != 0 { index += 1 }
+      while index < end && buffer[index] == 0 { index += 1 }
+
+      var args: [String] = []
+      args.reserveCapacity(Int(argc))
+      while index < end && args.count < Int(argc) {
+        let start = index
+        while index < end && buffer[index] != 0 { index += 1 }
+        if index > start {
+          args.append(String(decoding: buffer[start..<index], as: UTF8.self))
+        }
+        index += 1
+      }
+      return args
+    }
+
+    static func isOrphanedAgentcMihomoArguments(_ args: [String]) -> Bool {
+      args.contains { $0.contains("agentc-proxy-") }
+    }
+
+    /// Scans the macOS process table for orphaned (`ppid == 1`) agentc `mihomo` sidecars whose
+    /// temporary `agentc-proxy-*` directory was already deleted. Never touches live child proxies
+    /// (`ppid != 1`) or third-party mihomo instances whose argv lacks `agentc-proxy-`.
+    private static func reapOrphanedMihomoProcessesFromProcessTable() {
+      let estimatedCount = proc_listallpids(nil, 0)
+      guard estimatedCount > 0 else { return }
+      let capacity = Int(estimatedCount) + 64
+      var pids = [Int32](repeating: 0, count: capacity)
+      let writtenCount = proc_listallpids(&pids, Int32(capacity * MemoryLayout<Int32>.stride))
+      guard writtenCount > 0 else { return }
+
+      let selfPid = getpid()
+      let selfUid = getuid()
+      let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+      let fm = FileManager.default
+
+      for idx in 0..<min(Int(writtenCount), pids.count) {
+        let pid = pids[idx]
+        guard pid > 1, pid != selfPid else { continue }
+        var bsd = proc_bsdinfo()
+        let bsdLen = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize)
+        guard bsdLen == bsdSize,
+          bsd.pbi_status != 5,
+          bsd.pbi_uid == selfUid,
+          bsd.pbi_ppid == 1
+        else { continue }
+        guard isProcessNamed(pid, matching: "mihomo") else { continue }
+        guard let args = processArguments(for: pid), isOrphanedAgentcMihomoArguments(args) else {
+          continue
+        }
+        terminateMihomoProcess(pid)
+        if let dIndex = args.firstIndex(of: "-d"), dIndex + 1 < args.count {
+          let dirPath = args[dIndex + 1]
+          if URL(fileURLWithPath: dirPath).lastPathComponent.hasPrefix("agentc-proxy-") {
+            try? fm.removeItem(atPath: dirPath)
+          }
+        }
+      }
+    }
+  #endif
+
   /// Reaps any orphaned mihomo sidecar processes and deletes temp config dirs
   /// left behind by a previously crashed or SIGKILL'd agentc process.
   static func cleanupOrphanedSidecars() {
     let fm = FileManager.default
     let tmp = fm.temporaryDirectory
-    guard let entries = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-      return
-    }
-    let now = Date()
-    for dir in entries where dir.lastPathComponent.hasPrefix("agentc-proxy-") {
-      let ownerFile = dir.appendingPathComponent("owner.pid")
-      let mihomoFile = dir.appendingPathComponent("mihomo.pid")
+    if let entries = try? fm.contentsOfDirectory(
+      at: tmp, includingPropertiesForKeys: [.contentModificationDateKey])
+    {
+      let now = Date()
+      for dir in entries where dir.lastPathComponent.hasPrefix("agentc-proxy-") {
+        let ownerFile = dir.appendingPathComponent("owner.pid")
+        let mihomoFile = dir.appendingPathComponent("mihomo.pid")
 
-      var ownerDead = false
-      if let rawOwner = try? String(contentsOf: ownerFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-        let ownerPid = Int32(rawOwner), ownerPid > 1
-      {
-        if kill(ownerPid, 0) != 0 && errno == ESRCH {
+        var ownerDead = false
+        if let rawOwner = try? String(contentsOf: ownerFile, encoding: .utf8).trimmingCharacters(
+          in: .whitespacesAndNewlines),
+          let ownerPid = Int32(rawOwner), ownerPid > 1
+        {
+          if kill(ownerPid, 0) != 0 && errno == ESRCH {
+            ownerDead = true
+          }
+        } else if let mtime = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?
+          .contentModificationDate,
+          now.timeIntervalSince(mtime) > 120
+        {
           ownerDead = true
         }
-      } else if let mtime = (try? dir.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-        now.timeIntervalSince(mtime) > 120
-      {
-        ownerDead = true
-      }
 
-      guard ownerDead else { continue }
+        guard ownerDead else { continue }
 
-      if let rawMihomo = try? String(contentsOf: mihomoFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
-        let mihomoPid = Int32(rawMihomo),
-        isProcessNamed(mihomoPid, matching: "mihomo")
-      {
-        _ = kill(mihomoPid, SIGTERM)
+        if let rawMihomo = try? String(contentsOf: mihomoFile, encoding: .utf8).trimmingCharacters(
+          in: .whitespacesAndNewlines),
+          let mihomoPid = Int32(rawMihomo)
+        {
+          terminateMihomoProcess(mihomoPid)
+        }
+        try? fm.removeItem(at: dir)
       }
-      try? fm.removeItem(at: dir)
     }
+    #if os(macOS)
+      reapOrphanedMihomoProcessesFromProcessTable()
+    #endif
   }
 
   static func buildMihomoConfig(

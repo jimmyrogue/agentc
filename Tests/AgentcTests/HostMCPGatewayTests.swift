@@ -1638,6 +1638,41 @@ struct HostMCPGatewayTests {
     )
   }
 
+  @Test("XcodeCapabilityPack discovers shallowest Xcode project in monorepo layouts")
+  func discoverDefaultXcodeContainerMonorepo() throws {
+    let fm = FileManager.default
+    let root = try makeTempDirectory("xcode-discover")
+    defer { try? fm.removeItem(at: root) }
+
+    // 1. Empty workspace -> .none
+    #expect(XcodeCapabilityPack.discoverDefaultXcodeContainer(in: root.path) == .none)
+
+    // 2. Monorepo: depth-1 .xcodeproj beats deeper depth-2 .xcworkspace subpackages
+    let iosProj = root.appendingPathComponent("Time_sentinel_iOS/Time_sentinel_iOS.xcodeproj", isDirectory: true)
+    let nestedSubWS = root.appendingPathComponent("Time_sentinel_iOS/SubPkg/SubPkg.xcworkspace", isDirectory: true)
+    try fm.createDirectory(at: iosProj.appendingPathComponent("project.xcworkspace", isDirectory: true), withIntermediateDirectories: true)
+    try fm.createDirectory(at: nestedSubWS, withIntermediateDirectories: true)
+    #expect(
+      XcodeCapabilityPack.discoverDefaultXcodeContainer(in: root.path)
+        == .project(relativePath: "Time_sentinel_iOS/Time_sentinel_iOS.xcodeproj", resolvedPath: iosProj.resolvingSymlinksInPath().path)
+    )
+
+    // 3. Multiple depth-1 projects -> .ambiguous
+    let secondProj = root.appendingPathComponent("OtherApp/OtherApp.xcodeproj", isDirectory: true)
+    try fm.createDirectory(at: secondProj, withIntermediateDirectories: true)
+    #expect(
+      XcodeCapabilityPack.discoverDefaultXcodeContainer(in: root.path)
+        == .ambiguous(candidates: [
+          "OtherApp/OtherApp.xcodeproj",
+          "Time_sentinel_iOS/Time_sentinel_iOS.xcodeproj",
+        ])
+    )
+
+    // 4. Root-level Package.swift / .xcodeproj -> .useRoot
+    try Data("// swift-tools-version: 6.0\n".utf8).write(to: root.appendingPathComponent("Package.swift"))
+    #expect(XcodeCapabilityPack.discoverDefaultXcodeContainer(in: root.path) == .useRoot)
+  }
+
   // MARK: - Helpers
 
   private func makeTempDirectory(_ prefix: String) throws -> URL {

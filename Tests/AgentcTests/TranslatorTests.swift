@@ -247,4 +247,106 @@ struct TranslatorTests {
         $0.containerPath == TranslatorPluginManager.containerPluginPath
       })
   }
+
+  @Test func buildURLRequestAppliesBoundedTimeoutOverrideAndPluginPropagatesStage() throws {
+    let cfg = TranslatorConfig(
+      enabled: true,
+      apiUrl: "https://api.deepseek.com/v1/chat/completions",
+      model: "deepseek-chat",
+      apiKey: "sk-test",
+      timeoutSeconds: 60
+    )
+
+    switch TranslatorGateway.buildURLRequest(
+      config: cfg, systemPrompt: "sys", text: "hi", maxTokens: 128, timeoutSecondsOverride: 25)
+    {
+    case .success(let req):
+      #expect(req.timeoutInterval == 25)
+    case .failure(let err):
+      Issue.record("Unexpected failure: \(err)")
+    }
+
+    // Override larger than configured ceiling is clamped to config.timeoutSeconds.
+    switch TranslatorGateway.buildURLRequest(
+      config: cfg, systemPrompt: "sys", text: "hi", maxTokens: 128, timeoutSecondsOverride: 180)
+    {
+    case .success(let req):
+      #expect(req.timeoutInterval == 60)
+    case .failure(let err):
+      Issue.record("Unexpected failure: \(err)")
+    }
+
+    // Verify plugin bridge payload includes both `stage` and `timeoutMs`.
+    let repoRoot = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let hooksDir = repoRoot.appendingPathComponent(
+      "Sources/agentc/Resources/Plugins/interaction-translator/hooks")
+    let clientTS = try String(
+      contentsOf: hooksDir.appendingPathComponent("translation-client.ts"), encoding: .utf8)
+    let inputTS = try String(
+      contentsOf: hooksDir.appendingPathComponent("input-translation.ts"), encoding: .utf8)
+    let displayTS = try String(
+      contentsOf: hooksDir.appendingPathComponent("display-translation.ts"), encoding: .utf8)
+    let registerTS = try String(
+      contentsOf: hooksDir.appendingPathComponent("register.ts"), encoding: .utf8)
+    #expect(clientTS.contains("timeoutMs: Math.round(budgetMs)"))
+    #expect(clientTS.contains("...(stage ? { stage } : {})"))
+    #expect(clientTS.contains("const processTimeoutMs = budgetMs + 3000"))
+    #expect(inputTS.contains(#"stage: "input""#))
+    #expect(displayTS.contains(#"stage: "output""#))
+    #expect(displayTS.contains(#"stage: "question""#))
+    #expect(registerTS.contains(#"const BYPASS = /^\s*(?:[!#]\S*|\/[^/\s]*(?=\s|$))/i"#))
+  }
+
+  @Test func translatorGatewayClassifiesInputVsOutputActivityFromStage() async throws {
+    let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("agentc-tr-stage-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+    let cfgURL = tmpDir.appendingPathComponent("translator.json")
+    try TranslatorStore.save(
+      TranslatorConfig(
+        enabled: true,
+        apiUrl: "http://127.0.0.1:1/v1/chat/completions",
+        model: "test-model",
+        apiKey: "",
+        timeoutSeconds: 10
+      ),
+      to: cfgURL
+    )
+    let activityURL = tmpDir.appendingPathComponent("activity.jsonl")
+    let store = ClaudeExtensionActivityStore(fileURL: activityURL)
+    let gateway = TranslatorGateway(
+      configURL: cfgURL,
+      activityStore: store,
+      workspacePath: tmpDir.path
+    )
+
+    let inputPayload = try JSONSerialization.data(withJSONObject: [
+      "action": "translate",
+      "systemPrompt": "Translate to English",
+      "text": "你好",
+      "maxTokens": 128,
+      "timeoutMs": 1500,
+      "stage": "input",
+    ])
+    _ = await gateway.handlePayload(inputPayload)
+
+    let outputPayload = try JSONSerialization.data(withJSONObject: [
+      "action": "translate",
+      "systemPrompt": "Translate to Chinese",
+      "text": "Hello",
+      "maxTokens": 128,
+      "stage": "output",
+    ])
+    _ = await gateway.handlePayload(outputPayload)
+
+    let records = store.loadRecords()
+    #expect(records.count == 2)
+    #expect(records[0].kind == .translateInput)
+    #expect(records[1].kind == .translateOutput)
+  }
 }
