@@ -403,9 +403,60 @@ enum XcodeCapabilityPack {
       guard let rawVal = dict[key]?.stringValue else {
         throw HostMCPToolError.invalidArgument("Build setting '\(key)' value must be a string.")
       }
-      let safeVal = try ctx.validateSafeOptionValue(rawVal, field: "build_settings.\(key)")
+      let safeVal = try validateBuildSettingValue(rawVal, field: "build_settings.\(key)")
       out.append("\(key)=\(safeVal)")
     }
+  }
+
+  /// Validates an Xcode build setting value passed directly as `KEY=VALUE` via argv (no shell).
+  /// Allows empty strings (to clear a setting), compiler flags starting with `-` (e.g. `-DDEBUG`),
+  /// and safe Xcode macro expansions like `$(inherited)` or `$(BUILD_DIR)/CAS`, while still
+  /// rejecting control characters, NUL bytes, backticks, redirects, and shell command separators.
+  static func validateBuildSettingValue(_ value: String, field: String) throws -> String {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    for scalar in trimmed.unicodeScalars {
+      if scalar.value == 0 || scalar.value < 0x20 || scalar.value == 0x7F {
+        throw HostMCPToolError.invalidArgument("'\(field)' contains control characters.")
+      }
+      if scalar == ";" || scalar == "|" || scalar == "&" || scalar == "`"
+        || scalar == "<" || scalar == ">"
+      {
+        throw HostMCPToolError.invalidArgument("'\(field)' contains disallowed characters.")
+      }
+    }
+    // Only permit `$` as standard Xcode build-setting macro syntax: `$(VAR_NAME)` or `${VAR_NAME}`.
+    var idx = trimmed.startIndex
+    while idx < trimmed.endIndex {
+      if trimmed[idx] == "$" {
+        let nextIdx = trimmed.index(after: idx)
+        guard nextIdx < trimmed.endIndex,
+          trimmed[nextIdx] == "(" || trimmed[nextIdx] == "{"
+        else {
+          throw HostMCPToolError.invalidArgument("'\(field)' contains disallowed characters.")
+        }
+        let closeChar: Character = trimmed[nextIdx] == "(" ? ")" : "}"
+        let bodyStart = trimmed.index(after: nextIdx)
+        guard let closeIdx = trimmed[bodyStart...].firstIndex(of: closeChar),
+          closeIdx > bodyStart
+        else {
+          throw HostMCPToolError.invalidArgument("'\(field)' contains disallowed characters.")
+        }
+        let macroName = trimmed[bodyStart..<closeIdx]
+        let validMacro = macroName.unicodeScalars.allSatisfy { s in
+          (s.value >= 0x41 && s.value <= 0x5A)
+            || (s.value >= 0x61 && s.value <= 0x7A)
+            || (s.value >= 0x30 && s.value <= 0x39)
+            || s == "_" || s == ":" || s == "-" || s == "."
+        }
+        guard validMacro else {
+          throw HostMCPToolError.invalidArgument("'\(field)' contains disallowed characters.")
+        }
+        idx = trimmed.index(after: closeIdx)
+      } else {
+        idx = trimmed.index(after: idx)
+      }
+    }
+    return trimmed
   }
 
   private static func isValidBuildSettingKey(_ key: String) -> Bool {
