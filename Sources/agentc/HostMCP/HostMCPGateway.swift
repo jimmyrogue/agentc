@@ -978,6 +978,9 @@ final class HostMCPGateway: Sendable {
     }
 
     let previewText: String? = {
+      if sanitizedResult.isError, !fullText.isEmpty {
+        return fullText
+      }
       if let summary = sanitizedSummary, !summary.isEmpty {
         return summary
       }
@@ -993,7 +996,10 @@ final class HostMCPGateway: Sendable {
     let finishedAt = Date()
     let durationMs = max(0, Int(finishedAt.timeIntervalSince(startedAt) * 1000))
     let status: HostMCPCallStatus = sanitizedResult.isError ? .error : .ok
-    let errorMessage: String? = sanitizedResult.isError ? (previewText ?? "Tool execution failed") : nil
+    let errorMessage: String? =
+      sanitizedResult.isError
+      ? (sanitizedSummary?.isEmpty == false ? sanitizedSummary : (previewText ?? "Tool execution failed"))
+      : nil
 
     let terminalRecord = HostMCPTraceRecord(
       id: callId,

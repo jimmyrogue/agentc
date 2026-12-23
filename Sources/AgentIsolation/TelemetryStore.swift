@@ -167,9 +167,17 @@ public final class TelemetryStore: Sendable {
     if bundlePath.hasSuffix(".xctest") {
       return true
     }
+    if arguments.contains("--testing-library") {
+      return true
+    }
     if let exe = arguments.first {
       let name = URL(fileURLWithPath: exe).lastPathComponent
-      if name == "xctest" || name == "swiftpm-testing-helper" || name.hasSuffix("PackageTests") {
+      if name == "xctest"
+        || name == "swiftpm-testing-helper"
+        || name.hasSuffix("PackageTests")
+        || name.hasSuffix("Tests")
+        || name.contains("testing-helper")
+      {
         return true
       }
     }

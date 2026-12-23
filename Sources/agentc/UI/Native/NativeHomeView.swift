@@ -39,51 +39,134 @@
     }
 
     var body: some View {
-      NativePageScaffold(
-        title: "",
-        trailing: {
-          HStack(spacing: 8) {
-            NativeSearchField(
-              placeholder: model.L("搜索项目", "Search projects"),
-              text: $model.workspaceSearchQuery
-            )
-            .frame(width: 200)
+      let runningCount = model.runningVMCount
+      let staleCount = model.vmSnapshot?.staleRunningCount ?? 0
 
-            Spacer(minLength: 8)
+      ZStack(alignment: .top) {
+        NativePalette.canvas
+          .ignoresSafeArea()
 
-            Button {
-              Task { await model.pickAndAddWorkspace() }
-            } label: {
-              HStack(spacing: 5) {
-                PhosphorIcon(.plus, size: 12)
-                Text(model.L("添加项目", "Add Project"))
-                  .lineLimit(1)
+        ScrollView(.vertical) {
+          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+            NativeUnderlineTabBar(
+              selection: $model.workspacesTab,
+              options: [
+                .init(
+                  value: .projects,
+                  title: allWorkspaces.isEmpty
+                    ? model.L("项目列表", "Projects")
+                    : model.L("项目列表 \(allWorkspaces.count)", "Projects \(allWorkspaces.count)")
+                ),
+                .init(
+                  value: .sandboxes,
+                  title: runningCount > 0
+                    ? model.L("运行沙箱 \(runningCount)", "Sandboxes \(runningCount)")
+                    : model.L("运行沙箱", "Sandboxes")
+                ),
+              ],
+              horizontalPadding: 0,
+              height: 42
+            ) {
+              if model.workspacesTab == .projects {
+                HStack(spacing: 8) {
+                  NativeSearchField(
+                    placeholder: model.L("搜索项目", "Search projects"),
+                    text: $model.workspaceSearchQuery
+                  )
+                  .frame(width: 190)
+
+                  Button {
+                    Task { await model.pickAndAddWorkspace() }
+                  } label: {
+                    HStack(spacing: 5) {
+                      PhosphorIcon(.plus, size: 12)
+                      Text(model.L("添加项目", "Add Project"))
+                        .lineLimit(1)
+                    }
+                  }
+                  .buttonStyle(NativePrimaryButtonStyle())
+                  .fixedSize(horizontal: true, vertical: false)
+                  .focusEffectDisabled()
+                }
+              } else {
+                HStack(spacing: 8) {
+                  Button {
+                    model.refreshVMs()
+                  } label: {
+                    PhosphorIcon(.arrowsClockwise, size: 14)
+                  }
+                  .buttonStyle(NativeIconButtonStyle(bordered: true))
+                  .help(model.L("刷新", "Refresh"))
+
+                  if runningCount > 0 {
+                    Button(model.L("全部停止", "Stop All")) {
+                      model.confirmStopAllSandboxes = true
+                    }
+                    .buttonStyle(NativeSecondaryButtonStyle())
+                  }
+                }
               }
             }
-            .buttonStyle(NativePrimaryButtonStyle())
-            .fixedSize(horizontal: true, vertical: false)
-            .focusEffectDisabled()
-          }
-        }
-      ) {
-        if model.shouldDisplayReadinessCard {
-          NativeReadinessCard(model: model)
-            .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
-        }
+            .padding(.top, 6)
 
-        if let firstWarning = model.cachedPreflightWarnings.first {
-          NativeCalloutBanner(
-            icon: "exclamationmark.triangle.fill",
-            tone: NativePalette.warning,
-            message: firstWarning,
-            actionTitle: model.L("查看", "Review")
-          ) {
-            model.openProjectSettings(.identity)
-          }
-          .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
-        }
+            Group {
+              switch model.workspacesTab {
+              case .projects:
+                VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+                  if model.shouldDisplayReadinessCard {
+                    NativeReadinessCard(model: model)
+                      .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
+                  }
 
-        workspacesSheet
+                  if staleCount > 0 {
+                    NativeCalloutBanner(
+                      icon: "arrow.triangle.2.circlepath",
+                      tone: NativePalette.warning,
+                      message: model.L(
+                        "\(staleCount) 台运行中的沙箱配置已更新，需要重启生效。",
+                        "\(staleCount) running sandbox(es) need a restart to apply changes."
+                      ),
+                      actionTitle: model.L("查看沙箱", "View Sandboxes")
+                    ) {
+                      NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
+                        model.workspacesTab = .sandboxes
+                      }
+                    }
+                    .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
+                  }
+
+                  if let firstWarning = model.cachedPreflightWarnings.first {
+                    NativeCalloutBanner(
+                      icon: "exclamationmark.triangle.fill",
+                      tone: NativePalette.warning,
+                      message: firstWarning,
+                      actionTitle: model.L("查看", "Review")
+                    ) {
+                      model.openProjectSettings(.identity)
+                    }
+                    .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
+                  }
+
+                  workspacesSheet
+                }
+
+              case .sandboxes:
+                NativeVMsView(model: model, embeddedInWorkspaces: true)
+              }
+            }
+            .id(model.workspacesTab)
+            .transition(.opacity)
+          }
+          .padding(.horizontal, NativeMetrics.pagePadding)
+          .padding(.bottom, NativeMetrics.pagePadding)
+          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollContentBackground(.hidden)
+        .clipped()
+        .animation(
+          reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap,
+          value: model.workspacesTab
+        )
       }
       .onAppear {
         warmWorkspaceProjectCache()

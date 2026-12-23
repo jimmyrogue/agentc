@@ -3,9 +3,9 @@
 
   struct NativeVMsView: View {
     @Bindable var model: NativeAppModel
+    var embeddedInWorkspaces: Bool = false
     @State private var inspectedVM: VMInstanceSnapshot?
     @State private var showRecentExited = false
-    @State private var confirmStopAll = false
     @State private var pendingForceKillVM: VMInstanceSnapshot?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -14,77 +14,27 @@
       let running = snapshot?.running ?? []
       let recent = snapshot?.recent ?? []
 
-      ZStack(alignment: .top) {
-        NativePalette.canvas
-          .ignoresSafeArea()
+      Group {
+        if embeddedInWorkspaces {
+          vmsContent(snapshot: snapshot, running: running, recent: recent)
+        } else {
+          ZStack(alignment: .top) {
+            NativePalette.canvas
+              .ignoresSafeArea()
 
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-            pageHeader(snapshot: snapshot, running: running)
-
-            if let snapshot {
-              if snapshot.staleRunningCount > 0 {
-                let staleCount = snapshot.staleRunningCount
-                let profileChangedCount = running.filter { $0.staleReason == .workspaceProfileChanged }.count
-                NativeCalloutBanner(
-                  icon: "arrow.triangle.2.circlepath",
-                  tone: NativePalette.warning,
-                  message: profileChangedCount > 0
-                    ? model.L(
-                      "\(profileChangedCount) 台沙箱所属项目已切换账号，点「重启换号」立即生效。",
-                      "\(profileChangedCount) sandbox(es) switched accounts. Click 'Switch & Restart' to apply."
-                    )
-                    : model.L(
-                      "\(staleCount) 台沙箱配置已更新，重启后生效。",
-                      "\(staleCount) sandbox(es) need a restart to apply updated config."
-                    )
-                )
+            ScrollView(.vertical) {
+              VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+                pageHeader(snapshot: snapshot, running: running)
+                vmsContent(snapshot: snapshot, running: running, recent: recent)
               }
-
-              NativeSection {
-                if running.isEmpty {
-                  NativeEmptyState(
-                    icon: "terminal",
-                    title: model.L("暂无运行中的沙箱", "No Running Sandboxes"),
-                    subtitle: model.L("在项目列表启动任意工作区即可创建隔离沙箱。", "Launch a project from Workspaces to start a sandbox."),
-                    primaryTitle: model.L("前往项目", "Open Workspaces"),
-                    primaryAction: { model.route = .workspaces }
-                  )
-                } else {
-                  ForEach(Array(running.enumerated()), id: \.element.sessionId) { idx, vm in
-                    if idx > 0 { Divider() }
-                    runningVMRow(vm)
-                  }
-                }
-              }
-
-              if !recent.isEmpty {
-                recentVMsCard(recent: recent)
-              }
-            } else {
-              VStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text(model.L("加载中…", "Loading…"))
-                  .font(.caption)
-                  .foregroundStyle(NativePalette.textSecondary)
-              }
-              .frame(maxWidth: .infinity, minHeight: 160)
-              .background(
-                NativePalette.surface,
-                in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-                  .strokeBorder(NativePalette.border, lineWidth: 1)
-              )
+              .padding(.horizontal, NativeMetrics.pagePadding)
+              .padding(.bottom, NativeMetrics.pagePadding)
+              .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
+            .scrollContentBackground(.hidden)
+            .clipped()
           }
-          .padding(.horizontal, NativeMetrics.pagePadding)
-          .padding(.bottom, NativeMetrics.pagePadding)
-          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
-        .scrollContentBackground(.hidden)
-        .clipped()
       }
       .onAppear {
         model.refreshVMs()
@@ -94,7 +44,7 @@
       }
       .alert(
         model.L("停止全部 \(running.count) 台沙箱？", "Stop all \(running.count) sandboxes?"),
-        isPresented: $confirmStopAll
+        isPresented: $model.confirmStopAllSandboxes
       ) {
         Button(model.L("取消", "Cancel"), role: .cancel) {}
         Button(model.L("全部停止", "Stop All"), role: .destructive) {
@@ -121,6 +71,130 @@
       } message: { vm in
         Text("PID \(vm.pid) · \(vm.workspaceName)")
       }
+    }
+
+    @ViewBuilder
+    private func vmsContent(
+      snapshot: VMRuntimeSnapshot?,
+      running: [VMInstanceSnapshot],
+      recent: [VMInstanceSnapshot]
+    ) -> some View {
+      VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        sandboxSummaryStrip(snapshot: snapshot, running: running, recent: recent)
+
+        if let snapshot {
+          if snapshot.staleRunningCount > 0 {
+            let staleCount = snapshot.staleRunningCount
+            let profileChangedCount = running.filter { $0.staleReason == .workspaceProfileChanged }.count
+            NativeCalloutBanner(
+              icon: "arrow.triangle.2.circlepath",
+              tone: NativePalette.warning,
+              message: profileChangedCount > 0
+                ? model.L(
+                  "\(profileChangedCount) 台沙箱所属项目已切换账号，点「重启换号」立即生效。",
+                  "\(profileChangedCount) sandbox(es) switched accounts. Click 'Switch & Restart' to apply."
+                )
+                : model.L(
+                  "\(staleCount) 台沙箱配置已更新，重启后生效。",
+                  "\(staleCount) sandbox(es) need a restart to apply updated config."
+                )
+            )
+          }
+
+          NativeSection {
+            if running.isEmpty {
+              NativeEmptyState(
+                icon: "terminal",
+                title: model.L("暂无运行中的沙箱", "No Running Sandboxes"),
+                subtitle: model.L("在项目列表启动任意工作区即可创建隔离沙箱。", "Launch a project from Projects to start a sandbox."),
+                primaryTitle: model.L("前往项目列表", "Open Projects"),
+                primaryAction: {
+                  model.workspacesTab = .projects
+                  model.route = .workspaces
+                }
+              )
+            } else {
+              ForEach(Array(running.enumerated()), id: \.element.sessionId) { idx, vm in
+                if idx > 0 { Divider() }
+                runningVMRow(vm)
+              }
+            }
+          }
+
+          if !recent.isEmpty {
+            recentVMsCard(recent: recent)
+          }
+        } else {
+          VStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(model.L("加载中…", "Loading…"))
+              .font(.caption)
+              .foregroundStyle(NativePalette.textSecondary)
+          }
+          .frame(maxWidth: .infinity, minHeight: 160)
+          .background(
+            NativePalette.surface,
+            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+              .strokeBorder(NativePalette.border, lineWidth: 1)
+          )
+        }
+      }
+    }
+
+    private func sandboxSummaryStrip(
+      snapshot: VMRuntimeSnapshot?,
+      running: [VMInstanceSnapshot],
+      recent: [VMInstanceSnapshot]
+    ) -> some View {
+      let runtimeLabel = (snapshot?.runtimeName ?? model.overview?.runtime ?? "Apple Container")
+        .lowercased().contains("docker") ? "Docker" : "Apple Container"
+      let memMB = snapshot?.totalMemoryMB ?? 0
+      let memLabel: String = {
+        guard !running.isEmpty else { return "0 MB" }
+        return memMB >= 1024
+          ? String(format: "%.2f GB", memMB / 1024.0)
+          : "\(Int(memMB.rounded())) MB"
+      }()
+      let staleCount = snapshot?.staleRunningCount ?? 0
+
+      return HStack(spacing: 0) {
+        NativeKPICell(
+          title: model.L("运行中沙箱", "Running"),
+          value: "\(running.count)",
+          subtitle: staleCount > 0
+            ? model.L("\(staleCount) 台待重启", "\(staleCount) need restart")
+            : runtimeLabel,
+          valueColor: running.isEmpty ? NativePalette.textPrimary : NativePalette.success
+        )
+
+        Rectangle().fill(NativePalette.border).frame(width: 1)
+
+        NativeKPICell(
+          title: model.L("总内存占用", "Memory"),
+          value: memLabel,
+          subtitle: running.isEmpty
+            ? model.L("无容器占用", "No active containers")
+            : model.L("含代理与隔离环境", "Containers & sidecars")
+        )
+
+        Rectangle().fill(NativePalette.border).frame(width: 1)
+
+        NativeKPICell(
+          title: model.L("最近会话", "Recent"),
+          value: "\(recent.count)",
+          subtitle: model.L("历史退出记录", "Exited sessions")
+        )
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      .background(NativePalette.surface)
+      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
     }
 
     private func pageHeader(snapshot: VMRuntimeSnapshot?, running: [VMInstanceSnapshot]) -> some View {
@@ -162,7 +236,7 @@
 
           if !running.isEmpty {
             Button(model.L("全部停止", "Stop All")) {
-              confirmStopAll = true
+              model.confirmStopAllSandboxes = true
             }
             .buttonStyle(NativeSecondaryButtonStyle())
           }

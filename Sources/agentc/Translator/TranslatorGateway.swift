@@ -240,13 +240,24 @@ final class TranslatorGateway: Sendable {
         }
       }
       let wsName = workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Claude Code"
+      let elapsed = req.durationSeconds ?? 0
+      let defaultTitle = kind == "question" ? "Claude 等待确认" : "Claude 任务已完成"
       let title = req.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         ? req.title!
-        : "agentc · \(wsName)"
+        : defaultTitle
+      let subtitle =
+        (kind == "turn-complete" && elapsed > 0)
+        ? "\(wsName) · 耗时 \(elapsed)s"
+        : wsName
       let body = req.body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         ? req.body!
-        : (kind == "question" ? "等待你的选择确认" : "本轮任务已完成")
-      ClaudeHostNotifier.send(title: title, body: body, playSound: extCfg.playSound)
+        : (kind == "question" ? "请返回终端查看选项并确认下一步操作。" : "本轮对话已结束，可返回终端查看结果。")
+      ClaudeHostNotifier.send(
+        title: title,
+        subtitle: subtitle,
+        body: body,
+        playSound: extCfg.playSound
+      )
       activityStore.record(
         ClaudeExtensionActivityRecord(
           kind: .notification,

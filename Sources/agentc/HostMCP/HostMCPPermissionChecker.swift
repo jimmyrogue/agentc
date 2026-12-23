@@ -860,7 +860,7 @@ enum HostMCPPermissionChecker {
     return XcodeApprovalAttemptResult(outcome: .triggered, targetPath: targetPath)
   }
 
-  private static func resolveRunningXcodeServiceOrAppPID() -> pid_t? {
+  static func resolveRunningXcodeServiceOrAppPID() -> pid_t? {
     #if canImport(AppKit)
       for bundleID in ["com.apple.dt.mcp-server", "com.apple.dt.Xcode"] {
         if let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)

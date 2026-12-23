@@ -95,6 +95,15 @@
     private var currentRouteMeta: String? {
       switch model.route {
       case .workspaces:
+        if model.workspacesTab == .sandboxes {
+          if let snapshot = model.vmSnapshot, !snapshot.running.isEmpty {
+            let memLabel = snapshot.totalMemoryMB >= 1024
+              ? String(format: "%.2f GB", snapshot.totalMemoryMB / 1024.0)
+              : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
+            return "\(snapshot.running.count) · \(memLabel)"
+          }
+          return nil
+        }
         let count = model.workspaces?.workspaces.count ?? 0
         return count > 0 ? "\(count)" : nil
       case .sandboxes:
@@ -350,24 +359,22 @@
             NativeSidebarRow(
               title: model.L("项目", "Workspaces"),
               phosphor: .folderSimple,
-              isSelected: model.route == .workspaces,
+              isSelected: model.route == .workspaces || model.route == .sandboxes,
               selectionNamespace: sidebarNamespace,
               action: { selectRoute(.workspaces) }
             ) {
-              if workspaceCount > 0 {
-                sidebarTrailingCount(workspaceCount, isSelected: model.route == .workspaces)
-              }
-            }
-
-            NativeSidebarRow(
-              title: model.L("运行沙箱", "Sandboxes"),
-              phosphor: .terminalWindow,
-              isSelected: model.route == .sandboxes,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.sandboxes) { model.openSandboxes() } }
-            ) {
-              sidebarTrailingCount(runningCount, isSelected: model.route == .sandboxes)
+              if runningCount > 0 {
+                sidebarTrailingLabel(
+                  model.L("\(runningCount) 运行", "\(runningCount) run"),
+                  isSelected: model.route == .workspaces || model.route == .sandboxes
+                )
                 .contentTransition(reduceMotion ? .identity : .numericText())
+              } else if workspaceCount > 0 {
+                sidebarTrailingCount(
+                  workspaceCount,
+                  isSelected: model.route == .workspaces || model.route == .sandboxes
+                )
+              }
             }
 
             NativeSidebarRow(
@@ -487,10 +494,8 @@
     @ViewBuilder
     private var activeDetailRoute: some View {
       switch model.route {
-      case .workspaces:
+      case .workspaces, .sandboxes:
         NativeHomeView(model: model)
-      case .sandboxes:
-        NativeVMsView(model: model)
       case .routing:
         NativeRoutingView(model: model)
       case .monitor:

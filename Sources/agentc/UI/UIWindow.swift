@@ -361,6 +361,9 @@
 
     func applicationDidFinishLaunching(_ notification: Notification) {
       logger.debug("UIWindow: launching native SwiftUI window")
+      #if canImport(UserNotifications)
+        ClaudeHostNotifier.startGUIHost()
+      #endif
       setupStatusBarItem()
       installOverlayScrollerObserver()
 

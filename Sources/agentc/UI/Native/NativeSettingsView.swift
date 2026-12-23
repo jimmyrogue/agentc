@@ -2913,7 +2913,7 @@
           selection: $model.preferencesTab,
           options: [
             .init(value: .general, title: model.L("通用", "General")),
-            .init(value: .images, title: model.L("镜像", "Images")),
+            .init(value: .images, title: model.L("镜像与环境", "Images & Env")),
             .init(
               value: .about,
               title: model.availableUpdate != nil
@@ -3094,6 +3094,36 @@
 
     private var imagesTabContent: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+        NativeSection(
+          model.L("安装脚本仓库", "Install Scripts Repository"),
+          footer: model.L(
+            "同步各 AI CLI 的容器安装与升级脚本（~/.agentc/configurations）。",
+            "Syncs container install and upgrade scripts for supported AI CLIs."
+          )
+        ) {
+          NativeSettingRow(
+            model.L("AI 安装脚本", "Agent Install Scripts"),
+            subtitle: model.configs?.commitShortHash.map {
+              model.L("当前版本 \($0)", "Current commit \($0)")
+            } ?? model.L("用于安装与更新 Claude / Codex / Copilot", "Used to install and update Claude / Codex / Copilot")
+          ) {
+            Button {
+              Task { await model.updateConfigsRepo() }
+            } label: {
+              if model.isUpdatingConfigs {
+                HStack(spacing: 5) {
+                  ProgressView().controlSize(.mini)
+                  Text(model.L("同步中…", "Syncing…"))
+                }
+              } else {
+                Text(model.L("同步脚本", "Sync Scripts"))
+              }
+            }
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
+            .disabled(model.isUpdatingConfigs)
+          }
+        }
+
         NativeSection(
           userImages.isEmpty
             ? model.L("本地缓存镜像", "Cached Container Images")

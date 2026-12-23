@@ -25,6 +25,12 @@
     var id: String { rawValue }
   }
 
+  enum NativeWorkspacesTab: String, CaseIterable, Identifiable, Hashable {
+    case projects
+    case sandboxes
+    var id: String { rawValue }
+  }
+
   enum NativeExtensionsTab: String, CaseIterable, Identifiable, Hashable {
     case overview
     case translator
@@ -146,6 +152,11 @@
 
     var route: NativeRoute = .workspaces {
       didSet {
+        if route == .sandboxes {
+          workspacesTab = .sandboxes
+          route = .workspaces
+          return
+        }
         if oldValue != route {
           if route == .workspaces {
             refreshVMs()
@@ -197,6 +208,8 @@
     }
 
     var agentsTab: NativeAgentsTab = .agents
+    var workspacesTab: NativeWorkspacesTab = .projects
+    var confirmStopAllSandboxes: Bool = false
     var extensionsTab: NativeExtensionsTab = .overview
     var extensionsWindow: String = "24h"
     var extensionsStats: ClaudeExtensionStatsSnapshot = .empty
@@ -451,7 +464,9 @@
     }
 
     func openSandboxes() {
-      route = .sandboxes
+      workspacesTab = .sandboxes
+      route = .workspaces
+      refreshVMs()
       syncPollingLifecycle()
     }
 
@@ -553,16 +568,22 @@
 
     func sendTestExtensionNotification() {
       let playSound = extensionsConfig.notifications.playSound
-      let title = L("agentc · Claude 通知测试", "agentc · Claude Notification Test")
-      let body = L("长任务完成或等待确认时将通过此处提醒你。", "You will be notified here when a long task finishes or needs input.")
+      let title = L("通知已就绪", "Notifications Ready")
+      let subtitle = L("Claude 扩展", "Claude Extensions")
+      let body = L("长任务完成或等待确认时，将通过 agentc 提醒你。", "You will be notified here when a long Claude turn completes or needs input.")
       Task.detached(priority: .userInitiated) {
-        ClaudeHostNotifier.send(title: title, body: body, playSound: playSound)
+        ClaudeHostNotifier.send(
+          title: title,
+          subtitle: subtitle,
+          body: body,
+          playSound: playSound
+        )
         ClaudeExtensionActivityStore.shared.record(
           ClaudeExtensionActivityRecord(
             kind: .notification,
             ok: true,
             workspaceName: "Test",
-            summary: body
+            summary: "\(title) · \(body)"
           )
         )
         await MainActor.run {

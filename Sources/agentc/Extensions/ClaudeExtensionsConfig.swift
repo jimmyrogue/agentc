@@ -1,4 +1,10 @@
 import Foundation
+#if os(macOS)
+  import Darwin
+  #if canImport(UserNotifications)
+    @preconcurrency import UserNotifications
+  #endif
+#endif
 
 // MARK: - Persisted Configuration (`~/.agentc/claude-extensions.json`)
 
@@ -474,28 +480,182 @@ enum ClaudeStatusLineManager {
 // MARK: - macOS Host Notification Helper
 
 enum ClaudeHostNotifier {
-  /// Sends a native macOS notification via `osascript` (works reliably from both GUI app
-  /// and CLI `agentc run` processes without requiring separate notification center delegates).
-  static func send(title: String, body: String, playSound: Bool) {
+  static let distributedNotificationName = Notification.Name("sb.lao.agentc.hostNotification")
+
+  #if os(macOS) && canImport(UserNotifications)
+    @MainActor
+    private final class NotificationCenterHost: NSObject, UNUserNotificationCenterDelegate {
+      static let shared = NotificationCenterHost()
+      private(set) var isStarted = false
+      private var observer: NSObjectProtocol?
+
+      func start() {
+        guard !isStarted else { return }
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        isStarted = true
+
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+
+        observer = DistributedNotificationCenter.default().addObserver(
+          forName: ClaudeHostNotifier.distributedNotificationName,
+          object: nil,
+          queue: .main
+        ) { [weak self] note in
+          let info = note.userInfo ?? [:]
+          let title = (info["title"] as? String) ?? "Claude"
+          let subtitle = (info["subtitle"] as? String) ?? ""
+          let body = (info["body"] as? String) ?? ""
+          let playSound = (info["playSound"] as? Bool) ?? true
+          Task { @MainActor in
+            self?.deliverLocally(title: title, subtitle: subtitle, body: body, playSound: playSound)
+          }
+        }
+      }
+
+      func deliverLocally(title: String, subtitle: String, body: String, playSound: Bool) {
+        guard Bundle.main.bundleURL.pathExtension == "app" else {
+          ClaudeHostNotifier.sendViaAppleScript(
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            playSound: playSound
+          )
+          return
+        }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+          guard granted else { return }
+          let content = UNMutableNotificationContent()
+          content.title = title
+          if !subtitle.isEmpty {
+            content.subtitle = subtitle
+          }
+          content.body = body
+          if playSound {
+            content.sound = .default
+          }
+          let request = UNNotificationRequest(
+            identifier: "agentc-ext-\(UUID().uuidString)",
+            content: content,
+            trigger: nil
+          )
+          center.add(request)
+        }
+      }
+
+      nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+      ) {
+        completionHandler([.banner, .list, .sound])
+      }
+    }
+
+    @MainActor
+    static func startGUIHost() {
+      NotificationCenterHost.shared.start()
+    }
+  #endif
+
+  /// Sends a native macOS notification displaying agentc.app's real AppIcon logo.
+  /// - In the GUI app process: posts directly via `UNUserNotificationCenter`.
+  /// - In a CLI `agentc run` process: relays to the running `agentc.app` GUI host via
+  ///   `DistributedNotificationCenter` so macOS renders agentc's own icon and identity.
+  /// - Falls back to `osascript` only when no bundled GUI host is available.
+  static func send(
+    title: String,
+    subtitle: String = "",
+    body: String,
+    playSound: Bool
+  ) {
     #if os(macOS)
+      #if canImport(UserNotifications)
+        if Bundle.main.bundleURL.pathExtension == "app" && isRunningAsGUIHost() {
+          Task { @MainActor in
+            NotificationCenterHost.shared.deliverLocally(
+              title: title,
+              subtitle: subtitle,
+              body: body,
+              playSound: playSound
+            )
+          }
+          return
+        }
+
+        if isSeparateGUIHostAlive() {
+          DistributedNotificationCenter.default().postNotificationName(
+            distributedNotificationName,
+            object: nil,
+            userInfo: [
+              "title": title,
+              "subtitle": subtitle,
+              "body": body,
+              "playSound": playSound,
+            ],
+            deliverImmediately: true
+          )
+          return
+        }
+      #endif
+
+      sendViaAppleScript(title: title, subtitle: subtitle, body: body, playSound: playSound)
+    #endif
+  }
+
+  #if os(macOS)
+    private static func isRunningAsGUIHost() -> Bool {
+      let pidURL = MigrationCheck.homeDir.appendingPathComponent(".agentc/ui.pid")
+      guard let raw = try? String(contentsOf: pidURL, encoding: .utf8),
+        let uiPid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+      else {
+        return false
+      }
+      return uiPid == getpid()
+    }
+
+    private static func isSeparateGUIHostAlive() -> Bool {
+      let pidURL = MigrationCheck.homeDir.appendingPathComponent(".agentc/ui.pid")
+      guard let raw = try? String(contentsOf: pidURL, encoding: .utf8),
+        let uiPid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+        uiPid > 1,
+        uiPid != getpid()
+      else {
+        return false
+      }
+      return kill(uiPid, 0) == 0
+    }
+
+    fileprivate static func sendViaAppleScript(
+      title: String,
+      subtitle: String,
+      body: String,
+      playSound: Bool
+    ) {
       let safeTitle = escapeAppleScript(title)
+      let safeSubtitle = escapeAppleScript(subtitle)
       let safeBody = escapeAppleScript(body)
+      let subtitleClause = safeSubtitle.isEmpty ? "" : #" subtitle "\#(safeSubtitle)""#
       let soundClause = playSound ? #" sound name "Glass""# : ""
-      let script = #"display notification "\#(safeBody)" with title "\#(safeTitle)"\#(soundClause)"#
+      let script =
+        #"display notification "\#(safeBody)" with title "\#(safeTitle)"\#(subtitleClause)\#(soundClause)"#
       let proc = Process()
       proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
       proc.arguments = ["-e", script]
       proc.standardOutput = FileHandle.nullDevice
       proc.standardError = FileHandle.nullDevice
       try? proc.run()
-    #endif
-  }
+    }
 
-  private static func escapeAppleScript(_ raw: String) -> String {
-    raw
-      .replacingOccurrences(of: "\\", with: "\\\\")
-      .replacingOccurrences(of: "\"", with: "\\\"")
-      .replacingOccurrences(of: "\n", with: " ")
-      .replacingOccurrences(of: "\r", with: " ")
-  }
+    private static func escapeAppleScript(_ raw: String) -> String {
+      raw
+        .replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+        .replacingOccurrences(of: "\n", with: " ")
+        .replacingOccurrences(of: "\r", with: " ")
+    }
+  #endif
 }

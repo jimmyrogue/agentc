@@ -668,6 +668,15 @@ private actor StdioMCPClient {
         env[key] = value
       }
     }
+    // Work around Xcode 27.3 mcpbridge's multi-connection routing bug: unpinned `xcrun mcpbridge`
+    // pre-calls `XcodeListWorkspaces` on XcodeService even when invoking `XcodeOpenWorkspace`,
+    // failing before the approval gate is reached. Pin `MCP_XCODE_PID` automatically if unset.
+    if args.contains("mcpbridge"),
+      (env["MCP_XCODE_PID"]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+      let pinnedPID = HostMCPPermissionChecker.resolveRunningXcodeServiceOrAppPID()
+    {
+      env["MCP_XCODE_PID"] = "\(pinnedPID)"
+    }
     proc.environment = env
 
     let inPipe = Pipe()

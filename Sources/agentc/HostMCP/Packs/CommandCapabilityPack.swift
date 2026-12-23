@@ -69,7 +69,7 @@ enum CommandCapabilityPack {
             ],
             "timeout_seconds": [
               "type": "integer",
-              "description": "Optional timeout in seconds (5..300, default: 90).",
+              "description": "Optional timeout in seconds (5..600, default: 90).",
             ],
           ],
           "required": ["executable"],
@@ -204,7 +204,7 @@ enum CommandCapabilityPack {
       guard let timeoutInt = rawTimeout.intValue else {
         throw HostMCPToolError.invalidArgument("'timeout_seconds' must be an integer.")
       }
-      clampedTimeout = min(max(timeoutInt, 5), 300)
+      clampedTimeout = min(max(timeoutInt, 5), 600)
     } else {
       clampedTimeout = 90
     }

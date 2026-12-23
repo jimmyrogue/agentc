@@ -354,6 +354,7 @@ enum DeviceCapabilityPack {
                 "devicectl", "device", "capture", "screenshot",
                 "--device", deviceId,
                 "--destination", localFile.path,
+                "--timeout", "20",
               ],
               timeoutSeconds: 25)
             if !out.timedOut, out.exitCode == 0,
@@ -363,8 +364,12 @@ enum DeviceCapabilityPack {
               break
             }
             let detail = out.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !detail.isEmpty {
+            if out.timedOut {
+              devicectlError = "xcrun devicectl screenshot timed out (ensure the iOS device is unlocked and awake)."
+            } else if !detail.isEmpty {
               devicectlError = detail
+            } else {
+              devicectlError = "xcrun devicectl screenshot exited with code \(out.exitCode)."
             }
             try? FileManager.default.removeItem(at: localFile)
           }
@@ -372,7 +377,7 @@ enum DeviceCapabilityPack {
           guard let shotBin = ctx.resolveExecutable("idevicescreenshot") else {
             if let devicectlError {
               throw HostMCPToolError.executionFailed(
-                "xcrun devicectl screenshot failed (\(devicectlError)), and 'idevicescreenshot' (libimobiledevice) is not installed. For simulators, use simctl_screenshot."
+                "Physical iOS screenshot failed: \(devicectlError) Ensure the device is unlocked and trusted."
               )
             }
             throw HostMCPToolError.toolUnavailable(
@@ -385,6 +390,14 @@ enum DeviceCapabilityPack {
             timeoutSeconds: 20)
           guard out.exitCode == 0, let data = try? Data(contentsOf: localFile), !data.isEmpty
           else {
+            // On iOS 17+ CoreDevice devices, legacy idevicescreenshot always fails with
+            // "Could not start screenshotr service: Invalid service". Surface the real
+            // devicectl error instead of hiding it behind the obsolete screenshotr message.
+            if let devicectlError {
+              throw HostMCPToolError.executionFailed(
+                "Physical iOS screenshot failed: \(devicectlError) Ensure the device is unlocked and awake."
+              )
+            }
             throw HostMCPToolError.processFailed(
               command: "idevicescreenshot", exitCode: out.exitCode, stderr: out.combinedText)
           }
