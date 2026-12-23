@@ -12,6 +12,7 @@
     case sandboxes
     case agents
     case hostMCP
+    case translator
     case routing
     case monitor
     case proxy
@@ -160,6 +161,9 @@
           if route == .proxy {
             proxyStatus = service.getProxyStatus()
           }
+          if route == .translator {
+            reloadTranslatorConfig()
+          }
           syncPollingLifecycle()
         }
       }
@@ -262,6 +266,10 @@
     var setupStatus: SetupStatusResponse?
     var proxyStatus: VMProxyStatusResponse?
     var proxyTestResult: ProxyConnectivityResult?
+    var translatorConfig: TranslatorConfig = TranslatorStore.load()
+    var translatorTestResult: TranslatorConnectivityResult?
+    var isTestingTranslator = false
+    var translatorPluginAvailable: Bool = TranslatorPluginManager.resolvePluginDirectory() != nil
     var personaDetection: PersonaDetectionResult?
     var activeProfileIdentity: ProfileIdentity?
     var monitorData: MonitorResponse?
@@ -474,6 +482,47 @@
 
     func openProxy() {
       route = .proxy
+    }
+
+    func openTranslator() {
+      reloadTranslatorConfig()
+      route = .translator
+    }
+
+    func reloadTranslatorConfig() {
+      translatorConfig = TranslatorStore.load()
+      translatorPluginAvailable = TranslatorPluginManager.resolvePluginDirectory() != nil
+    }
+
+    func saveTranslatorConfig(_ config: TranslatorConfig, showToast: Bool = true) {
+      let normalized = config.normalized()
+      do {
+        try TranslatorStore.save(normalized)
+        translatorConfig = TranslatorStore.load()
+        if showToast {
+          self.showToast(L("翻译配置已保存", "Translator settings saved"))
+        }
+      } catch {
+        self.showToast(
+          L("保存翻译配置失败：\(error.localizedDescription)", "Failed to save translator settings: \(error.localizedDescription)"),
+          isError: true
+        )
+      }
+    }
+
+    func testTranslatorConnection(_ config: TranslatorConfig) async {
+      isTestingTranslator = true
+      defer { isTestingTranslator = false }
+      let result = await TranslatorGateway.testConnection(config: config)
+      translatorTestResult = result
+      if result.ok {
+        showToast(L("翻译接口测试通过（\(result.latencyMs)ms）", "Translator test passed (\(result.latencyMs)ms)"))
+      } else {
+        showToast(
+          result.error ?? L("翻译接口测试失败", "Translator test failed"),
+          isError: true
+        )
+      }
     }
 
     func setShowsDockIcon(_ enabled: Bool) {
@@ -814,6 +863,8 @@
       self.workspaces = svc.listWorkspaces()
       self.terminals = svc.listTerminals()
       self.proxyStatus = svc.getProxyStatus()
+      self.translatorConfig = TranslatorStore.load()
+      self.translatorPluginAvailable = TranslatorPluginManager.resolvePluginDirectory() != nil
       self.cliStatus = svc.getCLIInstallStatus()
       self.launchAtLogin = svc.getLaunchAtLoginStatus()
       self.projectCache.removeAll()

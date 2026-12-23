@@ -253,6 +253,7 @@
       let runningCount = model.runningVMCount
       let profileCount = model.profiles?.profiles.count ?? 0
       let hostMCPEnabled = model.project?.settings.agent?.hostMCP?.effectiveEnabled ?? true
+      let translatorEnabled = model.translatorConfig.enabled
       let activeFlows = model.liveFlowSnapshot.activeCount
       let proxyEnabled = isProxyActive
       let countryCode = currentNetworkCountryCode
@@ -338,6 +339,27 @@
                   model.route == .hostMCP
                     ? NativePalette.textSecondary
                     : NativePalette.textTertiary
+                )
+            }
+
+            NativeSidebarRow(
+              title: model.L("双向翻译", "Translator"),
+              phosphor: .translate,
+              isSelected: model.route == .translator,
+              iconTint: translatorEnabled ? NativePalette.success : nil,
+              selectionNamespace: sidebarNamespace,
+              action: { selectRoute(.translator) { model.openTranslator() } }
+            ) {
+              Text(translatorEnabled ? model.L("已开", "On") : model.L("已关", "Off"))
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(
+                  translatorEnabled
+                    ? NativePalette.success
+                    : (model.route == .translator
+                      ? NativePalette.textSecondary
+                      : NativePalette.textTertiary)
                 )
             }
 
@@ -439,6 +461,8 @@
         NativeAgentsView(model: model)
       case .hostMCP:
         NativeHostMCPWorkbenchView(model: model)
+      case .translator:
+        NativeTranslatorView(model: model)
       case .proxy:
         GlobalProxySettingsPane(model: model)
       }

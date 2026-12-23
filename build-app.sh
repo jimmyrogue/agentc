@@ -147,6 +147,10 @@ if [[ -d "${SCRIPT_DIR}/Sources/agentc/Resources/Onboarding" ]]; then
     cp -R "${SCRIPT_DIR}/Sources/agentc/Resources/Onboarding" "${RESOURCES_DIR}/Onboarding"
 fi
 
+if [[ -d "${SCRIPT_DIR}/Sources/agentc/Resources/Plugins" ]]; then
+    cp -R "${SCRIPT_DIR}/Sources/agentc/Resources/Plugins" "${RESOURCES_DIR}/Plugins"
+fi
+
 BOOTSTRAP_SRC="${BOOTSTRAP_BINARY:-}"
 if [[ -z "${BOOTSTRAP_SRC}" ]]; then
     for candidate in \

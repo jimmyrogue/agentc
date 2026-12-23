@@ -27,5 +27,13 @@ enum ThirdPartyNotices {
     CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
     IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
     OF SUCH DAMAGE.
+
+    ---
+
+    claude-interaction-translator — https://github.com/whiteCcinn/claude-interaction-translator
+    MIT License — Copyright (c) 2026 whiteCcinn, Copyright (c) 2026 Toy (cfrs2005)
+
+    franc-min (bundled inside interaction-translator) — https://github.com/wooorm/franc
+    MIT License — Copyright (c) 2014 Titus Wormer
     """
 }

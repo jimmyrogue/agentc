@@ -1,0 +1,68 @@
+{
+  "name": "agentc-translator",
+  "version": "1.0.0",
+  "types": "./types/index.d.ts",
+  "description": "Built-in agentc bidirectional translator for Claude Code, powered by the host-side OpenAI-compatible translation gateway.",
+  "author": {
+    "name": "agentc (based on whiteCcinn/claude-interaction-translator)"
+  },
+  "userConfig": {
+    "backend": {
+      "type": "string",
+      "title": "Translation backend",
+      "description": "Uses agentc's macOS host-side translation gateway by default so API keys stay on the host and bypass the VM proxy.",
+      "options": ["host-bridge", "api"],
+      "default": "host-bridge"
+    },
+    "input_language": {
+      "type": "string",
+      "title": "Input language",
+      "description": "Your input language. Defaults to Simplified Chinese; choose auto to detect it.",
+      "options": ["cn", "auto", "en", "jp", "fr"],
+      "default": "cn"
+    },
+    "language": {
+      "type": "string",
+      "title": "Claude prompt language",
+      "description": "Language of the translated prompt sent to Claude.",
+      "options": ["en", "jp", "cn", "fr"],
+      "default": "en"
+    },
+    "claude_language": {
+      "type": "string",
+      "title": "Claude reply language",
+      "description": "Language requested for Claude's response text.",
+      "options": ["same-as-prompt", "en", "jp", "cn", "fr"],
+      "default": "same-as-prompt"
+    },
+    "output_language": {
+      "type": "string",
+      "title": "Output language",
+      "description": "Final response language displayed in the terminal.",
+      "options": ["cn", "en", "jp", "fr", "same-as-claude"],
+      "default": "cn"
+    },
+    "output_mode": {
+      "type": "string",
+      "title": "Output translation mode",
+      "description": "display-only translates terminal display while preserving original English model history; conversation rewrites both display and transcript.",
+      "options": ["display-only", "conversation"],
+      "default": "display-only"
+    },
+    "output_trigger": {
+      "type": "string",
+      "title": "Display translation trigger",
+      "description": "final automatically translates the final assistant reply at the end of each turn; auto translates every new assistant block; manual translates on click.",
+      "options": ["final", "auto", "manual"],
+      "default": "final"
+    }
+  },
+  "license": "MIT",
+  "keywords": [
+    "translation",
+    "multilingual",
+    "claude-code",
+    "agentc",
+    "mods"
+  ]
+}

@@ -83,6 +83,9 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     public var mcpProxy: MCPProxySettings?
     public var hostMCP: HostMCPSettings?
     public var acp: ACPSettings?
+    /// Optional per-project override for the built-in Claude Code bidirectional translator.
+    /// `nil` inherits the global setting from `~/.agentc/translator.json`.
+    public var translatorEnabled: Bool?
 
     public struct MCPProxySettings: Codable, Sendable, Equatable {
       /// Localhost HTTP MCP upstream URL on the host (e.g. "http://127.0.0.1:3425").
@@ -136,7 +139,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       captureLocalOTel: Bool? = nil,
       mcpProxy: MCPProxySettings? = nil,
       hostMCP: HostMCPSettings? = nil,
-      acp: ACPSettings? = nil
+      acp: ACPSettings? = nil,
+      translatorEnabled: Bool? = nil
     ) {
       self.image = image
       self.hostname = hostname
@@ -166,6 +170,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.mcpProxy = mcpProxy
       self.hostMCP = hostMCP
       self.acp = acp
+      self.translatorEnabled = translatorEnabled
     }
   }
 

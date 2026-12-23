@@ -34,6 +34,8 @@ final class HostBridgeBroker: Sendable {
   private let pathRouter: PathNATRouter?
   private let hostMcpMappingId: String?
   private let hostMCPGateway: HostMCPGateway?
+  private let translatorMappingId: String?
+  private let translatorGateway: TranslatorGateway?
   private struct State {
     var stopped = false
     var connections: Set<Int32> = []
@@ -53,6 +55,8 @@ final class HostBridgeBroker: Sendable {
     sessionId: String? = nil,
     profile: String? = nil,
     hostMCPSettings: HostMCPSettings? = nil,
+    translatorConfig: TranslatorConfig? = nil,
+    translatorPluginSourceDir: URL? = nil,
     agentName: String? = nil,
     hostMCPTraceStore: HostMCPTraceStore = .shared,
     hostMCPTelemetryStore: TelemetryStore? = .shared,
@@ -128,6 +132,27 @@ final class HostBridgeBroker: Sendable {
       self.hostMcpMappingId = nil
       self.hostMCPGateway = nil
     }
+    if translatorConfig != nil, translatorPluginSourceDir != nil {
+      let translatorId = UUID().uuidString
+      self.translatorMappingId = translatorId
+      if !entries.contains(where: { $0.path == TranslatorGateway.containerExecutablePath }) {
+        entries.append(
+          .init(
+            id: translatorId,
+            path: TranslatorGateway.containerExecutablePath,
+            forwardEnvironment: []
+          )
+        )
+      }
+      self.translatorGateway = TranslatorGateway(
+        sessionId: sessionId,
+        workspacePath: workspace,
+        profile: profile
+      )
+    } else {
+      self.translatorMappingId = nil
+      self.translatorGateway = nil
+    }
     self.mappings = mappings
     manifest = .init(
       token: UUID().uuidString + UUID().uuidString,
@@ -140,7 +165,15 @@ final class HostBridgeBroker: Sendable {
     root = URL(fileURLWithPath: "/tmp/agentc-bridge-\(UUID().uuidString)")
     let directory = root.appendingPathComponent("guest")
     let socket = root.appendingPathComponent("socket").path
-    let readOnlyMounts = Self.implicitReadOnlyMounts(for: declarations)
+    var readOnlyMounts = Self.implicitReadOnlyMounts(for: declarations)
+    let stagedTranslatorDir = root.appendingPathComponent("translator-plugin")
+    if translatorConfig != nil, translatorPluginSourceDir != nil {
+      readOnlyMounts.append(
+        .init(
+          hostPath: stagedTranslatorDir.path,
+          containerPath: TranslatorPluginManager.containerPluginPath
+        ))
+    }
     attachment = .init(
       directory: directory.path, socket: socket, readOnlyMounts: readOnlyMounts)
     try FileManager.default.createDirectory(
@@ -148,6 +181,13 @@ final class HostBridgeBroker: Sendable {
     do {
       try FileManager.default.createDirectory(
         at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
+      if let translatorConfig, let translatorPluginSourceDir {
+        try TranslatorPluginManager.stageSessionPlugin(
+          from: translatorPluginSourceDir,
+          to: stagedTranslatorDir,
+          config: translatorConfig
+        )
+      }
       try JSONEncoder().encode(manifest).write(
         to: directory.appendingPathComponent("manifest.json"))
       try FileManager.default.setAttributes(
@@ -443,6 +483,14 @@ final class HostBridgeBroker: Sendable {
         try HostMCPBridgeTransport.serve(
           connection: connection,
           gateway: hostMCPGateway,
+          isStopped: { [self] in state.withLock { $0.stopped } }
+        )
+        return
+      }
+      if let translatorMappingId, let translatorGateway, request.mapping == translatorMappingId {
+        try TranslatorBridgeTransport.serve(
+          connection: connection,
+          gateway: translatorGateway,
           isStopped: { [self] in state.withLock { $0.stopped } }
         )
         return

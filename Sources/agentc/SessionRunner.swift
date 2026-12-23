@@ -326,8 +326,41 @@ enum SessionRunner {
       && bootstrapSupportsHostBridge
       && (projectSettings?.agent?.respectImageEntrypoint != true)
       && !options.respectImageEntrypoint
+
+    let globalTranslatorConfig = TranslatorStore.load()
+    let translatorRequested =
+      projectSettings?.agent?.translatorEnabled ?? globalTranslatorConfig.enabled
+    let translatorPluginSourceDir: URL?
+    let activeTranslatorConfig: TranslatorConfig?
+    if translatorRequested,
+      entrypoint == nil,
+      primaryAgent == "claude",
+      bootstrapSupportsHostBridge,
+      projectSettings?.agent?.respectImageEntrypoint != true,
+      !options.respectImageEntrypoint
+    {
+      if let pluginDir = TranslatorPluginManager.resolvePluginDirectory() {
+        translatorPluginSourceDir = pluginDir
+        activeTranslatorConfig = globalTranslatorConfig
+        if !globalTranslatorConfig.isConfigured {
+          logger.warning(
+            "Built-in translator is enabled, but API endpoint/model/key is incomplete. Configure it in agentc.app → Translator."
+          )
+        }
+      } else {
+        translatorPluginSourceDir = nil
+        activeTranslatorConfig = nil
+        logger.warning(
+          "Built-in translator is enabled, but bundled plugin resources were not found."
+        )
+      }
+    } else {
+      translatorPluginSourceDir = nil
+      activeTranslatorConfig = nil
+    }
+
     var bridge: HostBridgeBroker?
-    if !hostBinaries.isEmpty || allowHostRequests || hostMCPEnabled {
+    if !hostBinaries.isEmpty || allowHostRequests || hostMCPEnabled || activeTranslatorConfig != nil {
       guard bootstrapSupportsHostBridge else {
         throw BridgeError(
           "Host binaries require a host-bridge-v1 capable agentc-bootstrap. Update the installed "
@@ -360,9 +393,18 @@ enum SessionRunner {
         sessionId: sessionId,
         profile: profileName,
         hostMCPSettings: hostMCPEnabled ? hostMCPSettings : nil,
+        translatorConfig: activeTranslatorConfig,
+        translatorPluginSourceDir: translatorPluginSourceDir,
         agentName: primaryAgent
       )
       isolationConfig.hostBridge = bridge?.attachment
+    }
+    if activeTranslatorConfig != nil {
+      isolationConfig.arguments = TranslatorPluginManager.injectPluginArguments(
+        into: isolationConfig.arguments)
+      logger.info(
+        "Enabled built-in Claude Code translator plugin (trigger=\(activeTranslatorConfig!.outputTrigger), mode=\(activeTranslatorConfig!.outputMode))"
+      )
     }
     defer { bridge?.stop() }
 
