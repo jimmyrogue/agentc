@@ -19,6 +19,7 @@ const SEGMENT_INSTRUCTIONS = [
 ].join("\n")
 
 const SCHEMA_REPAIR_INSTRUCTIONS = "The previous response was not a readable batch. Preserve each fragment's action and object even when it ends with a preposition before hidden code. For example, translate all of 'checks the configuration with', including 'checks the configuration', rather than just 'with'."
+const JSON_SHAPE_REPAIR_INSTRUCTIONS = "The previous response was not valid JSON and could not be parsed. Return ONLY a strictly valid JSON array of {\"id\": number, \"text\": string} objects with no extra prose or code fences. Ensure every \"text\" key is followed by a colon and a properly quoted JSON string, escaping any internal double quotes as \\\"."
 const SCHEMA_ELLIPSIS_INSTRUCTIONS = "\nThe schema forbids ellipses. Recast around the fixed code positions without substituting any other stand-in. Preserve the original actions, conditions and relationships."
 const CHINESE_PREDICATE_EXAMPLES = "\nFor Simplified Chinese predicates immediately before protected values, use ‘位于’ for ‘is in’ and ‘前缀为’ for ‘starts with’."
 const CHINESE_ELLIPSIS_EXAMPLES = "\nFor Simplified Chinese, recast ‘is missing, it returns’ between two code values as ‘缺失时返回’, and ‘and drop out of’ before a code value as ‘并不再计入’."
@@ -54,7 +55,15 @@ export async function translateProtectedFields($: EngineInterface, options: Plug
   }
   let ids = plan.segments.map(s => s.id)
   let startedAt: number | undefined
-  const configuredSeconds = typeof options.codex_timeout_seconds === "number" ? options.codex_timeout_seconds : DEFAULT_CODEX_TIMEOUT_SECONDS
+  const isCodex = options.backend === "codex-cli"
+  const isHostBridge = options.backend === "host-bridge" || !options.backend
+  const configuredSeconds = isCodex
+    ? (typeof options.codex_timeout_seconds === "number" ? options.codex_timeout_seconds : DEFAULT_CODEX_TIMEOUT_SECONDS)
+    : isHostBridge
+      ? (typeof options.agentc_timeout_seconds === "number" && Number.isFinite(options.agentc_timeout_seconds)
+          ? Math.min(Math.max(Math.round(options.agentc_timeout_seconds), 5), 300)
+          : 60)
+      : undefined
   let last: SegmentValidation = { expected: ids.length, observed: 0, missing: ids.length, duplicate: 0, unexpected: 0 }
   let repairGuidance = ""
   let repairSchema: CodexSegmentSchema | undefined
@@ -66,7 +75,7 @@ export async function translateProtectedFields($: EngineInterface, options: Plug
   for (let attempt = 0; attempt < attemptLimit; attempt++) {
     if (signal.aborted) return { drop: "Translation cancelled; this text was not forwarded." }
     let remainingMs = singleRequest?.remainingMs
-    if (attempt > 0 && options.backend === "codex-cli" && startedAt !== undefined) {
+    if (attempt > 0 && configuredSeconds !== undefined && startedAt !== undefined) {
       const now = await diagnosticTime($)
       if (now !== undefined) {
         remainingMs = Math.floor(configuredSeconds * 1000 - (now - startedAt))
@@ -99,27 +108,76 @@ export async function translateProtectedFields($: EngineInterface, options: Plug
     const texts = assembleProtectedBatch(plan, values)
     if (texts) return { texts }
     if (attempt + 1 === attemptLimit) break
-    if (attempt > 0) {
-      // A fourth request is only for an ellipsis introduced by plain-text repair.
-      if (options.backend !== "codex-cli" || (attempt > 1 && !singleSpan)) break
-      if (!singleSpan && ids.every(id => parsed.issues.get(id) === "short")) {
-        repairAsText = ids.length === 1 ? ids[0] : undefined
-        repairSchema = repairAsText === undefined ? "standard" : undefined
-      } else if (ids.every(id => {
-        // A source ellipsis must stay available to the translator.
-        const source = plan.segments[id]
-        return source !== undefined && parsed.issues.get(id) === "ellipsis" && !hasEllipsis(source.text)
-      })) {
+    const remainingAttempts = attemptLimit - (attempt + 1)
+    const responseShapeError = last.rejected?.responseShape === 1
+    const allEllipsisWithoutSource = ids.length > 0 && ids.every(id => {
+      // A source ellipsis must stay available to the translator.
+      const source = plan.segments[id]
+      return source !== undefined && parsed.issues.get(id) === "ellipsis" && !hasEllipsis(source.text)
+    })
+    if (attempt === 0) {
+      if (ids.length === 1 && (responseShapeError || !parsed.issues.size)) {
+        repairAsText = ids[0]
+        repairSchema = undefined
+        repairGuidance = ""
+      } else if (isCodex && responseShapeError) {
+        repairAsText = undefined
+        repairSchema = "standard"
+        repairGuidance = "\n" + SCHEMA_REPAIR_INSTRUCTIONS
+      } else if (responseShapeError) {
+        repairAsText = undefined
+        repairSchema = undefined
+        repairGuidance = "\n" + JSON_SHAPE_REPAIR_INSTRUCTIONS
+      } else {
+        repairAsText = undefined
+        repairSchema = undefined
+        repairGuidance = ""
+      }
+    } else if (isCodex) {
+      // A fourth request is only for an ellipsis introduced by plain-text repair
+      // or finishing remaining single-segment plain-text repairs.
+      if (attempt > 1 && !singleSpan && ids.length > remainingAttempts) break
+      if (allEllipsisWithoutSource) {
         repairAsText = undefined
         repairSchema = "no-ellipsis"
+        repairGuidance = ""
+      } else if (ids.length === 1 && (responseShapeError || !parsed.issues.size || parsed.issues.get(ids[0]!) === "short")) {
+        repairAsText = ids[0]
+        repairSchema = undefined
+        repairGuidance = ""
+      } else if (!singleSpan && ids.every(id => parsed.issues.get(id) === "short")) {
+        repairAsText = undefined
+        repairSchema = "standard"
+        repairGuidance = ""
+      } else if (ids.length <= remainingAttempts && (responseShapeError || !parsed.issues.size)) {
+        repairAsText = ids[0]
+        repairSchema = undefined
+        repairGuidance = ""
+      } else break
+    } else {
+      // For host-bridge / API backends: finish remaining segments one-by-one as
+      // plain text whenever they fit in the remaining retry budget, bypassing JSON
+      // syntax failures completely. Otherwise only retry JSON if this attempt made
+      // forward progress by rescuing additional segments.
+      if (ids.length <= remainingAttempts) {
+        repairAsText = ids[0]
+        repairSchema = undefined
+        repairGuidance = ""
+      } else if (attempt === 1 && parsed.values.size > 0) {
+        repairAsText = undefined
+        repairSchema = undefined
+        repairGuidance = responseShapeError ? "\n" + JSON_SHAPE_REPAIR_INSTRUCTIONS : ""
       } else break
     }
-    if (attempt === 0 && options.backend === "codex-cli" && last.rejected?.responseShape === 1) {
-      repairSchema = "standard"
-      repairGuidance = "\n" + SCHEMA_REPAIR_INSTRUCTIONS
-    } else if (parsed.issues.size) {
+    const guidanceIds = repairAsText !== undefined ? [repairAsText] : ids
+    const relevantIssues = new Map<number, keyof typeof REPAIR_GUIDANCE>()
+    for (const id of guidanceIds) {
+      const issue = parsed.issues.get(id)
+      if (issue) relevantIssues.set(id, issue)
+    }
+    if (relevantIssues.size) {
       const byReason = new Map<keyof typeof REPAIR_GUIDANCE, number[]>()
-      for (const [id, issue] of parsed.issues) {
+      for (const [id, issue] of relevantIssues) {
         const group = byReason.get(issue)
         if (group) group.push(id)
         else byReason.set(issue, [id])
@@ -152,7 +210,7 @@ export async function translateProtectedFields($: EngineInterface, options: Plug
         corrections.push(`${subject} between two fixed inline code values. Preserve the complete predicate or relationship, including its action or property. If natural word order would move a fixed value, state the predicate first and use a phrase that introduces the following value. Do not return just a preposition or punctuation when the source says more.`)
         if (direction?.source === "en" && direction.target === "cn") corrections.push(CHINESE_INLINE_PREDICATE_EXAMPLE, CHINESE_INLINE_CONDITION_EXAMPLE)
       }
-      repairGuidance = "\nCorrect these validation errors in this request:\n" + corrections.join("\n")
+      repairGuidance += "\nCorrect these validation errors in this request:\n" + corrections.join("\n")
       if (repairSchema === "no-ellipsis") {
         repairGuidance += SCHEMA_ELLIPSIS_INSTRUCTIONS
         if (direction?.target === "cn") repairGuidance += CHINESE_ELLIPSIS_EXAMPLES

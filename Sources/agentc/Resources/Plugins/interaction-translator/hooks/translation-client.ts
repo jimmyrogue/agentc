@@ -155,6 +155,7 @@ async function translateWithHostBridge(
   text: string,
   maxTokens: number,
   signal: AbortSignal,
+  remainingMs?: number,
 ): Promise<TranslationResult> {
   if (signal.aborted) return { drop: "Translation cancelled; this text was not forwarded." }
   const bridgePath =
@@ -165,7 +166,10 @@ async function translateWithHostBridge(
     typeof options.agentc_timeout_seconds === "number" && Number.isFinite(options.agentc_timeout_seconds)
       ? Math.min(Math.max(Math.round(options.agentc_timeout_seconds), 5), 300)
       : 60
-  const timeoutMs = timeoutSeconds * 1000
+  const timeoutMs = Math.min(
+    timeoutSeconds * 1000,
+    typeof remainingMs === "number" && Number.isFinite(remainingMs) && remainingMs > 0 ? remainingMs : Infinity,
+  )
   const payload = JSON.stringify({
     action: "translate",
     systemPrompt: prompt,
@@ -248,7 +252,7 @@ export async function requestTranslation($: EngineInterface, rawOptions: PluginO
   if ("drop" in resolved) return { ...resolved, drop: `[TR_CONFIG] ${resolved.drop}`, failure: { kind: "configuration" } }
   const options = resolved.value
   if (options.backend === "host-bridge" || !options.backend) {
-    return translateWithHostBridge($, options, prompt, text, maxTokens, signal)
+    return translateWithHostBridge($, options, prompt, text, maxTokens, signal, codexRequest.remainingMs)
   }
   if (options.backend === "codex-cli") {
     return translateWithCodex($, options, prompt, text, signal, codexRequest)

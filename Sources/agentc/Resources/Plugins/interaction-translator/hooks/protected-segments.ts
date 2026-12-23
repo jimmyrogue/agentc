@@ -162,6 +162,77 @@ export function segmentRequest(plan: ProtectedBatch, ids = plan.segments.map(s =
   return JSON.stringify(rows)
 }
 
+const segmentObjectStart = /\s*"(?:id|field|text)"\s*:/y
+
+function extractJsonContainer(trimmed: string): string | undefined {
+  const inlineFence = /```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*```/i.exec(trimmed)
+  if (inlineFence?.[1]) return inlineFence[1]
+  const arrayStart = trimmed.indexOf("[")
+  const arrayEnd = trimmed.lastIndexOf("]")
+  if (arrayStart !== -1 && arrayEnd > arrayStart && (arrayStart > 0 || arrayEnd < trimmed.length - 1)) {
+    return trimmed.slice(arrayStart, arrayEnd + 1)
+  }
+  const objectStart = trimmed.indexOf("{")
+  const objectEnd = trimmed.lastIndexOf("}")
+  if (objectStart !== -1 && objectEnd > objectStart && (objectStart > 0 || objectEnd < trimmed.length - 1)) {
+    return trimmed.slice(objectStart, objectEnd + 1)
+  }
+  return undefined
+}
+
+function findJsonObjectEnd(source: string, start: number, maxScan: number): { end: number; scanned: number } {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  const limit = Math.min(source.length, start + maxScan)
+  for (let idx = start; idx < limit; idx++) {
+    const ch = source[idx]!
+    if (inString) {
+      if (escaped) { escaped = false; continue }
+      if (ch === "\\") { escaped = true; continue }
+      if (ch === '"') { inString = false; continue }
+      // Raw line breaks are illegal inside JSON string literals; abort early so
+      // an odd quote in one broken record cannot scan through the rest of the payload.
+      if (ch === "\n" || ch === "\r") return { end: -1, scanned: idx - start + 1 }
+    } else {
+      if (ch === '"') { inString = true; continue }
+      if (ch === "{") { depth++; continue }
+      if (ch === "}") {
+        depth--
+        if (depth === 0) return { end: idx, scanned: idx - start + 1 }
+      }
+    }
+  }
+  return { end: -1, scanned: limit - start }
+}
+
+function extractValidSegmentObjects(source: string): unknown[] {
+  const recovered: unknown[] = []
+  let remainingBudget = Math.max(source.length * 8, 524_288)
+  let index = source.indexOf("{")
+  while (index !== -1 && remainingBudget > 0) {
+    segmentObjectStart.lastIndex = index + 1
+    if (!segmentObjectStart.test(source)) {
+      index = source.indexOf("{", index + 1)
+      continue
+    }
+    const { end, scanned } = findJsonObjectEnd(source, index, remainingBudget)
+    remainingBudget -= scanned
+    if (end !== -1) {
+      try {
+        const candidate: unknown = JSON.parse(source.slice(index, end + 1))
+        if (typeof candidate === "object" && candidate !== null && !Array.isArray(candidate) && "id" in candidate) {
+          recovered.push(candidate)
+          index = source.indexOf("{", end + 1)
+          continue
+        }
+      } catch { /* Broken record; advance to the next candidate object start. */ }
+    }
+    index = source.indexOf("{", index + 1)
+  }
+  return recovered
+}
+
 export function parseSegmentResponse(text: string, plan: ProtectedBatch, ids = plan.segments.map(s => s.id), repairEllipses?: ReadonlySet<number>) {
   const expected = new Set(ids)
   const values = new Map<number, string>()
@@ -175,10 +246,23 @@ export function parseSegmentResponse(text: string, plan: ProtectedBatch, ids = p
     counts[issue] = (counts[issue] ?? 0) + 1
   }
   let rows: unknown
-  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i.exec(text.trim())
-  try { rows = JSON.parse(fenced?.[1] ?? text) } catch { /* Classified below. */ }
+  let salvaged = false
+  const trimmed = text.trim()
+  const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n```$/i.exec(trimmed)
+  try { rows = JSON.parse(fenced?.[1] ?? trimmed) } catch { /* Try recovery below. */ }
+  if (rows === undefined) {
+    const unwrapped = extractJsonContainer(trimmed)
+    if (unwrapped !== undefined) {
+      try { rows = JSON.parse(unwrapped) } catch { /* Fall through to per-object salvage. */ }
+    }
+  }
   if (typeof rows === "object" && rows !== null && "segments" in rows && Object.keys(rows).length === 1) rows = rows.segments
-  if (!Array.isArray(rows)) { reject("responseShape"); return { values, validation, issues } }
+  if (!Array.isArray(rows)) {
+    const recovered = extractValidSegmentObjects(fenced?.[1] ?? trimmed)
+    if (!recovered.length) { reject("responseShape"); return { values, validation, issues } }
+    rows = recovered
+    salvaged = true
+  }
   validation.observed = rows.length
   for (const row of rows as unknown[]) {
     if (typeof row !== "object" || row === null || !("id" in row) || typeof row.id !== "number" || !Number.isSafeInteger(row.id) || !expected.has(row.id)) {
@@ -216,6 +300,7 @@ export function parseSegmentResponse(text: string, plan: ProtectedBatch, ids = p
     else values.set(id, value)
   }
   validation.missing = ids.filter(id => !values.has(id)).length
+  if (salvaged && validation.missing > 0) reject("responseShape")
   return { values, validation, issues }
 }
 
