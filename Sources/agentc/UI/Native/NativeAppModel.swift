@@ -21,7 +21,6 @@
 
   enum NativeHostMCPTab: String, CaseIterable, Identifiable, Hashable {
     case overview
-    case extensions
     case traces
     var id: String { rawValue }
   }
@@ -1070,8 +1069,12 @@
 
       let hasAbsoluteWorktree = !effectiveWsPath.isEmpty
         && GitWorktreeResolver.hasAbsoluteHostGitPointer(at: workspaceURL.resolvingSymlinksInPath())
+      let hostMCPEnabled =
+        (effectiveProject?.settings.agent?.hostMCP?.effectiveEnabled ?? true)
+        && (effectiveProject?.settings.agent?.respectImageEntrypoint != true)
       let hostBridgeEnabled = !hostBinaries.isEmpty
-        || ((effectiveProject?.settings.agent?.allowHostCommandRequests != false)
+        || hostMCPEnabled
+        || ((effectiveProject?.settings.agent?.allowHostCommandRequests == true)
           && (effectiveProject?.settings.agent?.respectImageEntrypoint != true))
       let globalProxyActive = proxyConfig.enabled && !proxyConfig.nodes.isEmpty
       let hasCustomSocks = !(customSocks5?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty

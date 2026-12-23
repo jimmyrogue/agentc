@@ -1560,7 +1560,7 @@
           options: [
             .init(value: .runtime, title: model.L("运行", "Runtime")),
             .init(value: .files, title: model.L("目录", "Files")),
-            .init(value: .tools, title: model.L("命令授权", "Commands")),
+            .init(value: .tools, title: model.L("工具与高级", "Tools & Advanced")),
             .init(value: .identity, title: model.L("身份与防护", "Identity")),
             .init(value: .json, title: "JSON"),
           ],
@@ -2531,72 +2531,17 @@
     @State private var respectEntrypoint = false
     @State private var acpBridge = false
     @State private var dockerRuntime = ""
-    @State private var showAdvanced = false
-    @State private var hostBinaries: [HostBinaryMapping] = []
-    @State private var hostPresets: [HostBinaryPreset] = []
-    @State private var allowHostCommandRequests = true
-    @State private var hostApprovalPolicy = "ask"
-    @State private var showCustomHostBinary = false
-    @State private var newContainerCmd = ""
-    @State private var newHostCmd = ""
-    @State private var lastAutoResolvedHostCmd: String?
-    @State private var newHostArgs = ""
+    @State private var legacyHostBinaries: [HostBinaryMapping] = []
+    @State private var legacyAllowHostExec = false
     @State private var isLoading = false
     @State private var autoSaveTask: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var customHostBinaries: [HostBinaryMapping] {
-      let enabledPresetPaths = Set(
-        hostPresets
-          .filter { isPresetEnabled($0) }
-          .flatMap { $0.mappings.map(\.containerPath) }
-      )
-      return hostBinaries.filter { !enabledPresetPaths.contains($0.containerPath) }
-    }
 
     private var currentSettings: ProjectSettings {
       model.project?.settings ?? ProjectSettings()
     }
 
-    private var workspaceApprovalHistory: [HostBridgeApprovalHistoryEntry] {
-      guard let ws = model.project?.workspacePath else { return [] }
-      let norm = URL(fileURLWithPath: ws).standardizedFileURL.path
-      return model.bridgeApprovalHistory.filter {
-        URL(fileURLWithPath: $0.workspacePath).standardizedFileURL.path == norm
-      }
-    }
-
-    private func decisionLabel(_ decision: HostBridgeApprovalDecision) -> (String, Color) {
-      switch decision {
-      case .once: return (model.L("仅本次", "Once"), NativePalette.textSecondary)
-      case .session: return (model.L("本会话", "Session"), NativePalette.accent)
-      case .always: return (model.L("永久", "Always"), NativePalette.success)
-      case .deny: return (model.L("已拒绝", "Denied"), NativePalette.danger)
-      }
-    }
-
-    private func isAlreadyPermanent(_ command: String) -> Bool {
-      let safeName = URL(fileURLWithPath: HostCommandResolver.containerSafePath(for: command)).lastPathComponent
-      return hostBinaries.contains {
-        let base = URL(fileURLWithPath: $0.containerPath).lastPathComponent
-        return base == command || base == safeName
-      }
-    }
-
-    private func relativeTime(_ timestamp: TimeInterval) -> String {
-      let delta = max(0, Int(Date().timeIntervalSince1970 - timestamp))
-      if delta < 60 { return model.L("刚刚", "Just now") }
-      if delta < 3600 { return model.L("\(delta / 60) 分钟前", "\(delta / 60)m ago") }
-      if delta < 86400 { return model.L("\(delta / 3600) 小时前", "\(delta / 3600)h ago") }
-      return model.L("\(delta / 86400) 天前", "\(delta / 86400)d ago")
-    }
-
-    private var advancedActiveCount: Int {
-      var n = 0
-      if trimmed(mcpUpstream) != nil { n += 1 }
-      if !defaultArgsList.isEmpty || !additionalArgsList.isEmpty { n += 1 }
-      if trimmed(bootstrap) != nil || respectEntrypoint || acpBridge || trimmed(dockerRuntime) != nil { n += 1 }
-      return n
+    private var hasLegacyHostBridgeConfig: Bool {
+      !legacyHostBinaries.isEmpty || legacyAllowHostExec
     }
 
     var body: some View {
@@ -2606,440 +2551,173 @@
           model.openHostMCP(.overview)
         }
 
-        NativeSection(model.L("本机工具桥接", "Host Tool Bridge")) {
-          HStack(spacing: 12) {
-            Image(systemName: "hand.raised.app")
-              .font(.system(size: 13.5, weight: .medium))
-              .foregroundStyle(NativePalette.accent)
-              .frame(width: 24, height: 24)
-              .background(
-                NativePalette.accentSubtle,
-                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-              )
-
-            Text(model.L("允许按需申请本机命令 (host-exec)", "On-Demand Host Commands (host-exec)"))
-              .font(.callout.weight(.medium))
-              .foregroundStyle(NativePalette.textPrimary)
-
-            Spacer(minLength: 8)
-
-            Toggle(
-              "",
-              isOn: Binding(
-                get: { allowHostCommandRequests },
-                set: {
-                  allowHostCommandRequests = $0
-                  persistHostBinaries(
-                    toast: $0
-                      ? model.L("已开启本机命令按需申请", "Enabled on-demand host tool requests")
-                      : model.L("已关闭本机命令按需申请", "Disabled on-demand host tool requests")
-                  )
-                }
-              )
+        if hasLegacyHostBridgeConfig {
+          NativeSection(
+            model.L("遗留直连桥接 (host-exec)", "Legacy Host Bridge (host-exec)"),
+            footer: model.L(
+              "命令授权已统一收编至「宿主机 MCP」以隐藏宿主机信息。建议一键清理遗留配置。",
+              "Host commands are now unified under Host MCP to keep the host hidden. Clearing legacy settings is recommended."
             )
-            .toggleStyle(.switch)
-            .labelsHidden()
-          }
-          .padding(.horizontal, NativeMetrics.rowPadH)
-          .padding(.vertical, 10)
-
-          if allowHostCommandRequests {
-            Divider()
-            NativeSettingRow(model.L("默认审批策略", "Approval Policy")) {
-              NativeDropdown(
-                selection: Binding(
-                  get: { hostApprovalPolicy },
-                  set: {
-                    hostApprovalPolicy = $0
-                    persistHostBinaries(
-                      toast: model.L("已更新本机命令审批策略", "Updated host command approval policy")
-                    )
-                  }
-                ),
-                options: [
-                  .init(value: "ask", title: model.L("每次弹窗询问（推荐）", "Ask Every Time (Recommended)")),
-                  .init(value: "session", title: model.L("自动本会话允许", "Auto-Allow for Session")),
-                  .init(value: "always", title: model.L("自动永久允许", "Auto-Allow Permanently")),
-                  .init(value: "once", title: model.L("自动仅本次允许", "Auto-Allow Once")),
-                  .init(value: "deny", title: model.L("自动拒绝", "Auto-Deny")),
-                ],
-                dialogTitle: model.L("选择审批策略", "Select Approval Policy")
-              )
-              .frame(width: 210)
-            }
-          }
-
-          Divider()
-
-          ForEach(Array(hostPresets.enumerated()), id: \.element.id) { idx, preset in
-            if idx > 0 { Divider() }
-            let enabled = isPresetEnabled(preset)
+          ) {
             HStack(spacing: 12) {
-              Image(systemName: preset.icon)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(preset.installed ? NativePalette.textPrimary : NativePalette.textTertiary)
-                .frame(width: 24, height: 24)
-                .background(
-                  NativePalette.surfaceSubtle,
-                  in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(
+                  model.L(
+                    legacyHostBinaries.isEmpty
+                      ? "已显式开启容器内 host-exec"
+                      : "包含 \(legacyHostBinaries.count) 个遗留直连命令\(legacyAllowHostExec ? " · 已开 host-exec" : "")",
+                    legacyHostBinaries.isEmpty
+                      ? "Container host-exec is explicitly enabled"
+                      : "\(legacyHostBinaries.count) legacy host binary mapping(s)\(legacyAllowHostExec ? " · host-exec on" : "")"
+                  )
                 )
-
-              HStack(spacing: 6) {
-                Text(model.L(preset.nameZh, preset.nameEn))
-                  .font(.callout.weight(.medium))
-                  .foregroundStyle(NativePalette.textPrimary)
-                if preset.installed {
-                  NativeBadge(text: preset.toolNames.joined(separator: " · "), color: NativePalette.textSecondary)
-                } else {
-                  NativeBadge(text: model.L("未安装", "Not Installed"), color: NativePalette.textTertiary)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(NativePalette.textPrimary)
+                if !legacyHostBinaries.isEmpty {
+                  Text(
+                    legacyHostBinaries
+                      .map { URL(fileURLWithPath: $0.containerPath).lastPathComponent }
+                      .joined(separator: ", ")
+                  )
+                  .font(.caption.monospaced())
+                  .foregroundStyle(NativePalette.textSecondary)
+                  .lineLimit(1)
+                  .truncationMode(.tail)
                 }
               }
 
               Spacer(minLength: 8)
 
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { enabled },
-                  set: { togglePreset(preset, enable: $0) }
-                )
-              )
-              .toggleStyle(.switch)
-              .labelsHidden()
-              .disabled(!preset.installed && !enabled)
+              Button(model.L("清理并改用 MCP", "Clear Legacy")) {
+                clearLegacyHostBridge()
+              }
+              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
             .padding(.vertical, 10)
           }
+        }
 
-          if !customHostBinaries.isEmpty {
+        NativeSection(model.L("高级启动参数与外部 HTTP MCP", "Advanced Flags & HTTP MCP")) {
+          NativeSettingRow(model.L("本机 HTTP MCP 地址", "Local HTTP MCP Upstream")) {
+            NativeTextField("http://127.0.0.1:3425", text: $mcpUpstream, monospaced: true) {
+              saveNow(showToast: true)
+            }
+            .frame(width: NativeMetrics.controlWidth)
+            .onChange(of: mcpUpstream) { _, _ in scheduleAutoSave() }
+          }
+
+          if !mcpUpstream.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Divider()
-            VStack(spacing: 0) {
-              HStack {
-                Text(model.L("自定义与永久授权命令", "Custom & Permanently Approved Commands"))
-                  .font(.caption.weight(.medium))
-                  .foregroundStyle(NativePalette.textSecondary)
-                Spacer()
-                Text("\(customHostBinaries.count)")
-                  .font(.caption2.monospacedDigit())
-                  .foregroundStyle(NativePalette.textTertiary)
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.top, 8)
-              .padding(.bottom, 4)
-
-              ForEach(Array(customHostBinaries.enumerated()), id: \.element.containerPath) { idx, item in
-                if idx > 0 {
-                  Divider().padding(.leading, NativeMetrics.rowPadH)
+            NativeSettingRow(model.L("MCP 容器端口与主机别名", "MCP Guest Port & Alias")) {
+              HStack(spacing: 8) {
+                NativeTextField("3426", text: $mcpPort, monospaced: true) {
+                  saveNow(showToast: true)
                 }
-                HStack(spacing: 10) {
-                  Text(URL(fileURLWithPath: item.containerPath).lastPathComponent)
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(NativePalette.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                      NativePalette.surfaceSubtle,
-                      in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                    )
-                    .fixedSize()
+                .frame(width: 84)
+                .onChange(of: mcpPort) { _, _ in scheduleAutoSave() }
 
-                  Text(item.hostCommand)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(NativePalette.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(item.hostCommand)
-
-                  if let args = item.arguments, !args.isEmpty {
-                    Text(args.joined(separator: " "))
-                      .font(.caption2.monospaced())
-                      .foregroundStyle(NativePalette.textTertiary)
-                      .lineLimit(1)
-                      .truncationMode(.tail)
-                  }
-
-                  Spacer(minLength: 8)
-
-                  Button {
-                    removeHostBinary(containerPath: item.containerPath)
-                  } label: {
-                    Image(systemName: "xmark.circle.fill")
-                      .font(.system(size: 13))
-                      .foregroundStyle(NativePalette.textTertiary)
-                  }
-                  .buttonStyle(.plain)
-                  .help(model.L("移除此命令", "Remove command"))
+                NativeTextField("dev-host", text: $mcpAlias, monospaced: true) {
+                  saveNow(showToast: true)
                 }
-                .padding(.horizontal, NativeMetrics.rowPadH)
-                .padding(.vertical, 7)
+                .frame(width: NativeMetrics.controlWidth - 92)
+                .onChange(of: mcpAlias) { _, _ in scheduleAutoSave() }
               }
             }
           }
 
           Divider()
 
-          if showCustomHostBinary {
-            VStack(alignment: .leading, spacing: 8) {
-              HStack(spacing: 8) {
-                NativeTextField(
-                  model.L("命令名（如 docker）", "Command (e.g. docker)"),
-                  text: $newContainerCmd,
-                  monospaced: true
-                )
-                .frame(width: 168)
-                .onChange(of: newContainerCmd) { _, newValue in
-                  autoResolveHostPath(for: newValue)
-                }
-
-                NativeTextField(
-                  model.L("宿主机可执行路径（自动探测）", "Host executable path (auto-detected)"),
-                  text: $newHostCmd,
-                  monospaced: true
-                )
-              }
-              HStack(spacing: 8) {
-                NativeTextField(
-                  model.L("可选固定前置参数（空格分隔）", "Optional fixed prefix arguments"),
-                  text: $newHostArgs,
-                  monospaced: true
-                )
-                Button(model.L("添加", "Add")) {
-                  addCustomHostBinary()
-                }
-                .buttonStyle(NativePrimaryButtonStyle())
-                .disabled(trimmed(newContainerCmd) == nil || trimmed(newHostCmd) == nil)
-                Button(model.L("取消", "Cancel")) {
-                  showCustomHostBinary = false
-                }
-                .buttonStyle(NativeSecondaryButtonStyle())
-              }
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 10)
-            .background(NativePalette.surfaceSubtle.opacity(0.5))
-          } else {
-            HStack {
-              Button {
-                showCustomHostBinary = true
-              } label: {
-                Label(model.L("添加自定义本机命令", "Add Custom Command"), systemImage: "plus")
-              }
-              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-              Spacer()
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 9)
+          VStack(alignment: .leading, spacing: 6) {
+            Text(model.L("默认 CLI 启动参数", "Default CLI Arguments"))
+              .font(.callout.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+            NativeTokenListEditor(
+              items: $defaultArgsList,
+              placeholder: model.L("输入单个参数（如 --model 或 opus）", "Add flag or arg (e.g. --model)"),
+              addLabel: model.L("添加", "Add"),
+              onChange: { saveNow(showToast: false) }
+            )
           }
-        }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, NativeMetrics.rowPadV)
 
-        NativeSection(model.L("审批记录", "Approval History")) {
-          if workspaceApprovalHistory.isEmpty {
-            NativeEmptyCardRow(text: model.L("暂无申请记录", "No requests yet"))
-          } else {
-            HStack {
-              Text(model.L("最近 \(workspaceApprovalHistory.count) 条", "Recent \(workspaceApprovalHistory.count)"))
-                .font(.caption)
-                .foregroundStyle(NativePalette.textSecondary)
-              Spacer()
-              Button(model.L("清空记录", "Clear")) {
-                model.clearBridgeApprovalHistory(workspacePath: model.project?.workspacePath)
-              }
-              .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 7)
+          Divider()
 
-            ForEach(workspaceApprovalHistory.prefix(15)) { entry in
-              Divider()
-              let badge = decisionLabel(entry.decision)
-              HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(spacing: 6) {
-                    Text(entry.command)
-                      .font(.caption.monospaced().weight(.semibold))
-                      .foregroundStyle(NativePalette.textPrimary)
-                    NativeBadge(text: badge.0, color: badge.1)
-                    Text(relativeTime(entry.decidedAt))
-                      .font(.caption2)
-                      .foregroundStyle(NativePalette.textTertiary)
-                  }
-                  Text(
-                    entry.arguments.isEmpty
-                      ? entry.hostPath
-                      : "\(entry.command) \(entry.arguments.joined(separator: " "))"
-                  )
-                  .font(.caption2.monospaced())
-                  .foregroundStyle(NativePalette.textSecondary)
-                  .lineLimit(1)
-                  .truncationMode(.tail)
-                  .help(entry.hostPath)
-                }
-
-                Spacer(minLength: 8)
-
-                if (entry.decision == .once || entry.decision == .session) && !isAlreadyPermanent(entry.command) {
-                  Button(model.L("设为永久", "Always")) {
-                    model.promoteHistoryEntryToAlways(entry)
-                  }
-                  .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-                }
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 8)
-            }
+          VStack(alignment: .leading, spacing: 6) {
+            Text(model.L("附加 CLI 启动参数", "Additional CLI Arguments"))
+              .font(.callout.weight(.medium))
+              .foregroundStyle(NativePalette.textPrimary)
+            NativeTokenListEditor(
+              items: $additionalArgsList,
+              placeholder: model.L("输入附加参数（如 --verbose）", "Add extra flag (e.g. --verbose)"),
+              addLabel: model.L("添加", "Add"),
+              onChange: { saveNow(showToast: false) }
+            )
           }
-        }
+          .padding(.horizontal, NativeMetrics.rowPadH)
+          .padding(.vertical, NativeMetrics.rowPadV)
 
-        NativeSection {
-          Button {
-            NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-              showAdvanced.toggle()
+          Divider()
+
+          NativeSettingRow(model.L("容器初始化脚本", "Bootstrap Script")) {
+            NativeTextField(".agentc/bootstrap.sh", text: $bootstrap, monospaced: true) {
+              saveNow(showToast: true)
             }
-          } label: {
-            HStack(spacing: 8) {
-              Text(model.L("高级参数与 MCP", "Advanced Flags & MCP"))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(NativePalette.textPrimary)
-              if advancedActiveCount > 0 {
-                NativeBadge(text: "\(advancedActiveCount)", color: NativePalette.accent)
-              }
-              Spacer()
-              Image(systemName: showAdvanced ? "chevron.up" : "chevron.down")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(NativePalette.textTertiary)
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 11)
-            .contentShape(Rectangle())
+            .frame(width: NativeMetrics.controlWidth)
+            .onChange(of: bootstrap) { _, _ in scheduleAutoSave() }
           }
-          .buttonStyle(.plain)
 
-          if showAdvanced {
-            Divider()
+          Divider()
 
-            NativeSettingRow(model.L("本机 HTTP MCP 地址", "Local HTTP MCP Upstream")) {
-              NativeTextField("http://127.0.0.1:3425", text: $mcpUpstream, monospaced: true) {
-                saveNow(showToast: true)
-              }
-              .frame(width: NativeMetrics.controlWidth)
-              .onChange(of: mcpUpstream) { _, _ in scheduleAutoSave() }
-            }
-
-            if !mcpUpstream.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-              Divider()
-              NativeSettingRow(model.L("MCP 容器端口与主机别名", "MCP Guest Port & Alias")) {
-                HStack(spacing: 8) {
-                  NativeTextField("3426", text: $mcpPort, monospaced: true) {
-                    saveNow(showToast: true)
-                  }
-                  .frame(width: 84)
-                  .onChange(of: mcpPort) { _, _ in scheduleAutoSave() }
-
-                  NativeTextField("dev-host", text: $mcpAlias, monospaced: true) {
-                    saveNow(showToast: true)
-                  }
-                  .frame(width: NativeMetrics.controlWidth - 92)
-                  .onChange(of: mcpAlias) { _, _ in scheduleAutoSave() }
+          NativeSettingRow(model.L("保留镜像原生 ENTRYPOINT", "Respect Image Entrypoint")) {
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { respectEntrypoint },
+                set: {
+                  respectEntrypoint = $0
+                  saveNow(showToast: false)
                 }
-              }
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 6) {
-              Text(model.L("默认 CLI 启动参数", "Default CLI Arguments"))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(NativePalette.textPrimary)
-              NativeTokenListEditor(
-                items: $defaultArgsList,
-                placeholder: model.L("输入单个参数（如 --model 或 opus）", "Add flag or arg (e.g. --model)"),
-                addLabel: model.L("添加", "Add"),
-                onChange: { saveNow(showToast: false) }
               )
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, NativeMetrics.rowPadV)
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+          }
 
-            Divider()
+          Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-              Text(model.L("附加 CLI 启动参数", "Additional CLI Arguments"))
-                .font(.callout.weight(.medium))
-                .foregroundStyle(NativePalette.textPrimary)
-              NativeTokenListEditor(
-                items: $additionalArgsList,
-                placeholder: model.L("输入附加参数（如 --verbose）", "Add extra flag (e.g. --verbose)"),
-                addLabel: model.L("添加", "Add"),
-                onChange: { saveNow(showToast: false) }
+          NativeSettingRow(model.L("ACP 标准流 MCP 桥接", "ACP Stdio MCP Bridge")) {
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { acpBridge },
+                set: {
+                  acpBridge = $0
+                  saveNow(showToast: false)
+                }
               )
+            )
+            .labelsHidden()
+            .toggleStyle(.switch)
+          }
+
+          Divider()
+
+          NativeSettingRow(model.L("Docker OCI 运行时", "Docker OCI Runtime")) {
+            NativeTextField("runsc", text: $dockerRuntime, monospaced: true) {
+              saveNow(showToast: true)
             }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, NativeMetrics.rowPadV)
-
-            Divider()
-
-            NativeSettingRow(model.L("容器初始化脚本", "Bootstrap Script")) {
-              NativeTextField(".agentc/bootstrap.sh", text: $bootstrap, monospaced: true) {
-                saveNow(showToast: true)
-              }
-              .frame(width: NativeMetrics.controlWidth)
-              .onChange(of: bootstrap) { _, _ in scheduleAutoSave() }
-            }
-
-            Divider()
-
-            NativeSettingRow(model.L("保留镜像原生 ENTRYPOINT", "Respect Image Entrypoint")) {
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { respectEntrypoint },
-                  set: {
-                    respectEntrypoint = $0
-                    saveNow(showToast: false)
-                  }
-                )
-              )
-              .labelsHidden()
-              .toggleStyle(.switch)
-            }
-
-            Divider()
-
-            NativeSettingRow(model.L("ACP 标准流 MCP 桥接", "ACP Stdio MCP Bridge")) {
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { acpBridge },
-                  set: {
-                    acpBridge = $0
-                    saveNow(showToast: false)
-                  }
-                )
-              )
-              .labelsHidden()
-              .toggleStyle(.switch)
-            }
-
-            Divider()
-
-            NativeSettingRow(model.L("Docker OCI 运行时", "Docker OCI Runtime")) {
-              NativeTextField("runsc", text: $dockerRuntime, monospaced: true) {
-                saveNow(showToast: true)
-              }
-              .frame(width: NativeMetrics.controlWidthSmall)
-              .onChange(of: dockerRuntime) { _, _ in scheduleAutoSave() }
-            }
+            .frame(width: NativeMetrics.controlWidthSmall)
+            .onChange(of: dockerRuntime) { _, _ in scheduleAutoSave() }
           }
         }
       }
       .onAppear {
         loadFromModel()
-        model.refreshBridgeApprovalHistory()
       }
       .onChange(of: model.project?.workspacePath) { _, _ in
         loadFromModel()
-        model.refreshBridgeApprovalHistory()
       }
       .onChange(of: model.project?.settings) { _, _ in
         loadFromModel()
@@ -3051,10 +2729,8 @@
       autoSaveTask?.cancel()
       isLoading = true
       let a = currentSettings.agent
-      hostPresets = HostBinaryPresetCatalog.discover()
-      hostBinaries = a?.hostBinaries ?? []
-      allowHostCommandRequests = a?.allowHostCommandRequests ?? true
-      hostApprovalPolicy = a?.hostCommandApprovalPolicy ?? "ask"
+      legacyHostBinaries = a?.hostBinaries ?? []
+      legacyAllowHostExec = a?.allowHostCommandRequests == true
       mcpUpstream = a?.mcpProxy?.upstream ?? ""
       mcpPort = a?.mcpProxy?.port.map(String.init) ?? ""
       mcpAlias = a?.mcpProxy?.aliasHostname ?? ""
@@ -3067,101 +2743,24 @@
       DispatchQueue.main.async { isLoading = false }
     }
 
+    private func clearLegacyHostBridge() {
+      legacyHostBinaries = []
+      legacyAllowHostExec = false
+      var s = currentSettings
+      var a = s.agent ?? ProjectSettings.AgentSettings()
+      a.hostBinaries = nil
+      a.allowHostCommandRequests = nil
+      a.hostCommandApprovalPolicy = nil
+      s.agent = a
+      model.saveProjectSettings(
+        s,
+        toastMessage: model.L("已清理遗留桥接，统一由宿主机 MCP 管控", "Cleared legacy bridge; managed via Host MCP")
+      )
+    }
+
     private func trimmed(_ s: String) -> String? {
       let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
       return t.isEmpty ? nil : t
-    }
-
-    private func isPresetEnabled(_ preset: HostBinaryPreset) -> Bool {
-      guard !preset.mappings.isEmpty else { return false }
-      let activePaths = Set(hostBinaries.map(\.containerPath))
-      return preset.mappings.allSatisfy { activePaths.contains($0.containerPath) }
-    }
-
-    private func togglePreset(_ preset: HostBinaryPreset, enable: Bool) {
-      let presetPaths = Set(preset.mappings.map(\.containerPath))
-      var next = hostBinaries.filter { !presetPaths.contains($0.containerPath) }
-      if enable {
-        next.append(contentsOf: preset.mappings)
-      }
-      hostBinaries = next
-      persistHostBinaries(
-        toast: enable
-          ? model.L("已启用 \(preset.nameZh)", "Enabled \(preset.nameEn)")
-          : model.L("已关闭 \(preset.nameZh)", "Disabled \(preset.nameEn)")
-      )
-    }
-
-    private func removeHostBinary(containerPath: String) {
-      hostBinaries.removeAll { $0.containerPath == containerPath }
-      persistHostBinaries(toast: model.L("已移除桥接命令", "Removed bridged command"))
-    }
-
-    private func autoResolveHostPath(for rawCmd: String) {
-      let cmd = rawCmd.trimmingCharacters(in: .whitespacesAndNewlines)
-      let currentHost = newHostCmd.trimmingCharacters(in: .whitespacesAndNewlines)
-      let canOverwrite = currentHost.isEmpty || currentHost == lastAutoResolvedHostCmd
-      guard canOverwrite else { return }
-      guard !cmd.isEmpty, !cmd.contains("/") else {
-        if currentHost == lastAutoResolvedHostCmd {
-          newHostCmd = ""
-          lastAutoResolvedHostCmd = nil
-        }
-        return
-      }
-      if let resolved = HostCommandResolver.resolve(cmd) {
-        newHostCmd = resolved
-        lastAutoResolvedHostCmd = resolved
-      } else if currentHost == lastAutoResolvedHostCmd {
-        newHostCmd = ""
-        lastAutoResolvedHostCmd = nil
-      }
-    }
-
-    private func addCustomHostBinary() {
-      guard let rawGuest = trimmed(newContainerCmd), let rawHostInput = trimmed(newHostCmd) else { return }
-      let resolvedHost = rawHostInput.hasPrefix("/") ? rawHostInput : (HostCommandResolver.resolve(rawHostInput) ?? rawHostInput)
-      if HostCommandResolver.isDirectory(resolvedHost) {
-        model.showToast(
-          model.L("宿主机路径不能是目录，请填写具体可执行文件：\(resolvedHost)", "Host path must be an executable file, not a directory: \(resolvedHost)"),
-          isError: true
-        )
-        return
-      }
-      guard HostCommandResolver.isExecutableRegularFile(resolvedHost) else {
-        model.showToast(
-          model.L("宿主机路径不存在或不可执行：\(resolvedHost)", "Host executable not found or not executable: \(resolvedHost)"),
-          isError: true
-        )
-        return
-      }
-      let containerPath = rawGuest.hasPrefix("/") ? rawGuest : HostCommandResolver.containerSafePath(for: rawGuest)
-      let args = trimmed(newHostArgs)?.split(separator: " ").map(String.init)
-      let mapping = HostBinaryMapping(
-        containerPath: containerPath,
-        hostCommand: resolvedHost,
-        arguments: (args?.isEmpty == false) ? args : nil,
-        forwardArguments: true
-      )
-      var next = hostBinaries.filter { $0.containerPath != containerPath }
-      next.append(mapping)
-      hostBinaries = next
-      newContainerCmd = ""
-      newHostCmd = ""
-      lastAutoResolvedHostCmd = nil
-      newHostArgs = ""
-      showCustomHostBinary = false
-      persistHostBinaries(toast: model.L("已添加 \(URL(fileURLWithPath: containerPath).lastPathComponent)", "Added \(containerPath)"))
-    }
-
-    private func persistHostBinaries(toast: String) {
-      var s = currentSettings
-      var a = s.agent ?? ProjectSettings.AgentSettings()
-      a.hostBinaries = hostBinaries.isEmpty ? nil : hostBinaries
-      a.allowHostCommandRequests = allowHostCommandRequests ? nil : false
-      a.hostCommandApprovalPolicy = hostApprovalPolicy == "ask" ? nil : hostApprovalPolicy
-      s.agent = a
-      model.saveProjectSettings(s, toastMessage: toast)
     }
 
     private func scheduleAutoSave() {
@@ -3178,7 +2777,6 @@
       autoSaveTask?.cancel()
       var s = currentSettings
       var a = s.agent ?? ProjectSettings.AgentSettings()
-      a.hostBinaries = hostBinaries.isEmpty ? nil : hostBinaries
       if let up = trimmed(mcpUpstream) {
         let portStr = trimmed(mcpPort)
         let parsedPort = portStr.flatMap(UInt16.init)

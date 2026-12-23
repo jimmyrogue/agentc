@@ -63,8 +63,9 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     public var bootstrap: String?
     public var respectImageEntrypoint: Bool?
     public var hostBinaries: [HostBinaryMapping]?
-    /// When true (or nil with --allow-host-binaries), agents inside the container
-    /// may invoke `host-exec <cmd>` to request host tools subject to user approval.
+    /// Opt-in flag for the legacy container `host-exec <cmd>` CLI shim.
+    /// Defaults to `false` (nil) so agents interact exclusively through the neutral
+    /// `devtools` MCP server and remain unaware of the host.
     public var allowHostCommandRequests: Bool?
     /// Automatic policy for on-demand `host-exec` requests: "ask" (default/nil),
     /// "once", "session", "always", or "deny".

@@ -276,13 +276,7 @@
               action: { selectRoute(.workspaces) }
             ) {
               if workspaceCount > 0 {
-                Text("\(workspaceCount)")
-                  .font(.system(size: 11.5).monospacedDigit())
-                  .foregroundStyle(
-                    model.route == .workspaces
-                      ? NativePalette.textSecondary
-                      : NativePalette.textTertiary
-                  )
+                sidebarTrailingCount(workspaceCount, isSelected: model.route == .workspaces)
               }
             }
 
@@ -290,19 +284,10 @@
               title: model.L("运行沙箱", "Sandboxes"),
               phosphor: .terminalWindow,
               isSelected: model.route == .sandboxes,
-              iconTint: runningCount > 0 ? NativePalette.success : nil,
               selectionNamespace: sidebarNamespace,
               action: { selectRoute(.sandboxes) { model.openSandboxes() } }
             ) {
-              Text("\(runningCount)")
-                .font(.system(size: 11.5, weight: runningCount > 0 ? .semibold : .regular).monospacedDigit())
-                .foregroundStyle(
-                  runningCount > 0
-                    ? NativePalette.success
-                    : (model.route == .sandboxes
-                      ? NativePalette.textSecondary
-                      : NativePalette.textTertiary)
-                )
+              sidebarTrailingCount(runningCount, isSelected: model.route == .sandboxes)
                 .contentTransition(reduceMotion ? .identity : .numericText())
             }
 
@@ -314,13 +299,7 @@
               action: { selectRoute(.agents) { model.openAgents(model.agentsTab) } }
             ) {
               if profileCount > 0 {
-                Text("\(profileCount)")
-                  .font(.system(size: 11.5).monospacedDigit())
-                  .foregroundStyle(
-                    model.route == .agents
-                      ? NativePalette.textSecondary
-                      : NativePalette.textTertiary
-                  )
+                sidebarTrailingCount(profileCount, isSelected: model.route == .agents)
               }
             }
 
@@ -331,36 +310,23 @@
               selectionNamespace: sidebarNamespace,
               action: { selectRoute(.hostMCP) { model.openHostMCP(model.hostMCPTab) } }
             ) {
-              Text(hostMCPEnabled ? model.L("已开", "On") : model.L("已关", "Off"))
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(
-                  model.route == .hostMCP
-                    ? NativePalette.textSecondary
-                    : NativePalette.textTertiary
-                )
+              sidebarTrailingLabel(
+                hostMCPEnabled ? model.L("已开", "On") : model.L("已关", "Off"),
+                isSelected: model.route == .hostMCP
+              )
             }
 
             NativeSidebarRow(
               title: model.L("双向翻译", "Translator"),
               phosphor: .translate,
               isSelected: model.route == .translator,
-              iconTint: translatorEnabled ? NativePalette.success : nil,
               selectionNamespace: sidebarNamespace,
               action: { selectRoute(.translator) { model.openTranslator() } }
             ) {
-              Text(translatorEnabled ? model.L("已开", "On") : model.L("已关", "Off"))
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(
-                  translatorEnabled
-                    ? NativePalette.success
-                    : (model.route == .translator
-                      ? NativePalette.textSecondary
-                      : NativePalette.textTertiary)
-                )
+              sidebarTrailingLabel(
+                translatorEnabled ? model.L("已开", "On") : model.L("已关", "Off"),
+                isSelected: model.route == .translator
+              )
             }
 
             NativeSidebarSectionHeader(
@@ -372,33 +338,26 @@
               title: model.L("防封网络", "Network Shield"),
               phosphor: .shieldCheck,
               isSelected: model.route == .proxy,
-              iconTint: proxyEnabled ? NativePalette.success : NativePalette.warning,
               selectionNamespace: sidebarNamespace,
               action: { selectRoute(.proxy) { model.openProxy() } }
             ) {
-              Text(
+              sidebarTrailingLabel(
                 proxyEnabled
-                  ? (countryCode ?? model.L("已开", "ON"))
-                  : model.L("未开", "Off")
+                  ? (countryCode ?? model.L("已开", "On"))
+                  : model.L("未开", "Off"),
+                isSelected: model.route == .proxy
               )
-              .font(.system(size: 11, weight: .semibold, design: .monospaced))
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
-              .foregroundStyle(proxyEnabled ? NativePalette.success : NativePalette.warning)
             }
 
             NativeSidebarRow(
               title: model.L("实时流量", "Live Traffic"),
               phosphor: .graph,
               isSelected: model.route == .routing,
-              iconTint: activeFlows > 0 ? NativePalette.accent : nil,
               selectionNamespace: sidebarNamespace,
               action: { selectRoute(.routing) { model.openRouting(model.routingTab) } }
             ) {
               if activeFlows > 0 {
-                Text("\(activeFlows)")
-                  .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                  .foregroundStyle(NativePalette.accent)
+                sidebarTrailingCount(activeFlows, isSelected: model.route == .routing)
                   .contentTransition(reduceMotion ? .identity : .numericText())
               }
             }
@@ -526,6 +485,20 @@
 
         Divider()
       }
+    }
+
+    private func sidebarTrailingCount(_ count: Int, isSelected: Bool) -> some View {
+      Text("\(count)")
+        .font(.system(size: 11.5).monospacedDigit())
+        .foregroundStyle(isSelected ? NativePalette.textSecondary : NativePalette.textTertiary)
+    }
+
+    private func sidebarTrailingLabel(_ text: String, isSelected: Bool) -> some View {
+      Text(text)
+        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .foregroundStyle(isSelected ? NativePalette.textSecondary : NativePalette.textTertiary)
     }
 
     private func selectRoute(_ target: NativeRoute, perform: (() -> Void)? = nil) {

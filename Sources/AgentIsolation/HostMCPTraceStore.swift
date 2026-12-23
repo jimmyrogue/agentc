@@ -265,6 +265,11 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
   public var allowRunCommand: Bool?
   /// Allowlisted bare executable names for `run_command` (nil defaults to `HostMCPCommandPolicy.defaultAllowedCommands`).
   public var allowedCommands: [String]?
+  /// When true (default), non-shell executables outside `allowedCommands` may still be
+  /// requested via `run_command` and always trigger an interactive approval prompt
+  /// ("Always Allow" automatically appends them to `allowedCommands`).
+  /// When false, only executables in `allowedCommands` are accepted.
+  public var allowUnlistedCommands: Bool?
   /// External stdio/HTTP MCP servers aggregated into the built-in devtools gateway.
   public var externalServers: [HostMCPExternalServer]?
   /// Declarative host CLI tools exposed as typed MCP tools with boundary validation.
@@ -277,6 +282,7 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
     writeApprovalPolicy: String? = nil,
     allowRunCommand: Bool? = nil,
     allowedCommands: [String]? = nil,
+    allowUnlistedCommands: Bool? = nil,
     externalServers: [HostMCPExternalServer]? = nil,
     customTools: [HostMCPCustomTool]? = nil
   ) {
@@ -286,6 +292,7 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
     self.writeApprovalPolicy = writeApprovalPolicy
     self.allowRunCommand = allowRunCommand
     self.allowedCommands = allowedCommands
+    self.allowUnlistedCommands = allowUnlistedCommands
     self.externalServers = externalServers
     self.customTools = customTools
   }
@@ -294,6 +301,7 @@ public struct HostMCPSettings: Codable, Sendable, Equatable {
   public var effectivePacks: [HostMCPPack] { packs ?? HostMCPPack.allCases }
   public var effectiveAutoApproveReadOnly: Bool { autoApproveReadOnly ?? true }
   public var effectiveAllowRunCommand: Bool { allowRunCommand ?? true }
+  public var effectiveAllowUnlistedCommands: Bool { allowUnlistedCommands ?? true }
   public var effectiveAllowedCommands: [String] {
     let raw = allowedCommands ?? HostMCPCommandPolicy.defaultAllowedCommands
     var seen: Set<String> = []

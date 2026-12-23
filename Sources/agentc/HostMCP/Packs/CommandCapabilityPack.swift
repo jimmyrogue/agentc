@@ -13,7 +13,8 @@ enum CommandCapabilityPack {
     "timeout_seconds",
   ]
 
-  static func tools(allowedCommands: [String]) -> [HostMCPToolDefinition] {
+  static func tools(allowedCommands: [String], allowUnlisted: Bool = true) -> [HostMCPToolDefinition]
+  {
     var seen: Set<String> = []
     var sanitizedAllowed: [String] = []
     sanitizedAllowed.reserveCapacity(allowedCommands.count)
@@ -24,24 +25,39 @@ enum CommandCapabilityPack {
         sanitizedAllowed.append(valid)
       }
     }
-    guard !sanitizedAllowed.isEmpty else { return [] }
+    guard !sanitizedAllowed.isEmpty || allowUnlisted else { return [] }
 
     let allowedSet = Set(sanitizedAllowed)
+    let executableSchema: JSONValue
+    if allowUnlisted {
+      let preApprovedNote =
+        sanitizedAllowed.isEmpty
+        ? "Any non-shell CLI executable name (requires confirmation)."
+        : "CLI executable name to run directly (pre-approved: \(sanitizedAllowed.joined(separator: ", ")); other non-shell CLI tools require confirmation)."
+      executableSchema = [
+        "type": "string",
+        "description": .string(preApprovedNote),
+      ]
+    } else {
+      executableSchema = [
+        "type": "string",
+        "enum": .array(sanitizedAllowed.map(JSONValue.string)),
+        "description": "Allowlisted executable name to run directly.",
+      ]
+    }
+
     return [
       HostMCPToolDefinition(
         packName: packName,
         packDisplayName: packDisplayName,
         name: toolName,
-        description:
-          "Run an allowlisted CLI executable directly without a shell using structured argv arguments.",
+        description: allowUnlisted
+          ? "Run a CLI executable directly without a shell using structured argv arguments."
+          : "Run an allowlisted CLI executable directly without a shell using structured argv arguments.",
         inputSchema: [
           "type": "object",
           "properties": [
-            "executable": [
-              "type": "string",
-              "enum": .array(sanitizedAllowed.map(JSONValue.string)),
-              "description": "Allowlisted executable name to run directly.",
-            ],
+            "executable": executableSchema,
             "args": [
               "type": "array",
               "items": ["type": "string"],
@@ -66,7 +82,11 @@ enum CommandCapabilityPack {
           openWorldHint: true
         ),
         handler: { ctx, args in
-          let invocation = try parseAndValidateInvocation(arguments: args, allowedSet: allowedSet)
+          let invocation = try parseAndValidateInvocation(
+            arguments: args,
+            allowedSet: allowedSet,
+            allowUnlisted: allowUnlisted
+          )
 
           let effectiveCwd: String?
           if let relativeCwd = invocation.relativeCwd {
@@ -126,9 +146,15 @@ enum CommandCapabilityPack {
 
   static func parseAndValidateInvocation(
     arguments: [String: JSONValue],
-    allowedSet: Set<String>
-  ) throws -> (executable: String, args: [String], relativeCwd: String?, timeoutSeconds: TimeInterval)
-  {
+    allowedSet: Set<String>,
+    allowUnlisted: Bool = false
+  ) throws -> (
+    executable: String,
+    args: [String],
+    relativeCwd: String?,
+    timeoutSeconds: TimeInterval,
+    isUnlisted: Bool
+  ) {
     for key in arguments.keys.sorted() where !allowedArgumentKeys.contains(key) {
       throw HostMCPToolError.invalidArgument(
         "Unknown argument '\(key)'. Expected structured fields: 'executable' (required), 'args' (string array), 'relative_cwd', 'timeout_seconds' (shell command strings are not supported)."
@@ -139,7 +165,8 @@ enum CommandCapabilityPack {
       throw HostMCPToolError.invalidArgument("'executable' is required.")
     }
     let validExecutable = try HostMCPCommandPolicy.validateExecutableName(rawExecutable)
-    guard allowedSet.contains(validExecutable) else {
+    let isUnlisted = !allowedSet.contains(validExecutable)
+    if isUnlisted && !allowUnlisted {
       throw HostMCPToolError.invalidArgument(
         "Executable '\(validExecutable)' is not in the configured allowlist."
       )
@@ -186,7 +213,8 @@ enum CommandCapabilityPack {
       executable: validExecutable,
       args: parsedArgs,
       relativeCwd: parsedRelativeCwd,
-      timeoutSeconds: TimeInterval(clampedTimeout)
+      timeoutSeconds: TimeInterval(clampedTimeout),
+      isUnlisted: isUnlisted
     )
   }
 }

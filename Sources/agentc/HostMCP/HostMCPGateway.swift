@@ -504,11 +504,14 @@ final class HostMCPGateway: Sendable {
     let cacheKey: String
     let requestCommand: String
     let displayLabel: String
+    let forceInteractivePrompt: Bool
+    let persistExecutableOnAlways: String?
   }
 
   private struct ApprovalState {
     var sessionApprovedTools: Set<String> = []
     var alwaysApprovedTools: Set<String> = []
+    var dynamicAllowedExecutables: Set<String> = []
   }
   private let approvalState = Mutex(ApprovalState())
 
@@ -559,8 +562,11 @@ final class HostMCPGateway: Sendable {
     self.allowedCommandsSet = Set(effectiveAllowedCommands)
     if settings.effectiveAllowRunCommand {
       let existingNames = Set(registered.map(\.name))
-      let commandTools = CommandCapabilityPack.tools(allowedCommands: effectiveAllowedCommands)
-        .filter { !existingNames.contains($0.name) }
+      let commandTools = CommandCapabilityPack.tools(
+        allowedCommands: effectiveAllowedCommands,
+        allowUnlisted: settings.effectiveAllowUnlistedCommands
+      )
+      .filter { !existingNames.contains($0.name) }
       registered.append(contentsOf: commandTools)
     }
     let customTools = HostMCPCustomTools.tools(
@@ -733,23 +739,30 @@ final class HostMCPGateway: Sendable {
       restoredArguments = rawArguments
     }
 
-    // 1b. Pre-validate allowlisted CLI invocations before approval so forbidden
-    //     or unlisted executables fail immediately without triggering a prompt.
+    // 1b. Pre-validate CLI invocations before approval so forbidden shells or
+    //     disallowed unlisted executables fail immediately without triggering a prompt.
     let approvalTarget: ApprovalTarget
     if tool.name == CommandCapabilityPack.toolName {
       do {
+        let currentAllowed = approvalState.withLock {
+          allowedCommandsSet.union($0.dynamicAllowedExecutables)
+        }
         let invocation = try CommandCapabilityPack.parseAndValidateInvocation(
           arguments: restoredArguments,
-          allowedSet: allowedCommandsSet
+          allowedSet: currentAllowed,
+          allowUnlisted: settings.effectiveAllowUnlistedCommands
         )
         let scope = HostMCPCommandPolicy.approvalScope(
           executable: invocation.executable,
           arguments: invocation.args
         )
+        let unlistedNote = invocation.isUnlisted ? " (new command)" : ""
         approvalTarget = ApprovalTarget(
           cacheKey: "\(tool.name):\(scope)",
           requestCommand: "mcp:\(CommandCapabilityPack.packName)/\(scope)",
-          displayLabel: "[\(tool.packDisplayName)] \(scope)"
+          displayLabel: "[\(tool.packDisplayName)] \(scope)\(unlistedNote)",
+          forceInteractivePrompt: invocation.isUnlisted,
+          persistExecutableOnAlways: invocation.isUnlisted ? invocation.executable : nil
         )
       } catch {
         let errorMessage = error.localizedDescription
@@ -801,7 +814,9 @@ final class HostMCPGateway: Sendable {
       approvalTarget = ApprovalTarget(
         cacheKey: tool.name,
         requestCommand: "mcp:\(tool.packName)/\(tool.name)",
-        displayLabel: "[\(tool.packDisplayName)] \(tool.name)"
+        displayLabel: "[\(tool.packDisplayName)] \(tool.name)",
+        forceInteractivePrompt: false,
+        persistExecutableOnAlways: nil
       )
     }
 
@@ -1056,16 +1071,22 @@ final class HostMCPGateway: Sendable {
       case "deny":
         return .deny
       case "once":
-        return .policyAllow
-      case "session":
-        approvalState.withLock { _ = $0.sessionApprovedTools.insert(target.cacheKey) }
-        return .session
-      case "always":
-        approvalState.withLock {
-          _ = $0.alwaysApprovedTools.insert(target.cacheKey)
-          _ = $0.sessionApprovedTools.insert(target.cacheKey)
+        if !target.forceInteractivePrompt {
+          return .policyAllow
         }
-        return .always
+      case "session":
+        if !target.forceInteractivePrompt {
+          approvalState.withLock { _ = $0.sessionApprovedTools.insert(target.cacheKey) }
+          return .session
+        }
+      case "always":
+        if !target.forceInteractivePrompt {
+          approvalState.withLock {
+            _ = $0.alwaysApprovedTools.insert(target.cacheKey)
+            _ = $0.sessionApprovedTools.insert(target.cacheKey)
+          }
+          return .always
+        }
       default:
         break
       }
@@ -1123,6 +1144,13 @@ final class HostMCPGateway: Sendable {
       approvalState.withLock {
         _ = $0.alwaysApprovedTools.insert(target.cacheKey)
         _ = $0.sessionApprovedTools.insert(target.cacheKey)
+        if let exec = target.persistExecutableOnAlways {
+          _ = $0.dynamicAllowedExecutables.insert(exec)
+        }
+      }
+      if let exec = target.persistExecutableOnAlways {
+        try? HostBridgeApprovalStore.persistAllowedMCPCommand(
+          workspacePath: workspace, executable: exec)
       }
       return .always
     }

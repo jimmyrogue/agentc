@@ -312,7 +312,7 @@ enum SessionRunner {
       : (configNames.last(where: { knownAgents.contains($0) }) ?? configNames.last ?? "claude")
 
     let wantsOnDemandHostRequests =
-      (projectSettings?.agent?.allowHostCommandRequests != false)
+      (projectSettings?.agent?.allowHostCommandRequests == true)
       && (projectSettings?.agent?.respectImageEntrypoint != true)
       && !options.respectImageEntrypoint
     let bootstrapSupportsHostBridge: Bool = {

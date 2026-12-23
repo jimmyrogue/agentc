@@ -286,10 +286,10 @@
 
           Divider()
 
-          dialogKVRow(model.L("命令授权", "Host Commands")) {
+          dialogKVRow(model.L("宿主机 MCP", "Host MCP")) {
             dialogLinkButton(hostBridgeSummary(for: proj)) {
               closePanel()
-              model.openProjectSettings(.tools, workspacePath: ws.path)
+              model.openHostMCP(.overview, workspacePath: ws.path)
             }
           }
         }
@@ -681,33 +681,20 @@
 
     private func hostBridgeSummary(for proj: ProjectSettingsResponse?) -> String {
       let agent = proj?.settings.agent
-      let allowRequests = agent?.allowHostCommandRequests ?? true
-      let binaries = agent?.hostBinaries ?? []
-      if !allowRequests && binaries.isEmpty {
-        return model.L("关闭", "Off")
-      }
-      if !binaries.isEmpty {
-        let names = binaries.prefix(2).map {
-          URL(fileURLWithPath: $0.containerPath).lastPathComponent
-        }
-        let suffix = binaries.count > 2 ? " +\(binaries.count - 2)" : ""
+      let mcp = agent?.hostMCP ?? HostMCPSettings()
+      if mcp.effectiveEnabled {
+        let packCount = mcp.effectivePacks.count
+        let cmdCount = mcp.effectiveAllowRunCommand ? mcp.effectiveAllowedCommands.count : 0
         return model.L(
-          "允许 \(names.joined(separator: ", "))\(suffix)",
-          "Allow \(names.joined(separator: ", "))\(suffix)"
+          "已开 · \(packCount) 能力 / \(cmdCount) 命令",
+          "On · \(packCount) packs / \(cmdCount) cmds"
         )
       }
-      switch agent?.hostCommandApprovalPolicy {
-      case "always":
-        return model.L("始终允许", "Always Allow")
-      case "session":
-        return model.L("按会话允许", "Per Session")
-      case "once":
-        return model.L("单次允许", "Allow Once")
-      case "deny":
-        return model.L("拒绝", "Deny")
-      default:
-        return model.L("逐次确认", "Ask Each Time")
+      let binaries = agent?.hostBinaries ?? []
+      if !binaries.isEmpty {
+        return model.L("遗留直连 (\(binaries.count))", "Legacy (\(binaries.count))")
       }
+      return model.L("已关闭", "Off")
     }
 
     private func workspaceFlowCount(for ws: WorkspaceSummary) -> Int {

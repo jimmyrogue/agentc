@@ -467,4 +467,35 @@ enum HostBridgeApprovalStore {
     let encoded = try encoder.encode(settings)
     try encoded.write(to: fileURL, options: .atomic)
   }
+
+  /// Persists an "Always Allow" CLI executable into `<workspace>/.agentc/settings.json`
+  /// under `agent.hostMCP.allowedCommands` so future sessions pre-approve it via `devtools` MCP.
+  static func persistAllowedMCPCommand(workspacePath: String, executable: String) throws {
+    let valid = try HostMCPCommandPolicy.validateExecutableName(executable)
+    let dirURL = URL(fileURLWithPath: workspacePath)
+      .appendingPathComponent(".agentc", isDirectory: true)
+    let fileURL = dirURL.appendingPathComponent("settings.json")
+    var settings: ProjectSettings
+    if let data = try? Data(contentsOf: fileURL),
+      let existing = try? JSONDecoder().decode(ProjectSettings.self, from: data)
+    {
+      settings = existing
+    } else {
+      settings = ProjectSettings()
+    }
+    var agent = settings.agent ?? ProjectSettings.AgentSettings()
+    var mcp = agent.hostMCP ?? HostMCPSettings()
+    var allowed = mcp.effectiveAllowedCommands
+    guard !allowed.contains(valid) else { return }
+    allowed.append(valid)
+    mcp.allowedCommands = allowed
+    agent.hostMCP = mcp
+    settings.agent = agent
+
+    try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    let encoded = try encoder.encode(settings)
+    try encoded.write(to: fileURL, options: .atomic)
+  }
 }

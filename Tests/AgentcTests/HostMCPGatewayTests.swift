@@ -1135,7 +1135,8 @@ struct HostMCPGatewayTests {
         enabled: true,
         packs: [],
         allowRunCommand: true,
-        allowedCommands: ["echo", "bash", "python3", "osascript", "echo"]
+        allowedCommands: ["echo", "bash", "python3", "osascript", "echo"],
+        allowUnlistedCommands: false
       ),
       workspace: workspaceDir.path,
       sessionId: "sess-run-cmd",
@@ -1341,6 +1342,101 @@ struct HostMCPGatewayTests {
     #expect(traces.filter { $0.status == .denied }.count == 3)
     #expect(traces.filter { $0.status == .ok }.count == 4)
     #expect(traces.filter { $0.status == .error }.count == 2)
+  }
+
+  @Test("run_command on-demand mode prompts for unlisted non-shell commands, persists Always Allow, and keeps blocking shells")
+  func runCommandOnDemandApprovalAndPersistence() async throws {
+    let tempRoot = try makeTempDirectory("run-cmd-ondemand")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+    let workspaceDir = tempRoot.appendingPathComponent("ws")
+    let traceDir = tempRoot.appendingPathComponent("traces")
+    try FileManager.default.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
+
+    final class PromptRecorder: Sendable {
+      private let state = Mutex<[String]>([])
+      func record(_ summary: String) { state.withLock { $0.append(summary) } }
+      var summaries: [String] { state.withLock { $0 } }
+      var count: Int { state.withLock { $0.count } }
+    }
+    let prompts = PromptRecorder()
+    let traceStore = HostMCPTraceStore(baseDirectory: traceDir)
+
+    let gateway = HostMCPGateway(
+      settings: HostMCPSettings(
+        enabled: true,
+        packs: [],
+        writeApprovalPolicy: "always",
+        allowRunCommand: true,
+        allowedCommands: ["echo"],
+        allowUnlistedCommands: true
+      ),
+      workspace: workspaceDir.path,
+      sessionId: "sess-run-cmd-ondemand",
+      traceStore: traceStore,
+      telemetryStore: nil,
+      emitLiveFlowEvents: false,
+      approvalHandler: { ctx in
+        prompts.record(ctx.summary)
+        return .always
+      }
+    )
+
+    // 1. Schema has no restrictive enum and never leaks forbidden host tokens
+    let listResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(jsonrpc: "2.0", id: .int(1), method: "tools/list", params: nil)))
+    let tools = try #require(listResp.result?.objectValue?["tools"]?.arrayValue)
+    let runCommandTool = try #require(
+      tools.first { $0.objectValue?["name"]?.stringValue == "run_command" }?.objectValue)
+    let executableProp = runCommandTool["inputSchema"]?.objectValue?["properties"]?.objectValue?["executable"]?.objectValue
+    #expect(executableProp?["enum"] == nil)
+    let forbiddenTokens = ["agentc", "macos", "keychain", "host", "bridge", "sandbox", "container"]
+    let toolWireText = JSONValue.object(runCommandTool).compactJSONString.lowercased()
+    for token in forbiddenTokens {
+      #expect(!toolWireText.contains(token), "run_command schema leaked '\(token)'")
+    }
+
+    // 2. Forbidden shell is still blocked without prompting
+    let shellResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(2),
+          method: "tools/call",
+          params: ["name": "run_command", "arguments": ["executable": "bash", "args": ["-c", "id"]]]
+        )))
+    #expect(shellResp.result?.objectValue?["isError"]?.boolValue == true)
+    #expect(prompts.count == 0)
+
+    // 3. Unlisted safe CLI forces interactive prompt even when writeApprovalPolicy == "always"
+    let pwdResp = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(3),
+          method: "tools/call",
+          params: ["name": "run_command", "arguments": ["executable": "pwd", "args": []]]
+        )))
+    #expect(pwdResp.result?.objectValue?["isError"]?.boolValue == false)
+    #expect(prompts.count == 1)
+    #expect(prompts.summaries.first?.contains("new command") == true)
+
+    // 4. Always Allow persisted `pwd` into <workspace>/.agentc/settings.json
+    let persisted = try #require(ProjectSettings.find(from: workspaceDir))
+    let savedAllowed = persisted.agent?.hostMCP?.effectiveAllowedCommands ?? []
+    #expect(savedAllowed.contains("pwd"))
+
+    // 5. Subsequent call reuses approval without prompting again
+    let pwdResp2 = try #require(
+      await gateway.handleRequest(
+        JSONRPCRequest(
+          jsonrpc: "2.0",
+          id: .int(4),
+          method: "tools/call",
+          params: ["name": "run_command", "arguments": ["executable": "pwd", "args": []]]
+        )))
+    #expect(pwdResp2.result?.objectValue?["isError"]?.boolValue == false)
+    #expect(prompts.count == 1)
   }
 
   // MARK: - 10. XcodeJobManager Cancel Wait & DerivedData Concurrency Guard
