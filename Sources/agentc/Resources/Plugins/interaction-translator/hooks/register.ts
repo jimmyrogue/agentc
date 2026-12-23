@@ -1,6 +1,6 @@
 import type { EngineInterface, On, PluginOptions, TurnStepChunk, TurnStepResult } from "claude-code"
 import { LANGUAGES, languageSettings, outputFailure, translationPrompt } from "./languages"
-import { protectText } from "./protected-text"
+import { MEDIA_CHIP, protectText, stripMediaChips } from "./protected-text"
 import { chunkBytes, failedOutputChunk, MAX_OUTPUT_BYTES, MAX_OUTPUT_CHUNKS, prepareOutput, rewriteOutput } from "./output-stream"
 import { clearFeedback, startFeedback, finishFeedback } from "./translation-feedback"
 import type { Feedback, FeedbackState } from "./translation-feedback"
@@ -30,7 +30,6 @@ export { LANGUAGES, languageCode, translationPrompt } from "./languages"
 export { protectText, restoreText } from "./protected-text"
 
 const BYPASS = /^\s*(?:[!/#]\S*|\/(?:translate|locale)\b)/i
-const IMAGE_CHIP = /\[Image #\d+\]/g
 const MODEL = DEFAULT_API_MODEL
 const INPUT_UNAVAILABLE = "Input translation is unavailable. Do not act on this request or its attachments. Ask the user to retry their prompt."
 export { envToken, translatedText } from "./translation-client"
@@ -158,7 +157,9 @@ export function register(on: On, rawOptions: PluginOptions) {
     const echoEpoch = inputEcho.epoch
     const texts = e.message.content.flatMap(block => block.type === "text" && typeof block.text === "string" ? [block.text] : [])
     const joined = texts.join("\n").trim()
-    if (!joined || BYPASS.test(joined)) return next(e)
+    const hasMediaBlocks = e.message.content.some(block => block.type !== "text")
+    const strippedJoined = stripMediaChips(joined)
+    if (!joined || BYPASS.test(joined) || (!strippedJoined && (hasMediaBlocks || strippedJoined !== joined))) return next(e)
     const counts = new Map<string, number>()
     for (const text of texts) counts.set(text, (counts.get(text) ?? 0) + 1)
     const unique = texts.filter(text => counts.get(text) === 1)
@@ -173,11 +174,24 @@ export function register(on: On, rawOptions: PluginOptions) {
       } catch { /* Progress UI is optional; the model-side guard is not. */ }
     }
     const submitted = prepared && submittedInputText(prepared)
+    const submittedStripped = submitted !== undefined ? stripMediaChips(submitted) : undefined
     const exact = submitted !== undefined && unique.includes(submitted)
-    const replacement = prepared?.translated ?? INPUT_UNAVAILABLE
+    const matchedByStripped = Boolean(
+      !exact
+      && submittedStripped
+      && unique.some(text => stripMediaChips(text) === submittedStripped)
+    )
+    const rawReplacement = prepared?.translated ?? INPUT_UNAVAILABLE
+    // If Claude Code already expanded media chips into structured image/video/document blocks
+    // and stripped the chips from the text block, avoid re-inserting stale chips into text.
+    const replacement = (hasMediaBlocks && matchedByStripped && prepared)
+      ? stripMediaChips(rawReplacement)
+      : rawReplacement
     let replaced = false
     const content = prepared?.translatedAtSubmit ? e.message.content : e.message.content.map(block => {
-      if (block.type !== "text" || (exact && block.text !== submitted)) return block
+      if (block.type !== "text") return block
+      if (exact && block.text !== submitted) return block
+      if (matchedByStripped && stripMediaChips(block.text) !== submittedStripped) return block
       const text = replaced ? "" : replacement
       replaced = true
       return { ...block, text }
@@ -479,8 +493,8 @@ export function register(on: On, rawOptions: PluginOptions) {
 
     const queuedMedia = e.origin.kind === "composer" && Boolean(e.turnId && e.attachments?.length)
     const queuedImages = queuedMedia && e.attachments?.every(item => item.type === "image")
-    const prose = queuedImages ? source.replace(IMAGE_CHIP, "") : source
-    const skipTranslation = Boolean(queuedImages && !prose.trim()) || canSkipInputTranslation(prose, code)
+    const prose = stripMediaChips(source)
+    const skipTranslation = !prose || canSkipInputTranslation(prose, code)
     const translateBeforeQueue = Boolean(queuedImages && !skipTranslation)
     // A queued image's recorded rendering cannot be rewritten at delivery.
     // Translate before enqueueing, leaving the engine's image handles intact.
@@ -498,7 +512,7 @@ export function register(on: On, rawOptions: PluginOptions) {
     let translated: string | undefined
     let preparedId: number | undefined
     let inputAccepted = false
-    const chips = translateBeforeQueue ? [...new Set(source.match(IMAGE_CHIP) ?? [])] : []
+    const chips = [...new Set(source.match(MEDIA_CHIP) ?? [])]
     const redactedTokens = privacyEnabled ? extractRedactedTokens(source) : []
     const protectedText = protectText(source, [...chips, ...redactedTokens])
     const questionTarget = (code === "en" || code === "fr") && isChineseSettingQuestion(source) ? code : undefined

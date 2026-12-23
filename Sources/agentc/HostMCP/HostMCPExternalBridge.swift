@@ -19,7 +19,8 @@ import Synchronization
 /// allow/deny filters and lifecycle cleanup.
 final class HostMCPExternalServerManager: Sendable {
   private static let discoveryTimeoutSeconds: TimeInterval = 15
-  private static let toolCallTimeoutSeconds: TimeInterval = 60
+  private static let toolCallTimeoutSeconds: TimeInterval = 180
+  private static let failedDiscoveryRetryCooldown: TimeInterval = 30
   fileprivate static let maxDiscoveryPages = 10
 
   private enum Client: Sendable {
@@ -70,25 +71,38 @@ final class HostMCPExternalServerManager: Sendable {
   }
 
   private actor DiscoveryCache {
-    private var discovered = false
+    private var succeededByIndex: [Int: [HostMCPToolDefinition]] = [:]
+    private var failedRetryAfter: [Int: Date] = [:]
     private var orderedTools: [HostMCPToolDefinition] = []
     private var toolsByName: [String: HostMCPToolDefinition] = [:]
 
     func discoverIfNeeded(
       entries: [ConfiguredServer]
     ) async -> [HostMCPToolDefinition] {
-      if discovered {
+      guard !entries.isEmpty else { return [] }
+      let now = Date()
+      let pendingIndices = entries.indices.filter { idx in
+        if succeededByIndex[idx] != nil { return false }
+        if let retryAfter = failedRetryAfter[idx], now < retryAfter { return false }
+        return true
+      }
+      if pendingIndices.isEmpty {
         return orderedTools
       }
-      let result = await Self.discoverAll(entries: entries)
-      discovered = true
-      orderedTools = result
-      var map: [String: HostMCPToolDefinition] = [:]
-      map.reserveCapacity(result.count)
-      for tool in result {
-        map[tool.name] = tool
+      let fetched = await Self.discoverSubset(entries: entries, indices: pendingIndices)
+      let completedAt = Date()
+      for (idx, outcome) in fetched {
+        switch outcome {
+        case .success(let tools):
+          succeededByIndex[idx] = tools
+          failedRetryAfter.removeValue(forKey: idx)
+        case .failure:
+          failedRetryAfter[idx] = completedAt.addingTimeInterval(
+            HostMCPExternalServerManager.failedDiscoveryRetryCooldown
+          )
+        }
       }
-      toolsByName = map
+      rebuildMergedCache(entryCount: entries.count)
       return orderedTools
     }
 
@@ -96,22 +110,46 @@ final class HostMCPExternalServerManager: Sendable {
       named fullName: String,
       entries: [ConfiguredServer]
     ) async -> HostMCPToolDefinition? {
-      if !discovered {
-        _ = await discoverIfNeeded(entries: entries)
+      if let cached = toolsByName[fullName] {
+        return cached
       }
+      _ = await discoverIfNeeded(entries: entries)
       return toolsByName[fullName]
     }
 
-    private static func discoverAll(
-      entries: [ConfiguredServer]
-    ) async -> [HostMCPToolDefinition] {
-      guard !entries.isEmpty else { return [] }
+    private func rebuildMergedCache(entryCount: Int) {
+      var merged: [HostMCPToolDefinition] = []
+      var seenNames: Set<String> = []
+      for idx in 0..<entryCount {
+        guard let tools = succeededByIndex[idx] else { continue }
+        for tool in tools where seenNames.insert(tool.name).inserted {
+          merged.append(tool)
+        }
+      }
+      orderedTools = merged
+      var map: [String: HostMCPToolDefinition] = [:]
+      map.reserveCapacity(merged.count)
+      for tool in merged {
+        map[tool.name] = tool
+      }
+      toolsByName = map
+    }
 
-      let perServerResults = await withTaskGroup(
-        of: (Int, [HostMCPToolDefinition]).self,
-        returning: [(Int, [HostMCPToolDefinition])].self
+    private enum ServerDiscoveryOutcome: Sendable {
+      case success([HostMCPToolDefinition])
+      case failure
+    }
+
+    private static func discoverSubset(
+      entries: [ConfiguredServer],
+      indices: [Int]
+    ) async -> [(Int, ServerDiscoveryOutcome)] {
+      await withTaskGroup(
+        of: (Int, ServerDiscoveryOutcome).self,
+        returning: [(Int, ServerDiscoveryOutcome)].self
       ) { group in
-        for (index, entry) in entries.enumerated() {
+        for index in indices {
+          let entry = entries[index]
           group.addTask {
             do {
               let rawTools = try await entry.client.listTools(
@@ -120,31 +158,25 @@ final class HostMCPExternalServerManager: Sendable {
                 from: rawTools,
                 entry: entry
               )
-              return (index, built)
+              if built.isEmpty {
+                return (index, .failure)
+              }
+              return (index, .success(built))
             } catch {
               logger.warning(
                 "External MCP server '\(entry.packName)' discovery failed: \(error.localizedDescription)"
               )
-              return (index, [])
+              return (index, .failure)
             }
           }
         }
-        var collected: [(Int, [HostMCPToolDefinition])] = []
-        collected.reserveCapacity(entries.count)
+        var collected: [(Int, ServerDiscoveryOutcome)] = []
+        collected.reserveCapacity(indices.count)
         for await item in group {
           collected.append(item)
         }
         return collected
       }
-
-      var merged: [HostMCPToolDefinition] = []
-      var seenNames: Set<String> = []
-      for (_, tools) in perServerResults.sorted(by: { $0.0 < $1.0 }) {
-        for tool in tools where seenNames.insert(tool.name).inserted {
-          merged.append(tool)
-        }
-      }
-      return merged
     }
   }
 

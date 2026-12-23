@@ -636,19 +636,20 @@ final class HostMCPGateway: Sendable {
       let clientVersion =
         request.params?.objectValue?["protocolVersion"]?.stringValue
         ?? Self.defaultProtocolVersion
-      return .success(
-        id: id,
-        result: [
-          "protocolVersion": .string(clientVersion),
-          "capabilities": [
-            "tools": [:]
-          ],
-          "serverInfo": [
-            "name": .string(Self.serverName),
-            "version": .string(Self.serverVersion),
-          ],
-        ]
-      )
+      var initResult: [String: JSONValue] = [
+        "protocolVersion": .string(clientVersion),
+        "capabilities": [
+          "tools": [:]
+        ],
+        "serverInfo": [
+          "name": .string(Self.serverName),
+          "version": .string(Self.serverVersion),
+        ],
+      ]
+      if let instructions = buildInitializeInstructions() {
+        initResult["instructions"] = .string(instructions)
+      }
+      return .success(id: id, result: .object(initResult))
 
     case "ping":
       return .success(id: id, result: [:])
@@ -1245,6 +1246,34 @@ final class HostMCPGateway: Sendable {
       "content": .array(encodedContent),
       "isError": .bool(result.isError),
     ]
+  }
+
+  private func buildInitializeInstructions() -> String? {
+    var hints: [String] = []
+    let activeExternal = settings.effectiveExternalServers.filter(\.effectiveEnabled)
+    let hasXcodeIDE = activeExternal.contains { server in
+      server.name.lowercased() == "xcode_ide"
+        || (server.arguments?.contains("mcpbridge") == true)
+    }
+    if hasXcodeIDE {
+      hints.append(
+        "For Xcode projects, builds, previews, console logs, and live LLDB debugging, prefer 'xcode_ide__*' tools (XcodeListWorkspaces, XcodeListRunDestinations, BuildProject, RunProject, InvokeDebuggerCommand, GetConsoleOutput) over raw xcrun/lldb via run_command. InvokeDebuggerCommand requires an active debug session: launch with xcode_ide__RunProject (attachDebugger: true) instead of device_launch when debugging hangs or crashes."
+      )
+    }
+    if settings.effectivePacks.contains(.device) {
+      hints.append(
+        "For physical device listing, installs, launches, logs, and screenshots, prefer 'device_*' tools over raw devicectl/adb/hdc commands."
+      )
+    }
+    let hasChromeDevTools = activeExternal.contains { server in
+      server.name.lowercased().contains("chrome")
+    }
+    if hasChromeDevTools {
+      hints.append(
+        "For live web page inspection, console/network checks, and browser automation, prefer 'chrome_devtools__*' tools."
+      )
+    }
+    return hints.isEmpty ? nil : hints.joined(separator: " ")
   }
 
   private func recordTelemetry(

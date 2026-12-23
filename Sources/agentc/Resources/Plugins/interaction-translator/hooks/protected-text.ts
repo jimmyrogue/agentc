@@ -1,5 +1,10 @@
 const pastedContentTag = /<(\/?)pasted_content id="([0-9a-f]{4})">/
 export const HTML_LINE_BREAK = /<[bB][rR][ \t]*\/?>/
+export const MEDIA_CHIP = /\[(?:Image|Video|Audio|Media|Document|File|PDF)\s+#\d+(?:[^\]]*)\]/gi
+
+export function stripMediaChips(text: string): string {
+  return text.replace(MEDIA_CHIP, "").replace(/[ \t]+/g, " ").trim()
+}
 
 export function withoutPasteDelimiters(text: string): string {
   if (!text.includes("<pasted_content ")) return text
@@ -36,8 +41,26 @@ export function protectText(text: string, extraMarkers: readonly string[] = []):
   const keep = (value: string) => `${prefix}${values.push(value) - 1}__`
   // Claude hides long-paste delimiters in the terminal only when their syntax
   // is intact. Match the entire tag before a closing tag's slash is read as a path.
-  const lexemes = /`[^`\n]+`|https?:\/\/[^\s<>"'`，。！？；（）]+|[A-Za-z]:\\[^\s`，。！？；（）]+|(?:~\/|\.{1,2}\/|\/)[A-Za-z0-9._~%:+/-]+/
-  const pattern = new RegExp(`${pastedContentTag.source}|${lexemes.source}`, "g")
+  // Protect:
+  // 1) inline code, 2) URLs, 3) Claude media/attachment chips ([Image #1], [Video #1], ...),
+  // 4) single/double-quoted file paths (supporting spaces & CJK filenames),
+  // 5) boundary-anchored file paths & @file mentions (supporting `\ ` escaped spaces & CJK),
+  // 6) bare filenames with common image/video/audio/document extensions.
+  const quotedPath = /'(?:~\/|\.{1,2}\/|\/|[A-Za-z]:\\)[^'\r\n]+'|"(?:~\/|\.{1,2}\/|\/|[A-Za-z]:\\)[^"\r\n]+"/
+  const escapedPath = /(?<=^|[\s(\[{"'：:,，])(?:@?(?:~\/|\.{1,2}\/|\/|[A-Za-z]:\\)|@)(?:\\.|[^\s<>"'`，。！？；：、（）])+/
+  const mediaFilename = /(?<=^|[\s(\[{"'：:,，])(?:\\.|[^\s/\\<>"'`，。！？；：、（）])+\.(?:png|jpe?g|gif|webp|heic|heif|bmp|tiff?|svg|ico|mp4|mov|m4v|mkv|avi|webm|mpe?g|mp3|wav|m4a|aac|flac|ogg|pdf)(?=$|[\s)\]}"'，。！？；：、（）,])/
+  const lexemes = new RegExp(
+    [
+      /`[^`\n]+`/.source,
+      /https?:\/\/[^\s<>"'`，。！？；（）]+/.source,
+      MEDIA_CHIP.source,
+      quotedPath.source,
+      escapedPath.source,
+      mediaFilename.source,
+    ].join("|"),
+    "iu"
+  )
+  const pattern = new RegExp(`${pastedContentTag.source}|${lexemes.source}`, "giu")
   const fences = /^ {0,3}(`{3,}|~{3,})[^\r\n]*(?:\r?\n|$)/gm
   const parts: string[] = []
   let cursor = 0

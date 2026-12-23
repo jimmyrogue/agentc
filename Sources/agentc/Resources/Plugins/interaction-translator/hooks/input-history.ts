@@ -2,6 +2,7 @@ import { update } from "claude-code"
 import type { EngineInterface } from "claude-code"
 
 import type { PreparedInput } from "../types"
+import { stripMediaChips } from "./protected-text"
 
 const INPUTS = { plugin: "agentc-translator", key: "preparedInputs" } as const
 export const MAX_PREPARED_INPUTS = 32
@@ -48,14 +49,21 @@ export async function prepareInput($: EngineInterface, source: string, translate
 
 export async function takePreparedInput($: EngineInterface, sources: readonly string[], rowId: string): Promise<PreparedInput | undefined> {
   const allowed = new Set(sources)
+  const allowedStripped = new Set(sources.map(stripMediaChips).filter(Boolean))
+  const matchesEntry = (entry: PreparedInput): boolean => {
+    const submitted = submittedInputText(entry)
+    if (allowed.has(submitted)) return true
+    const stripped = stripMediaChips(submitted)
+    return Boolean(stripped) && allowedStripped.has(stripped)
+  }
   let prepared: PreparedInput | undefined
   await update($, INPUTS, held => {
     const state = held ?? { serial: 0, pending: [] }
     prepared = undefined
     const claimed = state.pending.find(entry => entry.rowId === rowId)
-    const matches = state.pending.filter(entry => !entry.rowId && allowed.has(submittedInputText(entry)))
+    const matches = state.pending.filter(entry => !entry.rowId && matchesEntry(entry))
     const first = claimed ?? matches[0]
-    if (!first || !allowed.has(submittedInputText(first)) || matches.some(entry => entry.source !== first.source)) return state
+    if (!first || !matchesEntry(first) || matches.some(entry => entry.source !== first.source)) return state
     const entry = { ...first, rowId }
     prepared = entry
     return { ...state, pending: state.pending.map(held => held.id === first.id ? entry : held) }

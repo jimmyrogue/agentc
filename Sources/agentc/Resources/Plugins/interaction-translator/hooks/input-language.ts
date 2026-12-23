@@ -1,6 +1,6 @@
 import { francAll } from "./vendor/franc-min.mjs"
 import type { Language } from "./languages"
-import { protectText } from "./protected-text"
+import { MEDIA_CHIP, protectText } from "./protected-text"
 
 export const MAX_LANGUAGE_SOURCE_CHARS = 8192
 // franc samples at most 2048 characters. Never let unseen prose decide bypass.
@@ -18,9 +18,12 @@ const chineseEvidence = /请|这个|这些|那个|我们|你们|他们|这是|�
 const chineseCharacters = new Set("中英文句字文字体代码功能检查修改按钮回复请求响应界面输入输出配置服务缓存队列重试超时错误日志测试分支提交推送版本升级本地项目文件路径保留完成失败成功这个那个你我我们他们你们是的了和与在请帮一下需要可以怎么什么已经不要没有谢谢你好设置翻译开始结束启动停止删除添加创建查询数据数据库语言系统模型接口运行使用方法".split(""))
 
 function detectionProse(source: string): { text: string; hadLetters: boolean } {
-  // Detection only: protectText's ASCII path matcher can leave Unicode tails.
-  // Require a path boundary so bare foreign words or "English/中文" stay visible.
-  const pathsMasked = source.replace(/(^|[\s"'`(])(?:[A-Za-z]:\\|~\/|\.{1,2}\/|\/)[^\s"'`<>，。！？；：、（）]+/gmu, "$1 ")
+  // Mask attachment chips, quoted paths, shell-escaped/Unicode paths, and media filenames
+  // so image/video attachments never trigger translation or false CJK-rejection errors.
+  const chipsMasked = source.replace(MEDIA_CHIP, " ")
+  const pathsMasked = chipsMasked
+    .replace(/'(?:~\/|\.{1,2}\/|\/|[A-Za-z]:\\)[^'\r\n]+'|"(?:~\/|\.{1,2}\/|\/|[A-Za-z]:\\)[^"\r\n]+"/gu, " ")
+    .replace(/(^|[\s(\[{"'：:,，])(?:@?(?:[A-Za-z]:\\|~\/|\.{1,2}\/|\/)|@)(?:\\.|[^\s"'`<>，。！？；：、（）])+/gmu, "$1 ")
   const protectedText = protectText(pathsMasked)
   const unprotected = protectedText.text.replace(new RegExp(protectedText.prefix + "\\d+__", "g"), " ")
   const text = unprotected.replace(/\b[A-Za-z][A-Za-z0-9_]*\b/g, word => {
