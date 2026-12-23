@@ -315,7 +315,8 @@ describe("translateProtectedText host-bridge recovery", () => {
     )
     expect("text" in okResult).toBe(true)
     expect(calls2.length).toBe(2)
-    expect(calls2[1]!.timeoutMs).toBe(45_000)
+    expect(calls2[1]!.payload.timeoutMs).toBe(45_000)
+    expect(calls2[1]!.timeoutMs).toBe(48_000)
   })
 
   test("falls back immediately to plain text when a single-segment batch returns invalid JSON", async () => {
