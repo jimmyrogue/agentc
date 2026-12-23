@@ -412,3 +412,98 @@ describe("translateProtectedText host-bridge recovery", () => {
     expect(calls[2]!.argv).toContain("/tmp/mock-plugin/hooks/translation-segments-no-ellipsis.schema.json")
   })
 })
+
+const QUOTED_ELLIPSIS_INCIDENT_SOURCE = `I pushed \`release/ios-1.1.15\` to \`origin\`, now at \`08484dda9\`. That push should start the Xcode Cloud TestFlight build, but I haven't checked that it did.
+
+**Added to the release**
+- \`9c9d3b52a\` \`fix(ios): avoid iPadOS 27 numberpad popover dismissal crash\`
+- \`08484dda9\` \`perf(ios): skip Sun shading that cannot reach the sky\`
+
+**Passed**
+- Release configuration device build of \`testOffScreen\`, without code signing
+- \`check:rules\`: all 34 rules
+
+**Failed**
+- None
+
+**Not run**
+- **E2E:** \`test:ios:e2e:device\` and \`test:ios:e2e:matrix\`. The iOS guide requires both before a TestFlight build, so run them, or explain why they were skipped, before you ship this one.
+- **Unit tests:** this includes the new \`KeyboardDismissalStateTests\` that came with the crash fix.
+- **On a device:** nobody has checked the iPad keyboard fix or the sky's appearance on this branch. The shader change is meant to look identical, so compare the sky at sunrise or sunset, midday and deep night.
+
+\`develop\` still has 13 unpushed commits, including the original shader commit \`80428497d\`. If you rebase \`develop\` again before pushing it, that hash will change and the "cherry picked from" note on the release branch will point to a commit that's no longer on \`develop\`.`
+
+describe("quoted-phrase ellipsis validation and host-bridge ellipsis retries", () => {
+  test("accepts idiomatic ellipsis inside a translated quoted partial phrase from the exact incident report", () => {
+    const protectedText = protectText(QUOTED_ELLIPSIS_INCIDENT_SOURCE)
+    const plan = prepareProtectedBatch([{ protectedText, field: "prose" }], { source: "en", target: "cn" })!
+    expect(plan.segments.length).toBe(23)
+
+    const translated22 = "再次推送前，该哈希值会发生变化，发布分支上的“从……拣选”注释将指向一个已不在该分支上的提交"
+    const parsed = parseSegmentResponse(
+      JSON.stringify([{ id: 22, text: translated22 }]),
+      plan,
+      [22],
+    )
+    expect(parsed.values.get(22)).toBe(translated22)
+    expect(parsed.validation.missing).toBe(0)
+    expect(parsed.validation.rejected).toBeUndefined()
+  })
+
+  test("handles quoted-phrase ellipsis edge cases while still rejecting unquoted or fake placeholders", () => {
+    const check = (source: string, translated: string, repairEllipses?: ReadonlySet<number>) => {
+      const protectedText = protectText(source)
+      const plan = prepareProtectedBatch([{ protectedText, field: "prose" }], { source: "en", target: "cn" })!
+      return parseSegmentResponse(JSON.stringify([{ id: 0, text: translated }]), plan, [0], repairEllipses)
+    }
+
+    // Valid quoted-phrase ellipses across quote styles
+    expect(check(`The 'cherry picked from' note on \`dev\``, `“从……拣选”注释位于`).validation.rejected).toBeUndefined()
+    expect(check(`The "cherry picked from" note on \`dev\``, `「从……拣选」注释位于`).validation.rejected).toBeUndefined()
+    expect(check(`The "cherry picked from" note on \`dev\``, `"从……拣选"注释位于`).validation.rejected).toBeUndefined()
+    expect(check(`Shows "loading..." and "cherry picked from" in \`dev\``, `显示“加载中……”和“从……拣选”位于`).validation.rejected).toBeUndefined()
+
+    // Still reject unquoted placeholders, fabricated quotes, bare ellipses, contractions, and extra outer ellipses
+    expect(check(`\`a\` is missing, it returns \`b\``, `如果……缺失，则返回`).validation.rejected?.ellipsis).toBe(1)
+    expect(check(`\`a\` is missing, it returns \`b\``, `“如果……缺失，则返回”`).validation.rejected?.ellipsis).toBe(1)
+    expect(check(`I haven't checked that it's fixed on \`dev\``, `我还没检查它已修复……`).validation.rejected?.ellipsis).toBe(1)
+    expect(check(`The "cherry picked from" note on \`dev\``, `“……”注释位于`).validation.rejected?.ellipsis).toBe(1)
+    expect(check(`Shows "foo" and "bar" in \`dev\``, `显示“foo”……“bar”位于`).validation.rejected?.ellipsis).toBe(1)
+    expect(check(`Shows "loading..." and "cherry picked from" in \`dev\``, `显示“加载中……”和“拣选自”……`).validation.rejected?.ellipsis).toBe(1)
+    expect(check(`The "cherry picked from" note on \`dev\``, `“从……拣选”注释位于……`).validation.rejected?.ellipsis).toBe(1)
+
+    // Repair still strips an edge inline-code ellipsis while preserving a valid quoted ellipsis
+    const repaired = check(`The "cherry picked from" note on \`dev\``, `“从……拣选”注释位于……`, new Set([0]))
+    expect(repaired.validation.rejected).toBeUndefined()
+    expect(repaired.values.get(0)).toBe(`“从……拣选”注释位于`)
+  })
+
+  test("escalates host-bridge ellipsis repair guidance with Chinese examples and forbidden characters", async () => {
+    const protectedText = protectText("Items fail and drop out of `queue`")
+    const { engine, calls } = createMockEngine((_call, index) => {
+      if (index === 0) return { stdout: JSON.stringify({ ok: true, text: JSON.stringify([{ id: 0, text: "条目失败并从……中退出" }]) }) }
+      if (index === 1) return { stdout: JSON.stringify({ ok: true, text: JSON.stringify([{ id: 0, text: "条目失败并从……中退出" }]) }) }
+      if (index === 2) return { stdout: JSON.stringify({ ok: true, text: "条目失败并从……中退出" }) }
+      return { stdout: JSON.stringify({ ok: true, text: "条目失败并不再计入" }) }
+    })
+
+    const result = await translateProtectedText(
+      engine,
+      hostBridgeOptions(),
+      {},
+      "Translate to Simplified Chinese.",
+      protectedText,
+      1024,
+      new AbortController().signal,
+      { source: "en", target: "cn" },
+    )
+
+    expect(result).toEqual({ text: "条目失败并不再计入 `queue`" })
+    expect(calls.length).toBe(4)
+    expect(calls[1]!.payload?.systemPrompt).toContain("Do NOT output any ellipsis characters")
+    expect(calls[1]!.payload?.systemPrompt).toContain("并不再计入")
+    expect(calls[2]!.payload?.systemPrompt).toContain("plain text on one line")
+    expect(calls[3]!.payload?.systemPrompt).toContain("previous attempt was still rejected")
+    expect(calls[3]!.payload?.systemPrompt).not.toBe(calls[2]!.payload?.systemPrompt)
+  })
+})

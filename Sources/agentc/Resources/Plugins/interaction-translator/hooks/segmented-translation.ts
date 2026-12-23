@@ -21,6 +21,8 @@ const SEGMENT_INSTRUCTIONS = [
 const SCHEMA_REPAIR_INSTRUCTIONS = "The previous response was not a readable batch. Preserve each fragment's action and object even when it ends with a preposition before hidden code. For example, translate all of 'checks the configuration with', including 'checks the configuration', rather than just 'with'."
 const JSON_SHAPE_REPAIR_INSTRUCTIONS = "The previous response was not valid JSON and could not be parsed. Return ONLY a strictly valid JSON array of {\"id\": number, \"text\": string} objects with no extra prose or code fences. Ensure every \"text\" key is followed by a colon and a properly quoted JSON string, escaping any internal double quotes as \\\"."
 const SCHEMA_ELLIPSIS_INSTRUCTIONS = "\nThe schema forbids ellipses. Recast around the fixed code positions without substituting any other stand-in. Preserve the original actions, conditions and relationships."
+const STRICT_ELLIPSIS_INSTRUCTIONS = "\nDo NOT output any ellipsis characters ('...', '…', '……', '⋯') anywhere in the translation. Recast around fixed code positions without substituting any ellipsis or blank stand-in."
+const REPEATED_ELLIPSIS_INSTRUCTIONS = "\nYour previous attempt was still rejected because it contained an ellipsis character ('...', '…', '……', '⋯'). Rewrite the phrase completely without using any ellipsis character."
 const CHINESE_PREDICATE_EXAMPLES = "\nFor Simplified Chinese predicates immediately before protected values, use ‘位于’ for ‘is in’ and ‘前缀为’ for ‘starts with’."
 const CHINESE_ELLIPSIS_EXAMPLES = "\nFor Simplified Chinese, recast ‘is missing, it returns’ between two code values as ‘缺失时返回’, and ‘and drop out of’ before a code value as ‘并不再计入’."
 const SINGLE_REPAIR_INSTRUCTIONS = [
@@ -39,7 +41,7 @@ const REPAIR_GUIDANCE: Record<Exclude<SegmentRejection, "responseShape" | "unkno
   structure: "return plain text on one line without Markdown or table delimiters",
   control: "remove control characters",
   placeholder: "translate only the source prose and omit placeholders",
-  ellipsis: "remove added ellipses and preserve any ellipses already in the source. Where an inline code position is given, rephrase the fragment to read naturally with the value restored on that side. If the usual word order puts the value inside the phrase, recast the phrase to keep the value on its original side",
+  ellipsis: "remove added ellipses ('...', '…', '……') and preserve any ellipses already in the source. Where an inline code position is given, rephrase the fragment to read naturally with the value restored on that side. If the usual word order puts the value inside the phrase, recast the phrase to keep the value on its original side",
 }
 
 type ProtectedTranslationOptions = { includePartial?: boolean; singleRequest?: { remainingMs?: number } }
@@ -211,8 +213,15 @@ export async function translateProtectedFields($: EngineInterface, options: Plug
         if (direction?.source === "en" && direction.target === "cn") corrections.push(CHINESE_INLINE_PREDICATE_EXAMPLE, CHINESE_INLINE_CONDITION_EXAMPLE)
       }
       repairGuidance += "\nCorrect these validation errors in this request:\n" + corrections.join("\n")
+      const ellipsisWithoutSource = ellipsisIds.length > 0 && ellipsisIds.every(id => {
+        const source = plan.segments[id]
+        return source !== undefined && !hasEllipsis(source.text)
+      })
       if (repairSchema === "no-ellipsis") {
         repairGuidance += SCHEMA_ELLIPSIS_INSTRUCTIONS
+        if (direction?.target === "cn") repairGuidance += CHINESE_ELLIPSIS_EXAMPLES
+      } else if (!isCodex && ellipsisWithoutSource) {
+        repairGuidance += singleSpan ? REPEATED_ELLIPSIS_INSTRUCTIONS : STRICT_ELLIPSIS_INSTRUCTIONS
         if (direction?.target === "cn") repairGuidance += CHINESE_ELLIPSIS_EXAMPLES
       }
     }

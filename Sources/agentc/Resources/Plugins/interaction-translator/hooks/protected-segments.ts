@@ -22,6 +22,7 @@ export type SegmentValidation = {
 export const MAX_TEXT_SEGMENTS = 512
 const letters = /\p{L}/u
 const ellipsisPattern = /(?:[…⋯]|[.．。](?:[ \u00a0\u202f]*[.．。]){2})(?:[ \u00a0\u202f]*[.…⋯．。])*/g
+const quotedSpanPattern = /“[^“”\r\n]+”|「[^「」\r\n]+」|『[^『』\r\n]+』|《[^《》\r\n]+》|«[^«»\r\n]+»|"(?=[^\s"])[^"\r\n]*(?<=[^\s"])"|(?<![\p{L}\p{N}])‘[^‘’\r\n]+’(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])'(?=[^\s'])[^'\r\n]*(?<=[^\s'])'(?![\p{L}\p{N}])/gu
 const inlineCode = /^`[^`\r\n]+`$/
 const strandedArticle = /^([ \t]*(?:[.!?][ \t]+)?)the[ \t]+$/i
 // A prefix can contain consecutive markers, such as a quote followed by a
@@ -45,11 +46,44 @@ function proseSize(text: string): number { return text.replace(/[^\p{L}\p{N}]/gu
 
 export function minimumTranslatedProseLength(source: string): number { return Math.ceil(proseSize(source) / 8) }
 
+function hasDisallowedEllipsis(source: string, value: string): boolean {
+  const valueEllipses = value.match(ellipsisPattern)?.length ?? 0
+  const sourceEllipses = source.match(ellipsisPattern)?.length ?? 0
+  if (valueEllipses <= sourceEllipses) return false
+  // Quoted partial phrases (e.g. "cherry picked from" -> “从……拣选”) may
+  // idiomatically use one ellipsis inside matching quotes. Keep every ellipsis
+  // outside prose-bearing quotes strictly bounded by the source.
+  let sourceQuotes = 0
+  const outsideSource = source.replace(quotedSpanPattern, match => {
+    const inner = match.slice(1, -1)
+    const innerEllipses = inner.match(ellipsisPattern)?.length ?? 0
+    if (innerEllipses <= 1 && letters.test(inner.replace(ellipsisPattern, ""))) {
+      sourceQuotes++
+      return ""
+    }
+    return match
+  })
+  if (sourceQuotes === 0) return true
+  let quotedEllipsisSpans = 0
+  const outsideValue = value.replace(quotedSpanPattern, match => {
+    const inner = match.slice(1, -1)
+    const innerEllipses = inner.match(ellipsisPattern)?.length ?? 0
+    if (innerEllipses === 1 && letters.test(inner.replace(ellipsisPattern, ""))) {
+      quotedEllipsisSpans++
+      return ""
+    }
+    return match
+  })
+  if (quotedEllipsisSpans === 0 || quotedEllipsisSpans > sourceQuotes) return true
+  const outsideValueEllipses = outsideValue.match(ellipsisPattern)?.length ?? 0
+  const outsideSourceEllipses = outsideSource.match(ellipsisPattern)?.length ?? 0
+  return outsideValueEllipses > outsideSourceEllipses
+}
+
 function segmentTextIssue(segment: Segment, value: string): TextRejection | undefined {
   if (!value) return "empty"
   if (hasTranslationStructure(value)) return "structure"
-  const ellipses = value.match(ellipsisPattern)?.length ?? 0
-  if (ellipses > 0 && ellipses > (segment.text.match(ellipsisPattern)?.length ?? 0)) return "ellipsis"
+  if (hasDisallowedEllipsis(segment.text, value)) return "ellipsis"
   // A CJK enumeration comma expresses the final conjunction of an inline list.
   if (segment.allowEnumerationComma && value === "、") return undefined
   // English/French -> CJK may contract heavily. This deliberately generous
