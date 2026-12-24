@@ -71,6 +71,9 @@ jobs:
     needs: bootstrap-linux-arm64
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      # The default Xcode 16.4 lacks the macOS 26 SDK that swift-subprocess needs.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -80,7 +83,7 @@ jobs:
       - name: Setup Swift
         uses: ./.github/actions/setup-swift
         with:
-          cache-scope: release-macos15-arm64
+          cache-scope: release-macos15-xcode26-arm64
 
       - name: Download Linux bootstrap binary
         uses: actions/download-artifact@v8

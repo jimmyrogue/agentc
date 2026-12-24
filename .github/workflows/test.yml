@@ -49,13 +49,16 @@ jobs:
   unit-tests:
     needs: changes
     if: needs.changes.outputs.unit == 'true' || needs.changes.outputs.packet == 'true'
-    timeout-minutes: 35
+    # A build without a cache takes over 30 minutes on Intel, and only a passing job saves one.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          # Like the release job: hosted macos-26 arm64 runners are often unavailable.
+          - os: macos-15
             arch: arm64
+            xcode: "26.3"
             traits: ContainerRuntimeAppleContainer,ContainerRuntimeDocker
           - os: macos-26-intel
             arch: x64
@@ -65,6 +68,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      # The default Xcode 16.4 on macos-15 lacks the macOS 26 SDK that swift-subprocess needs.
+      - name: Select Xcode
+        if: matrix.xcode
+        run: sudo xcode-select -s "/Applications/Xcode_${{ matrix.xcode }}.app"
 
       - name: Setup Swift
         uses: ./.github/actions/setup-swift
