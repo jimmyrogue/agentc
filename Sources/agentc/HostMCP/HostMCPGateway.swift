@@ -84,7 +84,8 @@ struct HostMCPToolDefinition: Sendable {
     description: String,
     inputSchema: JSONValue,
     annotations: HostMCPToolAnnotation,
-    handler: @escaping @Sendable (HostMCPToolContext, [String: JSONValue]) async throws
+    handler:
+      @escaping @Sendable (HostMCPToolContext, [String: JSONValue]) async throws
       -> HostMCPToolResult
   ) {
     self.packName = packName
@@ -102,7 +103,8 @@ struct HostMCPToolDefinition: Sendable {
     description: String,
     inputSchema: JSONValue,
     annotations: HostMCPToolAnnotation,
-    handler: @escaping @Sendable (HostMCPToolContext, [String: JSONValue]) async throws
+    handler:
+      @escaping @Sendable (HostMCPToolContext, [String: JSONValue]) async throws
       -> HostMCPToolResult
   ) {
     self.init(
@@ -177,6 +179,8 @@ struct HostMCPToolContext: Sendable {
   let workspacePath: String
   let hostEnvironment: [String: String]
   let pathRouter: PathNATRouter?
+  /// Asks the user a yes/no question and waits for the answer.
+  var askUser: @Sendable (String) -> Bool = { _ in false }
 
   private static let forbiddenShellScalars: Set<UnicodeScalar> = Set(
     ";|&$`<>(){}[]\\'\"*?!#~%^".unicodeScalars
@@ -506,6 +510,7 @@ final class HostMCPGateway: Sendable {
     let displayLabel: String
     let forceInteractivePrompt: Bool
     let persistExecutableOnAlways: String?
+    let toolAsksItself: Bool
   }
 
   private struct ApprovalState {
@@ -601,6 +606,7 @@ final class HostMCPGateway: Sendable {
 
   func handlePayload(
     _ payload: Data,
+    client: MCPClient? = nil,
     isCancelled: @escaping @Sendable () -> Bool = { false }
   ) async -> JSONRPCResponse? {
     let request: JSONRPCRequest
@@ -613,11 +619,12 @@ final class HostMCPGateway: Sendable {
         message: "Invalid JSON-RPC payload: \(error.localizedDescription)"
       )
     }
-    return await handleRequest(request, isCancelled: isCancelled)
+    return await handleRequest(request, client: client, isCancelled: isCancelled)
   }
 
   func handleRequest(
     _ request: JSONRPCRequest,
+    client: MCPClient? = nil,
     isCancelled: @escaping @Sendable () -> Bool = { false }
   ) async -> JSONRPCResponse? {
     guard request.jsonrpc == "2.0" else {
@@ -633,6 +640,7 @@ final class HostMCPGateway: Sendable {
 
     switch request.method {
     case "initialize":
+      client?.initialized(request.params)
       let clientVersion =
         request.params?.objectValue?["protocolVersion"]?.stringValue
         ?? Self.defaultProtocolVersion
@@ -669,7 +677,8 @@ final class HostMCPGateway: Sendable {
       return .success(id: id, result: ["tools": .array(list)])
 
     case "tools/call":
-      return await handleToolCall(id: id, params: request.params, isCancelled: isCancelled)
+      return await handleToolCall(
+        id: id, params: request.params, client: client, isCancelled: isCancelled)
 
     default:
       return .failure(
@@ -685,6 +694,7 @@ final class HostMCPGateway: Sendable {
   private func handleToolCall(
     id: JSONRPCID,
     params: JSONValue?,
+    client: MCPClient?,
     isCancelled: @escaping @Sendable () -> Bool
   ) async -> JSONRPCResponse {
     guard let paramsObj = params?.objectValue,
@@ -763,7 +773,10 @@ final class HostMCPGateway: Sendable {
           requestCommand: "mcp:\(CommandCapabilityPack.packName)/\(scope)",
           displayLabel: "[\(tool.packDisplayName)] \(scope)\(unlistedNote)",
           forceInteractivePrompt: invocation.isUnlisted,
-          persistExecutableOnAlways: invocation.isUnlisted ? invocation.executable : nil
+          persistExecutableOnAlways: invocation.isUnlisted ? invocation.executable : nil,
+          toolAsksItself: !invocation.isUnlisted
+            && GitCapabilityPack.asksUserItself(
+              tool: tool, executable: invocation.executable, arguments: invocation.args)
         )
       } catch {
         let errorMessage = error.localizedDescription
@@ -817,7 +830,8 @@ final class HostMCPGateway: Sendable {
         requestCommand: "mcp:\(tool.packName)/\(tool.name)",
         displayLabel: "[\(tool.packDisplayName)] \(tool.name)",
         forceInteractivePrompt: false,
-        persistExecutableOnAlways: nil
+        persistExecutableOnAlways: nil,
+        toolAsksItself: GitCapabilityPack.asksUserItself(tool: tool, executable: nil, arguments: [])
       )
     }
 
@@ -914,7 +928,12 @@ final class HostMCPGateway: Sendable {
     let context = HostMCPToolContext(
       workspacePath: workspace,
       hostEnvironment: hostEnvironment,
-      pathRouter: pathRouter
+      pathRouter: pathRouter,
+      askUser: { [self] in
+        askUser(
+          $0, tool: tool, target: approvalTarget, arguments: rawArguments, client: client,
+          isCancelled: isCancelled)
+      }
     )
     let rawResult: HostMCPToolResult
     do {
@@ -999,7 +1018,8 @@ final class HostMCPGateway: Sendable {
     let status: HostMCPCallStatus = sanitizedResult.isError ? .error : .ok
     let errorMessage: String? =
       sanitizedResult.isError
-      ? (sanitizedSummary?.isEmpty == false ? sanitizedSummary : (previewText ?? "Tool execution failed"))
+      ? (sanitizedSummary?.isEmpty == false
+        ? sanitizedSummary : (previewText ?? "Tool execution failed"))
       : nil
 
     let terminalRecord = HostMCPTraceRecord(
@@ -1048,6 +1068,37 @@ final class HostMCPGateway: Sendable {
     return .success(id: id, result: encodeToolResult(sanitizedResult))
   }
 
+  // MARK: - Questions from tools
+
+  /// Asks in the agent's own program, or in the app when it can't show questions. The answer
+  /// is only for this one action and is never remembered.
+  private func askUser(
+    _ question: String, tool: HostMCPToolDefinition, target: ApprovalTarget,
+    arguments: [String: JSONValue], client: MCPClient?, isCancelled: @escaping @Sendable () -> Bool
+  ) -> Bool {
+    let request = HostBridgeApprovalRequest(
+      id: UUID().uuidString, workspacePath: workspace, workspaceName: workspaceName,
+      command: target.requestCommand, hostPath: Self.serverName, arguments: [], reason: question,
+      createdAt: Date().timeIntervalSince1970, pid: getpid())
+    let decision: HostBridgeApprovalDecision
+    switch client?.ask(question, isCancelled: isCancelled) ?? .unavailable {
+    case .yes: decision = .once
+    case .no: decision = .deny
+    case .unavailable:
+      if let approvalHandler {
+        return approvalHandler(
+          HostMCPApprovalContext(
+            workspacePath: workspace, workspaceName: workspaceName,
+            pack: HostMCPPack(rawValue: tool.packName), packName: tool.packName,
+            packDisplayName: tool.packDisplayName, toolName: tool.name, arguments: arguments,
+            summary: question, destructive: true)) != .deny
+      }
+      decision = HostBridgeApprovalStore.requestApproval(request, isCancelled: isCancelled)
+    }
+    HostBridgeApprovalStore.recordHistory(request: request, decision: decision)
+    return decision != .deny
+  }
+
   // MARK: - Approval Evaluation
 
   private func evaluateApproval(
@@ -1058,6 +1109,11 @@ final class HostMCPGateway: Sendable {
   ) -> HostMCPApprovalOutcome {
     if tool.annotations.readOnlyHint && settings.effectiveAutoApproveReadOnly {
       return .autoReadOnly
+    }
+
+    if target.toolAsksItself {
+      let policy = settings.writeApprovalPolicy?.trimmingCharacters(in: .whitespacesAndNewlines)
+      return policy?.lowercased() == "deny" ? .deny : .policyAllow
     }
 
     if let cached = approvalState.withLock({ st -> HostMCPApprovalOutcome? in

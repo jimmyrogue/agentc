@@ -40,7 +40,8 @@ enum GitCapabilityPack {
         let authority = result[afterScheme..<pathStart]
         if let atIndex = authority.lastIndex(of: "@") {
           result.replaceSubrange(afterScheme..<atIndex, with: "***")
-          searchStart = result.index(afterScheme, offsetBy: 4, limitedBy: result.endIndex) ?? result.endIndex
+          searchStart =
+            result.index(afterScheme, offsetBy: 4, limitedBy: result.endIndex) ?? result.endIndex
         } else {
           searchStart = tokenEnd
         }
@@ -90,9 +91,29 @@ enum GitCapabilityPack {
         }
         return (output, "")
       }
-      let output = try repository.run(
-        executable: gh, arguments, timeoutSeconds: TimeInterval(timeoutSeconds))
       var notes: [String] = []
+      let output: HostProcessOutput
+      if gh == nil, arguments.first == "push" {
+        let plan = try GitPush.plan(
+          Array(arguments.dropFirst()), in: repository,
+          timeoutSeconds: TimeInterval(timeoutSeconds), ask: ctx.askUser)
+        output =
+          try plan.arguments.map {
+            try repository.run($0, timeoutSeconds: TimeInterval(timeoutSeconds))
+          } ?? plan.preview
+        if output.exitCode == 0 {
+          for (branch, upstream) in plan.upstreams {
+            let result = try repository.run(
+              ["branch", "--set-upstream-to=\(upstream)", branch], timeoutSeconds: 15)
+            if result.exitCode != 0 {
+              notes.append("\(branch) could not be set to track \(upstream).")
+            }
+          }
+        }
+      } else {
+        output = try repository.run(
+          executable: gh, arguments, timeoutSeconds: TimeInterval(timeoutSeconds))
+      }
       if saves == .historyAndWorkingTree, try repository.undoUnfinishedRebase() {
         notes.append(
           "The rebase stopped and was undone. The new commits are fetched, so rebase with your "
@@ -163,6 +184,15 @@ enum GitCapabilityPack {
       "--quiet", "-q",
     ],
   ]
+
+  /// These ask the user themselves, and only when a push is hard to undo. An earlier approval
+  /// must never stand in for that question. See `GitPush`.
+  static func asksUserItself(tool: HostMCPToolDefinition, executable: String?, arguments: [String])
+    -> Bool
+  {
+    if tool.packName == HostMCPPack.git.rawValue, tool.name == "git_push" { return true }
+    return executable?.lowercased() == "git" && arguments.first == "push"
+  }
 
   static func isGitTool(_ executable: String) -> Bool {
     ["git", "gh"].contains(executable.lowercased())
@@ -387,7 +417,7 @@ enum GitCapabilityPack {
       pack: .git,
       name: "git_push",
       description:
-        "Push commits to a git remote. Raw --force is rejected; use forceWithLease only when required.",
+        "Push commits to a git remote. Ordinary branches are pushed right away. The user is asked first, in a dialog, before changes to the default branch, overwrites, deletions and tags. Raw --force is rejected; use forceWithLease only when required.",
       inputSchema: [
         "type": "object",
         "properties": [

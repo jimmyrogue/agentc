@@ -199,23 +199,22 @@ struct HostMCPGatewayTests {
     )
 
     for callIndex in 1...2 {
-      // Trigger git_push with invalid raw force=true so it fails safely AFTER approval
-      // without executing any external network operation.
+      // A folder that isn't a Git repository makes this fail safely AFTER approval.
       let resp = await sessionGateway.handleRequest(
         JSONRPCRequest(
           jsonrpc: "2.0",
           id: .int(callIndex),
           method: "tools/call",
           params: [
-            "name": "git_push",
-            "arguments": ["force": true],
+            "name": "git_commit_signed",
+            "arguments": ["message": "x", "sign": false],
           ]
         )
       )
       let resObj = try #require(resp?.result?.objectValue)
       #expect(resObj["isError"]?.boolValue == true)
       let msg = resObj["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
-      #expect(msg.contains("forceWithLease"))
+      #expect(msg.contains("not in a Git repository"))
     }
     #expect(promptCount.value == 1)
 

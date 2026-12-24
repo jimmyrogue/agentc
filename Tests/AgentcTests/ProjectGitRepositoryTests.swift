@@ -78,7 +78,7 @@ struct ProjectGitRepositoryTests {
       arguments: ["message": "x"]),
     Attack(
       testDescription: "push: hook",
-      plant: "cp $EVIL .git/hooks/pre-push",
+      plant: "cp $EVIL .git/hooks/pre-push; git commit -q --allow-empty -m x",
       plainGit: ["push", "origin", "main"], tool: "git_push", arguments: ["branch": "main"]),
   ]
 
@@ -86,7 +86,7 @@ struct ProjectGitRepositoryTests {
   func projectProgramsNeverRun(_ attack: Attack) async throws {
     // Plain Git must run the program, or the check on the tool would prove nothing.
     for usesTool in [false, true] {
-      let fixture = try Fixture()
+      let fixture = try GitFixture()
       defer { fixture.remove() }
       let marker = fixture.root.appendingPathComponent("marker")
       let evil = fixture.root.appendingPathComponent("evil")
@@ -105,7 +105,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Tools that start Git themselves, such as gh, are covered")
   func childGitIsCovered() throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     let marker = fixture.root.appendingPathComponent("marker")
     let evil = fixture.root.appendingPathComponent("evil")
@@ -128,7 +128,7 @@ struct ProjectGitRepositoryTests {
     "Linked state files are never written through",
     arguments: ["FETCH_HEAD", "COMMIT_EDITMSG", "logs/HEAD", "index", "packed-refs"])
   func linkedStateFilesAreNotFollowed(_ name: String) async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     let outside = fixture.root.appendingPathComponent("outside")
     try fixture.shell("echo 2 >> file.txt; git add file.txt")
@@ -142,7 +142,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Linked folders inside .git are refused", arguments: ["objects", "refs", "refs/remotes"])
   func linkedFoldersAreRefused(_ name: String) async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     try fixture.shell("mv .git/\(name) ../moved; ln -s '\(fixture.root.path)/moved' .git/\(name)")
     await #expect(throws: HostMCPToolError.self) { try await fixture.call("git_fetch") }
@@ -150,7 +150,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("A .git file cannot point at an unrelated repository")
   func unrelatedRepositoryIsRefused() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     let other = fixture.root.appendingPathComponent("other", isDirectory: true)
     try fixture.git(["clone", "-q", fixture.remote.path, other.path])
@@ -164,7 +164,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Other repositories on disk are not valid remotes")
   func localRemotesAreRefused() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     try fixture.git(["remote", "set-url", "origin", fixture.remote.path])
     await #expect(throws: HostMCPToolError.self) { try await fixture.call("git_fetch") }
@@ -177,7 +177,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Push with upstream, fetch with prune, and fast-forward pull")
   func pushFetchPull() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     try fixture.shell("git checkout -q -b topic; git commit -q --allow-empty -m topic")
     try await fixture.call("git_push", ["branch": "topic", "setUpstream": true])
@@ -210,7 +210,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("A rebase that conflicts is undone completely")
   func conflictingRebaseIsUndone() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     let other = fixture.root.appendingPathComponent("other", isDirectory: true)
     try fixture.git(["clone", "-q", "-b", "main", fixture.remote.path, other.path])
@@ -233,7 +233,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Committing concludes a merge the agent prepared, and works on a detached HEAD")
   func commitKeepsMergeAndDetachedHead() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     try fixture.shell(
       """
@@ -253,7 +253,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Linked worktrees outside the main checkout work")
   func linkedWorktree() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     let worktree = fixture.root.appendingPathComponent("tree", isDirectory: true)
     try fixture.git(["worktree", "add", "-q", "-b", "tree", worktree.path])
@@ -267,7 +267,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Skipped hooks and ignored settings are reported")
   func reportsWhatWasIgnored() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     try fixture.shell(
       """
@@ -288,7 +288,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("The user's global settings apply, including the ones chosen by folder")
   func userSettingsApply() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     try fixture.shell(
       """
@@ -304,7 +304,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("Settings survive being copied, whatever characters they contain")
   func settingsRoundTrip() throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     let value = "a \"quoted\" \\ back\\slash # ; tab\tand\nnewline "
     try fixture.git(["config", "user.name", value])
@@ -350,7 +350,7 @@ struct ProjectGitRepositoryTests {
 
   @Test("run_command keeps the Git commands that need the user's credentials")
   func runCommandAllowsNetworkGit() async throws {
-    let fixture = try Fixture()
+    let fixture = try GitFixture()
     defer { fixture.remove() }
     let tool = try #require(CommandCapabilityPack.tools(allowedCommands: ["git"]).first)
     let context = fixture.context(for: fixture.project)
@@ -363,7 +363,7 @@ struct ProjectGitRepositoryTests {
     }
     let refs = try await tool.handler(
       context, ["executable": "git", "args": ["ls-remote", "--tags", "origin"]])
-    #expect(Fixture.text(refs).contains("refs/tags/v1"))
+    #expect(GitFixture.text(refs).contains("refs/tags/v1"))
   }
 }
 
@@ -371,7 +371,7 @@ struct ProjectGitRepositoryTests {
 
 /// A project with one pushed commit. Its remote uses an SSH address that only works through the
 /// `core.sshCommand` in the fixture's global Git settings.
-private struct Fixture {
+struct GitFixture {
   let root: URL
   let project: URL
   let remote: URL
@@ -424,9 +424,30 @@ private struct Fixture {
     FileManager.default.fileExists(atPath: project.appendingPathComponent(path).path)
   }
 
-  func context(for directory: URL) -> HostMCPToolContext {
+  /// Says yes to every question unless a test wants to see them.
+  func context(
+    for directory: URL, askUser: @escaping @Sendable (String) -> Bool = { _ in true }
+  ) -> HostMCPToolContext {
     HostMCPToolContext(
-      workspacePath: directory.path, hostEnvironment: environment, pathRouter: nil)
+      workspacePath: directory.path, hostEnvironment: environment, pathRouter: nil,
+      askUser: askUser)
+  }
+
+  /// A gateway that works on this project, as in a session.
+  func gateway(
+    settings: HostMCPSettings = HostMCPSettings(enabled: true),
+    approvalHandler: @escaping @Sendable (HostMCPApprovalContext) -> HostBridgeApprovalDecision
+  ) -> HostMCPGateway {
+    HostMCPGateway(
+      settings: settings, workspace: project.path, sessionId: "git-push",
+      hostEnvironment: environment,
+      traceStore: HostMCPTraceStore(baseDirectory: root.appendingPathComponent("traces")),
+      telemetryStore: nil, emitLiveFlowEvents: false, approvalHandler: approvalHandler)
+  }
+
+  func remoteHead(_ ref: String) throws -> String? {
+    let text = try git(["--git-dir", remote.path, "for-each-ref", "--format=%(objectname)", ref])
+    return text.isEmpty ? nil : text
   }
 
   func withRepository<T>(_ body: (ProjectGitRepository) throws -> T) throws -> T {

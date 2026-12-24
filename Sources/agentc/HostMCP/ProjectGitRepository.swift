@@ -78,6 +78,7 @@ final class ProjectGitRepository {
   private static let fixedSettings: [Setting] = [
     ("core.bare", "false"),
     ("core.fsmonitor", "false"),
+    ("core.commitgraph", "false"),
     ("core.logallrefupdates", "false"),
     ("gc.auto", "0"),
     ("maintenance.auto", "false"),
@@ -158,6 +159,8 @@ final class ProjectGitRepository {
       "GIT_DIR": privatePath,
       "GIT_CONFIG_GLOBAL": "\(privatePath)/user-config",
       "GIT_TERMINAL_PROMPT": "0",
+      // The agent could use these to show other commits than the ones being pushed.
+      "GIT_NO_REPLACE_OBJECTS": "1",
       "GCM_INTERACTIVE": "never",
     ]
   }

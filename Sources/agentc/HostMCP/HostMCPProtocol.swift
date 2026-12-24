@@ -282,7 +282,7 @@ struct MCPMessageFraming {
     return messages
   }
 
-  static func encode(_ response: JSONRPCResponse, style: MCPFramingStyle) throws -> Data {
+  static func encode(_ response: some Encodable, style: MCPFramingStyle) throws -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     let json = try encoder.encode(response)
@@ -452,6 +452,9 @@ enum HostMCPBridgeTransport {
     isStopped: @escaping @Sendable () -> Bool
   ) throws {
     var framing = MCPMessageFraming()
+    let client = MCPClient()
+    // Messages that arrive while a tool is waiting for the user. Handled afterwards, in order.
+    var postponed: [MCPFramedMessage] = []
     var stdinCredit = false
     var stdinEnded = false
     var terminatedBySignal = false
@@ -524,14 +527,31 @@ enum HostMCPBridgeTransport {
       }
     }
 
+    /// Whether `payload` tells us to stop working on `request`.
+    func cancels(_ payload: Data, _ request: Data) -> Bool {
+      let decoder = JSONDecoder()
+      guard let notice = try? decoder.decode(JSONRPCRequest.self, from: payload),
+        notice.method == "notifications/cancelled",
+        let id = notice.params?.objectValue?["requestId"],
+        let current = (try? decoder.decode(JSONValue.self, from: request))?.objectValue?["id"]
+      else { return false }
+      return id == current
+    }
+
     func dispatchMessage(_ message: MCPFramedMessage) throws {
       let box = AsyncResultBox<JSONRPCResponse?>()
       let task = Task {
-        let response = await gateway.handlePayload(message.payload, isCancelled: isStopped)
+        let response = await gateway.handlePayload(
+          message.payload, client: client, isCancelled: { isStopped() || Task.isCancelled })
         box.complete(response)
       }
 
       while !isStopped() && !terminatedBySignal {
+        // Nobody is left to answer. Without a question, the tool still finishes.
+        if stdinEnded { client.disconnected() }
+        for request in client.takeOutgoing() {
+          try sendStdout(try MCPMessageFraming.encode(request, style: message.style))
+        }
         let state = box.snapshot()
         if state.done {
           if let outer = state.value, let response = outer {
@@ -554,6 +574,17 @@ enum HostMCPBridgeTransport {
           do {
             let frames = try connection.receive()
             try ingestFrames(frames, activeTask: task)
+            for incoming in try framing.drainMessages() where !client.receive(incoming.payload) {
+              if cancels(incoming.payload, message.payload) {
+                task.cancel()
+              } else {
+                postponed.append(incoming)
+              }
+            }
+            guard
+              postponed.reduce(0, { $0 + $1.payload.count }) <= MCPMessageFraming.maxMessageBytes
+            else { throw BridgeError("Too many MCP messages while a tool is running") }
+            try grantStdinCreditIfNeeded()
           } catch {
             task.cancel()
             throw error
@@ -568,9 +599,9 @@ enum HostMCPBridgeTransport {
     try flushOutput(waitUntilEmpty: false)
 
     while !isStopped() && !terminatedBySignal {
-      let messages = try framing.drainMessages()
-      for message in messages {
-        try dispatchMessage(message)
+      postponed += try framing.drainMessages()
+      while !postponed.isEmpty {
+        try dispatchMessage(postponed.removeFirst())
         if isStopped() || terminatedBySignal { break }
       }
       if isStopped() || terminatedBySignal { break }
