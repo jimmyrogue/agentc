@@ -63,10 +63,155 @@ enum GitCapabilityPack {
     return path
   }
 
-  private static let nonInteractiveGitEnv: [String: String] = [
-    "GIT_TERMINAL_PROMPT": "0",
-    "GCM_INTERACTIVE": "never",
+  /// Which of the project's files a command may update besides refs and objects.
+  private enum Saves {
+    case nothing
+    case history
+    case historyAndWorkingTree
+  }
+
+  /// Runs Git, or `gh` when given, without trusting the project's own Git settings.
+  /// See `ProjectGitRepository`.
+  private static func run(
+    _ ctx: HostMCPToolContext, gh: String? = nil, _ arguments: [String], label: String,
+    directory: String? = nil, timeoutSeconds: Int, saves: Saves, hooks: [String] = []
+  ) throws -> (output: HostProcessOutput, note: String) {
+    try ProjectGitRepository.with(ctx, git: gitExecutable(ctx), directory: directory) {
+      guard let repository = $0 else {
+        guard let gh else { throw noRepository }
+        // `gh` also works outside a repository. This keeps the Git it starts from finding one
+        // that appears after the check.
+        let output = try ctx.runHostProcess(
+          executable: gh, arguments: arguments, cwd: directory,
+          timeoutSeconds: TimeInterval(timeoutSeconds),
+          extraEnvironment: ["GIT_DIR": "/dev/null"])
+        if output.timedOut {
+          throw HostMCPToolError.timedOut(command: label, seconds: timeoutSeconds)
+        }
+        return (output, "")
+      }
+      let output = try repository.run(
+        executable: gh, arguments, timeoutSeconds: TimeInterval(timeoutSeconds))
+      var notes: [String] = []
+      if saves == .historyAndWorkingTree, try repository.undoUnfinishedRebase() {
+        notes.append(
+          "The rebase stopped and was undone. The new commits are fetched, so rebase with your "
+            + "own git to resolve conflicts.")
+      }
+      if saves != .nothing {
+        try repository.copyBack(includingIndex: saves == .historyAndWorkingTree)
+      }
+      if output.timedOut {
+        throw HostMCPToolError.timedOut(command: label, seconds: timeoutSeconds)
+      }
+      if output.exitCode != 0, !repository.ignoredSettings.isEmpty {
+        notes.append(
+          "These project Git settings were ignored because they can run programs or redirect "
+            + "traffic: \(repository.ignoredSettings.joined(separator: ", ")). If they are needed, "
+            + "ask the user to add them to their global Git settings.")
+      }
+      let skipped = output.exitCode == 0 ? repository.skippedHooks(hooks) : []
+      if !skipped.isEmpty {
+        notes.append(
+          "Project hooks did not run: \(skipped.joined(separator: ", ")). Run their checks "
+            + "yourself if the project relies on them.")
+      }
+      return (output, notes.map { "\nNote: \($0)" }.joined())
+    }
+  }
+
+  private static let noRepository = HostMCPToolError.executionFailed(
+    "This folder is not in a Git repository.")
+
+  /// Runs a Git command and returns its text, or throws when it fails.
+  private static func runGit(
+    _ ctx: HostMCPToolContext, _ arguments: [String], timeoutSeconds: Int, saves: Saves,
+    hooks: [String] = []
+  ) throws -> String {
+    let label = "git \(arguments[0])"
+    let (output, note) = try run(
+      ctx, arguments, label: label, timeoutSeconds: timeoutSeconds, saves: saves, hooks: hooks)
+    let text = scrubRemoteCredentials(output.combinedText + note)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard output.exitCode == 0 else {
+      throw HostMCPToolError.processFailed(
+        command: label, exitCode: output.exitCode, stderr: text)
+    }
+    return text
+  }
+
+  // MARK: - run_command
+
+  /// Options `run_command` accepts for each Git command. Git also accepts shortened option
+  /// names, so this lists what is allowed instead of what is dangerous.
+  private static let commandOptions: [String: Set<String>] = [
+    "fetch": [
+      "--all", "--prune", "-p", "--prune-tags", "-P", "--tags", "-t", "--no-tags", "-n",
+      "--force", "-f", "--depth", "--unshallow", "--atomic", "--dry-run", "--verbose", "-v",
+      "--quiet", "-q",
+    ],
+    "pull": [
+      "--ff-only", "--rebase", "--prune", "-p", "--tags", "-t", "--verbose", "-v", "--quiet", "-q",
+    ],
+    "push": [
+      "--set-upstream", "-u", "--tags", "--follow-tags", "--all", "--delete", "-d", "--force",
+      "-f", "--force-with-lease", "--atomic", "--dry-run", "-n", "--no-verify", "--porcelain",
+      "--verbose", "-v", "--quiet", "-q",
+    ],
+    "ls-remote": [
+      "--heads", "--branches", "-b", "--tags", "-t", "--refs", "--symref", "--exit-code", "--sort",
+      "--quiet", "-q",
+    ],
   ]
+
+  static func isGitTool(_ executable: String) -> Bool {
+    ["git", "gh"].contains(executable.lowercased())
+  }
+
+  /// Rejects Git arguments that could run programs or change settings. Local work is left to
+  /// the agent's own Git, which sees the same repository.
+  static func validateCommand(_ executable: String, _ arguments: [String]) throws {
+    guard executable.lowercased() == "git" else { return }
+    guard let command = arguments.first, let options = commandOptions[command] else {
+      throw HostMCPToolError.invalidArgument(
+        "Only \(commandOptions.keys.sorted().map { "'git \($0)'" }.joined(separator: ", ")) can run "
+          + "through this tool. Use your own git for everything else: it works on the same "
+          + "repository. To clone, use 'git init' and 'git remote add', then fetch here.")
+    }
+    for argument in arguments.dropFirst() where argument.hasPrefix("-") && argument != "--" {
+      let name =
+        argument.hasPrefix("--")
+        ? String(argument.prefix(while: { $0 != "=" })) : argument
+      guard options.contains(name) else {
+        throw HostMCPToolError.invalidArgument(
+          "'\(name)' is not available for 'git \(command)'. Available options: "
+            + "\(options.sorted().joined(separator: " ")).")
+      }
+    }
+    if command == "pull", !arguments.contains("--ff-only"), !arguments.contains("--rebase") {
+      throw HostMCPToolError.invalidArgument("'git pull' needs '--ff-only' or '--rebase'.")
+    }
+  }
+
+  static func runCommand(
+    _ ctx: HostMCPToolContext, executable: String, arguments: [String], directory: String?,
+    timeoutSeconds: Int
+  ) throws -> HostProcessOutput {
+    let gh = executable.lowercased() == "gh" ? try ghExecutable(ctx) : nil
+    let saves: Saves
+    switch arguments.first {
+    case _ where gh != nil, "pull": saves = .historyAndWorkingTree
+    case "ls-remote": saves = .nothing
+    default: saves = .history
+    }
+    let (output, note) = try run(
+      ctx, gh: gh, arguments, label: executable, directory: directory,
+      timeoutSeconds: timeoutSeconds, saves: saves,
+      hooks: gh == nil && arguments.first == "push" ? ["pre-push"] : [])
+    return HostProcessOutput(
+      exitCode: output.exitCode, stdout: output.stdout, stderr: output.stderr + Data(note.utf8),
+      timedOut: false, truncated: output.truncated)
+  }
 
   // MARK: - git_remote_status
 
@@ -84,52 +229,41 @@ enum GitCapabilityPack {
       annotations: HostMCPToolAnnotation(
         readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false),
       handler: { ctx, _ in
-        let git = try gitExecutable(ctx)
-        let branchOut = try ctx.runHostProcess(
-          executable: git, arguments: ["rev-parse", "--abbrev-ref", "HEAD"],
-          timeoutSeconds: 15, extraEnvironment: nonInteractiveGitEnv)
-        guard branchOut.exitCode == 0 else {
-          throw HostMCPToolError.processFailed(
-            command: "git rev-parse", exitCode: branchOut.exitCode, stderr: branchOut.stderrText)
-        }
-        let branch = branchOut.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let upstreamOut = try ctx.runHostProcess(
-          executable: git,
-          arguments: ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-          timeoutSeconds: 15, extraEnvironment: nonInteractiveGitEnv)
-        let upstream =
-          upstreamOut.exitCode == 0
-          ? upstreamOut.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-
-        var ahead = 0
-        var behind = 0
-        if upstream != nil {
-          let countsOut = try ctx.runHostProcess(
-            executable: git,
-            arguments: ["rev-list", "--left-right", "--count", "HEAD...@{u}"],
-            timeoutSeconds: 15, extraEnvironment: nonInteractiveGitEnv)
-          if countsOut.exitCode == 0 {
-            let parts = countsOut.stdoutText
-              .trimmingCharacters(in: .whitespacesAndNewlines)
-              .split(whereSeparator: { $0.isWhitespace })
-            if parts.count == 2 {
-              ahead = Int(parts[0]) ?? 0
-              behind = Int(parts[1]) ?? 0
+        let (branch, upstream, ahead, behind, scrubbedRemotes, statusText) =
+          try ProjectGitRepository.with(ctx, git: gitExecutable(ctx)) {
+            guard let repository = $0 else { throw noRepository }
+            func git(_ arguments: String...) throws -> HostProcessOutput {
+              try repository.run(arguments, timeoutSeconds: 15)
             }
+            func trimmed(_ output: HostProcessOutput) -> String {
+              output.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+
+            let branchOut = try git("rev-parse", "--abbrev-ref", "HEAD")
+            guard branchOut.exitCode == 0 else {
+              throw HostMCPToolError.processFailed(
+                command: "git rev-parse", exitCode: branchOut.exitCode,
+                stderr: branchOut.stderrText)
+            }
+            let upstreamOut = try git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+            let upstream = upstreamOut.exitCode == 0 ? trimmed(upstreamOut) : nil
+
+            var ahead = 0
+            var behind = 0
+            if upstream != nil {
+              let countsOut = try git("rev-list", "--left-right", "--count", "HEAD...@{u}")
+              let parts = trimmed(countsOut).split(whereSeparator: { $0.isWhitespace })
+              if countsOut.exitCode == 0, parts.count == 2 {
+                ahead = Int(parts[0]) ?? 0
+                behind = Int(parts[1]) ?? 0
+              }
+            }
+            return (
+              trimmed(branchOut), upstream, ahead, behind,
+              scrubRemoteCredentials(trimmed(try git("remote", "-v"))),
+              trimmed(try git("status", "--short", "--branch"))
+            )
           }
-        }
-
-        let remotesOut = try ctx.runHostProcess(
-          executable: git, arguments: ["remote", "-v"],
-          timeoutSeconds: 15, extraEnvironment: nonInteractiveGitEnv)
-        let scrubbedRemotes = scrubRemoteCredentials(
-          remotesOut.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines))
-
-        let statusOut = try ctx.runHostProcess(
-          executable: git, arguments: ["status", "--short", "--branch"],
-          timeoutSeconds: 15, extraEnvironment: nonInteractiveGitEnv)
-        let statusText = statusOut.stdoutText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let payload: JSONValue = [
           "branch": .string(branch),
@@ -171,7 +305,6 @@ enum GitCapabilityPack {
       annotations: HostMCPToolAnnotation(
         readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true),
       handler: { ctx, args in
-        let git = try gitExecutable(ctx)
         let rawRemote = args["remote"]?.stringValue ?? "origin"
         let remote = try ctx.validateIdentifierToken(rawRemote, allowSlash: false, allowDot: true)
         let prune = args["prune"]?.boolValue ?? false
@@ -180,19 +313,7 @@ enum GitCapabilityPack {
         if prune { gitArgs.append("--prune") }
         gitArgs.append(contentsOf: ["--", remote])
 
-        let out = try ctx.runHostProcess(
-          executable: git, arguments: gitArgs, timeoutSeconds: 90,
-          extraEnvironment: nonInteractiveGitEnv)
-        if out.timedOut {
-          throw HostMCPToolError.timedOut(command: "git fetch", seconds: 90)
-        }
-        guard out.exitCode == 0 else {
-          throw HostMCPToolError.processFailed(
-            command: "git fetch", exitCode: out.exitCode,
-            stderr: scrubRemoteCredentials(out.combinedText))
-        }
-        let text = scrubRemoteCredentials(out.combinedText).trimmingCharacters(
-          in: .whitespacesAndNewlines)
+        let text = try runGit(ctx, gitArgs, timeoutSeconds: 90, saves: .history)
         return .text(
           text.isEmpty ? "Fetched from '\(remote)' successfully." : text,
           summary: "Fetched remote '\(remote)'")
@@ -230,7 +351,6 @@ enum GitCapabilityPack {
       annotations: HostMCPToolAnnotation(
         readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true),
       handler: { ctx, args in
-        let git = try gitExecutable(ctx)
         let rawRemote = args["remote"]?.stringValue ?? "origin"
         let remote = try ctx.validateIdentifierToken(rawRemote, allowSlash: false, allowDot: true)
         let branch: String?
@@ -252,19 +372,7 @@ enum GitCapabilityPack {
         var gitArgs = ["pull", strategyFlag, "--", remote]
         if let branch { gitArgs.append(branch) }
 
-        let out = try ctx.runHostProcess(
-          executable: git, arguments: gitArgs, timeoutSeconds: 120,
-          extraEnvironment: nonInteractiveGitEnv)
-        if out.timedOut {
-          throw HostMCPToolError.timedOut(command: "git pull", seconds: 120)
-        }
-        guard out.exitCode == 0 else {
-          throw HostMCPToolError.processFailed(
-            command: "git pull", exitCode: out.exitCode,
-            stderr: scrubRemoteCredentials(out.combinedText))
-        }
-        let text = scrubRemoteCredentials(out.combinedText).trimmingCharacters(
-          in: .whitespacesAndNewlines)
+        let text = try runGit(ctx, gitArgs, timeoutSeconds: 120, saves: .historyAndWorkingTree)
         return .text(
           text.isEmpty ? "Pulled from '\(remote)' successfully." : text,
           summary: "Pulled \(remote)\(branch.map { "/\($0)" } ?? "") (\(strategy))")
@@ -310,7 +418,6 @@ enum GitCapabilityPack {
             "Raw '--force' push is forbidden. Use 'forceWithLease: true' if lease-checked force push is required."
           )
         }
-        let git = try gitExecutable(ctx)
         let rawRemote = args["remote"]?.stringValue ?? "origin"
         let remote = try ctx.validateIdentifierToken(rawRemote, allowSlash: false, allowDot: true)
         let branch: String?
@@ -328,19 +435,8 @@ enum GitCapabilityPack {
         gitArgs.append(contentsOf: ["--", remote])
         if let branch { gitArgs.append(branch) }
 
-        let out = try ctx.runHostProcess(
-          executable: git, arguments: gitArgs, timeoutSeconds: 120,
-          extraEnvironment: nonInteractiveGitEnv)
-        if out.timedOut {
-          throw HostMCPToolError.timedOut(command: "git push", seconds: 120)
-        }
-        guard out.exitCode == 0 else {
-          throw HostMCPToolError.processFailed(
-            command: "git push", exitCode: out.exitCode,
-            stderr: scrubRemoteCredentials(out.combinedText))
-        }
-        let text = scrubRemoteCredentials(out.combinedText).trimmingCharacters(
-          in: .whitespacesAndNewlines)
+        let text = try runGit(
+          ctx, gitArgs, timeoutSeconds: 120, saves: .history, hooks: ["pre-push"])
         return .text(
           text.isEmpty ? "Pushed to '\(remote)' successfully." : text,
           summary: "Pushed to \(remote)\(branch.map { "/\($0)" } ?? "")")
@@ -387,23 +483,14 @@ enum GitCapabilityPack {
         let sign = args["sign"]?.boolValue ?? true
         let amend = args["amend"]?.boolValue ?? false
 
-        let git = try gitExecutable(ctx)
         var gitArgs = ["commit"]
         if sign { gitArgs.append("-S") }
         if amend { gitArgs.append("--amend") }
         gitArgs.append(contentsOf: ["-m", message])
 
-        let out = try ctx.runHostProcess(
-          executable: git, arguments: gitArgs, timeoutSeconds: 60,
-          extraEnvironment: nonInteractiveGitEnv)
-        if out.timedOut {
-          throw HostMCPToolError.timedOut(command: "git commit", seconds: 60)
-        }
-        guard out.exitCode == 0 else {
-          throw HostMCPToolError.processFailed(
-            command: "git commit", exitCode: out.exitCode, stderr: out.combinedText)
-        }
-        let text = out.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = try runGit(
+          ctx, gitArgs, timeoutSeconds: 60, saves: .history,
+          hooks: ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"])
         return .text(
           text.isEmpty ? "Commit created successfully." : text,
           summary: sign ? "Created signed commit" : "Created commit")
@@ -452,13 +539,11 @@ enum GitCapabilityPack {
           summaryLabel = "Listed open PRs"
         }
 
-        let out = try ctx.runHostProcess(executable: gh, arguments: ghArgs, timeoutSeconds: 45)
-        if out.timedOut {
-          throw HostMCPToolError.timedOut(command: "gh pr", seconds: 45)
-        }
+        let (out, note) = try run(
+          ctx, gh: gh, ghArgs, label: "gh pr", timeoutSeconds: 45, saves: .nothing)
         guard out.exitCode == 0 else {
           throw HostMCPToolError.processFailed(
-            command: "gh pr", exitCode: out.exitCode, stderr: out.combinedText)
+            command: "gh pr", exitCode: out.exitCode, stderr: out.combinedText + note)
         }
         return .text(out.stdoutText, summary: summaryLabel)
       }
@@ -505,13 +590,11 @@ enum GitCapabilityPack {
         }
         if draft { ghArgs.append("--draft") }
 
-        let out = try ctx.runHostProcess(executable: gh, arguments: ghArgs, timeoutSeconds: 60)
-        if out.timedOut {
-          throw HostMCPToolError.timedOut(command: "gh pr create", seconds: 60)
-        }
+        let (out, note) = try run(
+          ctx, gh: gh, ghArgs, label: "gh pr create", timeoutSeconds: 60, saves: .history)
         guard out.exitCode == 0 else {
           throw HostMCPToolError.processFailed(
-            command: "gh pr create", exitCode: out.exitCode, stderr: out.combinedText)
+            command: "gh pr create", exitCode: out.exitCode, stderr: out.combinedText + note)
         }
         let text = out.combinedText.trimmingCharacters(in: .whitespacesAndNewlines)
         return .text(text, summary: "Created PR: \(title)")

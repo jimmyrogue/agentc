@@ -104,17 +104,27 @@ enum CommandCapabilityPack {
             effectiveCwd = nil
           }
 
-          guard let resolvedBin = ctx.resolveExecutable(invocation.executable) else {
-            throw HostMCPToolError.toolUnavailable("'\(invocation.executable)' is not installed.")
+          let out: HostProcessOutput
+          if GitCapabilityPack.isGitTool(invocation.executable) {
+            out = try GitCapabilityPack.runCommand(
+              ctx,
+              executable: invocation.executable,
+              arguments: invocation.args,
+              directory: effectiveCwd,
+              timeoutSeconds: Int(invocation.timeoutSeconds)
+            )
+          } else {
+            guard let resolvedBin = ctx.resolveExecutable(invocation.executable) else {
+              throw HostMCPToolError.toolUnavailable("'\(invocation.executable)' is not installed.")
+            }
+            out = try ctx.runHostProcess(
+              executable: resolvedBin,
+              arguments: invocation.args,
+              cwd: effectiveCwd,
+              timeoutSeconds: invocation.timeoutSeconds,
+              maxOutputBytes: 512 * 1024
+            )
           }
-
-          let out = try ctx.runHostProcess(
-            executable: resolvedBin,
-            arguments: invocation.args,
-            cwd: effectiveCwd,
-            timeoutSeconds: invocation.timeoutSeconds,
-            maxOutputBytes: 512 * 1024
-          )
           if out.timedOut {
             throw HostMCPToolError.timedOut(
               command: invocation.executable,
@@ -184,6 +194,7 @@ enum CommandCapabilityPack {
     } else {
       parsedArgs = []
     }
+    try GitCapabilityPack.validateCommand(validExecutable, parsedArgs)
 
     let parsedRelativeCwd: String?
     if let rawCwd = arguments["relative_cwd"], rawCwd != .null {
