@@ -24,17 +24,13 @@ import Testing
       }
     }
 
-    @Test("FirstRunOnboardingState steps through all 5 screens in proxy-before-VM order")
+    @Test("FirstRunOnboardingState steps through network, sandbox and project")
     func firstRunStateProgression() {
       var state = FirstRunOnboardingState()
-      #expect(state.step == .welcome)
-      #expect(!state.canGoBack)
-      #expect(abs(state.progressFraction - 0.2) < 0.001)
-      #expect(state.illustration == .firstWelcome)
-
-      state.advance()
+      #expect(FirstRunOnboardingState.Step.allCases == [.proxy, .vm, .folder])
       #expect(state.step == .proxy)
-      #expect(state.canGoBack)
+      #expect(!state.canGoBack)
+      #expect(abs(state.progressFraction - 1.0 / 3.0) < 0.001)
       #expect(state.illustration == .firstProxy)
 
       state.selectProxyChoice(.manual)
@@ -44,37 +40,34 @@ import Testing
 
       state.advance()
       #expect(state.step == .vm)
+      #expect(state.canGoBack)
       #expect(state.illustration == .firstVM)
 
       state.advance()
       #expect(state.step == .folder)
       #expect(state.illustration == .firstFolder)
+      #expect(abs(state.progressFraction - 1.0) < 0.001)
 
       state.advance()
-      #expect(state.step == .ready)
-      #expect(abs(state.progressFraction - 1.0) < 0.001)
-      #expect(state.illustration == .firstReady)
+      #expect(state.step == .folder, "the project step is the last one")
 
       state.goBack()
-      #expect(state.step == .folder)
+      #expect(state.step == .vm)
     }
 
     @Test("AccountOnboardingWizardState dynamically trims steps by user intent and generates clean slugs")
     func accountWizardBranchingAndSlugs() {
       var reg = AccountOnboardingWizardState()
       reg.selectIntent(.registerNew)
-      #expect(reg.steps == [.start, .tools, .net, .browser, .install, .workspace])
-      #expect(reg.steps.count == 6)
+      #expect(reg.steps == [.start, .net, .browser, .install, .workspace])
 
       var existing = AccountOnboardingWizardState()
       existing.selectIntent(.signInExisting)
-      #expect(existing.steps == [.start, .tools, .net, .install, .workspace])
-      #expect(existing.steps.count == 5)
+      #expect(existing.steps == [.start, .net, .install, .workspace])
 
       var slot = AccountOnboardingWizardState()
       slot.selectIntent(.emptySlot)
       #expect(slot.steps == [.start, .net, .workspace])
-      #expect(slot.steps.count == 3)
       slot.advance()
       #expect(slot.currentStep == .net)
       slot.advance()
@@ -442,7 +435,7 @@ import Testing
       #expect(pickerPNG.count > 1024)
 
       let prefsHosting = NSHostingView(rootView: NativePreferencesSheet(model: model))
-      prefsHosting.frame = NSRect(x: 0, y: 0, width: 580, height: 462)
+      prefsHosting.frame = NSRect(x: 0, y: 0, width: 580, height: 420)
       prefsHosting.layoutSubtreeIfNeeded()
       let prefsRep = try #require(prefsHosting.bitmapImageRepForCachingDisplay(in: prefsHosting.bounds))
       prefsHosting.cacheDisplay(in: prefsHosting.bounds, to: prefsRep)

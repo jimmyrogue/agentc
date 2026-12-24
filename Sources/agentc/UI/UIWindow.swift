@@ -311,12 +311,12 @@
       mainMenu.addItem(viewMenuItem)
       let viewMenu = NSMenu(title: label(zh: "视图", en: "View"))
       let navItems: [(zh: String, en: String, key: String, tag: Int)] = [
-        ("工作台", "Home", "1", 0),
-        ("AI 账号", "AI Accounts", "2", 4),
+        ("项目", "Projects", "1", 0),
+        ("账号", "Accounts", "2", 4),
         ("防封网络", "Network Shield", "3", 5),
-        ("实时流量与路由", "Live Traffic & Routing", "4", 2),
-        ("历史用量与日志", "Usage & Audit Logs", "5", 3),
-        ("底层沙箱进程", "Sandbox Processes", "6", 1),
+        ("流量", "Traffic", "4", 2),
+        ("用量与日志", "Usage & Logs", "5", 3),
+        ("沙箱", "Sandboxes", "6", 1),
       ]
       for (index, nav) in navItems.enumerated() {
         if index == 3 {
@@ -693,7 +693,7 @@
       }
 
       let sectionHeader = NSMenuItem(
-        title: label(zh: "工作区", en: "Workspaces"),
+        title: label(zh: "项目", en: "Projects"),
         action: nil,
         keyEquivalent: ""
       )
@@ -722,7 +722,7 @@
       }
 
       let pickWs = NSMenuItem(
-        title: label(zh: "选择其他目录…", en: "Choose Folder…"),
+        title: label(zh: "添加项目…", en: "Add Project…"),
         action: #selector(menuPickWorkspace(_:)),
         keyEquivalent: ""
       )
@@ -755,8 +755,8 @@
         let isDefault = agent.id == defaultAgentId
         let title =
           isDefault
-          ? label(zh: "启动 \(agent.name)（默认）", en: "Launch \(agent.name) (Default)")
-          : label(zh: "启动 \(agent.name)", en: "Launch \(agent.name)")
+          ? label(zh: "\(agent.name)（默认）", en: "\(agent.name) (default)")
+          : agent.name
         let item = NSMenuItem(
           title: title,
           action: #selector(menuLaunchTarget(_:)),
@@ -775,7 +775,7 @@
       submenu.addItem(.separator())
 
       let shellItem = NSMenuItem(
-        title: label(zh: "打开容器 Shell", en: "Open Container Shell"),
+        title: label(zh: "终端", en: "Shell"),
         action: #selector(menuLaunchTarget(_:)),
         keyEquivalent: ""
       )
@@ -791,7 +791,7 @@
 
     private func addWindowAndQuitItems(to menu: NSMenu) {
       let showItem = NSMenuItem(
-        title: label(zh: "打开主窗口", en: "Open Window"),
+        title: label(zh: "打开 agentc", en: "Open agentc"),
         action: #selector(menuShowWindow(_:)),
         keyEquivalent: ""
       )
@@ -799,7 +799,7 @@
       menu.addItem(showItem)
 
       let liveRoutingItem = NSMenuItem(
-        title: label(zh: "实时路由", en: "Live Routing"),
+        title: label(zh: "流量", en: "Traffic"),
         action: #selector(menuOpenLiveRouting(_:)),
         keyEquivalent: ""
       )
@@ -815,7 +815,7 @@
       menu.addItem(settingsItem)
 
       let dockItem = NSMenuItem(
-        title: label(zh: "在程序坞中显示图标", en: "Show Dock Icon"),
+        title: label(zh: "在程序坞显示", en: "Show in Dock"),
         action: #selector(menuToggleDockIcon(_:)),
         keyEquivalent: ""
       )
@@ -866,7 +866,7 @@
 
     @objc private func menuRefreshAll(_ sender: Any?) {
       Task { @MainActor in
-        await model.refreshAll(showFeedback: true)
+        await model.refreshCurrentPage()
       }
     }
 
@@ -882,7 +882,7 @@
 
     private func syncNativeState() {
       Task { @MainActor in
-        await model.refreshAll(showFeedback: false)
+        await model.refreshAll()
       }
     }
 

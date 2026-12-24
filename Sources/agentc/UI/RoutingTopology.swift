@@ -221,6 +221,16 @@ enum NetworkRouteHealth: String, Sendable, Equatable {
   case directUnbound
 }
 
+/// Who resolves names for a sandbox.
+enum NetworkRouteDNS: Sendable, Equatable {
+  case doh
+  /// DoH because the exit blocks plain DNS.
+  case dohExitBlocksPort53
+  case socks5
+  case blocked
+  case host
+}
+
 struct NetworkProfileRouteSnapshot: Identifiable, Sendable, Equatable {
   var id: String { profileName }
   let profileName: String
@@ -230,7 +240,7 @@ struct NetworkProfileRouteSnapshot: Identifiable, Sendable, Equatable {
   let primaryNodeName: String?
   let landingNodeLabel: String?
   let usesDoH443: Bool
-  let dnsSummary: String
+  let dns: NetworkRouteDNS
   let exitIP: String?
   let exitCountryCode: String?
   let exitCity: String?
@@ -322,19 +332,15 @@ enum RoutingTopologyBuilder {
         health = .healthy
       }
 
-      let dnsSummary: String
+      let dns: NetworkRouteDNS
       if usesDoH443 {
-        if geo?.landingBlocksDNS53 == true {
-          dnsSummary = "DoH 443 · 1.1.1.1 / 8.8.8.8 (DNS53 Fallback)"
-        } else {
-          dnsSummary = "DoH 443 · 1.1.1.1 / 8.8.8.8"
-        }
+        dns = geo?.landingBlocksDNS53 == true ? .dohExitBlocksPort53 : .doh
       } else if hasCustomSocks {
-        dnsSummary = "SOCKS5 Remote DNS"
+        dns = .socks5
       } else if health == .blockedDirectNAT {
-        dnsSummary = "Blocked (Direct NAT)"
+        dns = .blocked
       } else {
-        dnsSummary = "Host Direct DNS"
+        dns = .host
       }
 
       let exitTimezone: String?
@@ -354,7 +360,7 @@ enum RoutingTopologyBuilder {
         primaryNodeName: primaryNodeName,
         landingNodeLabel: landingNodeLabel,
         usesDoH443: usesDoH443,
-        dnsSummary: dnsSummary,
+        dns: dns,
         exitIP: geo?.exitIP,
         exitCountryCode: effectiveExitCC,
         exitCity: geo?.city,

@@ -82,6 +82,124 @@ struct UIDesignSystemConsistencyTests {
     }
   }
 
+  @Test("Views take font sizes, dividers, switches and icons from the design system")
+  func enforcesSharedTypeAndControls() throws {
+    // Workspace badges scale their glyph with the badge, and people pick those glyphs themselves.
+    let workspaceBadgeFile = "NativeHomeView.swift"
+    let rules: [(pattern: String, exempt: Set<String>, advice: String)] = [
+      (#"\.system\(size:"#, [workspaceBadgeFile], "use Font.ui(_:)"),
+      (
+        #"\.font\(\.(largeTitle|title|title2|title3|headline|body|callout|subheadline|footnote|caption|caption2)\b"#,
+        [], "use Font.ui(_:)"
+      ),
+      (#"(?<![A-Za-z])Divider\(\)"#, [], "use NativeDivider, or NativeMenuSeparator inside a menu"),
+      (#"\.toggleStyle\(\.switch\)"#, [], "use nativeSwitchStyle()"),
+      (#"Image\(systemName:"#, [workspaceBadgeFile, "PhosphorIcons.swift"], "use PhosphorIcon or NativeIcon"),
+      (#"PhosphorIcon\([^)\n]*size: \d"#, [], "use a NativeIconSize"),
+      (#"RoundedRectangle\(cornerRadius: \d"#, [], "use a NativeMetrics radius"),
+    ]
+
+    for (name, content) in try nativeViewFiles() where name != "NativeDesignSystem.swift" {
+      for rule in rules where !rule.exempt.contains(name) {
+        for line in try matchingLines(of: rule.pattern, in: content) {
+          Issue.record("\(name):\(line.number) \(rule.advice): \(line.text)")
+        }
+      }
+    }
+  }
+
+  #if os(macOS) && canImport(AppKit) && canImport(SwiftUI)
+    @Test("Gaps and insets come from the spacing scale")
+    @MainActor
+    func enforcesSpacingScale() throws {
+      let allowed = Set(NativeMetrics.spacingScale.map(Double.init))
+      let pattern = #"(?:[sS]pacing: |\.padding\((?:\.\w+, |\[[^\]]*\], )?)-?(\d+(?:\.\d+)?)\b"#
+      let regex = try NSRegularExpression(pattern: pattern)
+
+      for (name, content) in try nativeViewFiles() {
+        for (index, line) in content.components(separatedBy: "\n").enumerated() {
+          let range = NSRange(line.startIndex..., in: line)
+          for match in regex.matches(in: line, range: range) {
+            guard let valueRange = Range(match.range(at: 1), in: line),
+              let value = Double(line[valueRange])
+            else { continue }
+            #expect(
+              allowed.contains(value),
+              "\(name):\(index + 1) \(value) is not on NativeMetrics.spacingScale"
+            )
+          }
+        }
+      }
+    }
+
+    @Test("Text tokens meet WCAG AA on every surface in light and dark", arguments: [false, true])
+    @MainActor
+    func textTokensMeetContrast(isDark: Bool) throws {
+      let surfaces: [(String, Color)] = [
+        ("canvas", NativePalette.canvas),
+        ("surface", NativePalette.surface),
+        ("surfaceSubtle", NativePalette.surfaceSubtle),
+        ("sidebar", NativePalette.sidebar),
+      ]
+      let words: [(String, Color)] = [
+        ("textPrimary", NativePalette.textPrimary),
+        ("textSecondary", NativePalette.textSecondary),
+        ("textTertiary", NativePalette.textTertiary),
+        ("accent", NativePalette.accent),
+        ("success", NativePalette.success),
+        ("warning", NativePalette.warning),
+        ("danger", NativePalette.danger),
+        ("info", NativePalette.info),
+      ]
+
+      for (surfaceName, surface) in surfaces {
+        for (name, color) in words {
+          let ratio = try contrast(color, surface, isDark: isDark)
+          #expect(ratio >= 4.5, "\(name) on \(surfaceName) is \(ratio), below 4.5")
+        }
+        let icon = try contrast(NativePalette.iconMuted, surface, isDark: isDark)
+        #expect(icon >= 3, "iconMuted on \(surfaceName) is \(icon), below 3")
+      }
+
+      let button = try contrast(NativePalette.onAccent, NativePalette.accentSolid, isDark: isDark)
+      #expect(button >= 4.5, "onAccent on accentSolid is \(button), below 4.5")
+    }
+
+    @MainActor
+    private func contrast(_ lhs: Color, _ rhs: Color, isDark: Bool) throws -> Double {
+      let a = try luminance(lhs, isDark: isDark)
+      let b = try luminance(rhs, isDark: isDark)
+      return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    @MainActor
+    private func luminance(_ color: Color, isDark: Bool) throws -> Double {
+      let appearance = try #require(NSAppearance(named: isDark ? .darkAqua : .aqua))
+      var resolved: NSColor?
+      appearance.performAsCurrentDrawingAppearance {
+        resolved = NSColor(color).usingColorSpace(.sRGB)
+      }
+      let rgb = try #require(resolved)
+      func linear(_ channel: CGFloat) -> Double {
+        let c = Double(channel)
+        return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+      }
+      return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+        + 0.0722 * linear(rgb.blueComponent)
+    }
+  #endif
+
+  private func matchingLines(
+    of pattern: String, in content: String
+  ) throws -> [(number: Int, text: String)] {
+    let regex = try NSRegularExpression(pattern: pattern)
+    return content.components(separatedBy: "\n").enumerated().compactMap { index, line in
+      let range = NSRange(line.startIndex..., in: line)
+      guard regex.firstMatch(in: line, range: range) != nil else { return nil }
+      return (index + 1, line.trimmingCharacters(in: .whitespaces))
+    }
+  }
+
   @Test("App shell mounts only the active route and UIWindow avoids per-frame NSView recursion")
   func enforcesViewLayerPerformanceInvariants() throws {
     let rootViewPath = repoRootURL.appendingPathComponent("Sources/agentc/UI/Native/NativeRootView.swift")

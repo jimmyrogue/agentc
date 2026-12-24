@@ -529,7 +529,7 @@
     }
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 14) {
+      VStack(alignment: .leading, spacing: 16) {
         controlsBar
 
         if model.isLiveReplaying {
@@ -537,29 +537,37 @@
             .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
         }
 
-        stageCard
+        if snapshot.records.isEmpty && snapshot.sources.isEmpty {
+          NativeEmptyState(
+            icon: "arrow.left.arrow.right",
+            title: model.L("还没有请求", "No requests yet"),
+            subtitle: model.L("打开项目后，请求会实时显示", "Open a project and its requests show up live")
+          )
+        } else {
+          stageCard
+        }
 
         if let focused = snapshot.focusedRecord {
           storyCard(focused)
             .transition(.opacity)
         }
 
-        requestListSection
+        if !snapshot.records.isEmpty {
+          requestListSection
+        }
       }
-      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.disclosure, value: model.isLiveReplaying)
+      .animation(NativeMotion.resolved(NativeMotion.disclosure, reduceMotion: reduceMotion), value: model.isLiveReplaying)
     }
 
     private var controlsBar: some View {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 8) {
-          statusPill
           channelFilterChips
           Spacer(minLength: 8)
           actionButtons
         }
         VStack(alignment: .leading, spacing: 8) {
           HStack(spacing: 8) {
-            statusPill
             channelFilterChips
             Spacer()
           }
@@ -571,38 +579,8 @@
       }
     }
 
-    private var statusPill: some View {
-      HStack(spacing: 5) {
-        NativeStatusDot(
-          color: model.isLiveReplaying
-            ? NativePalette.warning
-            : (model.liveFlowPaused
-              ? NativePalette.textTertiary
-              : (snapshot.activeCount > 0 ? NativePalette.success : NativePalette.accent)),
-          size: 6
-        )
-        Text(
-          model.isLiveReplaying
-            ? model.L("回放", "Replay")
-            : (model.liveFlowPaused
-              ? model.L("暂停", "Paused")
-              : (snapshot.activeCount > 0
-                ? model.L("\(snapshot.activeCount) 在途", "\(snapshot.activeCount) active")
-                : model.L("监听", "Live")))
-        )
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(NativePalette.textSecondary)
-      }
-      .padding(.horizontal, 8)
-      .frame(height: NativeMetrics.controlHeightSmall)
-      .background(
-        NativePalette.surfaceSubtle,
-        in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-      )
-    }
-
     private var channelFilterChips: some View {
-      HStack(spacing: 5) {
+      HStack(spacing: 6) {
         NativeFilterChip(
           title: model.L("全部", "All"),
           isSelected: model.liveFlowChannelFilter == .all
@@ -610,7 +588,7 @@
           model.setLiveFlowChannelFilter(.all)
         }
         NativeFilterChip(
-          title: model.L("网络 · DNS", "Net · DNS"),
+          title: model.L("网络", "Network"),
           isSelected: model.liveFlowChannelFilter == .networkAndDNS
         ) {
           model.setLiveFlowChannelFilter(.networkAndDNS)
@@ -622,7 +600,7 @@
           model.setLiveFlowChannelFilter(.mcp)
         }
         NativeFilterChip(
-          title: model.L("宿主机", "Host"),
+          title: model.L("本机命令", "Mac Commands"),
           isSelected: model.liveFlowChannelFilter == .hostBridge
         ) {
           model.setLiveFlowChannelFilter(.hostBridge)
@@ -637,11 +615,10 @@
             model.toggleLiveFlowPause()
           }
         } label: {
-          Label(
+          NativeButtonLabel(
             model.liveFlowPaused ? model.L("继续", "Resume") : model.L("暂停", "Pause"),
-            systemImage: model.liveFlowPaused ? "play.fill" : "pause.fill"
+            symbol: model.liveFlowPaused ? .play : .pause
           )
-          .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
         }
         .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         .disabled(model.isLiveReplaying)
@@ -651,38 +628,29 @@
             model.liveFlowPrivacyMask.toggle()
           }
         } label: {
-          Image(systemName: masked ? "eye.slash" : "eye")
-            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+          PhosphorIcon(masked ? .eyeSlash : .eye, size: .md)
         }
-        .buttonStyle(NativeIconButtonStyle(isActive: masked))
-        .help(model.L("隐私遮罩（隐藏域名与路径）", "Privacy mask (redact domains & paths)"))
+        .buttonStyle(NativeIconButtonStyle(isActive: masked, bordered: true, compact: true))
+        .help(model.L("隐藏域名和路径", "Hide domains and paths"))
 
         Button {
           NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
-            if model.isLiveReplaying {
-              model.stopLiveReplay()
-            } else {
-              model.startLiveReplay(from: nil)
-            }
+            model.startLiveReplay(from: nil)
           }
         } label: {
-          Label(
-            model.isLiveReplaying ? model.L("停止", "Stop") : model.L("回放", "Replay"),
-            systemImage: model.isLiveReplaying ? "stop.fill" : "arrow.counterclockwise"
-          )
-          .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+          NativeButtonLabel(model.L("回放", "Replay"), symbol: .arrowCounterClockwise)
         }
         .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-        .disabled(!model.isLiveReplaying && snapshot.records.filter { !$0.isActive }.isEmpty)
+        .disabled(model.isLiveReplaying || snapshot.records.filter { !$0.isActive }.isEmpty)
 
         Button {
           model.clearLiveFlows()
         } label: {
-          Image(systemName: "trash")
+          PhosphorIcon(.trash, size: .md)
         }
-        .buttonStyle(NativeIconButtonStyle())
+        .buttonStyle(NativeIconButtonStyle(bordered: true, compact: true))
         .disabled(snapshot.records.isEmpty)
-        .help(model.L("清空记录", "Clear"))
+        .help(model.L("清空", "Clear"))
       }
     }
 
@@ -693,15 +661,15 @@
 
       return VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
-          NativeBadge(text: model.L("时间轴回放", "Replay"), color: NativePalette.warning)
+          NativeBadge(text: model.L("回放", "Replay"), color: NativePalette.warning)
 
           Text(String(format: "%.1fs / %.1fs", model.liveReplayVirtualTime, total))
-            .font(.system(size: 11.5).monospacedDigit())
+            .font(.ui(.callout).monospacedDigit())
             .foregroundStyle(NativePalette.textSecondary)
 
           if let count = plan?.items.count {
-            Text(model.L("· 共 \(count) 条请求（静默段已压缩）", "· \(count) flows (quiet gaps compressed)"))
-              .font(.caption)
+            Text(model.L("· \(count) 条", "· \(count) requests"))
+              .font(.ui(.subheadline))
               .foregroundStyle(NativePalette.textTertiary)
           }
 
@@ -715,7 +683,7 @@
           }
           .buttonStyle(NativeSecondaryButtonStyle(compact: true))
 
-          Button(model.L("退出回放", "Exit Replay")) {
+          Button(model.L("退出", "Exit")) {
             model.stopLiveReplay()
           }
           .buttonStyle(NativeSecondaryButtonStyle(compact: true))
@@ -750,8 +718,8 @@
         }
         .frame(height: 12)
       }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 10)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
       .background(
         NativePalette.surface,
         in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
@@ -763,40 +731,13 @@
     }
 
     private var stageCard: some View {
-      VStack(alignment: .leading, spacing: 14) {
-        HStack(spacing: 8) {
-          Text(model.L("实时出站与桥接流", "Live Outbound & Bridge Stream"))
-            .font(.system(size: 13.5, weight: .semibold))
-            .foregroundStyle(NativePalette.textPrimary)
-
-          Text(
-            model.liveFlowSocketReady
-              ? model.L("· 纯内存流", "· In-Memory")
-              : model.L("· 连接中", "· Connecting")
-          )
-          .font(.system(size: 12))
-          .foregroundStyle(NativePalette.textSecondary)
-
-          Spacer()
-
-          if model.pinnedLiveFlowID != nil && !model.isLiveReplaying {
-            Button {
-              model.pinnedLiveFlowID = nil
-              model.syncLiveFlowSnapshot()
-            } label: {
-              Label(model.L("回到实时", "Follow Live"), systemImage: "arrow.uturn.backward")
-            }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-          }
-        }
-
+      VStack(alignment: .leading, spacing: 16) {
         HStack(alignment: .center, spacing: 0) {
           VStack(spacing: 6) {
             if snapshot.sources.isEmpty {
               emptyStageSlot(
                 icon: "terminal",
-                title: model.L("暂无活跃沙箱", "No active sandboxes"),
-                subtitle: model.L("启动工作区后自动接入", "Connects on workspace launch")
+                title: model.L("没有运行中的沙箱", "No sandbox running")
               )
             } else {
               ForEach(snapshot.sources) { src in
@@ -806,19 +747,18 @@
           }
           .frame(minWidth: 214, maxWidth: 256)
 
-          Spacer(minLength: 18)
+          Spacer(minLength: 16)
 
           liveCenterHub
             .frame(width: 88)
 
-          Spacer(minLength: 18)
+          Spacer(minLength: 16)
 
           VStack(spacing: 6) {
             if snapshot.targets.isEmpty {
               emptyStageSlot(
                 icon: "arrow.left.arrow.right",
-                title: model.L("等待流量", "Waiting for traffic"),
-                subtitle: model.L("网络、DNS、MCP 与宿主机请求", "Network, DNS, MCP & Host")
+                title: model.L("等待请求", "Waiting for requests")
               )
             } else {
               ForEach(snapshot.targets) { target in
@@ -828,7 +768,7 @@
           }
           .frame(minWidth: 256, maxWidth: 340)
         }
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .padding(.horizontal, 6)
         .frame(minHeight: 204)
         .overlayPreferenceValue(LiveRoutingAnchorKey.self) { anchors in
@@ -842,46 +782,42 @@
           )
         }
 
-        Divider().opacity(0.35)
+        if !model.liveFlowSocketReady || !snapshot.caption.isEmpty || snapshot.issueCount > 0 {
+          NativeDivider().opacity(0.35)
 
-        HStack(spacing: 12) {
-          Text(
-            snapshot.caption.isEmpty
-              ? model.L(
-                "沙箱发起请求后，实时展示去程、中枢处理与回程路径。",
-                "Requests leaving a sandbox animate live across outbound, hub, and return."
-              )
-              : (masked ? LiveFlowPrivacyMask.maskText(snapshot.caption) : snapshot.caption)
-          )
-          .font(.system(size: 12))
-          .foregroundStyle(NativePalette.textSecondary)
-          .lineLimit(1)
-          .truncationMode(.tail)
+          HStack(spacing: 12) {
+            Text(
+              model.liveFlowSocketReady
+                ? (masked ? LiveFlowPrivacyMask.maskText(snapshot.caption) : snapshot.caption)
+                : model.L("连接中…", "Connecting…")
+            )
+            .font(.ui(.callout))
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
 
-          Spacer(minLength: 8)
+            Spacer(minLength: 8)
 
-          HStack(spacing: 14) {
-            RoutingStageStat(value: "\(snapshot.totalRequests)", label: model.L("请求", "requests"), tint: NativePalette.textPrimary)
-            RoutingStageStat(value: "\(snapshot.natAndCacheCount)", label: model.L("NAT/缓存", "NAT/cache"), tint: NativePalette.accent)
-            Button {
-              if let errRec = snapshot.records.first(where: { $0.isFailedOrBlocked }) {
-                model.pinnedLiveFlowID = errRec.id
-                model.syncLiveFlowSnapshot()
+            if snapshot.issueCount > 0 {
+              Button {
+                if let errRec = snapshot.records.first(where: { $0.isFailedOrBlocked }) {
+                  model.pinnedLiveFlowID = errRec.id
+                  model.syncLiveFlowSnapshot()
+                }
+              } label: {
+                RoutingStageStat(
+                  value: "\(snapshot.issueCount)",
+                  label: model.L("个失败", "failed"),
+                  tint: NativePalette.danger
+                )
               }
-            } label: {
-              RoutingStageStat(
-                value: "\(snapshot.issueCount)",
-                label: model.L("异常", "issues"),
-                tint: snapshot.issueCount > 0 ? NativePalette.danger : NativePalette.textSecondary
-              )
+              .buttonStyle(.plain)
+              .help(model.L("查看最近一次失败", "Show the latest failure"))
             }
-            .buttonStyle(.plain)
-            .disabled(snapshot.issueCount == 0)
-            .help(model.L("定位最新异常请求", "Jump to latest issue"))
           }
         }
       }
-      .padding(18)
+      .padding(16)
       .background(
         NativePalette.surface,
         in: RoundedRectangle(cornerRadius: NativeMetrics.stageRadius)
@@ -900,15 +836,15 @@
         : (src.isRunningVM ? NativePalette.success : NativePalette.textTertiary.opacity(0.6))
 
       return HStack(spacing: 8) {
-        NativeStatusDot(color: dotColor, size: 6)
+        NativeStatusDot(color: dotColor)
 
-        VStack(alignment: .leading, spacing: 1.5) {
+        VStack(alignment: .leading, spacing: 2) {
           Text(masked ? LiveFlowPrivacyMask.maskText(src.label) : src.label)
-            .font(.system(size: 12, weight: isFocused ? .semibold : .medium))
+            .font(.ui(.callout, isFocused ? .semibold : .medium))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
           Text(src.subtitle)
-            .font(.system(size: 10))
+            .font(.ui(.footnote))
             .foregroundStyle(NativePalette.textTertiary)
             .lineLimit(1)
         }
@@ -917,21 +853,21 @@
 
         if src.activeCount > 0 {
           Text("\(src.activeCount)")
-            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .font(.ui(.footnote, .semibold).monospacedDigit())
             .foregroundStyle(NativePalette.accent)
-            .padding(.horizontal, 5.5)
-            .padding(.vertical, 1.5)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
             .background(
               NativePalette.accentSubtle,
               in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
             )
         } else if src.totalCount > 0 {
           Text("\(src.totalCount)")
-            .font(.system(size: 10).monospacedDigit())
+            .font(.ui(.footnote).monospacedDigit())
             .foregroundStyle(NativePalette.textTertiary)
         }
       }
-      .padding(.horizontal, 10)
+      .padding(.horizontal, 12)
       .padding(.vertical, 8)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(
@@ -950,27 +886,27 @@
 
     private var liveCenterHub: some View {
       let active = snapshot.activeCount
-      return VStack(spacing: 5) {
+      return VStack(spacing: 6) {
         ZStack {
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-            .fill(active > 0 ? NativePalette.primaryBg : NativePalette.surface)
+            .fill(active > 0 ? NativePalette.accentSolid : NativePalette.surface)
             .frame(width: 28, height: 28)
             .overlay(
               RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                .stroke(active > 0 ? Color.clear : NativePalette.borderStrong, lineWidth: 0.75)
+                .stroke(active > 0 ? Color.clear : NativePalette.borderStrong, lineWidth: 1)
             )
           Text("ac")
-            .font(.system(size: 11, weight: .bold, design: .monospaced))
-            .foregroundStyle(active > 0 ? NativePalette.primaryFg : NativePalette.textPrimary)
+            .font(.ui(.subheadline, .bold, mono: true))
+            .foregroundStyle(active > 0 ? NativePalette.onAccent : NativePalette.textPrimary)
         }
 
         Text("Hub")
-          .font(.system(size: 11.5, weight: .semibold))
+          .font(.ui(.callout, .semibold))
           .foregroundStyle(NativePalette.textPrimary)
 
         if active > 0 {
           Text("\(active)")
-            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+            .font(.ui(.footnote, .semibold).monospacedDigit())
             .foregroundStyle(NativePalette.accent)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
@@ -980,11 +916,11 @@
             )
         } else {
           Text("agentc")
-            .font(.system(size: 9.5))
+            .font(.ui(.footnote))
             .foregroundStyle(NativePalette.textTertiary)
         }
       }
-      .padding(.horizontal, 10)
+      .padding(.horizontal, 12)
       .padding(.vertical, 12)
       .frame(maxWidth: .infinity)
       .background(
@@ -1020,13 +956,13 @@
           model.syncLiveFlowSnapshot()
         }
       } label: {
-        HStack(spacing: 7) {
-          NativeStatusDot(color: statusDot, size: 5.5)
+        HStack(spacing: 8) {
+          NativeStatusDot(color: statusDot)
 
           channelBadge(target.channel)
 
           Text(displayLabel)
-            .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium, design: .monospaced))
+            .font(.ui(.callout, isFocused ? .semibold : .medium, mono: true))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -1035,24 +971,24 @@
 
           if recentError {
             Text(model.L("异常", "ERR"))
-              .font(.system(size: 9, weight: .semibold))
+              .font(.ui(.footnote, .semibold))
               .foregroundStyle(NativePalette.danger)
           } else if let ms = target.lastLatencyMs {
             Text("\(ms)ms")
-              .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+              .font(.ui(.subheadline, .medium).monospacedDigit())
               .foregroundStyle(target.cacheHits > 0 && ms == 0 ? NativePalette.success : NativePalette.textSecondary)
           } else if target.bytesDown > 0 {
             Text("↓\(LiveFlowStore.formatBytesCompact(target.bytesDown))")
-              .font(.system(size: 10).monospacedDigit())
+              .font(.ui(.footnote).monospacedDigit())
               .foregroundStyle(NativePalette.textSecondary)
           } else {
             Text("\(target.totalCount)×")
-              .font(.system(size: 10).monospacedDigit())
+              .font(.ui(.footnote).monospacedDigit())
               .foregroundStyle(NativePalette.textTertiary)
           }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7.5)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           NativePalette.surfaceSubtle.opacity(0.75),
@@ -1072,21 +1008,16 @@
       .anchorPreference(key: LiveRoutingAnchorKey.self, value: .bounds) { [target.id: $0] }
     }
 
-    private func emptyStageSlot(icon: String, title: String, subtitle: String) -> some View {
+    private func emptyStageSlot(icon: String, title: String) -> some View {
       VStack(spacing: 4) {
-        Image(systemName: icon)
-          .font(.system(size: 14))
+        NativeIcon(icon, size: .md)
           .foregroundStyle(NativePalette.textTertiary)
         Text(title)
-          .font(.system(size: 11.5, weight: .medium))
+          .font(.ui(.callout, .medium))
           .foregroundStyle(NativePalette.textSecondary)
-        Text(subtitle)
-          .font(.system(size: 10))
-          .foregroundStyle(NativePalette.textTertiary)
-          .multilineTextAlignment(.center)
       }
-      .padding(.horizontal, 10)
-      .padding(.vertical, 14)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 12)
       .frame(maxWidth: .infinity)
       .background(
         NativePalette.surfaceSubtle.opacity(0.6),
@@ -1103,59 +1034,55 @@
       let title = LiveFlowPrivacyMask.displayTitle(for: rec, masked: masked)
       let pColor = phaseColor(rec.phase)
 
-      return VStack(alignment: .leading, spacing: 10) {
+      return VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
           channelBadge(rec.channel)
 
           Text(title)
-            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .font(.ui(.callout, .semibold, mono: true))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.middle)
 
-          if isPinned {
-            NativeBadge(text: model.L("已固定", "Pinned"), color: NativePalette.accent)
-          }
-
           Spacer(minLength: 8)
 
           HStack(spacing: 12) {
-            HStack(spacing: 4.5) {
-              NativeStatusDot(color: pColor, size: 5.5)
+            HStack(spacing: 4) {
+              NativeStatusDot(color: pColor)
               Text(phaseLabel(rec.phase))
-                .font(.system(size: 11, weight: .medium))
+                .font(.ui(.subheadline, .medium))
                 .foregroundStyle(pColor)
             }
 
             if rec.cacheHit {
               Text("0ms")
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.ui(.subheadline, .medium).monospacedDigit())
                 .foregroundStyle(NativePalette.success)
             } else if let dur = rec.durationMs {
               Text(formatLatency(dur))
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.ui(.subheadline, .medium).monospacedDigit())
                 .foregroundStyle(NativePalette.textSecondary)
             } else if let ttft = rec.ttftMs {
               Text("TTFT \(formatLatency(ttft))")
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.ui(.subheadline, .medium).monospacedDigit())
                 .foregroundStyle(NativePalette.textSecondary)
             }
 
             if rec.bytesUp > 0 || rec.bytesDown > 0 {
               Text("↑\(LiveFlowStore.formatBytesCompact(rec.bytesUp)) ↓\(LiveFlowStore.formatBytesCompact(rec.bytesDown))")
-                .font(.system(size: 11, design: .monospaced))
+                .font(.ui(.subheadline).monospacedDigit())
                 .foregroundStyle(NativePalette.textSecondary)
             }
 
             if rec.pathRewritesIn > 0 || rec.pathRewritesOut > 0 {
               Text("NAT ↑\(rec.pathRewritesIn) ↓\(rec.pathRewritesOut)")
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .font(.ui(.subheadline, .medium).monospacedDigit())
                 .foregroundStyle(NativePalette.accent)
             }
 
             if let code = rec.statusCode {
               Text(rec.channel == .hostBridge ? "Exit \(code)" : "HTTP \(code)")
-                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .font(.ui(.subheadline, .medium).monospacedDigit())
                 .foregroundStyle(rec.isFailedOrBlocked ? NativePalette.danger : NativePalette.textSecondary)
             }
           }
@@ -1164,11 +1091,10 @@
             Button {
               model.startLiveReplay(from: rec)
             } label: {
-              Image(systemName: "arrow.counterclockwise")
-                .font(.system(size: 11, weight: .medium))
+              PhosphorIcon(.arrowCounterClockwise, size: .sm)
             }
             .buttonStyle(NativeIconButtonStyle())
-            .help(model.L("回放此条请求", "Replay this flow"))
+            .help(model.L("回放", "Replay"))
           }
 
           if isPinned && !model.isLiveReplaying {
@@ -1176,15 +1102,14 @@
               model.pinnedLiveFlowID = nil
               model.syncLiveFlowSnapshot()
             } label: {
-              Image(systemName: "xmark")
-                .font(.system(size: 10, weight: .semibold))
+              PhosphorIcon(.x, size: .xs)
             }
             .buttonStyle(NativeIconButtonStyle())
             .help(model.L("取消固定", "Unpin"))
           }
         }
 
-        Divider().opacity(0.35)
+        NativeDivider().opacity(0.35)
 
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 6) {
@@ -1192,13 +1117,11 @@
               masked ? LiveFlowPrivacyMask.maskText(rec.sourceLabel) : rec.sourceLabel,
               emphasized: false
             )
-            Image(systemName: "arrow.right")
-              .font(.system(size: 8.5, weight: .medium))
+            PhosphorIcon(.arrowRight, size: .xs)
               .foregroundStyle(NativePalette.textTertiary)
             hopChip("Hub", emphasized: false)
             ForEach(Array(rec.hops.enumerated()), id: \.element.id) { idx, hop in
-              Image(systemName: "arrow.right")
-                .font(.system(size: 8.5, weight: .medium))
+              PhosphorIcon(.arrowRight, size: .xs)
                 .foregroundStyle(NativePalette.textTertiary)
               let label = masked ? LiveFlowPrivacyMask.maskText(hop.label) : hop.label
               let isLast = idx == rec.hops.count - 1
@@ -1221,16 +1144,16 @@
 
         if rec.isFailedOrBlocked, let err = rec.errorMessage, !err.isEmpty {
           HStack(spacing: 6) {
-            NativeStatusDot(color: NativePalette.danger, size: 5)
+            NativeStatusDot(color: NativePalette.danger)
             Text(masked ? LiveFlowPrivacyMask.maskText(err) : err)
-              .font(.system(size: 11))
+              .font(.ui(.subheadline))
               .foregroundStyle(NativePalette.danger)
               .lineLimit(1)
               .truncationMode(.tail)
           }
         }
       }
-      .padding(.horizontal, 14)
+      .padding(.horizontal, 16)
       .padding(.vertical, 12)
       .background(
         NativePalette.surface,
@@ -1245,41 +1168,32 @@
     private var requestListSection: some View {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text(model.L("最近请求明细", "Recent Requests"))
-            .font(.system(size: 12, weight: .semibold))
+          Text(model.L("最近请求", "Recent"))
+            .font(.ui(.callout, .semibold))
             .foregroundStyle(NativePalette.textSecondary)
           Spacer()
           Text(model.L("\(snapshot.records.count) 条", "\(snapshot.records.count)"))
-            .font(.caption.monospacedDigit())
+            .font(.ui(.subheadline).monospacedDigit())
             .foregroundStyle(NativePalette.textTertiary)
         }
 
-        if snapshot.records.isEmpty {
-          NativeEmptyCardRow(
-            text: model.L(
-              "暂无请求记录，沙箱发起联网、MCP 或宿主机命令后将实时流式显示。",
-              "No flows yet. Network, MCP, and host-exec requests will stream here live."
-            )
-          )
-        } else {
-          let visibleRecords = Array(snapshot.records.prefix(60))
-          LazyVStack(spacing: 0) {
-            ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { idx, rec in
-              requestRow(rec)
-              if idx < visibleRecords.count - 1 {
-                Divider().opacity(0.28).padding(.leading, 12)
-              }
+        let visibleRecords = Array(snapshot.records.prefix(60))
+        LazyVStack(spacing: 0) {
+          ForEach(Array(visibleRecords.enumerated()), id: \.element.id) { idx, rec in
+            requestRow(rec)
+            if idx < visibleRecords.count - 1 {
+              NativeDivider().opacity(0.28).padding(.leading, 12)
             }
           }
-          .background(
-            NativePalette.surface,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          )
-          .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-              .stroke(NativePalette.border, lineWidth: 1)
-          )
         }
+        .background(
+          NativePalette.surface,
+          in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+            .stroke(NativePalette.border, lineWidth: 1)
+        )
       }
     }
 
@@ -1296,7 +1210,7 @@
       } label: {
         HStack(spacing: 8) {
           Text(Self.timeFormatter.string(from: rec.startedAt))
-            .font(.system(size: 10.5, design: .monospaced))
+            .font(.ui(.subheadline).monospacedDigit())
             .foregroundStyle(NativePalette.textTertiary)
             .frame(width: 52, alignment: .leading)
 
@@ -1304,14 +1218,14 @@
             .frame(width: 36, alignment: .leading)
 
           Text(displayTitle)
-            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+            .font(.ui(.callout, .medium, mono: true))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.tail)
             .frame(minWidth: 150, idealWidth: 210, maxWidth: 260, alignment: .leading)
 
           Text(displayRoute)
-            .font(.system(size: 11))
+            .font(.ui(.subheadline))
             .foregroundStyle(NativePalette.textSecondary)
             .lineLimit(1)
             .truncationMode(.tail)
@@ -1326,7 +1240,7 @@
                 .foregroundStyle(NativePalette.textTertiary.opacity(0.4))
             }
           }
-          .font(.system(size: 10.5, design: .monospaced))
+          .font(.ui(.subheadline, mono: true))
           .lineLimit(1)
           .frame(width: 66, alignment: .trailing)
 
@@ -1342,13 +1256,14 @@
                 .foregroundStyle(NativePalette.accent)
             }
           }
-          .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+          .font(.ui(.subheadline, .medium).monospacedDigit())
           .frame(width: 44, alignment: .trailing)
 
           Text(phaseLabel(rec.phase))
-            .font(.system(size: 10, weight: .medium))
+            .font(.ui(.footnote, .medium))
             .foregroundStyle(pColor)
-            .frame(width: 44)
+            .lineLimit(1)
+            .frame(width: 60)
             .padding(.vertical, 2)
             .background(
               pColor.opacity(0.11),
@@ -1356,7 +1271,7 @@
             )
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 7.5)
+        .padding(.vertical, 8)
         .background(isSelected ? NativePalette.accentSubtle.opacity(0.55) : Color.clear)
         .contentShape(Rectangle())
       }
@@ -1382,7 +1297,7 @@
       VStack(alignment: .leading, spacing: 6) {
         HStack(alignment: .top, spacing: 8) {
           Text(displayCommand)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.ui(.subheadline, mono: true))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(isCmdExpanded ? nil : 2)
             .textSelection(.enabled)
@@ -1404,45 +1319,43 @@
                 }
               } label: {
                 Text(isCmdExpanded ? model.L("收起", "Less") : model.L("展开", "More"))
-                  .font(.system(size: 10, weight: .medium))
+                  .font(.ui(.footnote, .medium))
                   .foregroundStyle(NativePalette.textTertiary)
               }
               .buttonStyle(.plain)
             }
 
             Button {
-              model.copyText(displayCommand, toastMessage: model.L("已复制命令", "Command copied"))
+              model.copyText(displayCommand, toastMessage: model.L("已复制", "Copied"))
             } label: {
-              Image(systemName: "doc.on.doc")
-                .font(.system(size: 10.5))
+              PhosphorIcon(.copy, size: .sm)
                 .foregroundStyle(NativePalette.textSecondary)
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(model.L("复制命令", "Copy command"))
+            .help(model.L("复制", "Copy"))
           }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(
           NativePalette.surfaceCode,
           in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-            .stroke(NativePalette.border, lineWidth: 0.75)
+            .stroke(NativePalette.border, lineWidth: 1)
         )
 
         if showMetaRow {
-          HStack(spacing: 10) {
+          HStack(spacing: 8) {
             if let cwd = info?.cwd, !cwd.isEmpty {
-              HStack(spacing: 3.5) {
-                Image(systemName: "folder")
-                  .font(.system(size: 9.5))
+              HStack(spacing: 4) {
+                PhosphorIcon(.folderSimple, size: .xs)
                   .foregroundStyle(NativePalette.textTertiary)
                 Text(masked ? LiveFlowPrivacyMask.maskText(cwd) : cwd)
-                  .font(.system(size: 10.5, design: .monospaced))
+                  .font(.ui(.subheadline, mono: true))
                   .foregroundStyle(NativePalette.textSecondary)
                   .lineLimit(1)
                   .truncationMode(.middle)
@@ -1451,17 +1364,17 @@
 
             if let auth = info?.authorization, !auth.isEmpty {
               Text(hostAuthorizationLabel(auth))
-                .font(.system(size: 10.5))
+                .font(.ui(.subheadline))
                 .foregroundStyle(auth == "deny" ? NativePalette.danger : NativePalette.textTertiary)
             } else if isLegacyEvent {
-              Text(model.L("旧会话未上报完整参数，重启会话后生效", "Legacy session event. Restart session for full args."))
-                .font(.system(size: 10))
+              Text(model.L("重启会话后显示完整参数", "Restart the session to see full arguments"))
+                .font(.ui(.footnote))
                 .foregroundStyle(NativePalette.textTertiary)
             }
 
             if isTruncated {
-              Text(model.L("参数已截断", "Truncated"))
-                .font(.system(size: 10))
+              Text(model.L("已截断", "Truncated"))
+                .font(.ui(.footnote))
                 .foregroundStyle(NativePalette.warning)
             }
 
@@ -1473,15 +1386,14 @@
                   expandedHostDetailID = isMetaExpanded ? nil : rec.id
                 }
               } label: {
-                HStack(spacing: 3.5) {
+                HStack(spacing: 4) {
                   Text(
                     !rewrites.isEmpty
-                      ? model.L("详情 · \(rewrites.count) 处改写", "Details · \(rewrites.count) NAT")
+                      ? model.L("详情 · 改写 \(rewrites.count) 处", "Details · \(rewrites.count) rewritten")
                       : model.L("详情", "Details")
                   )
-                  .font(.system(size: 10.5, weight: .medium))
-                  Image(systemName: isMetaExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 8.5, weight: .semibold))
+                  .font(.ui(.subheadline, .medium))
+                  PhosphorIcon(isMetaExpanded ? .caretUp : .caretDown, size: .xs)
                 }
                 .foregroundStyle(NativePalette.textSecondary)
               }
@@ -1491,7 +1403,7 @@
         }
 
         if isMetaExpanded, hasExtra {
-          VStack(alignment: .leading, spacing: 5) {
+          VStack(alignment: .leading, spacing: 6) {
             if let hostPath = info?.hostPath, !hostPath.isEmpty {
               hostDetailKV(
                 model.L("程序", "Binary"),
@@ -1507,31 +1419,30 @@
               )
             }
             if !rewrites.isEmpty {
-              VStack(alignment: .leading, spacing: 3) {
-                Text("PathNAT")
-                  .font(.system(size: 10, weight: .medium))
+              VStack(alignment: .leading, spacing: 4) {
+                Text(model.L("路径改写", "Rewritten paths"))
+                  .font(.ui(.footnote, .medium))
                   .foregroundStyle(NativePalette.textTertiary)
                 ForEach(Array(rewrites.enumerated()), id: \.offset) { _, rw in
-                  HStack(spacing: 5) {
+                  HStack(spacing: 6) {
                     Text(masked ? LiveFlowPrivacyMask.maskText(rw.from) : rw.from)
                       .foregroundStyle(NativePalette.textTertiary)
                       .lineLimit(1)
                       .truncationMode(.middle)
-                    Image(systemName: "arrow.right")
-                      .font(.system(size: 8))
+                    PhosphorIcon(.arrowRight, size: .xs)
                       .foregroundStyle(NativePalette.textTertiary)
                     Text(masked ? LiveFlowPrivacyMask.maskText(rw.to) : rw.to)
                       .foregroundStyle(NativePalette.textPrimary)
                       .lineLimit(1)
                       .truncationMode(.middle)
                   }
-                  .font(.system(size: 10.5, design: .monospaced))
+                  .font(.ui(.subheadline, mono: true))
                 }
               }
             }
           }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 7)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(
             NativePalette.surfaceSubtle.opacity(0.45),
@@ -1544,11 +1455,11 @@
     private func hostDetailKV(_ label: String, _ value: String, monospaced: Bool) -> some View {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Text(label)
-          .font(.system(size: 10, weight: .medium))
+          .font(.ui(.footnote, .medium))
           .foregroundStyle(NativePalette.textTertiary)
           .frame(width: 34, alignment: .leading)
         Text(value)
-          .font(monospaced ? .system(size: 10.5, design: .monospaced) : .system(size: 10.5))
+          .font(monospaced ? .ui(.subheadline, mono: true) : .ui(.subheadline))
           .foregroundStyle(NativePalette.textSecondary)
           .lineLimit(2)
           .truncationMode(.middle)
@@ -1558,15 +1469,6 @@
 
     @ViewBuilder
     private func mcpCallDetailBlock(_ rec: LiveFlowRecord, info: LiveFlowMCPCallInfo) -> some View {
-      let packColor: Color = {
-        switch info.pack.lowercased() {
-        case "git": return NativePalette.seriesTokens
-        case "xcode": return NativePalette.accent
-        case "device": return NativePalette.seriesSkills
-        case "browser": return NativePalette.info
-        default: return NativePalette.seriesSkills
-        }
-      }()
       let rawArgs = info.argumentsPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       let displayArgs = masked ? LiveFlowPrivacyMask.maskText(rawArgs) : rawArgs
       let rawResult = info.resultPreview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1577,27 +1479,19 @@
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 6) {
           if !info.pack.isEmpty {
-            Text(info.pack.uppercased())
-              .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-              .foregroundStyle(packColor)
-              .padding(.horizontal, 5.5)
-              .padding(.vertical, 1.5)
-              .background(
-                packColor.opacity(0.11),
-                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-              )
+            NativeBadge(text: info.pack.uppercased(), color: NativePalette.textSecondary)
           }
 
           Text(info.toolName)
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .font(.ui(.subheadline, .semibold, mono: true))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.middle)
             .textSelection(.enabled)
 
           NativeBadge(
-            text: info.readOnly ? model.L("只读", "R/O") : model.L("写入", "Write"),
-            color: info.readOnly ? NativePalette.info : NativePalette.warning
+            text: info.readOnly ? model.L("只读", "Read") : model.L("写入", "Write"),
+            color: info.readOnly ? NativePalette.textSecondary : NativePalette.warning
           )
 
           if let approval = info.approval, !approval.isEmpty {
@@ -1611,15 +1505,15 @@
             Button {
               model.hostMCPPackFilter = ""
               model.hostMCPStatusFilter = nil
+              model.hostMCPTraceWorkspace = ""
               model.hostMCPSearchText = ""
               model.selectedHostMCPTraceId = info.traceId
               model.openHostMCP(.traces)
             } label: {
-              HStack(spacing: 3) {
-                Text(model.L("完整追踪", "Trace"))
-                  .font(.system(size: 10.5, weight: .medium))
-                Image(systemName: "arrow.up.right")
-                  .font(.system(size: 8.5, weight: .semibold))
+              HStack(spacing: 4) {
+                Text(model.L("详情", "Details"))
+                  .font(.ui(.subheadline, .medium))
+                PhosphorIcon(.arrowUpRight, size: .xs)
               }
               .foregroundStyle(NativePalette.accent)
             }
@@ -1630,7 +1524,7 @@
         if !displayArgs.isEmpty {
           HStack(alignment: .top, spacing: 8) {
             Text(displayArgs)
-              .font(.system(size: 11, design: .monospaced))
+              .font(.ui(.subheadline, mono: true))
               .foregroundStyle(NativePalette.textPrimary)
               .lineLimit(isArgsExpanded ? nil : 2)
               .textSelection(.enabled)
@@ -1652,59 +1546,57 @@
                   }
                 } label: {
                   Text(isArgsExpanded ? model.L("收起", "Less") : model.L("展开", "More"))
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.ui(.footnote, .medium))
                     .foregroundStyle(NativePalette.textTertiary)
                 }
                 .buttonStyle(.plain)
               }
 
               Button {
-                model.copyText(displayArgs, toastMessage: model.L("已复制参数", "Arguments copied"))
+                model.copyText(displayArgs, toastMessage: model.L("已复制", "Copied"))
               } label: {
-                Image(systemName: "doc.on.doc")
-                  .font(.system(size: 10.5))
+                PhosphorIcon(.copy, size: .sm)
                   .foregroundStyle(NativePalette.textSecondary)
                   .frame(width: 22, height: 22)
                   .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
-              .help(model.L("复制参数", "Copy arguments"))
+              .help(model.L("复制", "Copy"))
             }
           }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 7)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
           .background(
             NativePalette.surfaceCode,
             in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           )
           .overlay(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-              .stroke(NativePalette.border, lineWidth: 0.75)
+              .stroke(NativePalette.border, lineWidth: 1)
           )
         }
 
         if !displayResult.isEmpty {
           HStack(alignment: .top, spacing: 8) {
             Text(displayResult)
-              .font(.system(size: 10.5, design: .monospaced))
+              .font(.ui(.subheadline, mono: true))
               .foregroundStyle(NativePalette.textSecondary)
               .lineLimit(3)
               .textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-              model.copyText(displayResult, toastMessage: model.L("已复制结果预览", "Result preview copied"))
+              model.copyText(displayResult, toastMessage: model.L("已复制", "Copied"))
             } label: {
-              Image(systemName: "doc.on.doc")
-                .font(.system(size: 10))
+              PhosphorIcon(.copy, size: .xs)
                 .foregroundStyle(NativePalette.textTertiary)
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(model.L("复制结果预览", "Copy result preview"))
+            .help(model.L("复制", "Copy"))
           }
-          .padding(.horizontal, 10)
+          .padding(.horizontal, 12)
           .padding(.vertical, 6)
           .background(
             NativePalette.surfaceSubtle.opacity(0.45),
@@ -1716,8 +1608,8 @@
 
     private func mcpApprovalBadge(_ raw: String) -> (text: String, color: Color) {
       switch raw {
-      case "auto_readonly": return (model.L("自动只读", "Auto R/O"), NativePalette.info)
-      case "policy_allow": return (model.L("策略允许", "Policy"), NativePalette.success)
+      case "auto_readonly": return (model.L("自动允许", "Auto"), NativePalette.textSecondary)
+      case "policy_allow": return (model.L("规则允许", "Allowed by rule"), NativePalette.success)
       case "once": return (model.L("单次", "Once"), NativePalette.textSecondary)
       case "session": return (model.L("本会话", "Session"), NativePalette.accent)
       case "always": return (model.L("永久", "Always"), NativePalette.success)
@@ -1729,9 +1621,9 @@
     private func hostAuthorizationLabel(_ raw: String) -> String {
       switch raw {
       case "configured": return model.L("已配置", "Configured")
-      case "cached": return model.L("会话缓存", "Session cached")
-      case "once": return model.L("本次审批", "Approved once")
-      case "session": return model.L("会话审批", "Session approved")
+      case "cached": return model.L("本会话已允许", "Allowed this session")
+      case "once": return model.L("允许一次", "Allowed once")
+      case "session": return model.L("本会话允许", "Allowed this session")
       case "always": return model.L("始终允许", "Always allowed")
       case "deny": return model.L("已拒绝", "Denied")
       default: return raw
@@ -1783,12 +1675,12 @@
           return natSuffix.isEmpty ? argsPreview : "\(argsPreview) · \(natSuffix)"
         }
         if !natSuffix.isEmpty {
-          return "Path\(natSuffix)"
+          return natSuffix
         }
         if rec.hostExec != nil {
           return model.L("无参数", "No args")
         }
-        return model.L("宿主机命令", "Host exec")
+        return model.L("本机命令", "Mac command")
       }
       if rec.cacheHit {
         return model.L("DNS 缓存命中", "DNS cache")
@@ -1819,45 +1711,45 @@
         }
       }()
       return Text(text)
-        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+        .font(.ui(.footnote, .semibold).monospacedDigit())
         .foregroundStyle(NativePalette.textSecondary)
-        .padding(.horizontal, 4.5)
-        .padding(.vertical, 1.5)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
         .background(
           NativePalette.surface,
           in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            .stroke(NativePalette.border, lineWidth: 0.6)
+            .stroke(NativePalette.border, lineWidth: 1)
         )
         .frame(width: 34)
     }
 
     private func hopChip(_ label: String, emphasized: Bool, tint: Color? = nil) -> some View {
       Text(label)
-        .font(.system(size: 11, weight: emphasized ? .medium : .regular, design: .monospaced))
+        .font(.ui(.subheadline, emphasized ? .medium : .regular).monospacedDigit())
         .foregroundStyle(tint ?? (emphasized ? NativePalette.textPrimary : NativePalette.textSecondary))
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .background(
           (tint?.opacity(0.09) ?? NativePalette.surfaceSubtle),
           in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
         )
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            .stroke(tint?.opacity(0.28) ?? NativePalette.border, lineWidth: 0.6)
+            .stroke(tint?.opacity(0.28) ?? NativePalette.border, lineWidth: 1)
         )
     }
 
     private func phaseLabel(_ phase: LiveFlowPhase) -> String {
       switch phase {
-      case .started: return model.L("进入", "Start")
-      case .forwarding: return model.L("去程", "Out")
-      case .responding: return model.L("回传", "Recv")
+      case .started: return model.L("开始", "Started")
+      case .forwarding: return model.L("发送", "Sending")
+      case .responding: return model.L("接收", "Receiving")
       case .done: return model.L("完成", "Done")
-      case .blocked: return model.L("拦截", "Block")
-      case .failed: return model.L("失败", "Fail")
+      case .blocked: return model.L("拦截", "Blocked")
+      case .failed: return model.L("失败", "Failed")
       }
     }
 
@@ -1871,10 +1763,9 @@
 
     private func channelColor(_ channel: LiveFlowChannel) -> Color {
       switch channel {
-      case .network: return NativePalette.accent
-      case .dns: return NativePalette.info
-      case .mcp: return NativePalette.seriesSkills
-      case .hostBridge: return NativePalette.seriesTokens
+      case .network, .dns: return NativePalette.chartPrimary
+      case .mcp: return NativePalette.chartSecondary
+      case .hostBridge: return NativePalette.chartTertiary
       }
     }
 

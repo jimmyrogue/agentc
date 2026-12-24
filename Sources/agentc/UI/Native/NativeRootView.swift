@@ -3,9 +3,10 @@
 
   struct NativeRootView: View {
     @Bindable var model: NativeAppModel
+    /// Off in tests: start-up touches the real CLI link, approval folder and installed app.
+    var runsStartup = true
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var proxyStatusHovered = false
-    @State private var overviewBtnHovered = false
     @Namespace private var sidebarNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -58,6 +59,14 @@
       )
     }
 
+    private var isRefreshingPage: Bool {
+      if model.isRefreshing { return true }
+      return model.route == .agents
+        && (model.isFetchingLatestAgentVersions
+          || !model.loadingQuotaProfiles.isEmpty
+          || !model.probingAgentProfiles.isEmpty)
+    }
+
     private var runtimeShortLabel: String {
       let raw = (model.vmSnapshot?.runtimeName ?? model.overview?.runtime ?? "container")
         .lowercased()
@@ -76,64 +85,19 @@
       case .workspaces:
         return model.L("项目", "Projects")
       case .sandboxes:
-        return model.L("运行沙箱", "Sandboxes")
+        return model.L("项目", "Projects")
       case .agents:
-        return model.L("AI 账号", "AI Accounts")
+        return model.L("账号", "Accounts")
       case .hostMCP:
         return model.L("宿主机 MCP", "Host MCP")
       case .translator:
-        return model.L("Claude 扩展", "Claude Extensions")
+        return model.L("扩展", "Extensions")
       case .proxy:
         return model.L("防封网络", "Network Shield")
       case .routing:
-        return model.L("实时流量", "Live Traffic")
+        return model.L("流量", "Traffic")
       case .monitor:
-        return model.L("用量日志", "Usage & Logs")
-      }
-    }
-
-    private var currentRouteMeta: String? {
-      switch model.route {
-      case .workspaces:
-        if model.workspacesTab == .sandboxes {
-          if let snapshot = model.vmSnapshot, !snapshot.running.isEmpty {
-            let memLabel = snapshot.totalMemoryMB >= 1024
-              ? String(format: "%.2f GB", snapshot.totalMemoryMB / 1024.0)
-              : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
-            return "\(snapshot.running.count) · \(memLabel)"
-          }
-          return nil
-        }
-        let count = model.workspaces?.workspaces.count ?? 0
-        return count > 0 ? "\(count)" : nil
-      case .sandboxes:
-        guard let snapshot = model.vmSnapshot else { return nil }
-        let runningCount = snapshot.running.count
-        guard runningCount > 0 else { return nil }
-        let memLabel = snapshot.totalMemoryMB >= 1024
-          ? String(format: "%.2f GB", snapshot.totalMemoryMB / 1024.0)
-          : "\(Int(snapshot.totalMemoryMB.rounded())) MB"
-        return "\(runningCount) · \(memLabel)"
-      case .agents:
-        let count = model.profiles?.profiles.count ?? 0
-        return count > 0 ? "\(count)" : nil
-      case .hostMCP:
-        return nil
-      case .translator:
-        let enabledCount = [
-          model.translatorConfig.enabled,
-          model.extensionsConfig.privacy.enabled,
-          model.extensionsConfig.statusLine.enabled,
-          model.extensionsConfig.notifications.enabled,
-        ].filter { $0 }.count
-        return "\(enabledCount)/4"
-      case .proxy:
-        return isProxyActive ? currentNetworkCountryCode : nil
-      case .routing:
-        let active = model.liveFlowSnapshot.activeCount
-        return active > 0 ? "\(active)" : nil
-      case .monitor:
-        return nil
+        return model.L("用量与日志", "Usage & Logs")
       }
     }
 
@@ -146,14 +110,13 @@
             .toolbar(removing: .sidebarToggle)
         } detail: {
           VStack(spacing: 0) {
-            Divider()
-
             if model.shouldShowUpdateBanner {
               topUpdateBanner
                 .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
             }
 
             activeDetailRoute
+              .nativeContentSwap(detailRoute)
               .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
               .background(NativePalette.canvas)
           }
@@ -168,44 +131,32 @@
       .background(NativePalette.canvas.ignoresSafeArea())
       .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
       .animation(
-        reduceMotion ? NativeMotion.reducedFade : NativeMotion.disclosure,
+        NativeMotion.resolved(NativeMotion.disclosure, reduceMotion: reduceMotion),
         value: model.shouldShowUpdateBanner
       )
-      .animation(
-        reduceMotion ? NativeMotion.reducedFade : NativeMotion.disclosure,
-        value: model.isInspectorPresented
-      )
-      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.toast, value: model.toast)
+      .animation(NativeMotion.resolved(NativeMotion.toast, reduceMotion: reduceMotion), value: model.toast)
       .frame(minWidth: 960, minHeight: 620)
+      .environment(\.nativeIsChinese, model.isChinese)
       .toolbar {
         ToolbarItem(placement: .navigation) {
-          HStack(spacing: 10) {
-            Button {
-              NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-                columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
-              }
-            } label: {
-              PhosphorIcon(.sidebarSimple, size: 15)
+          Button {
+            NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
+              columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
             }
-            .buttonStyle(NativeIconButtonStyle())
-            .focusEffectDisabled()
-            .help(model.L("切换侧边栏", "Toggle Sidebar"))
-
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              Text(currentRouteTitle)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(NativePalette.textPrimary)
-                .lineLimit(1)
-
-              if let meta = currentRouteMeta, !meta.isEmpty {
-                Text(meta)
-                  .font(.system(size: 11.5).monospacedDigit())
-                  .foregroundStyle(NativePalette.textTertiary)
-                  .lineLimit(1)
-              }
-            }
-            .fixedSize(horizontal: true, vertical: false)
+          } label: {
+            PhosphorIcon(.sidebarSimple, size: .lg)
           }
+          .buttonStyle(NativeIconButtonStyle())
+          .focusEffectDisabled()
+          .help(model.L("切换侧边栏", "Toggle Sidebar"))
+        }
+
+        // The title is text, not a control, so it stays out of the glass capsule around buttons.
+        if #available(macOS 26.0, *) {
+          ToolbarItem(placement: .navigation) { toolbarTitle }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+          ToolbarItem(placement: .navigation) { toolbarTitle }
         }
 
         ToolbarItem(placement: .principal) {
@@ -213,100 +164,38 @@
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-          Button {
-            selectRoute(.proxy) { model.openProxy() }
-          } label: {
-            HStack(spacing: 6) {
-              PhosphorIcon(.shieldCheck, size: 14)
-                .foregroundStyle(isProxyActive ? NativePalette.success : NativePalette.warning)
+          // The sidebar row already shows this, so the button is only needed without a sidebar.
+          if columnVisibility == .detailOnly {
+            shieldStatusButton
+          }
 
-              Text(toolbarProxyLabel)
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .foregroundStyle(
-                  proxyStatusHovered ? NativePalette.textPrimary : NativePalette.textSecondary
-                )
-                .lineLimit(1)
+          Button {
+            Task { await model.refreshCurrentPage() }
+          } label: {
+            if isRefreshingPage {
+              ProgressView().controlSize(.mini)
+            } else {
+              PhosphorIcon(.arrowsClockwise, size: .md)
             }
-            .padding(.horizontal, 9)
-            .frame(height: NativeMetrics.controlHeight)
-            .background(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                .fill(proxyStatusHovered ? NativePalette.surface : Color.clear)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                .strokeBorder(
-                  proxyStatusHovered ? NativePalette.border : Color.clear,
-                  lineWidth: 1
-                )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
-          }
-          .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
-          .focusEffectDisabled()
-          .animation(NativeMotion.hover, value: proxyStatusHovered)
-          .onHover { proxyStatusHovered = $0 }
-          .help(model.L("防封网络状态，点击管理节点", "Network Shield status — click to manage"))
-
-          Button {
-            model.isChinese.toggle()
-          } label: {
-            PhosphorIcon(.translate, size: 14)
           }
           .buttonStyle(NativeIconButtonStyle())
           .focusEffectDisabled()
-          .help(model.L("切换语言 (中 / EN)", "Switch Language (EN / 中文)"))
-
-          Button {
-            Task { await model.refreshAll(showFeedback: true) }
-          } label: {
-            PhosphorIcon(.arrowsClockwise, size: 14)
-          }
-          .buttonStyle(NativeIconButtonStyle())
-          .focusEffectDisabled()
-          .disabled(model.isRefreshing)
+          .disabled(isRefreshingPage)
           .help(model.L("刷新 (⌘R)", "Refresh (⌘R)"))
 
           Button {
             model.showOverviewDialog = true
           } label: {
-            HStack(spacing: 5) {
-              PhosphorIcon(.chartBar, size: 14)
-                .foregroundStyle(
-                  overviewBtnHovered ? NativePalette.textPrimary : NativePalette.textSecondary
-                )
-              Text(model.L("概览", "Overview"))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(
-                  overviewBtnHovered ? NativePalette.textPrimary : NativePalette.textSecondary
-                )
-                .lineLimit(1)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: NativeMetrics.controlHeight)
-            .background(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                .fill(overviewBtnHovered ? NativePalette.surface : Color.clear)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                .strokeBorder(
-                  overviewBtnHovered ? NativePalette.border : Color.clear,
-                  lineWidth: 1
-                )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
+            PhosphorIcon(.pulse, size: .md)
           }
-          .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
+          .buttonStyle(NativeIconButtonStyle())
           .focusEffectDisabled()
-          .animation(NativeMotion.hover, value: overviewBtnHovered)
-          .onHover { overviewBtnHovered = $0 }
           .keyboardShortcut("i", modifiers: [.command, .option])
-          .help(model.L("系统概览 (⌥⌘I)", "System Overview (⌥⌘I)"))
+          .help(model.L("概览 (⌥⌘I)", "Overview (⌥⌘I)"))
         }
       }
       .task {
-        await model.initialLoad()
+        if runsStartup { await model.initialLoad() }
       }
       .sheet(isPresented: $model.isShowingWorkspaceDetailDialog) {
         NativeWorkspaceDetailDialog(model: model)
@@ -331,6 +220,44 @@
       }
     }
 
+    private var toolbarTitle: some View {
+      Text(currentRouteTitle)
+        .font(.ui(.heading, .semibold))
+        .foregroundStyle(NativePalette.textPrimary)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var shieldStatusButton: some View {
+      Button {
+        selectRoute(.proxy) { model.openProxy() }
+      } label: {
+        HStack(spacing: 6) {
+          PhosphorIcon(.shieldCheck, size: .md)
+            .foregroundStyle(isProxyActive ? NativePalette.success : NativePalette.warning)
+
+          Text(toolbarProxyLabel)
+            .font(.ui(.callout, .medium).monospacedDigit())
+            .foregroundStyle(
+              proxyStatusHovered ? NativePalette.textPrimary : NativePalette.textSecondary
+            )
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: NativeMetrics.controlHeight)
+        .background(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            .fill(proxyStatusHovered ? NativePalette.surfaceSubtle : Color.clear)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
+      }
+      .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
+      .focusEffectDisabled()
+      .animation(NativeMotion.hover, value: proxyStatusHovered)
+      .onHover { proxyStatusHovered = $0 }
+      .help(model.L("防封网络", "Network Shield"))
+    }
+
     private var sidebarPane: some View {
       let workspaceCount = model.workspaces?.workspaces.count ?? 0
       let runningCount = model.runningVMCount
@@ -347,129 +274,117 @@
       let countryCode = currentNetworkCountryCode
 
       return VStack(spacing: 0) {
-        Divider()
-
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 2) {
-            NativeSidebarSectionHeader(
-              title: model.L("工作台", "Workspace"),
-              topPadding: 4
-            )
-
-            NativeSidebarRow(
-              title: model.L("项目", "Workspaces"),
-              phosphor: .folderSimple,
-              isSelected: model.route == .workspaces || model.route == .sandboxes,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.workspaces) }
-            ) {
-              if runningCount > 0 {
-                sidebarTrailingLabel(
-                  model.L("\(runningCount) 运行", "\(runningCount) run"),
-                  isSelected: model.route == .workspaces || model.route == .sandboxes
-                )
-                .contentTransition(reduceMotion ? .identity : .numericText())
-              } else if workspaceCount > 0 {
-                sidebarTrailingCount(
-                  workspaceCount,
-                  isSelected: model.route == .workspaces || model.route == .sandboxes
-                )
-              }
-            }
-
-            NativeSidebarRow(
-              title: model.L("AI 账号", "AI Accounts"),
-              phosphor: .userCircle,
-              isSelected: model.route == .agents,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.agents) { model.openAgents(model.agentsTab) } }
-            ) {
-              if profileCount > 0 {
-                sidebarTrailingCount(profileCount, isSelected: model.route == .agents)
-              }
-            }
-
-            NativeSidebarRow(
-              title: model.L("宿主机 MCP", "Host MCP"),
-              phosphor: .linkSimple,
-              isSelected: model.route == .hostMCP,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.hostMCP) { model.openHostMCP(model.hostMCPTab) } }
-            ) {
-              sidebarTrailingLabel(
-                hostMCPEnabled ? model.L("已开", "On") : model.L("已关", "Off"),
-                isSelected: model.route == .hostMCP
+        // Not a scroll view: seven rows always fit, and in apps built for macOS 15 a scroll view that
+        // touches the title bar draws its rows one title bar too low, away from where clicks land.
+        VStack(alignment: .leading, spacing: 2) {
+          NativeSidebarRow(
+            title: model.L("项目", "Projects"),
+            phosphor: .folderSimple,
+            isSelected: model.route == .workspaces || model.route == .sandboxes,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.workspaces) }
+          ) {
+            if runningCount > 0 {
+              Text(
+                model.L("\(runningCount) 运行", "\(runningCount) running")
               )
+              .contentTransition(reduceMotion ? .identity : .numericText())
+            } else if workspaceCount > 0 {
+              Text("\(workspaceCount)")
             }
+          }
 
-            NativeSidebarRow(
-              title: model.L("Claude 扩展", "Extensions"),
-              phosphor: .sparkle,
-              isSelected: model.route == .translator,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.translator) { model.openExtensions() } }
-            ) {
-              sidebarTrailingLabel(
-                enabledExtensionsCount > 0 ? "\(enabledExtensionsCount)/4" : model.L("未开", "Off"),
-                isSelected: model.route == .translator
-              )
+          NativeSidebarRow(
+            title: model.L("账号", "Accounts"),
+            phosphor: .userCircle,
+            isSelected: model.route == .agents,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.agents) { model.openAgents(model.agentsTab) } }
+          ) {
+            if profileCount > 0 {
+              Text("\(profileCount)")
             }
+          }
 
-            NativeSidebarSectionHeader(
-              title: model.L("网络与观测", "Network & Ops"),
-              topPadding: 14
-            )
-
-            NativeSidebarRow(
-              title: model.L("防封网络", "Network Shield"),
-              phosphor: .shieldCheck,
-              isSelected: model.route == .proxy,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.proxy) { model.openProxy() } }
-            ) {
-              sidebarTrailingLabel(
-                proxyEnabled
-                  ? (countryCode ?? model.L("已开", "On"))
-                  : model.L("未开", "Off"),
-                isSelected: model.route == .proxy
-              )
-            }
-
-            NativeSidebarRow(
-              title: model.L("实时流量", "Live Traffic"),
-              phosphor: .graph,
-              isSelected: model.route == .routing,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.routing) { model.openRouting(model.routingTab) } }
-            ) {
-              if activeFlows > 0 {
-                sidebarTrailingCount(activeFlows, isSelected: model.route == .routing)
-                  .contentTransition(reduceMotion ? .identity : .numericText())
-              }
-            }
-
-            NativeSidebarRow(
-              title: model.L("用量日志", "Usage & Logs"),
-              phosphor: .chartBar,
-              isSelected: model.route == .monitor,
-              selectionNamespace: sidebarNamespace,
-              action: { selectRoute(.monitor) { model.openMonitor(model.monitorTab) } }
+          NativeSidebarRow(
+            title: model.L("宿主机 MCP", "Host MCP"),
+            phosphor: .linkSimple,
+            isSelected: model.route == .hostMCP,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.hostMCP) { model.openHostMCP(model.hostMCPTab) } }
+          ) {
+            Text(
+              hostMCPEnabled ? model.L("已开", "On") : model.L("已关", "Off")
             )
           }
-          .padding(.horizontal, 10)
-          .padding(.vertical, 12)
-        }
-        .scrollContentBackground(.hidden)
 
-        Divider()
+          NativeSidebarRow(
+            title: model.L("扩展", "Extensions"),
+            phosphor: .sparkle,
+            isSelected: model.route == .translator,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.translator) { model.openExtensions() } }
+          ) {
+            Text(
+              enabledExtensionsCount > 0 ? "\(enabledExtensionsCount)/4" : model.L("未开", "Off")
+            )
+          }
+
+          NativeDivider()
+            .padding(.horizontal, 8)
+            .padding(.vertical, 8)
+
+          NativeSidebarRow(
+            title: model.L("防封网络", "Network Shield"),
+            phosphor: .shieldCheck,
+            isSelected: model.route == .proxy,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.proxy) { model.openProxy() } }
+          ) {
+            Text(
+              proxyEnabled
+                ? (countryCode ?? model.L("已开", "On"))
+                : model.L("未开", "Off")
+            )
+          }
+
+          NativeSidebarRow(
+            title: model.L("流量", "Traffic"),
+            phosphor: .graph,
+            isSelected: model.route == .routing,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.routing) { model.openRouting(model.routingTab) } }
+          ) {
+            if activeFlows > 0 {
+              Text("\(activeFlows)")
+                .contentTransition(reduceMotion ? .identity : .numericText())
+            }
+          }
+
+          NativeSidebarRow(
+            title: model.L("用量与日志", "Usage & Logs"),
+            phosphor: .chartBar,
+            isSelected: model.route == .monitor,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.monitor) { model.openMonitor(model.monitorTab) } }
+          )
+        }
+        .animation(
+          NativeMotion.resolved(NativeMotion.tabIndicator, reduceMotion: reduceMotion),
+          value: detailRoute
+        )
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
+
+        Spacer(minLength: 0)
 
         HStack(spacing: 6) {
           NativeStatusDot(
-            color: isRuntimeReady ? NativePalette.success : NativePalette.warning,
-            size: 6
+            color: isRuntimeReady ? NativePalette.success : NativePalette.warning
           )
           Text(runtimeShortLabel)
-            .font(.system(size: 11.5))
+            .font(.ui(.callout))
             .foregroundStyle(NativePalette.textSecondary)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
@@ -479,16 +394,21 @@
           Button {
             model.openPreferences(.general)
           } label: {
-            PhosphorIcon(.gearSix, size: 14)
+            PhosphorIcon(.gearSix, size: .md)
           }
           .buttonStyle(NativeIconButtonStyle(isActive: model.showPreferencesSheet))
           .focusEffectDisabled()
-          .help(model.L("偏好设置与镜像 (⌘,)", "Preferences & Images (⌘,)"))
+          .help(model.L("设置 (⌘,)", "Settings (⌘,)"))
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
       }
       .background(NativePalette.sidebar.ignoresSafeArea())
+    }
+
+    /// Projects and sandboxes are two tabs of one page, so moving between them is not a page change.
+    private var detailRoute: NativeRoute {
+      model.route == .sandboxes ? .workspaces : model.route
     }
 
     @ViewBuilder
@@ -514,12 +434,12 @@
     @ViewBuilder
     private var topUpdateBanner: some View {
       VStack(spacing: 0) {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           if model.isInstallingUpdate {
             ProgressView()
               .controlSize(.small)
             Text(model.updateStageLabel())
-              .font(.system(size: 12, weight: .medium))
+              .font(.ui(.callout, .medium))
               .foregroundStyle(NativePalette.textPrimary)
               .lineLimit(1)
             ProgressView(value: model.updateProgress, total: 1.0)
@@ -528,15 +448,15 @@
               .frame(maxWidth: 180)
             Spacer(minLength: 8)
           } else if let update = model.availableUpdate {
-            PhosphorIcon(.downloadSimple, size: 14)
+            PhosphorIcon(.downloadSimple, size: .md)
               .foregroundStyle(NativePalette.accent)
 
-            Text(model.L("发现新版本", "Update Available"))
-              .font(.system(size: 12, weight: .semibold))
+            Text(model.L("有新版本", "Update available"))
+              .font(.ui(.callout, .semibold))
               .foregroundStyle(NativePalette.textPrimary)
 
             Text(update.displayVersion)
-              .font(.system(size: 11.5, design: .monospaced))
+              .font(.ui(.callout).monospacedDigit())
               .foregroundStyle(NativePalette.textSecondary)
               .lineLimit(1)
               .truncationMode(.middle)
@@ -546,7 +466,7 @@
             Button {
               Task { await model.installAvailableUpdate() }
             } label: {
-              Text(model.L("下载并更新", "Download & Update"))
+              Text(model.L("更新", "Update"))
             }
             .buttonStyle(NativePrimaryButtonStyle(compact: true))
             .focusEffectDisabled()
@@ -556,7 +476,7 @@
                 model.dismissAvailableUpdate()
               }
             } label: {
-              PhosphorIcon(.x, size: 12)
+              PhosphorIcon(.x, size: .sm)
             }
             .buttonStyle(NativeIconButtonStyle(compact: true))
             .focusEffectDisabled()
@@ -565,24 +485,10 @@
         }
         .padding(.horizontal, NativeMetrics.pagePadding)
         .frame(height: 36)
-        .background(NativePalette.accentSubtle)
+        .background(NativePalette.accentSubtle, ignoresSafeAreaEdges: [])
 
-        Divider()
+        NativeDivider()
       }
-    }
-
-    private func sidebarTrailingCount(_ count: Int, isSelected: Bool) -> some View {
-      Text("\(count)")
-        .font(.system(size: 11.5).monospacedDigit())
-        .foregroundStyle(isSelected ? NativePalette.textSecondary : NativePalette.textTertiary)
-    }
-
-    private func sidebarTrailingLabel(_ text: String, isSelected: Bool) -> some View {
-      Text(text)
-        .font(.system(size: 11, weight: .medium, design: .monospaced))
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
-        .foregroundStyle(isSelected ? NativePalette.textSecondary : NativePalette.textTertiary)
     }
 
     private func selectRoute(_ target: NativeRoute, perform: (() -> Void)? = nil) {
@@ -590,26 +496,24 @@
         perform?()
         return
       }
-      NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
-        if let perform {
-          perform()
-        } else {
-          model.route = target
-        }
+      if let perform {
+        perform()
+      } else {
+        model.route = target
       }
     }
 
     private func toastOverlay(_ toast: NativeToast) -> some View {
       HStack(spacing: 8) {
-        PhosphorIcon(toast.isError ? .warning : .checkCircle, size: 14)
+        PhosphorIcon(toast.isError ? .warning : .checkCircle, size: .md)
           .foregroundStyle(toast.isError ? NativePalette.danger : NativePalette.success)
         Text(toast.message)
-          .font(.system(size: 12.5, weight: .medium))
+          .font(.ui(.body, .medium))
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(2)
       }
       .padding(.horizontal, 12)
-      .padding(.vertical, 7.5)
+      .padding(.vertical, 8)
       .background(
         NativePalette.surface,
         in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
@@ -639,17 +543,17 @@
     var body: some View {
       VStack(spacing: 0) {
         NativeDialogHeader(
-          model.L("本机命令授权", "Host Command Request"),
+          model.L("在本机运行命令？", "Run on this Mac?"),
           subtitle: request.workspaceName,
           onClose: nil,
           leading: {
-            PhosphorIcon(.terminal, size: 15)
+            PhosphorIcon(.terminal, size: .lg)
               .foregroundStyle(NativePalette.textPrimary)
           },
           trailing: {
             if !keyboardUnlocked {
               NativeBadge(
-                text: model.L("防误触 1s", "Key guard 1s"),
+                text: model.L("请稍候", "Wait 1s"),
                 color: NativePalette.textSecondary
               )
               .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.95))
@@ -658,26 +562,26 @@
         )
 
         VStack(alignment: .leading, spacing: 12) {
-          NativeSection(model.L("请求内容", "Command")) {
+          NativeSection {
             Text(commandLine)
-              .font(.system(size: 12, weight: .medium, design: .monospaced))
+              .font(.ui(.callout, .medium, mono: true))
               .foregroundStyle(NativePalette.textPrimary)
               .textSelection(.enabled)
               .lineLimit(4)
               .frame(maxWidth: .infinity, alignment: .leading)
               .padding(.horizontal, NativeMetrics.rowPadH)
-              .padding(.vertical, 10)
+              .padding(.vertical, 8)
               .background(NativePalette.surfaceCode)
 
-            Divider()
+            NativeDivider()
 
-            HStack(spacing: 10) {
-              Text(model.L("执行路径", "Path"))
-                .font(.system(size: 12))
+            HStack(spacing: 8) {
+              Text(model.L("目录", "Folder"))
+                .font(.ui(.callout))
                 .foregroundStyle(NativePalette.textSecondary)
               Spacer(minLength: 8)
               Text(request.hostPath)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.ui(.callout, mono: true))
                 .foregroundStyle(NativePalette.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -687,14 +591,14 @@
             .frame(minHeight: 34)
 
             if let reason = request.reason, !reason.isEmpty {
-              Divider()
-              HStack(alignment: .top, spacing: 10) {
-                Text(model.L("说明", "Reason"))
-                  .font(.system(size: 12))
+              NativeDivider()
+              HStack(alignment: .top, spacing: 8) {
+                Text(model.L("用途", "Reason"))
+                  .font(.ui(.callout))
                   .foregroundStyle(NativePalette.textSecondary)
                 Spacer(minLength: 8)
                 Text(reason)
-                  .font(.system(size: 12))
+                  .font(.ui(.callout))
                   .foregroundStyle(NativePalette.textPrimary)
                   .multilineTextAlignment(.trailing)
                   .lineLimit(3)
@@ -707,16 +611,16 @@
           HStack(spacing: 8) {
             Text(
               model.L(
-                "允许后将在 Mac 本机直接执行，不受沙箱隔离。",
-                "Runs directly on your Mac outside sandbox isolation."
+                "不受沙箱隔离",
+                "Runs outside the sandbox"
               )
             )
-            .font(.system(size: 11.5))
+            .font(.ui(.callout))
             .foregroundStyle(NativePalette.textSecondary)
             Spacer(minLength: 6)
             Toggle(isOn: $dontAskAgain) {
-              Text(model.L("记住选择", "Remember"))
-                .font(.system(size: 11.5))
+              Text(model.L("记住选择", "Remember choice"))
+                .font(.ui(.callout))
                 .foregroundStyle(NativePalette.textSecondary)
             }
             .toggleStyle(.checkbox)

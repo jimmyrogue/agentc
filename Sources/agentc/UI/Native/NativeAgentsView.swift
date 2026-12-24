@@ -16,16 +16,6 @@
       model.profiles?.profiles ?? []
     }
 
-    private var isRefreshingAny: Bool {
-      model.isFetchingLatestAgentVersions
-        || !model.loadingQuotaProfiles.isEmpty
-        || !model.probingAgentProfiles.isEmpty
-    }
-
-    private let gridColumns: [GridItem] = [
-      GridItem(.adaptive(minimum: 360, maximum: 520), spacing: 14, alignment: .top)
-    ]
-
     var body: some View {
       ZStack(alignment: .top) {
         NativePalette.canvas
@@ -33,25 +23,26 @@
 
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: 0) {
-            pageHeader
-              .padding(.top, 12)
-              .padding(.bottom, 12)
+            if !availableProfiles.isEmpty {
+              pageHeader
+                .padding(.vertical, 12)
+            }
 
             VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
               if model.profiles == nil {
                 NativeSection {
-                  NativeEmptyCardRow(text: model.L("正在加载账号列表…", "Loading accounts…"))
+                  NativeEmptyCardRow(text: model.L("加载中…", "Loading…"))
                 }
               } else if availableProfiles.isEmpty {
                 NativeSection {
                   NativeEmptyState(
                     icon: "person.crop.circle.badge.plus",
-                    title: model.L("暂无 AI 账号", "No AI Accounts Yet"),
+                    title: model.L("还没有账号", "No accounts yet"),
                     subtitle: model.L(
-                      "新建一个独立防封账号，自带专属浏览器与固定海外地区线路。",
-                      "Create an isolated anti-ban account with its own browser and region route."
+                      "每个账号有独立的浏览器和线路。",
+                      "Each account has its own browser and route."
                     ),
-                    primaryTitle: model.L("+ 新建账号", "+ New Account"),
+                    primaryTitle: model.L("新建账号", "New Account"),
                     primaryAction: { model.openAccountWizard() }
                   )
                 }
@@ -95,7 +86,7 @@
         }
       }
       .alert(
-        model.L("删除账号「\(pendingDeleteProfile?.name ?? "")」？", "Delete Account?"),
+        model.L("删除账号「\(pendingDeleteProfile?.name ?? "")」？", "Delete '\(pendingDeleteProfile?.name ?? "")'?"),
         isPresented: Binding(
           get: { pendingDeleteProfile != nil },
           set: { if !$0 { pendingDeleteProfile = nil } }
@@ -113,61 +104,35 @@
       } message: { target in
         Text(
           model.L(
-            "将永久移除「\(target.name)」独立目录与登录态（占用 \(target.sizeFormatted)）。",
-            "Permanently removes isolated storage and sign-in state for '\(target.name)' (\(target.sizeFormatted))."
+            "登录状态和本地数据（\(target.sizeFormatted)）将被永久删除。",
+            "Its sign-in and local data (\(target.sizeFormatted)) will be deleted for good."
           )
         )
       }
     }
 
     private var pageHeader: some View {
-      HStack(alignment: .center, spacing: 10) {
+      HStack(alignment: .center, spacing: 8) {
         Text(
-          availableProfiles.isEmpty
-            ? model.L("创建独立防封账号与浏览器登录态", "Isolated anti-ban accounts and sessions")
-            : model.L("\(availableProfiles.count) 个独立防封账号", "\(availableProfiles.count) isolated accounts")
+          model.L(
+            "\(availableProfiles.count) 个账号",
+            availableProfiles.count == 1 ? "1 account" : "\(availableProfiles.count) accounts"
+          )
         )
-        .font(.system(size: 12))
+        .font(.ui(.callout))
         .foregroundStyle(NativePalette.textSecondary)
         .lineLimit(1)
 
         Spacer(minLength: 8)
 
-        HStack(spacing: 8) {
-          Button {
-            refreshAllAccountStatuses()
-          } label: {
-            if isRefreshingAny {
-              ProgressView().controlSize(.mini)
-            } else {
-              PhosphorIcon(.arrowsClockwise, size: 14)
-            }
-          }
-          .buttonStyle(NativeIconButtonStyle(bordered: true))
-          .disabled(isRefreshingAny)
-          .help(model.L("刷新账号余量与版本", "Refresh quotas and CLI versions"))
-
-          Button {
-            model.openAccountWizard()
-          } label: {
-            HStack(spacing: 4) {
-              PhosphorIcon(.plus, size: 12)
-              Text(model.L("新建账号", "New Account"))
-            }
-          }
-          .buttonStyle(NativePrimaryButtonStyle())
+        Button {
+          model.openAccountWizard()
+        } label: {
+          NativeButtonLabel(model.L("新建账号", "New Account"), symbol: .plus)
         }
+        .buttonStyle(NativePrimaryButtonStyle())
       }
       .frame(minHeight: NativeMetrics.controlHeight)
-    }
-
-    private func refreshAllAccountStatuses() {
-      Task {
-        async let v: Void = model.fetchLatestAgentVersions(force: true)
-        async let q: Void = model.refreshBoundProfileQuotas(force: true)
-        async let p: Void = model.refreshProfilesSnapshotSilently()
-        _ = await (v, q, p)
-      }
     }
   }
 
@@ -183,7 +148,7 @@
 
     private var displayAccountName: String {
       item.name == "default"
-        ? model.L("默认账号 (default)", "Default (default)")
+        ? model.L("默认账号", "Default")
         : item.name
     }
 
@@ -280,36 +245,26 @@
         return pinnedNode
       }
       if !pinnedLanding.isEmpty {
-        return model.L("落地 \(pinnedLanding)", "Landing \(pinnedLanding)")
+        return pinnedLanding
       }
-      return model.L("跟随默认线路", "Default Shield")
+      return model.L("默认", "Default")
     }
 
     private var installedCLISummary: String {
-      if installedDetails.isEmpty {
+      guard let first = installedDetails.first else {
         return model.L("未安装", "Not installed")
       }
-      return installedDetails.map { info in
-        let name = shortAgentName(for: info.id)
-        if let rawVer = info.version, !rawVer.isEmpty {
-          let norm = UIService.normalizeVersionString(rawVer) ?? rawVer
-          return "\(name) \(norm)"
-        }
-        return name
-      }.joined(separator: ", ")
+      let name = shortAgentName(for: first.id)
+      let version = first.version.flatMap { UIService.normalizeVersionString($0) }
+      let label = version.map { "\(name) \($0)" } ?? name
+      let others = installedDetails.count - 1
+      return others > 0 ? "\(label) +\(others)" : label
     }
 
     private var boundProjectsSummary: String {
-      if item.usedByWorkspaces.isEmpty {
-        return model.L("未绑定", "Unbound")
-      }
-      if item.usedByWorkspaces.count <= 2 {
-        return item.usedByWorkspaces.joined(separator: ", ")
-      }
-      return model.L(
-        "\(item.usedByWorkspaces[0]) 等 \(item.usedByWorkspaces.count) 个",
-        "\(item.usedByWorkspaces[0]) +\(item.usedByWorkspaces.count - 1)"
-      )
+      guard let first = item.usedByWorkspaces.first else { return model.L("无", "None") }
+      let others = item.usedByWorkspaces.count - 1
+      return others > 0 ? "\(first) +\(others)" : first
     }
 
     private var cardBorderColor: Color {
@@ -320,13 +275,20 @@
     }
 
     var body: some View {
-      VStack(alignment: .leading, spacing: 12) {
-        twoZoneHeader
-        Divider()
-        footerActionsRow
+      HStack(alignment: .center, spacing: 16) {
+        VStack(alignment: .leading, spacing: 2) {
+          identityRow
+          settingsRow
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+
+        quotaZone
+          .frame(width: 220, alignment: .trailing)
+
+        actions
       }
       .padding(.horizontal, 16)
-      .padding(.vertical, 14)
+      .padding(.vertical, 12)
       .frame(maxWidth: .infinity, alignment: .topLeading)
       .background(NativePalette.surface)
       .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
@@ -355,28 +317,28 @@
             )
           }
         } label: {
-          Label(model.L("打开专属网页", "Open Dedicated Web"), systemImage: "globe")
+          Label(model.L("打开浏览器", "Open Browser"), systemImage: "globe")
         }
 
         Button {
           onTogglePanel(.cli)
         } label: {
-          Label(model.L("管理 CLI 与版本", "Manage CLI & Versions"), systemImage: "terminal")
+          Label(model.L("CLI 与登录", "CLI & Sign-in"), systemImage: "terminal")
         }
 
         Button {
           model.revealPath(item.path)
         } label: {
-          Label(model.L("在访达查看", "Reveal in Finder"), systemImage: "folder")
+          Label(model.L("在访达中显示", "Reveal in Finder"), systemImage: "folder")
         }
 
         Button {
           model.resetProfileIdentity(name: item.name)
         } label: {
-          Label(model.L("重置设备指纹", "Reset Device ID"), systemImage: "arrow.triangle.2.circlepath")
+          Label(model.L("重置设备 ID", "Reset Device ID"), systemImage: "arrow.triangle.2.circlepath")
         }
 
-        Divider()
+        NativeMenuSeparator()
 
         Button(role: .destructive) {
           onRequestDelete()
@@ -386,122 +348,109 @@
       }
     }
 
-    // MARK: - Two-Zone Card Header (Cursor + Base44 inspired)
+    private var identityRow: some View {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(displayAccountName)
+          .font(.ui(.heading, .semibold))
+          .foregroundStyle(NativePalette.textPrimary)
+          .lineLimit(1)
 
-    private var twoZoneHeader: some View {
-      HStack(alignment: .center, spacing: 20) {
-        // Left zone: Identity, region, route & bound projects
-        VStack(alignment: .leading, spacing: 6) {
-          HStack(alignment: .center, spacing: 7) {
-            if let code = regionCode {
-              Text(code)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(isRegionRestricted ? NativePalette.danger : NativePalette.textSecondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                  isRegionRestricted ? NativePalette.dangerSubtle : NativePalette.surfaceSubtle,
-                  in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                )
-            }
-
-            Text(displayAccountName)
-              .font(.system(size: 14, weight: .semibold))
-              .foregroundStyle(NativePalette.textPrimary)
-              .lineLimit(1)
-
-            if let plan = accountPlanLabel, !plan.isEmpty {
-              NativeBadge(text: plan, color: NativePalette.accent)
-            }
-
-            if isRegionRestricted {
-              NativeBadge(text: model.L("受限区", "Restricted"), color: NativePalette.danger)
-            }
-          }
-
-          HStack(alignment: .center, spacing: 6) {
-            Text(model.L("线路", "Route"))
-              .font(.system(size: 11.5))
-              .foregroundStyle(NativePalette.textTertiary)
-            Text(routeSummaryText)
-              .font(.system(size: 11.5, weight: .medium))
-              .foregroundStyle(NativePalette.textSecondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-
-            Text("·")
-              .font(.system(size: 11))
-              .foregroundStyle(NativePalette.textTertiary)
-
-            NativeMenuButton(
-              compact: true,
-              borderlessAtRest: true,
-              dialogTitle: model.L("绑定项目", "Bind Projects"),
-              entries: buildWorkspaceBindEntries
-            ) {
-              HStack(spacing: 3) {
-                Text(model.L("绑定：", "Projects: "))
-                  .font(.system(size: 11.5))
-                  .foregroundStyle(NativePalette.textTertiary)
-                Text(boundProjectsSummary)
-                  .font(.system(size: 11.5, weight: .medium))
-                  .foregroundStyle(
-                    item.usedByWorkspaces.isEmpty ? NativePalette.textTertiary : NativePalette.textSecondary
-                  )
-                  .lineLimit(1)
-                PhosphorIcon(.caretDown, size: 8.5)
-                  .foregroundStyle(NativePalette.textTertiary)
-              }
-            }
-
-            Text("·")
-              .font(.system(size: 11))
-              .foregroundStyle(NativePalette.textTertiary)
-
-            Text(item.sizeFormatted)
-              .font(.system(size: 11.5, design: .monospaced))
-              .foregroundStyle(NativePalette.textTertiary)
-              .fixedSize()
-          }
+        if let code = regionCode {
+          Text(isRegionRestricted ? model.L("\(code) 受限", "\(code) restricted") : code)
+            .font(.ui(.callout, .medium))
+            .foregroundStyle(isRegionRestricted ? NativePalette.danger : NativePalette.textTertiary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
 
-        // Right zone: Hairline-divided multi-window quota + thin track bar
-        quotaRightZone
-          .frame(minWidth: 220, maxWidth: 300, alignment: .trailing)
+        if let plan = accountPlanLabel, !plan.isEmpty {
+          Text(plan)
+            .font(.ui(.callout, .medium))
+            .foregroundStyle(NativePalette.accent)
+            .lineLimit(1)
+        }
+      }
+    }
+
+    /// Route, projects and tools: each one shows its current value and opens where to change it.
+    private var settingsRow: some View {
+      HStack(alignment: .center, spacing: 20) {
+        NativeMenuButton(
+          compact: true,
+          borderlessAtRest: true,
+          bleed: .horizontal,
+          label: {
+            NativeSelectorLabel(
+              routeSummaryText,
+              prefix: model.L("线路", "Route"),
+              style: .callout
+            )
+          },
+          onPress: { onTogglePanel(.route) }
+        )
+
+        NativeMenuButton(
+          compact: true,
+          borderlessAtRest: true,
+          bleed: .horizontal,
+          entries: buildWorkspaceBindEntries,
+          label: {
+            NativeSelectorLabel(
+              boundProjectsSummary,
+              prefix: model.L("项目", "Projects"),
+              style: .callout
+            )
+          }
+        )
+
+        NativeMenuButton(
+          compact: true,
+          borderlessAtRest: true,
+          bleed: .horizontal,
+          label: {
+            NativeSelectorLabel(
+              installedCLISummary,
+              prefix: "CLI",
+              value: updatableAgentCount > 0 ? model.L("可更新", "Update") : nil,
+              valueColor: NativePalette.warning,
+              style: .callout
+            )
+          },
+          onPress: { onTogglePanel(.cli) }
+        )
       }
     }
 
     @ViewBuilder
-    private var quotaRightZone: some View {
+    private var quotaZone: some View {
       if let snap = primaryQuotaSnapshot {
         let windows = Array(snap.windows.prefix(2))
         let minPct = primaryQuotaWindow?.remaining ?? 0
-        let fill = quotaTint(for: minPct)
+        let fill = NativePalette.quotaTint(remainingPercent: minPct)
 
-        VStack(alignment: .trailing, spacing: 7) {
+        VStack(alignment: .trailing, spacing: 8) {
           HStack(spacing: 0) {
             ForEach(Array(windows.enumerated()), id: \.element.id) { idx, win in
               if idx > 0 {
                 Rectangle()
                   .fill(NativePalette.border)
                   .frame(width: 1, height: 14)
-                  .padding(.horizontal, 10)
+                  .padding(.horizontal, 12)
               }
               let pctInt = Int(max(0, min(100, win.remainingPercent)).rounded())
               HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(win.label)
-                  .font(.system(size: 11, weight: .medium))
+                  .font(.ui(.subheadline, .medium))
                   .foregroundStyle(NativePalette.textTertiary)
                 Text("\(pctInt)%")
-                  .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
-                  .foregroundStyle(quotaTint(for: win.remainingPercent))
+                  .font(.ui(.body, .semibold).monospacedDigit())
+                  .foregroundStyle(NativePalette.quotaTint(remainingPercent: win.remainingPercent))
                 if let reset = win.resetsAt {
                   Text(
-                    "↻\(AgentQuotaFormatter.formatResetCountdown(until: reset, isChinese: model.isChinese, compact: true))"
+                    AgentQuotaFormatter.formatResetCountdown(
+                      until: reset, isChinese: model.isChinese, compact: true)
                   )
-                  .font(.system(size: 10.5).monospacedDigit())
+                  .font(.ui(.subheadline).monospacedDigit())
                   .foregroundStyle(NativePalette.textTertiary)
+                  .help(model.L("距离额度重置", "Time until this quota resets"))
                 }
               }
               .fixedSize()
@@ -510,220 +459,83 @@
 
           GeometryReader { geo in
             ZStack(alignment: .leading) {
-              RoundedRectangle(cornerRadius: 2)
+              RoundedRectangle(cornerRadius: NativeMetrics.barRadius)
                 .fill(NativePalette.track)
-              RoundedRectangle(cornerRadius: 2)
+              RoundedRectangle(cornerRadius: NativeMetrics.barRadius)
                 .fill(fill)
                 .frame(width: max(3, geo.size.width * CGFloat(minPct / 100.0)))
             }
           }
           .frame(height: 4)
         }
-      } else {
-        quotaTrailingPill
-      }
-    }
-
-    @ViewBuilder
-    private var quotaTrailingPill: some View {
-      if let quota = primaryQuotaWindow {
-        let pctInt = Int(quota.remaining.rounded())
-        let isWarn = quota.remaining <= 35
-        let fg = quotaTint(for: quota.remaining)
-        let bg = quota.remaining < 20
-          ? NativePalette.dangerSubtle
-          : (isWarn ? NativePalette.warningSubtle : NativePalette.successSubtle)
-
-        Text(model.L("余 \(pctInt)%", "\(pctInt)%"))
-          .font(.system(size: 11, weight: .semibold).monospacedDigit())
-          .foregroundStyle(fg)
-          .padding(.horizontal, 7)
-          .frame(height: 20)
-          .background(bg, in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius))
-      } else if !signedInAgentIDs.isEmpty {
-        if signedInAgentIDs.contains(where: { AgentQuotaService.supportedQuotaAgentIds.contains($0) }) {
-          Button {
-            Task { await model.refreshAgentQuotas(profileName: item.name, force: true) }
-          } label: {
-            Text(isLoadingQuota ? model.L("查询中…", "Checking…") : model.L("查余量", "Quota"))
-              .font(.system(size: 11, weight: .medium))
-              .foregroundStyle(NativePalette.textSecondary)
-              .padding(.horizontal, 7)
-              .frame(height: 20)
-              .background(
-                NativePalette.surfaceSubtle,
-                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-              )
-          }
-          .buttonStyle(.plain)
-          .disabled(isLoadingQuota)
-        } else {
-          Text(model.L("已登录", "Signed In"))
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(NativePalette.success)
-            .padding(.horizontal, 7)
-            .frame(height: 20)
-            .background(
-              NativePalette.successSubtle,
-              in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-            )
-        }
-      } else {
-        Text(model.L("未登录", "Signed Out"))
-          .font(.system(size: 11, weight: .medium))
+      } else if signedInAgentIDs.isEmpty {
+        Text(model.L("未登录", "Signed out"))
+          .font(.ui(.callout))
           .foregroundStyle(NativePalette.textTertiary)
-          .padding(.horizontal, 7)
-          .frame(height: 20)
-          .background(
-            NativePalette.surfaceSubtle,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-          )
+      } else if signedInAgentIDs.contains(where: { AgentQuotaService.supportedQuotaAgentIds.contains($0) }) {
+        Button(isLoadingQuota ? model.L("查询中…", "Checking…") : model.L("查余量", "Check quota")) {
+          Task { await model.refreshAgentQuotas(profileName: item.name, force: true) }
+        }
+        .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+        .disabled(isLoadingQuota)
+      } else {
+        Text(model.L("已登录", "Signed in"))
+          .font(.ui(.callout))
+          .foregroundStyle(NativePalette.success)
       }
     }
 
-    private var footerActionsRow: some View {
-      HStack(spacing: 8) {
-        // Left: Neutral CLI chips + zero-noise update badge (only when updates exist)
-        HStack(spacing: 6) {
-          if installedDetails.isEmpty {
-            Button {
-              onTogglePanel(.cli)
-            } label: {
-              Text(model.L("安装 CLI", "Install CLI"))
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(NativePalette.textSecondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                  NativePalette.surfaceSubtle,
-                  in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                )
-                .overlay(
-                  RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                    .strokeBorder(NativePalette.border, lineWidth: 1)
-                )
-            }
-            .buttonStyle(.plain)
-          } else {
-            ForEach(installedDetails, id: \.id) { info in
-              let name = shortAgentName(for: info.id)
-              let ver = info.version.flatMap { UIService.normalizeVersionString($0) }
-              Button {
-                onTogglePanel(.cli)
-              } label: {
-                Text(ver.map { "\(name) \($0)" } ?? name)
-                  .font(.system(size: 11, design: .monospaced))
-                  .foregroundStyle(NativePalette.textSecondary)
-                  .padding(.horizontal, 7)
-                  .padding(.vertical, 3)
-                  .background(
-                    NativePalette.surfaceSubtle,
-                    in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                  )
-                  .overlay(
-                    RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                      .strokeBorder(NativePalette.border, lineWidth: 1)
-                  )
-              }
-              .buttonStyle(.plain)
-              .help(model.L("管理 CLI 与检查更新", "Manage CLI & updates"))
-            }
+    private var actions: some View {
+      HStack(spacing: 6) {
+        Button {
+          Task {
+            await model.launchOAuthBrowser(
+              profileName: item.name,
+              agentId: primaryAgentForWeb
+            )
           }
-
-          if updatableAgentCount > 0 {
-            Button {
-              onTogglePanel(.cli)
-            } label: {
-              HStack(spacing: 4) {
-                NativeStatusDot(color: NativePalette.warning, size: 5)
-                Text(model.L("可更新 \(updatableAgentCount)", "Update \(updatableAgentCount)"))
-                  .font(.system(size: 11, weight: .medium))
-                  .foregroundStyle(NativePalette.warning)
-              }
-              .padding(.horizontal, 7)
-              .padding(.vertical, 3)
-              .background(
-                NativePalette.warningSubtle,
-                in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-              )
-            }
-            .buttonStyle(.plain)
+        } label: {
+          HStack(spacing: 6) {
+            PhosphorIcon(.globe, size: .sm)
+              .foregroundStyle(NativePalette.textSecondary)
+            Text(model.L("浏览器", "Browser"))
           }
         }
+        .buttonStyle(NativeRowActionButtonStyle())
+        .help(model.L("打开此账号的浏览器", "Open this account's browser"))
 
-        Spacer(minLength: 8)
-
-        // Right: Quiet primary actions + overflow menu (Cursor/Supabase style)
-        HStack(spacing: 6) {
-          Button {
-            Task {
-              await model.launchOAuthBrowser(
-                profileName: item.name,
-                agentId: primaryAgentForWeb
-              )
-            }
-          } label: {
-            HStack(spacing: 5) {
-              PhosphorIcon(.globe, size: 12)
-                .foregroundStyle(NativePalette.textSecondary)
-              Text(model.L("专属网页", "Web"))
-            }
+        NativeMenuButton(
+          compact: true,
+          iconOnly: true,
+          borderlessAtRest: true,
+          dialogTitle: displayAccountName,
+          entries: {
+            [
+              .item(
+                model.L("在访达中显示", "Reveal in Finder"),
+                systemImage: "folder"
+              ) {
+                model.revealPath(item.path)
+              },
+              .item(
+                model.L("重置设备 ID", "Reset Device ID"),
+                systemImage: "arrow.triangle.2.circlepath"
+              ) {
+                model.resetProfileIdentity(name: item.name)
+              },
+              .divider,
+              .item(
+                model.L("删除账号…", "Delete Account…"),
+                destructive: true,
+                systemImage: "trash"
+              ) {
+                onRequestDelete()
+              },
+            ]
           }
-          .buttonStyle(NativeRowActionButtonStyle())
-
-          Button {
-            onTogglePanel(.route)
-          } label: {
-            HStack(spacing: 5) {
-              PhosphorIcon(.slidersHorizontal, size: 12)
-                .foregroundStyle(activePanel == .route ? NativePalette.textPrimary : NativePalette.textSecondary)
-              Text(model.L("切换线路", "Route"))
-            }
-          }
-          .buttonStyle(NativeRowActionButtonStyle(subtle: activePanel != .route))
-
-          NativeMenuButton(
-            compact: true,
-            borderlessAtRest: true,
-            dialogTitle: displayAccountName,
-            entries: {
-              [
-                .item(
-                  updatableAgentCount > 0
-                    ? model.L("更新 CLI（\(updatableAgentCount) 项可用）", "Update CLI (\(updatableAgentCount))")
-                    : model.L("管理 CLI 与版本", "Manage CLI & Versions"),
-                  systemImage: "terminal"
-                ) {
-                  onTogglePanel(.cli)
-                },
-                .item(
-                  model.L("在访达查看", "Reveal in Finder"),
-                  systemImage: "folder"
-                ) {
-                  model.revealPath(item.path)
-                },
-                .item(
-                  model.L("重置设备指纹", "Reset Device ID"),
-                  systemImage: "arrow.triangle.2.circlepath"
-                ) {
-                  model.resetProfileIdentity(name: item.name)
-                },
-                .divider,
-                .item(
-                  model.L("删除账号…", "Delete Account…"),
-                  destructive: true,
-                  systemImage: "trash"
-                ) {
-                  onRequestDelete()
-                },
-              ]
-            }
-          ) {
-            Image(systemName: "ellipsis")
-              .font(.system(size: 13, weight: .medium))
-              .foregroundStyle(NativePalette.textSecondary)
-              .frame(width: 22, height: 22)
-          }
+        ) {
+          PhosphorIcon(.dotsThree, size: .md)
+            .foregroundStyle(NativePalette.textSecondary)
         }
       }
     }
@@ -740,26 +552,20 @@
 
     private var routeDialog: some View {
       let nodes = model.proxyStatus?.nodes ?? []
-      let subtitleText: String = {
-        if let exitIP = item.lastExitIP, !exitIP.isEmpty {
-          return "\(displayAccountName) · \(model.L("出口", "Exit")) \(exitIP)"
-        }
-        return displayAccountName
-      }()
+      let subtitleText = [displayAccountName, item.lastExitIP ?? ""]
+        .filter { !$0.isEmpty }
+        .joined(separator: " · ")
 
       return VStack(spacing: 0) {
         NativeDialogHeader(
-          model.L("专属线路", "Dedicated Route"),
+          model.L("线路", "Route"),
           subtitle: subtitleText,
           onClose: { onTogglePanel(.route) }
         )
 
-        VStack(alignment: .leading, spacing: 14) {
-          NativeSection(model.L("网络出口", "Network Route")) {
-            NativeSettingRow(
-              model.L("主线路", "Primary Node"),
-              subtitle: model.L("访问 AI 接口使用的默认节点", "Default node for AI requests")
-            ) {
+        VStack(alignment: .leading, spacing: 16) {
+          NativeSection {
+            NativeSettingRow(model.L("线路", "Node")) {
               NativeDropdown(
                 selection: Binding(
                   get: { item.preferredProxyNode ?? "" },
@@ -772,16 +578,16 @@
                   }
                 ),
                 options: primaryNodeOptions(nodes: nodes),
-                dialogTitle: model.L("选择主线路", "Select Primary Node")
+                dialogTitle: model.L("线路", "Node")
               )
               .frame(width: 204)
             }
 
-            Divider()
+            NativeDivider()
 
             NativeSettingRow(
-              model.L("住宅落地", "Residential Landing"),
-              subtitle: model.L("可选，叠加纯净住宅出口防风控", "Optional residential exit for stricter accounts")
+              model.L("住宅落地", "Residential exit"),
+              subtitle: model.L("可选", "Optional")
             ) {
               NativeDropdown(
                 selection: Binding(
@@ -795,38 +601,27 @@
                   }
                 ),
                 options: landingNodeOptions(nodes: nodes),
-                dialogTitle: model.L("选择住宅落地", "Select Residential Landing")
+                dialogTitle: model.L("住宅落地", "Residential exit")
               )
               .frame(width: 204)
             }
-          }
 
-          NativeSection(model.L("设备隔离", "Device Isolation")) {
+            NativeDivider()
+
             NativeSettingRow(
-              model.L("设备指纹", "Device Fingerprint"),
-              subtitle: model.L("重新生成机器 ID，降低账号关联风险", "Regenerate machine ID for this account")
+              model.L("设备 ID", "Device ID"),
+              subtitle: model.L("重新生成，降低账号关联风险", "A new ID lowers the risk of linked accounts")
             ) {
               Button {
                 model.resetProfileIdentity(name: item.name)
               } label: {
-                HStack(spacing: 5) {
-                  PhosphorIcon(.arrowsClockwise, size: 11.5)
-                  Text(model.L("重置", "Reset"))
-                }
+                NativeButtonLabel(model.L("重置", "Reset"), symbol: .arrowsClockwise)
               }
               .buttonStyle(NativeRowActionButtonStyle(subtle: true))
             }
           }
         }
         .padding(16)
-
-        NativeDialogFooter {
-          Button(model.L("完成", "Done")) {
-            onTogglePanel(.route)
-          }
-          .buttonStyle(NativePrimaryButtonStyle())
-          .keyboardShortcut(.defaultAction)
-        }
       }
       .frame(width: 468)
       .fixedSize(horizontal: false, vertical: true)
@@ -836,7 +631,7 @@
     private var cliDialog: some View {
       VStack(spacing: 0) {
         NativeDialogHeader(
-          model.L("AI 工具与登录", "AI Tools & Sign-In"),
+          model.L("CLI 与登录", "CLI & Sign-in"),
           subtitle: displayAccountName,
           onClose: { onTogglePanel(.cli) },
           trailing: {
@@ -847,10 +642,10 @@
                 if model.probingAgentProfiles.contains(item.name) {
                   HStack(spacing: 4) {
                     ProgressView().controlSize(.mini)
-                    Text(model.L("检测中", "Checking"))
+                    Text(model.L("检查中", "Checking"))
                   }
                 } else {
-                  Text(model.L("检测版本", "Check Updates"))
+                  Text(model.L("检查更新", "Check for Updates"))
                 }
               }
               .buttonStyle(NativeRowActionButtonStyle(subtle: true))
@@ -859,11 +654,11 @@
           }
         )
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
           NativeSection {
             ForEach(Array(resolvedAgentDetails.enumerated()), id: \.element.id) { idx, info in
               if idx > 0 {
-                Divider()
+                NativeDivider()
               }
               AccountAgentDrawerRow(
                 model: model,
@@ -875,14 +670,6 @@
           }
         }
         .padding(16)
-
-        NativeDialogFooter {
-          Button(model.L("完成", "Done")) {
-            onTogglePanel(.cli)
-          }
-          .buttonStyle(NativePrimaryButtonStyle())
-          .keyboardShortcut(.defaultAction)
-        }
       }
       .frame(width: 484)
       .fixedSize(horizontal: false, vertical: true)
@@ -907,15 +694,9 @@
         )
     }
 
-    private func quotaTint(for remainingPercent: Double) -> Color {
-      if remainingPercent > 35 { return NativePalette.success }
-      if remainingPercent >= 20 { return NativePalette.warning }
-      return NativePalette.danger
-    }
-
     private func primaryNodeOptions(nodes: [VMProxyNodeSummary]) -> [NativeDropdown<String>.Option] {
       var opts: [NativeDropdown<String>.Option] = [
-        .init(value: "", title: model.L("跟随默认防封线路", "Follow Default Shield"))
+        .init(value: "", title: model.L("默认线路", "Default"))
       ]
       let knownNames = Set(nodes.map(\.name))
       if let cur = item.preferredProxyNode, !cur.isEmpty, !knownNames.contains(cur) {
@@ -928,8 +709,8 @@
     private func landingNodeOptions(nodes: [VMProxyNodeSummary]) -> [NativeDropdown<String>.Option] {
       let hasGlobalLanding = model.proxyStatus?.landingProxy?.isEmpty == false
       let emptyTitle = hasGlobalLanding
-        ? model.L("跟随默认住宅落地", "Follow Default Landing")
-        : model.L("不使用住宅落地", "No Landing Proxy")
+        ? model.L("默认落地", "Default")
+        : model.L("不使用", "None")
       var opts: [NativeDropdown<String>.Option] = [
         .init(value: "", title: emptyTitle)
       ]
@@ -944,13 +725,13 @@
     @MainActor
     private func buildWorkspaceBindEntries() -> [NativeMenuEntry] {
       var list: [NativeMenuEntry] = [
-        .header(model.L("勾选要使用此账号的项目", "Projects Bound to This Account"))
+        .header(model.L("使用此账号的项目", "Projects Using This Account"))
       ]
       let workspaces = model.workspaces?.workspaces ?? []
       if workspaces.isEmpty {
         list.append(
           .item(
-            model.L("添加项目文件夹…", "Add Project Folder…"),
+            model.L("添加项目…", "Add Project…"),
             systemImage: "folder.badge.plus"
           ) {
             Task { await model.pickAndAddWorkspace() }
@@ -982,7 +763,7 @@
       list.append(.divider)
       list.append(
         .item(
-          model.L("添加新项目文件夹…", "Add Project Folder…"),
+          model.L("添加项目…", "Add Project…"),
           systemImage: "folder.badge.plus"
         ) {
           Task { await model.pickAndAddWorkspace() }
@@ -1026,20 +807,20 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           AgentBrandBadge(agentId: info.id, size: 22, dimmed: !info.installed)
 
           VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
               Text(descriptor.name)
-                .font(.system(size: 12.5, weight: .medium))
+                .font(.ui(.body, .medium))
                 .foregroundStyle(NativePalette.textPrimary)
                 .lineLimit(1)
 
               if let plan = planLabel, !plan.isEmpty {
                 NativeBadge(text: plan, color: descriptor.tint)
               } else if info.loggedIn {
-                NativeBadge(text: model.L("已登录", "Signed In"), color: NativePalette.success)
+                NativeBadge(text: model.L("已登录", "Signed in"), color: NativePalette.success)
               }
 
               if hasUpdate, let lat = latestVersion {
@@ -1049,7 +830,7 @@
                 )
               } else if !info.installed {
                 NativeBadge(
-                  text: model.L("未安装", "Not Installed"),
+                  text: model.L("未安装", "Not installed"),
                   color: NativePalette.textSecondary
                 )
               }
@@ -1057,13 +838,13 @@
 
             if info.installed, let ver = info.version, !ver.isEmpty {
               let displayCur = UIService.normalizeVersionString(ver) ?? ver
-              Text("v\(displayCur)")
-                .font(.system(size: 10.5, design: .monospaced))
+              Text(displayCur)
+                .font(.ui(.subheadline).monospacedDigit())
                 .foregroundStyle(NativePalette.textSecondary)
                 .lineLimit(1)
             } else if !info.installed, let lat = latestVersion, !lat.isEmpty {
-              Text(model.L("最新版本 v\(lat)", "Latest v\(lat)"))
-                .font(.system(size: 10.5, design: .monospaced))
+              Text(model.L("最新 \(lat)", "Latest \(lat)"))
+                .font(.ui(.subheadline).monospacedDigit())
                 .foregroundStyle(NativePalette.textTertiary)
                 .lineLimit(1)
             }
@@ -1082,9 +863,9 @@
                 }
               } label: {
                 HStack(spacing: 4) {
-                  PhosphorIcon(.key, size: 11.5)
+                  PhosphorIcon(.key, size: .sm)
                     .foregroundStyle(NativePalette.accent)
-                  Text(model.L("终端登录", "Sign In"))
+                  Text(model.L("登录", "Sign In"))
                 }
               }
               .buttonStyle(NativeRowActionButtonStyle())
@@ -1098,18 +879,18 @@
 
         if let err = lastError, !err.isEmpty {
           HStack(alignment: .top, spacing: 6) {
-            PhosphorIcon(.warning, size: 12)
+            PhosphorIcon(.warning, size: .sm)
               .foregroundStyle(NativePalette.danger)
               .padding(.top, 1)
             Text(err)
-              .font(.system(size: 10.5, design: .monospaced))
+              .font(.ui(.subheadline, mono: true))
               .foregroundStyle(NativePalette.danger)
               .textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)
             Button {
               model.agentUpdateErrors.removeValue(forKey: "\(profileName):\(info.id)")
             } label: {
-              PhosphorIcon(.x, size: 11)
+              PhosphorIcon(.x, size: .sm)
                 .foregroundStyle(NativePalette.textSecondary)
             }
             .buttonStyle(.plain)
@@ -1126,8 +907,8 @@
           )
         }
       }
-      .padding(.horizontal, 11)
-      .padding(.vertical, 8.5)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8)
     }
 
     private var installOrUpdateButton: some View {

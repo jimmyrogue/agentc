@@ -38,6 +38,13 @@
         ?? CountryFlagHelper.inferCountryCode(from: proxy.cachedRouteLocation)
     }
 
+    private var memoryLabel: String? {
+      guard let megabytes = model.vmSnapshot?.totalMemoryMB, megabytes > 0 else { return nil }
+      return megabytes >= 1024
+        ? String(format: "%.1f GB", megabytes / 1024.0)
+        : "\(Int(megabytes.rounded())) MB"
+    }
+
     var body: some View {
       let runningCount = model.runningVMCount
       let staleCount = model.vmSnapshot?.staleRunningCount ?? 0
@@ -54,14 +61,14 @@
                 .init(
                   value: .projects,
                   title: allWorkspaces.isEmpty
-                    ? model.L("项目列表", "Projects")
-                    : model.L("项目列表 \(allWorkspaces.count)", "Projects \(allWorkspaces.count)")
+                    ? model.L("全部", "All")
+                    : model.L("全部 \(allWorkspaces.count)", "All \(allWorkspaces.count)")
                 ),
                 .init(
                   value: .sandboxes,
                   title: runningCount > 0
-                    ? model.L("运行沙箱 \(runningCount)", "Sandboxes \(runningCount)")
-                    : model.L("运行沙箱", "Sandboxes")
+                    ? model.L("沙箱 \(runningCount)", "Sandboxes \(runningCount)")
+                    : model.L("沙箱", "Sandboxes")
                 ),
               ],
               horizontalPadding: 0,
@@ -70,7 +77,7 @@
               if model.workspacesTab == .projects {
                 HStack(spacing: 8) {
                   NativeSearchField(
-                    placeholder: model.L("搜索项目", "Search projects"),
+                    placeholder: model.L("搜索", "Search"),
                     text: $model.workspaceSearchQuery
                   )
                   .frame(width: 190)
@@ -78,32 +85,26 @@
                   Button {
                     Task { await model.pickAndAddWorkspace() }
                   } label: {
-                    HStack(spacing: 5) {
-                      PhosphorIcon(.plus, size: 12)
-                      Text(model.L("添加项目", "Add Project"))
-                        .lineLimit(1)
-                    }
+                    NativeButtonLabel(model.L("添加", "Add"), symbol: .plus)
                   }
                   .buttonStyle(NativePrimaryButtonStyle())
                   .fixedSize(horizontal: true, vertical: false)
                   .focusEffectDisabled()
                 }
-              } else {
-                HStack(spacing: 8) {
-                  Button {
-                    model.refreshVMs()
-                  } label: {
-                    PhosphorIcon(.arrowsClockwise, size: 14)
+              } else if runningCount > 0 {
+                HStack(spacing: 12) {
+                  if let memoryLabel {
+                    Text(memoryLabel)
+                      .font(.ui(.callout).monospacedDigit())
+                      .foregroundStyle(NativePalette.textSecondary)
+                      .contentTransition(reduceMotion ? .identity : .numericText())
+                      .help(model.L("沙箱内存合计", "Total sandbox memory"))
                   }
-                  .buttonStyle(NativeIconButtonStyle(bordered: true))
-                  .help(model.L("刷新", "Refresh"))
 
-                  if runningCount > 0 {
-                    Button(model.L("全部停止", "Stop All")) {
-                      model.confirmStopAllSandboxes = true
-                    }
-                    .buttonStyle(NativeSecondaryButtonStyle())
+                  Button(model.L("全部停止", "Stop All")) {
+                    model.confirmStopAllSandboxes = true
                   }
+                  .buttonStyle(NativeSecondaryButtonStyle())
                 }
               }
             }
@@ -123,14 +124,13 @@
                       icon: "arrow.triangle.2.circlepath",
                       tone: NativePalette.warning,
                       message: model.L(
-                        "\(staleCount) 台运行中的沙箱配置已更新，需要重启生效。",
-                        "\(staleCount) running sandbox(es) need a restart to apply changes."
+                        "\(staleCount) 个沙箱需重启生效",
+                        staleCount == 1
+                          ? "1 sandbox needs a restart" : "\(staleCount) sandboxes need a restart"
                       ),
-                      actionTitle: model.L("查看沙箱", "View Sandboxes")
+                      actionTitle: model.L("查看", "View")
                     ) {
-                      NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
-                        model.workspacesTab = .sandboxes
-                      }
+                      model.workspacesTab = .sandboxes
                     }
                     .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
                   }
@@ -151,11 +151,10 @@
                 }
 
               case .sandboxes:
-                NativeVMsView(model: model, embeddedInWorkspaces: true)
+                NativeVMsView(model: model)
               }
             }
-            .id(model.workspacesTab)
-            .transition(.opacity)
+            .nativeContentSwap(model.workspacesTab)
           }
           .padding(.horizontal, NativeMetrics.pagePadding)
           .padding(.bottom, NativeMetrics.pagePadding)
@@ -163,10 +162,6 @@
         }
         .scrollContentBackground(.hidden)
         .clipped()
-        .animation(
-          reduceMotion ? NativeMotion.reducedFade : NativeMotion.contentSwap,
-          value: model.workspacesTab
-        )
       }
       .onAppear {
         warmWorkspaceProjectCache()
@@ -190,18 +185,15 @@
       if allWorkspaces.isEmpty {
         NativeEmptyState(
           icon: "folder.badge.plus",
-          title: model.L("添加第一个项目文件夹", "Add Your First Project Folder"),
-          subtitle: model.L(
-            "选择本地代码目录，在独立隔离沙箱与固定防封线路中启动 AI。",
-            "Choose a local folder to run AI inside an isolated sandbox with a dedicated network exit."
-          ),
-          primaryTitle: model.L("选择已有代码文件夹…", "Choose Project Folder…"),
+          title: model.L("添加第一个项目", "Add your first project"),
+          subtitle: model.L("AI 将在沙箱中处理这个文件夹。", "AI works on the folder inside a sandbox."),
+          primaryTitle: model.L("选择文件夹…", "Choose Folder…"),
           primaryAction: { Task { await model.pickAndAddWorkspace() } },
-          secondaryTitle: model.L("创建体验文件夹", "Create Playground Folder"),
+          secondaryTitle: model.L("新建示例项目", "Create a Sample"),
           secondaryIcon: "sparkles",
           secondaryAction: { Task { await model.createPlaygroundWorkspace() } }
         )
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
         .background(NativePalette.surface)
         .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
         .overlay(
@@ -209,10 +201,10 @@
             .strokeBorder(NativePalette.border, lineWidth: 1)
         )
       } else if filteredWorkspaces.isEmpty {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
           NativeEmptyCardRow(text: model.L("无匹配项目", "No matching projects"))
           if !model.workspaceSearchQuery.isEmpty {
-            Button(model.L("清空搜索", "Clear Search")) {
+            Button(model.L("清除搜索", "Clear Search")) {
               NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion) {
                 model.workspaceSearchQuery = ""
               }
@@ -231,11 +223,11 @@
       } else {
         VStack(spacing: 0) {
           tableHeaderRow
-          Divider()
+          NativeDivider()
 
           ForEach(filteredWorkspaces, id: \.path) { ws in
             if ws.path != filteredWorkspaces.first?.path {
-              Divider()
+              NativeDivider()
             }
             WorkspaceTableRow(
               model: model,
@@ -256,19 +248,18 @@
     private var tableHeaderRow: some View {
       HStack(spacing: 8) {
         Text(model.L("项目", "Project"))
-          .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
-        Text(model.L("默认 AI", "Default AI"))
-          .frame(width: 104, alignment: .leading)
-        Text(model.L("独立账号与余量", "Account & Quota"))
-          .frame(width: 156, alignment: .leading)
-        Text(model.L("额外目录", "Mounts"))
-          .frame(width: 72, alignment: .leading)
-        Text(model.L("操作", "Actions"))
-          .frame(width: 210, alignment: .trailing)
+          .padding(.leading, NativeStatusDot.size + 8)
+          .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
+        Text("AI")
+          .frame(width: WorkspaceTableRow.agentWidth, alignment: .leading)
+        Text(model.L("账号与余量", "Account"))
+          .frame(width: WorkspaceTableRow.accountWidth, alignment: .leading)
+        Color.clear
+          .frame(width: WorkspaceTableRow.actionsWidth, height: 1)
       }
-      .font(.system(size: 11, weight: .medium))
+      .font(.ui(.subheadline, .medium))
       .foregroundStyle(NativePalette.textTertiary)
-      .padding(.horizontal, 14)
+      .padding(.horizontal, 16)
       .frame(height: 32)
       .background(NativePalette.canvas)
     }
@@ -281,6 +272,11 @@
   }
 
   private struct WorkspaceTableRow: View {
+    static let agentWidth: CGFloat = 104
+    static let accountWidth: CGFloat = 176
+    /// Start (86) + Shell (48) + two 28pt icon buttons + three 6pt gaps.
+    static let actionsWidth: CGFloat = 208
+
     @Bindable var model: NativeAppModel
     let workspace: WorkspaceSummary
     let globalProxyCountryCode: String?
@@ -288,7 +284,7 @@
     @State private var selectedAgentId: String = "claude"
     @State private var showAppearanceSheet = false
     @State private var hovered = false
-    @State private var mountsHovered = false
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isSelected: Bool {
@@ -366,31 +362,25 @@
 
       HStack(spacing: 8) {
         projectColumn(staleVM: activeStaleVM)
-          .padding(.trailing, 14)
-          .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+          .padding(.trailing, 16)
+          .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
 
         agentColumn
-          .padding(.leading, -7)
-          .frame(width: 104, alignment: .leading)
+          .frame(width: Self.agentWidth, alignment: .leading)
 
         accountColumn
-          .padding(.leading, -7)
-          .frame(width: 156, alignment: .leading)
-
-        mountsColumn
-          .padding(.leading, -7)
-          .frame(width: 72, alignment: .leading)
+          .frame(width: Self.accountWidth, alignment: .leading)
 
         actionsColumn(staleVM: activeStaleVM)
-          .frame(width: 210, alignment: .trailing)
+          .frame(width: Self.actionsWidth, alignment: .leading)
       }
-      .padding(.horizontal, 14)
+      .padding(.horizontal, 16)
       .frame(height: 54)
       .background(hovered ? NativePalette.surfaceSubtle.opacity(0.65) : Color.clear)
       .contentShape(Rectangle())
       .animation(NativeMotion.hover, value: hovered)
       .animation(
-        reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection,
+        NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion),
         value: isSelected
       )
       .onHover { hovered = $0 }
@@ -415,33 +405,46 @@
     }
 
     private func projectColumn(staleVM: VMInstanceSnapshot?) -> some View {
-      HStack(spacing: 10) {
+      HStack(spacing: 8) {
         statusDot(staleVM: staleVM)
 
         VStack(alignment: .leading, spacing: 2) {
-          HStack(spacing: 5) {
+          HStack(spacing: 6) {
             Text(displayName)
-              .font(.system(size: 13, weight: .semibold))
+              .font(.ui(.body, .semibold))
               .foregroundStyle(NativePalette.textPrimary)
               .lineLimit(1)
               .truncationMode(.tail)
 
             if workspace.issueCount > 0 {
-              NativeStatusDot(color: NativePalette.warning, size: 5)
+              NativeStatusDot(color: NativePalette.warning)
                 .help(
                   model.L(
-                    "\(workspace.issueCount) 条配置提醒",
-                    "\(workspace.issueCount) notice(s)"
+                    "\(workspace.issueCount) 条提醒",
+                    workspace.issueCount == 1 ? "1 notice" : "\(workspace.issueCount) notices"
                   )
                 )
             }
           }
 
-          Text(model.shortenPath(workspace.path))
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(NativePalette.textTertiary)
-            .lineLimit(1)
-            .truncationMode(.middle)
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(model.shortenPath(workspace.path))
+              .font(.ui(.subheadline, mono: true))
+              .truncationMode(.middle)
+
+            if extraMountCount > 0 {
+              Text(
+                model.L(
+                  "+\(extraMountCount) 目录",
+                  extraMountCount == 1 ? "+1 folder" : "+\(extraMountCount) folders"
+                )
+              )
+              .font(.ui(.subheadline).monospacedDigit())
+              .layoutPriority(1)
+            }
+          }
+          .foregroundStyle(NativePalette.textTertiary)
+          .lineLimit(1)
         }
       }
       .help(model.shortenPath(workspace.path))
@@ -450,20 +453,14 @@
     @ViewBuilder
     private func statusDot(staleVM: VMInstanceSnapshot?) -> some View {
       if staleVM != nil {
-        Circle()
-          .fill(NativePalette.warning)
-          .frame(width: 6, height: 6)
-          .help(model.L("账号已更换，待重启生效", "Account changed — restart to apply"))
+        NativeStatusDot(color: NativePalette.warning)
+          .help(model.L("账号已更换，需重启", "Account changed, restart needed"))
       } else if isRunning {
-        Circle()
-          .fill(NativePalette.success)
-          .frame(width: 6, height: 6)
+        NativeStatusDot(color: NativePalette.success)
           .help(model.L("运行中", "Running"))
       } else {
-        Circle()
-          .strokeBorder(NativePalette.textTertiary, lineWidth: 1.25)
-          .frame(width: 6, height: 6)
-          .help(model.L("休眠", "Idle"))
+        NativeStatusDot(color: NativePalette.iconMuted, isHollow: true)
+          .help(model.L("未运行", "Stopped"))
       }
     }
 
@@ -471,22 +468,14 @@
       NativeMenuButton(
         compact: true,
         borderlessAtRest: true,
-        dialogTitle: model.L("选择默认 AI", "Select Default AI"),
+        bleed: .leading,
         entries: buildAgentMenuEntries
       ) {
-        HStack(spacing: 5) {
+        NativeSelectorLabel(shortAgentLabel) {
           AgentBrandBadge(agentId: effectiveAgent.id, size: 18)
-
-          Text(shortAgentLabel)
-            .font(.system(size: 12.5))
-            .foregroundStyle(NativePalette.textPrimary)
-            .lineLimit(1)
-
-          PhosphorIcon(.caretDown, size: 10)
-            .foregroundStyle(NativePalette.textTertiary)
         }
       }
-      .help(model.L("点击切换此项目默认 AI", "Click to switch default AI"))
+      .help(model.L("切换默认 AI", "Change default AI"))
     }
 
     private var accountColumn: some View {
@@ -494,104 +483,47 @@
       return NativeMenuButton(
         compact: true,
         borderlessAtRest: true,
-        dialogTitle: model.L("选择绑定账号", "Select Account"),
+        bleed: .leading,
         entries: buildProfileMenuEntries
       ) {
-        HStack(spacing: 4.5) {
-          if let code = resolvedProfileCountryCode {
-            Text(code)
-              .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-              .foregroundStyle(NativePalette.textTertiary)
-              .layoutPriority(1)
-          }
-
-          Text(effectiveProfileName)
-            .font(.system(size: 12.5))
-            .foregroundStyle(NativePalette.textPrimary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-
-          if let quota {
-            Text("\(quota.remainingPercent)%")
-              .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-              .foregroundStyle(
-                quota.remainingPercent <= 35 ? NativePalette.warning : NativePalette.success
-              )
-              .contentTransition(reduceMotion ? .identity : .numericText())
-              .lineLimit(1)
-              .layoutPriority(1)
-          }
-
-          PhosphorIcon(.caretDown, size: 10)
-            .foregroundStyle(NativePalette.textTertiary)
-            .layoutPriority(1)
-        }
+        NativeSelectorLabel(
+          effectiveProfileName,
+          prefix: resolvedProfileCountryCode,
+          value: quota.map { "\($0.remainingPercent)%" },
+          valueColor: quota.map {
+            NativePalette.quotaTint(remainingPercent: Double($0.remainingPercent))
+          } ?? NativePalette.textSecondary
+        )
       }
       .help(
         quota.map { q in
           model.L(
-            "独立账号：\(effectiveProfileName)（\(q.windowLabel) 余 \(q.remainingPercent)%）· 点击切换",
-            "Account: \(effectiveProfileName) (\(q.windowLabel) \(q.remainingPercent)% left) · Click to switch"
+            "\(effectiveProfileName) · \(q.windowLabel) 剩余 \(q.remainingPercent)%",
+            "\(effectiveProfileName) · \(q.windowLabel) \(q.remainingPercent)% left"
           )
         }
-          ?? model.L(
-            "独立账号：\(effectiveProfileName) · 点击切换或新建防封账号",
-            "Account: \(effectiveProfileName) · Click to switch or add account"
-          )
+          ?? effectiveProfileName
       )
     }
 
-    private var mountsColumn: some View {
-      Button {
-        model.inspectWorkspace(workspace.path, tab: .files)
-      } label: {
-        Text(
-          extraMountCount > 0
-            ? model.L("已挂 \(extraMountCount)", "\(extraMountCount)")
-            : model.L("无", "None")
-        )
-        .font(.system(size: 12).monospacedDigit())
-        .foregroundStyle(
-          extraMountCount > 0 ? NativePalette.textSecondary : NativePalette.textTertiary
-        )
-        .lineLimit(1)
-        .padding(.horizontal, 7)
-        .frame(height: NativeMetrics.controlHeight)
-        .background(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-            .fill(mountsHovered ? NativePalette.surfaceSubtle : Color.clear)
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-            .strokeBorder(mountsHovered ? NativePalette.border : Color.clear, lineWidth: 1)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
-      }
-      .buttonStyle(NativeScalePressButtonStyle(scale: 0.97))
-      .focusEffectDisabled()
-      .animation(NativeMotion.hover, value: mountsHovered)
-      .onHover { mountsHovered = $0 }
-      .help(model.L("点击在检查器管理额外挂载目录", "Manage extra mounted folders in Inspector"))
-    }
-
     private func actionsColumn(staleVM: VMInstanceSnapshot?) -> some View {
-      HStack(spacing: 5) {
+      HStack(spacing: 6) {
         if let staleVM {
           let isSwitching = model.restartingSessionIDs.contains(staleVM.sessionId)
           Button {
             Task { await model.restartVM(staleVM) }
           } label: {
-            HStack(spacing: 5) {
-              PhosphorIcon(.arrowsClockwise, size: 12)
+            HStack(spacing: 6) {
+              PhosphorIcon(.arrowsClockwise, size: .sm)
                 .foregroundStyle(NativePalette.warning)
-              Text(isSwitching ? model.L("重启中", "Switching") : model.L("重启换号", "Restart"))
+              Text(isSwitching ? model.L("重启中", "Restarting") : model.L("重启", "Restart"))
                 .lineLimit(1)
             }
           }
           .buttonStyle(NativeRowActionButtonStyle(fixedWidth: 86))
           .disabled(isSwitching)
           .focusEffectDisabled()
-          .help(model.L("账号已更换，重启沙箱以生效", "Account changed — restart sandbox to apply"))
+          .help(model.L("重启以使用新账号", "Restart to use the new account"))
         } else if isRunning {
           Button {
             Task {
@@ -602,21 +534,16 @@
               )
             }
           } label: {
-            HStack(spacing: 5) {
-              PhosphorIcon(.terminal, size: 12)
+            HStack(spacing: 6) {
+              PhosphorIcon(.terminal, size: .sm)
                 .foregroundStyle(NativePalette.success)
-              Text(model.L("打开 AI", "Open AI"))
+              Text(model.L("打开", "Open"))
                 .lineLimit(1)
             }
           }
           .buttonStyle(NativeRowActionButtonStyle(fixedWidth: 86))
           .focusEffectDisabled()
-          .help(
-            model.L(
-              "在运行中的沙箱里打开 \(shortAgentLabel)",
-              "Open \(shortAgentLabel) in the running sandbox"
-            )
-          )
+          .help(model.L("打开 \(shortAgentLabel)", "Open \(shortAgentLabel)"))
         } else {
           Button {
             Task {
@@ -627,21 +554,16 @@
               )
             }
           } label: {
-            HStack(spacing: 5) {
-              PhosphorIcon(.play, size: 11)
+            HStack(spacing: 6) {
+              PhosphorIcon(.play, size: .sm)
                 .foregroundStyle(NativePalette.textPrimary)
-              Text(model.L("启动 AI", "Start AI"))
+              Text(model.L("启动", "Start"))
                 .lineLimit(1)
             }
           }
           .buttonStyle(NativeRowActionButtonStyle(fixedWidth: 86))
           .focusEffectDisabled()
-          .help(
-            model.L(
-              "启动隔离沙箱并运行 \(shortAgentLabel)",
-              "Start isolated sandbox and launch \(shortAgentLabel)"
-            )
-          )
+          .help(model.L("在沙箱中启动 \(shortAgentLabel)", "Start \(shortAgentLabel) in a sandbox"))
         }
 
         Button {
@@ -652,7 +574,7 @@
         }
         .buttonStyle(NativeRowActionButtonStyle(subtle: true, fixedWidth: 48))
         .focusEffectDisabled()
-        .help(model.L("进入隔离 Linux 容器命令行", "Open container shell"))
+        .help(model.L("打开沙箱终端", "Open a shell in the sandbox"))
 
         Button {
           Task {
@@ -662,22 +584,17 @@
             )
           }
         } label: {
-          PhosphorIcon(.globe, size: 14)
+          PhosphorIcon(.globe, size: .md)
         }
         .buttonStyle(NativeIconButtonStyle())
         .focusEffectDisabled()
-        .help(
-          model.L(
-            "打开「\(effectiveProfileName)」专属防封网页版",
-            "Open dedicated browser for '\(effectiveProfileName)'"
-          )
-        )
+        .help(model.L("打开 \(effectiveProfileName) 的浏览器", "Open \(effectiveProfileName)'s browser"))
 
         if isRunning {
           Button {
             model.stopWorkspaceSessions(workspacePath: workspace.path)
           } label: {
-            PhosphorIcon(.power, size: 14)
+            PhosphorIcon(.power, size: .md)
           }
           .buttonStyle(NativeIconButtonStyle(destructive: true))
           .focusEffectDisabled()
@@ -692,7 +609,7 @@
     @MainActor
     private func buildAgentMenuEntries() -> [NativeMenuEntry] {
       var list: [NativeMenuEntry] = [
-        .header(model.L("此项目默认 AI", "Default AI for Project"))
+        .header(model.L("默认 AI", "Default AI"))
       ]
       for agent in model.orderedAgents {
         let icon = AgentBrandIcon.nsImage(for: agent.id, size: 14)
@@ -713,7 +630,7 @@
     @MainActor
     private func buildProfileMenuEntries() -> [NativeMenuEntry] {
       var list: [NativeMenuEntry] = [
-        .header(model.L("独立防封账号", "Isolated Account"))
+        .header(model.L("账号", "Account"))
       ]
       let profiles = model.profiles?.profiles ?? []
       if profiles.isEmpty {
@@ -750,7 +667,7 @@
       list.append(.divider)
       list.append(
         .item(
-          model.L("＋ 新建独立账号并绑定…", "+ New Isolated Account…"),
+          model.L("新建账号…", "New Account…"),
           systemImage: "plus.circle"
         ) {
           model.openAccountWizard(
@@ -769,7 +686,7 @@
           Task { await model.restartVM(staleVM) }
         } label: {
           Label(
-            model.L("重启换号", "Restart & Switch Account"),
+            model.L("重启", "Restart"),
             systemImage: "arrow.triangle.2.circlepath"
           )
         }
@@ -786,8 +703,8 @@
       } label: {
         Label(
           isRunning
-            ? model.L("打开 AI (\(shortAgentLabel))", "Open AI (\(shortAgentLabel))")
-            : model.L("启动 AI (\(shortAgentLabel))", "Start AI (\(shortAgentLabel))"),
+            ? model.L("打开 \(shortAgentLabel)", "Open \(shortAgentLabel)")
+            : model.L("启动 \(shortAgentLabel)", "Start \(shortAgentLabel)"),
           systemImage: isRunning ? "terminal.fill" : "play.fill"
         )
       }
@@ -795,7 +712,7 @@
       Button {
         Task { await model.launch(workspacePath: workspace.path, mode: "sh") }
       } label: {
-        Label(model.L("打开容器 Shell", "Open Container Shell"), systemImage: "terminal")
+        Label(model.L("打开 Shell", "Open Shell"), systemImage: "terminal")
       }
 
       Button {
@@ -807,12 +724,12 @@
         }
       } label: {
         Label(
-          model.L("打开「\(effectiveProfileName)」专属防封网页版", "Open Dedicated Web Browser"),
+          model.L("打开账号浏览器", "Open Account Browser"),
           systemImage: "globe"
         )
       }
 
-      Divider()
+      NativeMenuSeparator()
 
       Menu {
         ForEach(model.orderedAgents) { agent in
@@ -857,7 +774,7 @@
             }
           }
         }
-        Divider()
+        NativeMenuSeparator()
         Button {
           model.openAccountWizard(
             preselectedWorkspacePath: workspace.path,
@@ -865,32 +782,32 @@
           )
         } label: {
           Label(
-            model.L("＋ 新建独立账号并绑定…", "+ New Isolated Account…"),
+            model.L("新建账号…", "New Account…"),
             systemImage: "plus.circle"
           )
         }
       } label: {
-        Label(model.L("绑定独立账号", "Switch Account"), systemImage: "person.text.rectangle")
+        Label(model.L("账号", "Account"), systemImage: "person.text.rectangle")
       }
 
-      Divider()
+      NativeMenuSeparator()
 
       Button {
-        model.inspectWorkspace(workspace.path, tab: .files)
+        model.inspectWorkspace(workspace.path)
       } label: {
-        Label(model.L("管理额外目录", "Manage Extra Mounts"), systemImage: "folder.badge.plus")
+        Label(model.L("挂载目录…", "Mounted Folders…"), systemImage: "folder.badge.plus")
       }
 
       Button {
         showAppearanceSheet = true
       } label: {
-        Label(model.L("修改名称与图标…", "Edit Name & Icon…"), systemImage: "paintbrush")
+        Label(model.L("名称与图标…", "Name & Icon…"), systemImage: "paintbrush")
       }
 
       Button {
         model.openProjectSettings(.runtime, workspacePath: workspace.path)
       } label: {
-        Label(model.L("完整项目设置…", "Full Project Settings…"), systemImage: "slider.horizontal.3")
+        Label(model.L("项目设置…", "Project Settings…"), systemImage: "slider.horizontal.3")
       }
 
       Button {
@@ -904,12 +821,12 @@
           openLiveOutboundTraffic()
         } label: {
           Label(
-            model.L("查看实时出站流量", "Inspect Live Traffic"),
+            model.L("查看流量", "View Traffic"),
             systemImage: "point.3.connected.trianglepath.dotted"
           )
         }
 
-        Divider()
+        NativeMenuSeparator()
 
         Button(role: .destructive) {
           model.stopWorkspaceSessions(workspacePath: workspace.path)
@@ -918,12 +835,12 @@
         }
       }
 
-      Divider()
+      NativeMenuSeparator()
 
       Button(role: .destructive) {
         model.removeWorkspace(path: workspace.path)
         if model.inspectedWorkspacePath == workspace.path {
-          model.inspectWorkspace(nil, presentInspector: model.isInspectorPresented)
+          model.inspectWorkspace(nil, presentInspector: false)
         }
       } label: {
         Label(model.L("移出列表", "Remove from List"), systemImage: "trash")
@@ -1023,13 +940,13 @@
               .font(.system(size: size * 0.50))
           } else {
             Image(systemName: trimmedIcon.isEmpty ? "folder.fill" : trimmedIcon)
-              .font(.system(size: size * 0.42, weight: .medium))
+              .font(.system(size: (size * 0.42).rounded(), weight: .medium))
               .foregroundStyle(tintColor ?? NativePalette.textSecondary)
               .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
           }
         }
-        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: trimmedIcon)
-        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: colorToken)
+        .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: trimmedIcon)
+        .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: colorToken)
     }
   }
 
@@ -1112,50 +1029,34 @@
     var body: some View {
       VStack(spacing: 0) {
         NativeDialogHeader(
-          model.L("项目外观", "Project Appearance"),
+          previewName,
           subtitle: model.shortenPath(workspace.path),
-          onClose: { dismiss() }
+          onClose: { dismiss() },
+          leading: {
+            WorkspaceIconBadge(icon: effectiveIcon, colorToken: effectiveColor, size: 34)
+          }
         )
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
           NativeSection {
-            HStack(spacing: 12) {
-              WorkspaceIconBadge(icon: effectiveIcon, colorToken: effectiveColor, size: 36)
-              VStack(alignment: .leading, spacing: 2) {
-                Text(previewName)
-                  .font(.system(size: 13.5, weight: .semibold))
-                  .foregroundStyle(NativePalette.textPrimary)
-                  .lineLimit(1)
-                Text(defaultFolderName)
-                  .font(.system(size: 11, design: .monospaced))
-                  .foregroundStyle(NativePalette.textTertiary)
-                  .lineLimit(1)
-              }
-              Spacer()
-            }
-            .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 10)
-          }
-
-          NativeSection(model.L("名称与标识", "Name & Badge")) {
             VStack(alignment: .leading, spacing: 6) {
-              Text(model.L("显示名称", "Display Name"))
-                .font(.system(size: 12, weight: .medium))
+              Text(model.L("名称", "Name"))
+                .font(.ui(.callout, .medium))
                 .foregroundStyle(NativePalette.textSecondary)
               NativeTextField(defaultFolderName, text: $nameDraft) {
                 saveAndDismiss()
               }
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
 
-            Divider()
+            NativeDivider()
 
             VStack(alignment: .leading, spacing: 8) {
-              Text(model.L("标记颜色", "Color"))
-                .font(.system(size: 12, weight: .medium))
+              Text(model.L("颜色", "Color"))
+                .font(.ui(.callout, .medium))
                 .foregroundStyle(NativePalette.textSecondary)
-              HStack(spacing: 10) {
+              HStack(spacing: 8) {
                 ForEach(NativePalette.workspaceColorTokens, id: \.id) { opt in
                   let isSelected = selectedColor == opt.id
                   let isHovered = hoveredColor == opt.id
@@ -1184,7 +1085,7 @@
                             opt.color.opacity(isSelected ? 1.0 : (isHovered ? 0.45 : 0.0)),
                             lineWidth: isSelected ? 1.5 : (isHovered ? 1.0 : 0)
                           )
-                          .padding(-2.5)
+                          .padding(-2)
                       )
                   }
                   .buttonStyle(NativeScalePressButtonStyle(scale: 0.92))
@@ -1195,22 +1096,22 @@
                 }
               }
               .animation(NativeMotion.hover, value: hoveredColor)
-              .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: selectedColor)
+              .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: selectedColor)
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
 
-            Divider()
+            NativeDivider()
 
             VStack(alignment: .leading, spacing: 8) {
               HStack {
                 Text(model.L("图标", "Icon"))
-                  .font(.system(size: 12, weight: .medium))
+                  .font(.ui(.callout, .medium))
                   .foregroundStyle(NativePalette.textSecondary)
                 Spacer()
                 HStack(spacing: 6) {
                   Text("Emoji")
-                    .font(.system(size: 11))
+                    .font(.ui(.subheadline))
                     .foregroundStyle(NativePalette.textTertiary)
                   NativeTextField("🚀", text: $customEmoji, alignment: .center)
                     .frame(width: 52)
@@ -1266,7 +1167,7 @@
                       }
 
                       Image(systemName: symbol)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                        .font(.ui(.body, isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
                         .scaleEffect((isSelected && !reduceMotion) ? 1.06 : 1.0)
                     }
@@ -1280,10 +1181,10 @@
                 }
               }
               .animation(NativeMotion.hover, value: hoveredIcon)
-              .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: selectedIcon)
+              .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: selectedIcon)
             }
             .padding(.horizontal, NativeMetrics.rowPadH)
-            .padding(.vertical, 10)
+            .padding(.vertical, 8)
           }
         }
         .padding(16)

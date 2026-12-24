@@ -271,12 +271,12 @@ enum HostMCPPermissionChecker {
       return HostPermissionCheckItem(
         id: "tcc-folder",
         status: .error,
-        titleZh: "缺少 macOS「\(folder.localizedZhName)」权限",
-        titleEn: "Missing macOS \(folder.localizedEnName) Access",
+        titleZh: "无法访问\(folder.localizedZhName)",
+        titleEn: "No access to the \(folder.localizedEnName)",
         detailZh:
-          "当前项目位于 ~/\(folder.rawValue)，agentc 读取受限（Operation not permitted）。会导致文件访问或 Xcode actool 编译失败。请点击授权或在系统设置中为 agentc 及启动终端放行。",
+          "请允许 agentc 和你的终端访问，否则文件读取和 Xcode 构建会失败。",
         detailEn:
-          "Workspace is under ~/\(folder.rawValue) and access is denied (Operation not permitted), which breaks file access and Xcode actool builds. Grant access to agentc and your terminal.",
+          "Allow agentc and your terminal, or file access and Xcode builds will fail.",
         actions: [
           .requestFolderAccess(
             path: probeTarget,
@@ -301,12 +301,12 @@ enum HostMCPPermissionChecker {
       return HostPermissionCheckItem(
         id: "tcc-folder",
         status: .warning,
-        titleZh: "「\(folder.localizedZhName)」已可读（Xcode 构建建议补充完全磁盘访问）",
-        titleEn: "\(folder.localizedEnName) Readable (Full Disk Access Recommended for Xcode)",
+        titleZh: "建议开启完全磁盘访问",
+        titleEn: "Full Disk Access recommended",
         detailZh:
-          "agentc 已可读取 ~/\(folder.rawValue)，但尚未获得完全磁盘访问权限。在桌面目录执行 xcodebuild 时，系统子进程 actool/ibtoold 可能仍触发 Operation not permitted；建议在系统设置中为 agentc 与启动终端（如 Rex）开启完全磁盘访问。",
+          "项目在 ~/\(folder.rawValue)，缺少此权限时 Xcode 构建可能失败。请为 agentc 和你的终端开启。",
         detailEn:
-          "agentc can read ~/\(folder.rawValue), but lacks Full Disk Access. Xcode subprocesses (actool/ibtoold) in protected folders may still hit Operation not permitted unless agentc and your terminal have Full Disk Access.",
+          "Xcode builds in ~/\(folder.rawValue) may fail without it. Turn it on for agentc and your terminal.",
         actions: [
           .openSystemSettings(
             urlString: fullDiskAccessSettingsURL,
@@ -472,12 +472,12 @@ enum HostMCPPermissionChecker {
       return HostPermissionCheckItem(
         id: "xcode-mcp-auth",
         status: .error,
-        titleZh: "Xcode IDE 扩展需要正式签名",
-        titleEn: "Xcode IDE MCP Requires Signed App",
+        titleZh: "Xcode IDE 需要正式签名",
+        titleEn: "Xcode IDE needs a signed app",
         detailZh:
-          "当前 agentc 为 ad-hoc 签名（无 Team ID），Xcode MCP 无法持久化批准此应用。请使用开发者证书重新构建安装（./build-app.sh --sign \"Developer ID ...\" --install）。",
+          "请用开发者证书重新安装：./build-app.sh --sign \"Developer ID ...\" --install",
         detailEn:
-          "agentc is ad-hoc signed without a Team ID, so Xcode MCP cannot persist approval. Rebuild and install with a Developer ID / Apple Development certificate.",
+          "Reinstall with a developer certificate: ./build-app.sh --sign \"Developer ID ...\" --install",
         actions: []
       )
     }
@@ -486,15 +486,15 @@ enum HostMCPPermissionChecker {
       return HostPermissionCheckItem(
         id: "xcode-mcp-auth",
         status: .warning,
-        titleZh: "未能读取 Xcode MCP 状态",
-        titleEn: "Unable to Query Xcode MCP Status",
-        detailZh: "无法从 xcrun mcp-server status 读取授权信息，请确认已安装支持 MCP 的 Xcode。",
-        detailEn: "Could not read authorization status from 'xcrun mcp-server status'.",
+        titleZh: "无法读取 Xcode MCP 状态",
+        titleEn: "Can't read Xcode MCP status",
+        detailZh: "请确认 Xcode 版本支持 MCP。",
+        detailEn: "Check that your Xcode version supports MCP.",
         actions: [
           .copyCommand(
             command: "xcrun mcp-server status",
-            labelZh: "复制检查命令",
-            labelEn: "Copy Status Cmd"
+            labelZh: "复制命令",
+            labelEn: "Copy Command"
           )
         ]
       )
@@ -521,24 +521,24 @@ enum HostMCPPermissionChecker {
       var actions: [HostPermissionCheckItem.Action] = [
         .requestXcodeApproval(
           workspacePath: workspacePath,
-          labelZh: "发起 Xcode 审批",
-          labelEn: "Request Xcode Approval"
+          labelZh: "请求批准",
+          labelEn: "Request Approval"
         )
       ]
       if let firstPending = status.pendingRequests.first {
         actions.append(
           .copyCommand(
             command: "sudo xcrun mcp-server approve \(firstPending.id) --always",
-            labelZh: "复制批准命令",
-            labelEn: "Copy Approve Cmd"
+            labelZh: "复制命令",
+            labelEn: "Copy Command"
           )
         )
       } else {
         actions.append(
           .copyCommand(
             command: "xcrun mcp-server status",
-            labelZh: "复制状态命令",
-            labelEn: "Copy Status Cmd"
+            labelZh: "复制命令",
+            labelEn: "Copy Command"
           )
         )
       }
@@ -547,12 +547,12 @@ enum HostMCPPermissionChecker {
       return HostPermissionCheckItem(
         id: "xcode-mcp-auth",
         status: .warning,
-        titleZh: "Xcode IDE 尚未批准 agentc",
-        titleEn: "Xcode IDE Has Not Approved agentc Yet",
+        titleZh: "Xcode 尚未批准 agentc",
+        titleEn: "Xcode hasn't approved agentc",
         detailZh:
-          "agentc 已使用正式证书签名（\(idText) / \(teamText)），但尚未在 Xcode MCP 授权列表中。点击「发起 Xcode 审批」由 agentc 直接向 Xcode 发起一次项目打开请求以触发授权弹窗或审批 ID。",
+          "请求批准后，在 Xcode 弹窗中确认（\(idText) / \(teamText)）。",
         detailEn:
-          "agentc is signed (\(idText) / \(teamText)), but not yet in Xcode's permittedAgents list. Click 'Request Xcode Approval' to trigger Xcode's approval prompt or pending request ID directly.",
+          "Request approval, then confirm in Xcode (\(idText) / \(teamText)).",
         actions: actions
       )
     }
@@ -573,15 +573,15 @@ enum HostMCPPermissionChecker {
       return HostPermissionCheckItem(
         id: "xcode-mcp-auth",
         status: .warning,
-        titleZh: "Xcode IDE 尚未授权当前项目目录",
-        titleEn: "Workspace Folder Not Permitted in Xcode MCP",
-        detailZh: "agentc 已获批，但当前项目目录尚未加入 Xcode MCP 许可目录。",
-        detailEn: "agentc is approved, but this workspace folder is not yet in Xcode MCP permittedFolders.",
+        titleZh: "Xcode 尚未允许此项目",
+        titleEn: "Xcode hasn't allowed this project",
+        detailZh: "在终端运行复制的命令即可。",
+        detailEn: "Run the copied command in Terminal.",
         actions: [
           .copyCommand(
             command: "sudo xcrun mcp-server allow-folder \"\(normWorkspace)\" --always",
-            labelZh: "复制目录授权命令",
-            labelEn: "Copy Allow-Folder Cmd"
+            labelZh: "复制命令",
+            labelEn: "Copy Command"
           )
         ]
       )
@@ -893,17 +893,17 @@ enum HostMCPPermissionChecker {
       return HostPermissionCheckItem(
         id: "device-tools",
         status: .warning,
-        titleZh: "缺少 idevicesyslog（真机日志）",
-        titleEn: "Missing idevicesyslog (Physical iOS Logs)",
+        titleZh: "缺少 iOS 真机日志工具",
+        titleEn: "iOS device log tool is missing",
         detailZh:
-          "xcrun devicectl 可用于真机安装与截图，但 device_logs 读取 iOS 真机日志需要 libimobiledevice。",
+          "需要 libimobiledevice。安装和截图不受影响。",
         detailEn:
-          "xcrun devicectl handles installs and screenshots, while device_logs on physical iOS devices requires libimobiledevice.",
+          "Needs libimobiledevice. Installs and screenshots still work.",
         actions: [
           .copyCommand(
             command: "brew install libimobiledevice",
             labelZh: "复制安装命令",
-            labelEn: "Copy Install Cmd"
+            labelEn: "Copy Install Command"
           )
         ]
       )
@@ -911,10 +911,10 @@ enum HostMCPPermissionChecker {
     return HostPermissionCheckItem(
       id: "device-tools",
       status: .warning,
-      titleZh: "未检测到 Xcode 命令行工具",
-      titleEn: "Xcode Command Line Tools Not Found",
-      detailZh: "未找到 xcrun，iOS 真机与模拟器工具暂不可用。",
-      detailEn: "xcrun was not found; iOS device and simulator tools are unavailable.",
+      titleZh: "未找到 Xcode 命令行工具",
+      titleEn: "Xcode command line tools not found",
+      detailZh: "iOS 真机和模拟器暂不可用。",
+      detailEn: "iOS devices and simulators are unavailable.",
       actions: []
     )
   }

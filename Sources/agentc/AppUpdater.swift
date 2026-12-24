@@ -196,6 +196,8 @@
     /// Removes the `.agentc-old` backup bundle left by a previous atomic update swap once no
     /// running sandbox VM session is still executing from inside `.agentc-old`.
     static func cleanupPreviousAppBackup() {
+      // Tests use their own telemetry folder, so they can't see the sessions that still need it.
+      guard !TelemetryStore.isRunningUnderTestHarness() else { return }
       let target = resolvedTargetAppURL()
       let backup = target.deletingLastPathComponent().appendingPathComponent(".agentc-old")
       guard FileManager.default.fileExists(atPath: backup.path) else { return }

@@ -5,7 +5,6 @@
 
   struct NativeHostMCPTracesView: View {
     @Bindable var model: NativeAppModel
-    var showConfigureShortcut: Bool = true
     @State private var containerWidth: CGFloat = 960
     @State private var loadedResultText: String? = nil
     @State private var loadedResultTraceId: String? = nil
@@ -16,15 +15,6 @@
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let builtInPackIds: Set<String> = Set(HostMCPPack.allCases.map(\.rawValue))
-
-    private static let dynamicPackPalette: [Color] = [
-      NativePalette.agentCodex,
-      NativePalette.agentCopilot,
-      NativePalette.agentClaude,
-      NativePalette.success,
-      NativePalette.enji,
-      NativePalette.warning,
-    ]
 
     private static let uppercasePackTokens: Set<String> = [
       "mcp", "ide", "cli", "api", "http", "https", "json", "sql", "ios", "ui", "db", "url",
@@ -82,7 +72,9 @@
 
     var body: some View {
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-        filterStrip
+        if !model.hostMCPTraces.isEmpty || hasActiveFilters {
+          filterStrip
+        }
 
         if model.hostMCPTraces.isEmpty {
           emptyStateCard
@@ -90,7 +82,7 @@
           HStack(spacing: 0) {
             traceListColumn
               .frame(minWidth: 280, idealWidth: 340, maxWidth: 380)
-            Divider()
+            NativeDivider()
             detailColumn
               .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
@@ -164,101 +156,54 @@
     // MARK: - Filter Strip
 
     private var filterStrip: some View {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 8) {
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-              packChip(id: "", title: model.L("全部", "All"), count: model.hostMCPPackFilter.isEmpty ? model.hostMCPTraces.count : nil)
-              ForEach(HostMCPPack.allCases, id: \.rawValue) { pack in
-                let count = packCounts[pack.rawValue]
-                packChip(
-                  id: pack.rawValue,
-                  title: pack.displayName,
-                  count: (count ?? 0) > 0 ? count : nil
-                )
-              }
-              ForEach(extraPackIds, id: \.self) { packId in
-                let count = packCounts[packId]
-                packChip(
-                  id: packId,
-                  title: packDisplayName(packId),
-                  count: (count ?? 0) > 0 ? count : nil
-                )
-              }
-            }
-          }
-          .fixedSize(horizontal: false, vertical: true)
-
-          if showConfigureShortcut {
-            Button {
-              model.openHostMCP(.overview)
-            } label: {
-              HStack(spacing: 4) {
-                PhosphorIcon(.slidersHorizontal, size: 12)
-                Text(model.L("能力配置", "Configure"))
-              }
-            }
-            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-          }
-
-          Button {
-            model.refreshHostMCPTraces()
-          } label: {
-            HStack(spacing: 4) {
-              PhosphorIcon(.arrowsClockwise, size: 12)
-              Text(model.L("刷新", "Refresh"))
-            }
-          }
-          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-
-          Button {
-            discoveredExtraPacks.removeAll()
-            model.clearHostMCPTraces()
-          } label: {
-            HStack(spacing: 4) {
-              PhosphorIcon(.trash, size: 12)
-              Text(model.L("清空", "Clear"))
-            }
-          }
-          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-          .disabled(model.hostMCPTraces.isEmpty)
+      HStack(spacing: 8) {
+        HStack(spacing: 6) {
+          statusChip(nil, title: model.L("全部", "All"))
+          statusChip(.error, title: model.L("错误", "Errors"))
+          statusChip(.denied, title: model.L("已拒绝", "Denied"))
         }
 
-        HStack(spacing: 8) {
-          HStack(spacing: 6) {
-            statusChip(nil, title: model.L("全部状态", "All"))
-            statusChip(.ok, title: model.L("成功", "OK"))
-            statusChip(.error, title: model.L("错误", "Error"))
-            statusChip(.denied, title: model.L("已拒绝", "Denied"))
-            statusChip(.running, title: model.L("运行中", "Running"))
-          }
+        Spacer(minLength: 8)
 
-          NativeSearchField(
-            placeholder: model.L("搜索工具名、参数、结果或错误…", "Search tool, arguments, result, or error…"),
-            text: $model.hostMCPSearchText
-          )
+        NativeDropdown(
+          selection: Binding(
+            get: { model.hostMCPPackFilter },
+            set: { pack in
+              model.hostMCPPackFilter = pack
+              model.refreshHostMCPTraces()
+            }
+          ),
+          options: packOptions,
+          dialogTitle: model.L("工具", "Tools")
+        )
+        .frame(width: 164)
+
+        NativeSearchField(
+          placeholder: model.L("搜索", "Search"),
+          text: $model.hostMCPSearchText
+        )
+        .frame(width: 190)
+
+        Button {
+          discoveredExtraPacks.removeAll()
+          model.clearHostMCPTraces()
+        } label: {
+          PhosphorIcon(.trash, size: .md)
         }
+        .buttonStyle(NativeIconButtonStyle())
+        .disabled(model.hostMCPTraces.isEmpty)
+        .help(model.L("清空记录", "Clear Activity"))
       }
-      .padding(.horizontal, NativeMetrics.rowPadH)
-      .padding(.vertical, 10)
-      .background(NativePalette.surface)
-      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
-      .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          .strokeBorder(NativePalette.border, lineWidth: 1)
-      )
     }
 
-    private func packChip(id: String, title: String, count: Int?) -> some View {
-      let label = count.map { "\(title) \($0)" } ?? title
-      let normalizedFilter = model.hostMCPPackFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      return NativeFilterChip(
-        title: label,
-        isSelected: normalizedFilter == id
-      ) {
-        model.hostMCPPackFilter = id
-        model.refreshHostMCPTraces()
-      }
+    private var packOptions: [NativeDropdown<String>.Option] {
+      let builtIn = HostMCPPack.allCases.map { (id: $0.rawValue, name: $0.displayName) }
+      let extra = extraPackIds.map { (id: $0, name: packDisplayName($0)) }
+      return [.init(value: "", title: model.L("全部工具", "All Tools"))]
+        + (builtIn + extra).map { pack in
+          let count = packCounts[pack.id] ?? 0
+          return .init(value: pack.id, title: count > 0 ? "\(pack.name) (\(count))" : pack.name)
+        }
     }
 
     private func recordDiscoveredExtraPacks() {
@@ -287,85 +232,35 @@
     // MARK: - Empty State
 
     private var emptyStateCard: some View {
-      VStack(spacing: 12) {
-        Image(systemName: "network")
-          .font(.system(size: 20, weight: .medium))
-          .foregroundStyle(NativePalette.textSecondary)
-          .frame(width: 40, height: 40)
-          .background(
-            NativePalette.surfaceSubtle,
-            in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          )
-
-        VStack(spacing: 4) {
-          Text(
-            hasActiveFilters
-              ? model.L("当前筛选条件下无匹配调用", "No Host MCP Calls Match Your Filter")
-              : model.L("暂无宿主机 MCP 调用记录", "No Host MCP Calls Yet")
-          )
-          .font(.callout.weight(.semibold))
-          .foregroundStyle(NativePalette.textPrimary)
-
-          Text(
-            hasActiveFilters
-              ? model.L("尝试切换能力包、状态筛选或清空搜索关键词。", "Try clearing filters or broadening the time window.")
-              : model.L(
-                "沙箱中的代理（如 Claude Code）调用内置宿主机 MCP 网关后，完整参数、路径改写、审批状态和返回结果（含截图）会自动记录在此。",
-                "Built-in Host MCP calls from VM agents (Claude Code, etc.) will appear here automatically with full arguments, PathNAT rewrites, approvals, and results."
-              )
-          )
-          .font(.caption)
-          .foregroundStyle(NativePalette.textSecondary)
-          .multilineTextAlignment(.center)
-          .frame(maxWidth: 480)
-        }
-
-        if hasActiveFilters {
-          Button(model.L("重置筛选", "Reset Filters")) {
-            model.hostMCPPackFilter = ""
-            model.hostMCPStatusFilter = nil
-            model.hostMCPSearchText = ""
-            model.refreshHostMCPTraces()
-          }
-          .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-        }
+      NativeSection {
+        NativeEmptyState(
+          icon: "network",
+          title: hasActiveFilters ? model.L("无匹配", "No matches") : model.L("还没有调用", "No calls yet"),
+          subtitle: hasActiveFilters
+            ? nil : model.L("AI 使用 Mac 工具时会记录在这里。", "When AI uses a tool on your Mac, it shows up here."),
+          secondaryTitle: hasActiveFilters ? model.L("清除筛选", "Clear Filters") : nil,
+          secondaryAction: hasActiveFilters
+            ? {
+              model.hostMCPPackFilter = ""
+              model.hostMCPStatusFilter = nil
+              model.hostMCPSearchText = ""
+              model.refreshHostMCPTraces()
+            } : nil
+        )
       }
-      .frame(maxWidth: .infinity, minHeight: 240)
-      .padding(24)
-      .background(NativePalette.surface)
-      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
-      .overlay(
-        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
-          .strokeBorder(NativePalette.border, lineWidth: 1)
-      )
     }
 
     // MARK: - Left Call List
 
     private var traceListColumn: some View {
       VStack(spacing: 0) {
-        HStack {
-          Text(model.L("调用记录", "Calls"))
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(NativePalette.textSecondary)
-          Spacer()
-          Text("\(model.hostMCPTraces.count)")
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(NativePalette.textTertiary)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(NativePalette.surfaceSubtle.opacity(0.45))
-
-        Divider()
-
         ScrollView(.vertical) {
           LazyVStack(spacing: 0) {
             ForEach(Array(model.hostMCPTraces.enumerated()), id: \.element.id) { idx, rec in
               let isSelected = selectedRecord?.id == rec.id
               traceRow(rec, isSelected: isSelected)
               if idx < model.hostMCPTraces.count - 1 {
-                Divider().opacity(0.35).padding(.leading, 12)
+                NativeDivider().opacity(0.35).padding(.leading, 12)
               }
             }
           }
@@ -380,67 +275,74 @@
           model.selectedHostMCPTraceId = rec.id
         }
       } label: {
-        VStack(alignment: .leading, spacing: 5) {
-          HStack(spacing: 6) {
-            NativeStatusDot(color: statusColor(rec.status), size: 6)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          NativeStatusDot(color: statusColor(rec.status))
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2 }
 
-            packBadge(rec.pack)
-
-            Text(rec.toolName)
-              .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-              .foregroundStyle(NativePalette.textPrimary)
-              .lineLimit(1)
-              .truncationMode(.tail)
-
-            Spacer(minLength: 4)
-
-            Text(Self.clockFormatter.string(from: rec.startedAt))
-              .font(.system(size: 10, design: .monospaced))
-              .foregroundStyle(NativePalette.textTertiary)
-          }
-
-          HStack(spacing: 6) {
-            NativeBadge(text: approval.text, color: approval.color)
-
-            if !rec.workspaceName.isEmpty {
-              Text(rec.workspaceName)
-                .font(.system(size: 10.5))
-                .foregroundStyle(NativePalette.textSecondary)
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              Text(rec.toolName)
+                .font(.ui(.callout, .medium, mono: true))
+                .foregroundStyle(NativePalette.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
-            }
 
-            if rec.resultMimeType?.hasPrefix("image/") == true {
-              Image(systemName: "photo")
-                .font(.system(size: 10))
-                .foregroundStyle(NativePalette.accent)
-            }
+              Spacer(minLength: 4)
 
-            Spacer(minLength: 4)
-
-            if let ms = rec.durationMs {
-              Text(formatDuration(ms))
-                .font(.system(size: 10.5).monospacedDigit())
-                .foregroundStyle(NativePalette.textSecondary)
-            } else if rec.status == .running {
-              Text("…")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(NativePalette.accent)
-            }
-
-            if rec.resultBytes > 0 {
-              Text(formatBytes(rec.resultBytes))
-                .font(.system(size: 10, design: .monospaced))
+              Text(Self.clockFormatter.string(from: rec.startedAt))
+                .font(.ui(.subheadline).monospacedDigit())
                 .foregroundStyle(NativePalette.textTertiary)
+            }
+
+            HStack(spacing: 6) {
+              packBadge(rec.pack)
+              NativeBadge(text: approval.text, color: approval.color)
+
+              if !rec.workspaceName.isEmpty {
+                Text(rec.workspaceName)
+                  .font(.ui(.subheadline))
+                  .foregroundStyle(NativePalette.textSecondary)
+                  .lineLimit(1)
+                  .truncationMode(.tail)
+              }
+
+              if rec.resultMimeType?.hasPrefix("image/") == true {
+                PhosphorIcon(.image, size: .sm)
+                  .foregroundStyle(NativePalette.iconMuted)
+              }
+
+              Spacer(minLength: 4)
+
+              if let outcome = traceOutcomeText(rec) {
+                Text(outcome)
+                  .font(.ui(.subheadline).monospacedDigit())
+                  .foregroundStyle(NativePalette.textTertiary)
+                  .lineLimit(1)
+                  .fixedSize()
+              }
             }
           }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
         .background(isSelected ? NativePalette.accentSubtle.opacity(0.65) : Color.clear)
         .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
+    }
+
+    /// "1.2s · 4 KB", or "Running" while the call is open.
+    private func traceOutcomeText(_ rec: HostMCPTraceRecord) -> String? {
+      var parts: [String] = []
+      if let ms = rec.durationMs {
+        parts.append(formatDuration(ms))
+      } else if rec.status == .running {
+        parts.append(statusLabel(rec.status))
+      }
+      if rec.resultBytes > 0 {
+        parts.append(formatBytes(rec.resultBytes))
+      }
+      return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     // MARK: - Right Detail Inspector
@@ -449,7 +351,7 @@
     private var detailColumn: some View {
       if let rec = selectedRecord {
         ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 14) {
+          VStack(alignment: .leading, spacing: 16) {
             inspectorHeader(rec)
 
             if let err = rec.errorMessage, !err.isEmpty {
@@ -464,13 +366,13 @@
 
             resultSection(rec)
           }
-          .padding(14)
+          .padding(16)
           .frame(maxWidth: .infinity, alignment: .leading)
         }
       } else {
         VStack(spacing: 8) {
-          Text(model.L("选择一条调用记录查看详情", "Select a call to inspect details"))
-            .font(.caption)
+          Text(model.L("选择一条记录", "Select a call"))
+            .font(.ui(.subheadline))
             .foregroundStyle(NativePalette.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -480,81 +382,78 @@
     private func inspectorHeader(_ rec: HostMCPTraceRecord) -> some View {
       let approval = approvalDisplay(rec.approval)
       return VStack(alignment: .leading, spacing: 8) {
-        HStack(alignment: .center, spacing: 8) {
-          packBadge(rec.pack)
+        Text(rec.toolName)
+          .font(.ui(.heading, .semibold, mono: true))
+          .foregroundStyle(NativePalette.textPrimary)
+          .textSelection(.enabled)
+          .lineLimit(1)
+          .truncationMode(.middle)
 
-          Text(rec.toolName)
-            .font(.system(size: 14, weight: .semibold, design: .monospaced))
-            .foregroundStyle(NativePalette.textPrimary)
-            .textSelection(.enabled)
-            .lineLimit(1)
-            .truncationMode(.middle)
-
-          Spacer(minLength: 8)
-
-          NativeBadge(
-            text: rec.readOnly ? model.L("只读", "Read-only") : model.L("写入", "Mutating"),
-            color: rec.readOnly ? NativePalette.info : NativePalette.warning
-          )
+        HStack(spacing: 6) {
           NativeBadge(text: statusLabel(rec.status), color: statusColor(rec.status))
+          packBadge(rec.pack)
+          NativeBadge(
+            text: rec.readOnly ? model.L("只读", "Read-only") : model.L("写入", "Write"),
+            color: rec.readOnly ? NativePalette.textSecondary : NativePalette.warning
+          )
           NativeBadge(text: approval.text, color: approval.color)
         }
 
-        HStack(spacing: 12) {
-          metaItem(label: model.L("时间", "Time"), value: Self.fullDateFormatter.string(from: rec.startedAt), monospaced: true)
+        FlowTokenWrap(spacing: 16, rowSpacing: 4) {
+          metaItem(label: model.L("时间", "Time"), value: Self.fullDateFormatter.string(from: rec.startedAt))
           if let ms = rec.durationMs {
-            metaItem(label: model.L("耗时", "Duration"), value: formatDuration(ms), monospaced: true)
+            metaItem(label: model.L("耗时", "Duration"), value: formatDuration(ms))
           }
           if !rec.workspaceName.isEmpty {
-            metaItem(label: model.L("项目", "Workspace"), value: rec.workspaceName, monospaced: false)
+            metaItem(label: model.L("项目", "Project"), value: rec.workspaceName)
               .help(rec.workspacePath)
           }
           if let agent = rec.agent, !agent.isEmpty {
             let profileSuffix = (rec.profile?.isEmpty == false) ? " · \(rec.profile!)" : ""
-            metaItem(label: model.L("代理", "Agent"), value: "\(agent)\(profileSuffix)", monospaced: false)
+            metaItem(label: model.L("代理", "Agent"), value: "\(agent)\(profileSuffix)")
           }
           if rec.resultBytes > 0 {
-            metaItem(label: model.L("大小", "Size"), value: formatBytes(rec.resultBytes), monospaced: true)
+            metaItem(label: model.L("大小", "Size"), value: formatBytes(rec.resultBytes))
           }
         }
       }
       .padding(.bottom, 4)
     }
 
-    private func metaItem(label: String, value: String, monospaced: Bool) -> some View {
+    private func metaItem(label: String, value: String) -> some View {
       HStack(spacing: 4) {
         Text(label)
-          .font(.system(size: 10.5))
+          .font(.ui(.subheadline))
           .foregroundStyle(NativePalette.textTertiary)
         Text(value)
-          .font(monospaced ? .system(size: 10.5, design: .monospaced) : .system(size: 10.5, weight: .medium))
+          .font(.ui(.subheadline, .medium).monospacedDigit())
           .foregroundStyle(NativePalette.textSecondary)
-          .lineLimit(1)
       }
+      .lineLimit(1)
     }
 
     private func errorBanner(_ message: String) -> some View {
       HStack(alignment: .top, spacing: 8) {
-        PhosphorIcon(.warning, size: 13)
+        PhosphorIcon(.warning, size: .md)
           .foregroundStyle(NativePalette.danger)
           .padding(.top, 1)
 
         Text(message)
-          .font(.system(size: 11.5, design: .monospaced))
+          .font(.ui(.callout, mono: true))
           .foregroundStyle(NativePalette.danger)
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
 
         Button {
-          model.copyText(message, toastMessage: model.L("已复制错误信息", "Error copied"))
+          model.copyText(message, toastMessage: model.L("已复制", "Copied"))
         } label: {
-          PhosphorIcon(.copy, size: 12)
+          PhosphorIcon(.copy, size: .sm)
             .foregroundStyle(NativePalette.danger)
         }
         .buttonStyle(.plain)
-        .help(model.L("复制错误", "Copy error"))
+        .help(model.L("复制", "Copy"))
       }
-      .padding(10)
+      .padding(12)
       .background(
         NativePalette.dangerSubtle,
         in: RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
@@ -569,28 +468,25 @@
       let formatted = prettyPrintedJSON(rec.argumentsJSON)
       return VStack(alignment: .leading, spacing: 6) {
         HStack {
-          Text(model.L("参数 JSON", "Arguments"))
-            .font(.system(size: 11.5, weight: .semibold))
+          Text(model.L("参数", "Arguments"))
+            .font(.ui(.callout, .semibold))
             .foregroundStyle(NativePalette.textSecondary)
           Spacer()
           Button {
-            model.copyText(formatted, toastMessage: model.L("已复制参数 JSON", "Arguments copied"))
+            model.copyText(formatted, toastMessage: model.L("已复制", "Copied"))
           } label: {
-            HStack(spacing: 4) {
-              PhosphorIcon(.copy, size: 11.5)
-              Text(model.L("复制", "Copy"))
-            }
+            NativeButtonLabel(model.L("复制", "Copy"), symbol: .copy)
           }
           .buttonStyle(NativeRowActionButtonStyle(subtle: true))
         }
 
         ScrollView([.vertical, .horizontal]) {
           Text(formatted.isEmpty ? "{}" : formatted)
-            .font(.system(size: 11, design: .monospaced))
+            .font(.ui(.subheadline, mono: true))
             .foregroundStyle(NativePalette.textPrimary)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
+            .padding(12)
         }
         .frame(maxHeight: 160)
         .background(
@@ -607,25 +503,25 @@
     private func pathRewritesSection(_ rec: HostMCPTraceRecord) -> some View {
       VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
-          Text(model.L("PathNAT 路径改写", "PathNAT Rewrites"))
-            .font(.system(size: 11.5, weight: .semibold))
+          Text(model.L("路径改写", "Path rewrites"))
+            .font(.ui(.callout, .semibold))
             .foregroundStyle(NativePalette.textSecondary)
           if !rec.pathRewritesIn.isEmpty {
             NativeBadge(
-              text: model.L("入站 ×\(rec.pathRewritesIn.count)", "In ×\(rec.pathRewritesIn.count)"),
+              text: model.L("入 \(rec.pathRewritesIn.count)", "In \(rec.pathRewritesIn.count)"),
               color: NativePalette.accent
             )
           }
           if rec.pathRewritesOut > 0 {
             NativeBadge(
-              text: model.L("出站 ×\(rec.pathRewritesOut)", "Out ×\(rec.pathRewritesOut)"),
-              color: NativePalette.info
+              text: model.L("出 \(rec.pathRewritesOut)", "Out \(rec.pathRewritesOut)"),
+              color: NativePalette.accent
             )
           }
           Spacer()
         }
 
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
           ForEach(Array(rec.pathRewritesIn.enumerated()), id: \.offset) { _, rw in
             HStack(spacing: 6) {
               Text(rw.from)
@@ -633,8 +529,7 @@
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
-              Image(systemName: "arrow.right")
-                .font(.system(size: 8.5))
+              PhosphorIcon(.arrowRight, size: .xs)
                 .foregroundStyle(NativePalette.textTertiary)
               Text(rw.to)
                 .foregroundStyle(NativePalette.textPrimary)
@@ -642,21 +537,18 @@
                 .truncationMode(.middle)
                 .textSelection(.enabled)
             }
-            .font(.system(size: 11, design: .monospaced))
+            .font(.ui(.subheadline, mono: true))
           }
 
           if rec.pathRewritesIn.isEmpty && rec.pathRewritesOut > 0 {
             Text(
-              model.L(
-                "返回内容中已自动将 \(rec.pathRewritesOut) 处宿主机路径映射回容器路径。",
-                "Mapped \(rec.pathRewritesOut) host path(s) back to container paths in the response."
-              )
+              model.L("结果中的 Mac 路径已换成沙箱路径", "Mac paths in the result were changed to sandbox paths")
             )
-            .font(.caption)
+            .font(.ui(.subheadline))
             .foregroundStyle(NativePalette.textSecondary)
           }
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
           NativePalette.surfaceSubtle.opacity(0.5),
@@ -680,8 +572,8 @@
 
       return VStack(alignment: .leading, spacing: 6) {
         HStack(spacing: 8) {
-          Text(model.L("返回结果", "Result"))
-            .font(.system(size: 11.5, weight: .semibold))
+          Text(model.L("结果", "Result"))
+            .font(.ui(.callout, .semibold))
             .foregroundStyle(NativePalette.textSecondary)
 
           if let mime = rec.resultMimeType, !mime.isEmpty {
@@ -694,22 +586,16 @@
             Button {
               model.revealPath(blobPath)
             } label: {
-              HStack(spacing: 4) {
-                PhosphorIcon(.folderSimple, size: 11.5)
-                Text(isImage ? model.L("在 Finder 中显示", "Reveal in Finder") : model.L("打开输出文件", "Reveal Output File"))
-              }
+              NativeButtonLabel(model.L("在访达中显示", "Reveal in Finder"), symbol: .folderSimple)
             }
             .buttonStyle(NativeRowActionButtonStyle(subtle: true))
           }
 
           if !isImage && !displayText.isEmpty {
             Button {
-              model.copyText(displayText, toastMessage: model.L("已复制调用结果", "Result copied"))
+              model.copyText(displayText, toastMessage: model.L("已复制", "Copied"))
             } label: {
-              HStack(spacing: 4) {
-                PhosphorIcon(.copy, size: 11.5)
-                Text(model.L("复制", "Copy"))
-              }
+              NativeButtonLabel(model.L("复制", "Copy"), symbol: .copy)
             }
             .buttonStyle(NativeRowActionButtonStyle(subtle: true))
           }
@@ -726,15 +612,8 @@
                   .aspectRatio(contentMode: .fit)
                   .frame(maxWidth: .infinity, maxHeight: 260)
                   .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
-                HStack(spacing: 5) {
-                  Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10))
-                  Text(model.L("点击放大预览截图", "Click to inspect full screenshot"))
-                    .font(.caption2)
-                }
-                .foregroundStyle(NativePalette.textSecondary)
               }
-              .padding(10)
+              .padding(12)
               .frame(maxWidth: .infinity)
               .background(
                 NativePalette.surfaceCode,
@@ -749,10 +628,10 @@
           } else {
             Text(
               rec.fullResultBlobPath == nil
-                ? model.L("无可用的截图文件", "Screenshot blob unavailable")
-                : model.L("正在加载截图…", "Loading screenshot…")
+                ? model.L("截图已不存在", "Screenshot no longer available")
+                : model.L("加载中…", "Loading…")
             )
-            .font(.caption)
+            .font(.ui(.subheadline))
             .foregroundStyle(NativePalette.textTertiary)
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -766,11 +645,11 @@
         if !displayText.isEmpty {
           ScrollView([.vertical, .horizontal]) {
             Text(displayText)
-              .font(.system(size: 11, design: .monospaced))
+              .font(.ui(.subheadline, mono: true))
               .foregroundStyle(NativePalette.textPrimary)
               .textSelection(.enabled)
               .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(10)
+              .padding(12)
           }
           .frame(minHeight: 80, maxHeight: 280)
           .background(
@@ -784,10 +663,10 @@
         } else if !isImage {
           Text(
             rec.status == .running
-              ? model.L("等待宿主机执行返回…", "Waiting for host execution result…")
-              : model.L("（无文本输出）", "(No text output)")
+              ? model.L("运行中…", "Running…")
+              : model.L("无输出", "No output")
           )
-          .font(.caption)
+          .font(.ui(.subheadline))
           .foregroundStyle(NativePalette.textTertiary)
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -805,28 +684,18 @@
 
     private func screenshotPreviewSheet(record: HostMCPTraceRecord, image: NSImage) -> some View {
       VStack(spacing: 0) {
-        HStack(spacing: 10) {
-          packBadge(record.pack)
-          Text(record.toolName)
-            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            .foregroundStyle(NativePalette.textPrimary)
-          Spacer()
-          if let blobPath = record.fullResultBlobPath {
-            Button(model.L("在 Finder 中显示", "Reveal in Finder")) {
-              model.revealPath(blobPath)
+        NativeDialogHeader(
+          record.toolName,
+          onClose: { showScreenshotSheet = false },
+          trailing: {
+            if let blobPath = record.fullResultBlobPath {
+              Button(model.L("在访达中显示", "Reveal in Finder")) {
+                model.revealPath(blobPath)
+              }
+              .buttonStyle(NativeRowActionButtonStyle(subtle: true))
             }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
           }
-          Button(model.L("关闭", "Close")) {
-            showScreenshotSheet = false
-          }
-          .buttonStyle(NativePrimaryButtonStyle(compact: true))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(NativePalette.surface)
-
-        Divider()
+        )
 
         ScrollView([.vertical, .horizontal]) {
           Image(nsImage: image)
@@ -893,7 +762,7 @@
       case "custom":
         return model.L("自定义", "Custom")
       case "external":
-        return model.L("外部 MCP", "External")
+        return model.L("外部", "External")
       default:
         let words = trimmed
           .split(whereSeparator: { $0 == "_" || $0 == "-" || $0.isWhitespace })
@@ -908,51 +777,9 @@
       }
     }
 
-    private func packColor(_ pack: String) -> Color {
-      let lower = pack.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      switch lower {
-      case "git":
-        return NativePalette.seriesTokens
-      case "xcode":
-        return NativePalette.accent
-      case "device":
-        return NativePalette.seriesSkills
-      case "browser":
-        return NativePalette.info
-      case "cli":
-        return NativePalette.enji
-      case HostMCPExtensionPresetCatalog.terminalBrowserGroup, "terminal_browser":
-        return NativePalette.agentCodex
-      case "chrome_devtools", "chrome-devtools":
-        return NativePalette.agentAntigravity
-      case "xcode_ide", "xcode-ide":
-        return NativePalette.agentCopilot
-      case "custom":
-        return NativePalette.agentClaude
-      default:
-        guard !lower.isEmpty else { return NativePalette.textSecondary }
-        var hash: UInt64 = 14695981039346656037
-        for byte in lower.utf8 {
-          hash ^= UInt64(byte)
-          hash &*= 1099511628211
-        }
-        return Self.dynamicPackPalette[Int(hash % UInt64(Self.dynamicPackPalette.count))]
-      }
-    }
-
     private func packBadge(_ pack: String) -> some View {
-      let color = packColor(pack)
-      return Text(packDisplayName(pack))
-        .font(.system(size: 9.5, weight: .semibold))
-        .foregroundStyle(color)
-        .lineLimit(1)
+      NativeBadge(text: packDisplayName(pack), color: NativePalette.textSecondary)
         .fixedSize(horizontal: true, vertical: false)
-        .padding(.horizontal, 5.5)
-        .padding(.vertical, 1.5)
-        .background(
-          color.opacity(0.11),
-          in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-        )
     }
 
     private func statusColor(_ status: HostMCPCallStatus) -> Color {
@@ -978,9 +805,9 @@
     private func approvalDisplay(_ outcome: HostMCPApprovalOutcome) -> (text: String, color: Color) {
       switch outcome {
       case .autoReadOnly:
-        return (model.L("自动只读", "Auto R/O"), NativePalette.info)
+        return (model.L("自动", "Auto"), NativePalette.textSecondary)
       case .policyAllow:
-        return (model.L("策略允许", "Policy"), NativePalette.success)
+        return (model.L("规则", "Rule"), NativePalette.success)
       case .once:
         return (model.L("单次", "Once"), NativePalette.textSecondary)
       case .session:

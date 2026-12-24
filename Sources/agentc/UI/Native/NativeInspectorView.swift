@@ -16,7 +16,8 @@
           dismiss()
         }
       )
-      .frame(width: 500, height: 512)
+      .frame(width: 460)
+      .fixedSize(horizontal: false, vertical: true)
     }
   }
 
@@ -40,20 +41,17 @@
 
   struct NativeInspectorView: View {
     enum Mode {
-      case auto
       case workspace
       case overview
     }
 
     @Bindable var model: NativeAppModel
-    var mode: Mode = .auto
-    var onClose: (() -> Void)? = nil
+    let mode: Mode
+    let onClose: () -> Void
     @State private var showAppearanceSheet = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var inspectedWorkspace: WorkspaceSummary? {
       if mode == .overview { return nil }
-      if mode == .auto, model.route != .workspaces { return nil }
       guard let path = model.inspectedWorkspacePath, !path.isEmpty else {
         return nil
       }
@@ -61,13 +59,7 @@
     }
 
     private func closePanel() {
-      if let onClose {
-        onClose()
-      } else {
-        NativeMotion.run(NativeMotion.disclosure, reduceMotion: reduceMotion) {
-          model.isInspectorPresented = false
-        }
-      }
+      onClose()
     }
 
     var body: some View {
@@ -108,19 +100,18 @@
 
       return VStack(spacing: 0) {
         VStack(spacing: 0) {
-          HStack(spacing: 10) {
+          HStack(spacing: 8) {
+            workspaceStatusDot(for: ws)
+
             VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 7) {
-                workspaceStatusDot(for: ws)
-                Text(workspaceDisplayName(ws))
-                  .font(.system(size: 14, weight: .semibold))
-                  .foregroundStyle(NativePalette.textPrimary)
-                  .lineLimit(1)
-                  .truncationMode(.tail)
-              }
+              Text(workspaceDisplayName(ws))
+                .font(.ui(.heading, .semibold))
+                .foregroundStyle(NativePalette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
               Text(model.shortenPath(ws.path))
-                .font(.system(size: 11.5))
+                .font(.ui(.callout))
                 .foregroundStyle(NativePalette.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -130,64 +121,34 @@
             Button {
               closePanel()
             } label: {
-              PhosphorIcon(.x, size: 13)
+              PhosphorIcon(.x, size: .md)
             }
             .buttonStyle(NativeIconButtonStyle())
             .keyboardShortcut(.cancelAction)
             .focusEffectDisabled()
+            .padding(.trailing, -NativeMetrics.iconButtonInset)
           }
-          .padding(.horizontal, 18)
+          .padding(.horizontal, 16)
           .frame(height: 56)
           .background(NativePalette.surface)
         }
 
-        NativeUnderlineTabBar(
-          selection: $model.inspectorTab,
-          options: [
-            .init(value: .config, title: model.L("概览", "Overview")),
-            .init(
-              value: .files,
-              title: mounts.isEmpty
-                ? model.L("挂载目录", "Mounts")
-                : model.L("挂载目录 \(mounts.count)", "Mounts \(mounts.count)")
-            ),
-            .init(value: .json, title: "JSON"),
-          ],
-          horizontalPadding: 18,
-          height: 34
-        )
-        .background(NativePalette.surface)
+        NativeDivider()
 
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 14) {
-            switch model.inspectorTab {
-            case .config:
-              configTabContent(ws: ws, proj: proj)
-            case .files:
-              filesTabContent(ws: ws, mounts: mounts)
-            case .json:
-              jsonTabContent(ws: ws, proj: proj)
-            }
-          }
-          .padding(16)
+        VStack(alignment: .leading, spacing: 16) {
+          runtimeSection(ws: ws, proj: proj)
+          mountsSection(ws: ws, mounts: mounts)
         }
-        .scrollContentBackground(.hidden)
-        .frame(maxHeight: .infinity)
+        .padding(16)
 
         NativeDialogFooter(
           leading: {
-            Button(model.L("改名与图标", "Appearance")) {
+            Button(model.L("名称与图标", "Name & Icon")) {
               showAppearanceSheet = true
             }
             .buttonStyle(NativeRowActionButtonStyle(subtle: true))
 
-            Button(model.L("宿主机 MCP", "Host MCP")) {
-              closePanel()
-              model.openHostMCP(.overview, workspacePath: ws.path)
-            }
-            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-
-            Button(model.L("更多设置…", "Settings…")) {
+            Button(model.L("项目设置…", "Settings…")) {
               closePanel()
               model.openProjectSettings(.runtime, workspacePath: ws.path)
             }
@@ -200,334 +161,215 @@
               closePanel()
             } label: {
               Text(model.L("移出列表", "Remove"))
-                .font(.system(size: 12, weight: .medium))
+                .font(.ui(.callout, .medium))
                 .foregroundStyle(NativePalette.danger)
                 .padding(.horizontal, 8)
                 .frame(height: NativeMetrics.controlHeight)
             }
             .buttonStyle(.plain)
             .focusEffectDisabled()
-
-            Button(model.L("完成", "Done")) {
-              closePanel()
-            }
-            .buttonStyle(NativePrimaryButtonStyle())
-            .keyboardShortcut(.defaultAction)
+            .help(model.L("文件不会被删除", "Your files are kept"))
           }
         )
       }
     }
 
-    private func configTabContent(ws: WorkspaceSummary, proj: ProjectSettingsResponse?) -> some View {
+    private func runtimeSection(ws: WorkspaceSummary, proj: ProjectSettingsResponse?) -> some View {
       let agentId = resolvedAgentId(for: ws, proj: proj)
       let profileName = resolvedProfileName(for: ws, proj: proj)
       let fullImage = resolvedImageName(for: ws, proj: proj)
       let flowCount = workspaceFlowCount(for: ws)
 
-      return VStack(alignment: .leading, spacing: 14) {
-        NativeSection(model.L("运行配置", "Runtime")) {
-          dialogKVRow(model.L("默认 AI", "Default AI")) {
-            NativeMenuButton(
-              compact: true,
-              borderlessAtRest: true,
-              dialogTitle: model.L("选择默认 AI", "Select Default AI"),
-              entries: { buildAgentMenuEntries(for: ws, currentAgentId: agentId) }
-            ) {
-              HStack(spacing: 5) {
-                AgentBrandBadge(agentId: agentId, size: 16)
-                Text(shortAgentLabel(for: agentId))
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(NativePalette.textPrimary)
-                  .lineLimit(1)
-                PhosphorIcon(.caretDown, size: 9)
-                  .foregroundStyle(NativePalette.textTertiary)
-              }
-            }
-          }
-
-          Divider()
-
-          dialogKVRow(model.L("绑定账号", "Account")) {
-            NativeMenuButton(
-              compact: true,
-              borderlessAtRest: true,
-              dialogTitle: model.L("选择绑定账号", "Select Account"),
-              entries: {
-                buildProfileMenuEntries(
-                  for: ws,
-                  currentProfile: profileName,
-                  agentId: agentId
-                )
-              }
-            ) {
-              HStack(spacing: 4) {
-                Text(profileName)
-                  .font(.system(size: 12, weight: .medium))
-                  .foregroundStyle(NativePalette.textPrimary)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                PhosphorIcon(.caretDown, size: 9)
-                  .foregroundStyle(NativePalette.textTertiary)
-              }
-            }
-          }
-
-          Divider()
-
-          dialogKVRow(model.L("容器镜像", "Image")) {
-            Text(compactImageLabel(fullImage))
-              .font(.system(size: 12, weight: .medium))
-              .monospacedDigit()
-              .foregroundStyle(NativePalette.textSecondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-              .help(fullImage)
-          }
-
-          Divider()
-
-          dialogKVRow(model.L("宿主机 MCP", "Host MCP")) {
-            dialogLinkButton(hostBridgeSummary(for: proj)) {
-              closePanel()
-              model.openHostMCP(.overview, workspacePath: ws.path)
+      return NativeSection {
+        dialogKVRow(model.L("默认 AI", "Default AI")) {
+          NativeMenuButton(
+            compact: true,
+            borderlessAtRest: true,
+            bleed: .trailing,
+            dialogTitle: model.L("默认 AI", "Default AI"),
+            entries: { buildAgentMenuEntries(for: ws, currentAgentId: agentId) }
+          ) {
+            NativeSelectorLabel(shortAgentLabel(for: agentId)) {
+              AgentBrandBadge(agentId: agentId, size: 16)
             }
           }
         }
 
-        NativeSection(model.L("活动与目录", "Activity & Location")) {
-          dialogKVRow(model.L("实时连接", "Live Traffic")) {
-            dialogLinkButton(
-              flowCount > 0 ? model.L("\(flowCount) 条 · 查看", "\(flowCount) · View") : model.L("查看流量", "View"),
-              accent: flowCount > 0
-            ) {
-              closePanel()
-              openLiveTraffic(for: ws, profileName: profileName)
+        NativeDivider()
+
+        dialogKVRow(model.L("账号", "Account")) {
+          NativeMenuButton(
+            compact: true,
+            borderlessAtRest: true,
+            bleed: .trailing,
+            dialogTitle: model.L("账号", "Account"),
+            entries: {
+              buildProfileMenuEntries(
+                for: ws,
+                currentProfile: profileName,
+                agentId: agentId
+              )
             }
-          }
-
-          Divider()
-
-          dialogKVRow(model.L("用量记录", "Usage")) {
-            dialogLinkButton(model.L("查看统计", "View Usage")) {
-              closePanel()
-              model.monitorWorkspaceFilter = ws.path
-              model.openMonitor(.usage)
-              model.refreshMonitor()
-            }
-          }
-
-          Divider()
-
-          dialogKVRow(model.L("本地文件夹", "Folder")) {
-            dialogLinkButton(model.L("在访达打开", "Open in Finder")) {
-              model.revealPath(ws.path)
-            }
+          ) {
+            NativeSelectorLabel(profileName)
           }
         }
-      }
-    }
 
-    private func filesTabContent(ws: WorkspaceSummary, mounts: [String]) -> some View {
-      VStack(alignment: .leading, spacing: 14) {
-        NativeSection(
-          model.L("额外挂载目录", "Extra Mounted Folders"),
-          headerTrailing: {
-            Button {
-              Task { await addMountFolder(workspacePath: ws.path) }
-            } label: {
-              HStack(spacing: 4) {
-                PhosphorIcon(.plus, size: 11.5)
-                Text(model.L("添加目录", "Add Folder"))
-              }
-            }
-            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-          }
+        NativeDivider()
+
+        dialogKVRow(model.L("镜像", "Image")) {
+          Text(compactImageLabel(fullImage))
+            .font(.ui(.body))
+            .monospacedDigit()
+            .foregroundStyle(NativePalette.textSecondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(fullImage)
+        }
+
+        NativeDivider()
+
+        DialogLinkRow(title: model.L("宿主机 MCP", "Host MCP"), value: hostBridgeSummary(for: proj)) {
+          closePanel()
+          model.openHostMCP(.overview, workspacePath: ws.path)
+        }
+
+        NativeDivider()
+
+        DialogLinkRow(
+          title: model.L("流量", "Traffic"),
+          value: flowCount > 0
+            ? model.L("\(flowCount) 个连接", flowCount == 1 ? "1 connection" : "\(flowCount) connections")
+            : ""
         ) {
-          if mounts.isEmpty {
-            NativeEmptyCardRow(text: model.L("仅访问当前项目目录，尚未挂载额外文件夹", "No extra folders mounted"))
-          } else {
-            ForEach(Array(mounts.enumerated()), id: \.element) { idx, mount in
-              if idx > 0 {
-                Divider()
-              }
-              HStack(spacing: 8) {
-                Text(model.shortenPath(mount))
-                  .font(.system(size: 11.5, design: .monospaced))
-                  .foregroundStyle(NativePalette.textPrimary)
-                  .lineLimit(1)
-                  .truncationMode(.middle)
-                  .help(mount)
-
-                Spacer(minLength: 6)
-
-                Button {
-                  removeMount(mount, workspacePath: ws.path)
-                } label: {
-                  Text(model.L("移除", "Remove"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(NativePalette.danger)
-                    .padding(.horizontal, 6)
-                    .frame(height: 22)
-                }
-                .buttonStyle(.plain)
-                .focusEffectDisabled()
-              }
-              .padding(.horizontal, NativeMetrics.rowPadH)
-              .frame(minHeight: 38)
-            }
-          }
+          closePanel()
+          openLiveTraffic(for: ws, profileName: profileName)
         }
 
-        NativeSection(model.L("高级路径", "Advanced")) {
-          dialogKVRow(model.L("隐藏路径与环境变量", "Hidden Paths & Env")) {
-            dialogLinkButton(model.L("前往配置", "Configure")) {
-              closePanel()
-              model.openProjectSettings(.files, workspacePath: ws.path)
-            }
-          }
+        NativeDivider()
+
+        DialogLinkRow(title: model.L("用量", "Usage")) {
+          closePanel()
+          model.monitorWorkspaceFilter = ws.path
+          model.openMonitor(.usage)
+          model.refreshMonitor()
+        }
+
+        NativeDivider()
+
+        DialogLinkRow(title: model.L("在访达中显示", "Reveal in Finder")) {
+          model.revealPath(ws.path)
         }
       }
     }
 
-    private func jsonTabContent(ws: WorkspaceSummary, proj: ProjectSettingsResponse?) -> some View {
-      let rawJSON = proj?.rawJSON ?? "{}"
-
-      return NativeSection(
-        model.L("配置文件", "Configuration"),
+    private func mountsSection(ws: WorkspaceSummary, mounts: [String]) -> some View {
+      NativeSection(
+        model.L("挂载目录", "Mounted Folders"),
         headerTrailing: {
-          HStack(spacing: 6) {
-            Button {
-              model.copyText(rawJSON, toastMessage: model.L("已复制 JSON", "Copied JSON"))
-            } label: {
-              HStack(spacing: 4) {
-                PhosphorIcon(.copy, size: 11.5)
-                Text(model.L("复制", "Copy"))
-              }
-            }
-            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
-
-            Button(model.L("编辑", "Edit")) {
-              closePanel()
-              model.openProjectSettings(.json, workspacePath: ws.path)
-            }
-            .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+          Button {
+            Task { await addMountFolder(workspacePath: ws.path) }
+          } label: {
+            NativeButtonLabel(model.L("添加", "Add"), symbol: .plus)
           }
+          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
         }
       ) {
-        ScrollView(.horizontal) {
-          Text(rawJSON)
-            .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(NativePalette.textPrimary)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+        if mounts.isEmpty {
+          NativeEmptyCardRow(text: model.L("没有额外目录", "No extra folders"))
+        } else {
+          mountRows(ws: ws, mounts: mounts)
         }
-        .background(NativePalette.surfaceCode)
       }
+    }
+
+    @ViewBuilder
+    private func mountRows(ws: WorkspaceSummary, mounts: [String]) -> some View {
+      let rowHeight: CGFloat = 38
+      let visibleRows = min(mounts.count, 5)
+      ScrollView(.vertical) {
+        VStack(spacing: 0) {
+          ForEach(Array(mounts.enumerated()), id: \.element) { idx, mount in
+            if idx > 0 {
+              NativeDivider()
+            }
+            HStack(spacing: 8) {
+              Text(model.shortenPath(mount))
+                .font(.ui(.callout, mono: true))
+                .foregroundStyle(NativePalette.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(mount)
+
+              Spacer(minLength: 6)
+
+              Button {
+                removeMount(mount, workspacePath: ws.path)
+              } label: {
+                Text(model.L("移除", "Remove"))
+                  .font(.ui(.subheadline, .medium))
+                  .foregroundStyle(NativePalette.danger)
+                  .padding(.horizontal, 6)
+                  .frame(height: 22)
+              }
+              .buttonStyle(.plain)
+              .focusEffectDisabled()
+            }
+            .padding(.horizontal, NativeMetrics.rowPadH)
+            .frame(height: rowHeight)
+          }
+        }
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: CGFloat(visibleRows) * (rowHeight + 1))
     }
 
     // MARK: - Overview Mode
 
     private var overviewInspector: some View {
       let proxyActive = (model.proxyStatus?.enabled == true) && !(model.proxyStatus?.nodes.isEmpty ?? true)
-      let exitSummary = overviewExitSummary
-      let latencyText = overviewLatencyText
       let sandboxSummary = overviewSandboxSummary
       let activeFlows = model.liveFlowSnapshot.activeCount
       let usageSummary = overviewUsageSummary
 
       return VStack(spacing: 0) {
         NativeDialogHeader(
-          model.L("运行概览", "Overview"),
-          subtitle: model.L("防封网络与沙箱状态", "Shield & sandbox status"),
+          model.L("概览", "Overview"),
           onClose: { closePanel() }
         )
 
-        VStack(alignment: .leading, spacing: 14) {
-          NativeSection(
-            model.L("防封网络", "Shield Network"),
-            headerTrailing: {
-              dialogSubtleSectionLink(model.L("管理", "Manage")) {
-                closePanel()
-                model.route = .proxy
-              }
-            }
+        NativeSection {
+          DialogLinkRow(
+            title: model.L("防封网络", "Network Shield"),
+            value: proxyActive ? overviewShieldSummary : model.L("未开启", "Off")
           ) {
-            dialogKVRow(model.L("状态", "Status")) {
-              HStack(spacing: 6) {
-                if proxyActive {
-                  Circle()
-                    .fill(NativePalette.success)
-                    .frame(width: 6, height: 6)
-                } else {
-                  Circle()
-                    .strokeBorder(NativePalette.textTertiary, lineWidth: 1.25)
-                    .frame(width: 6, height: 6)
-                }
-                Text(proxyActive ? model.L("保护中", "Active") : model.L("未开启", "Off"))
-                  .font(.system(size: 12.5, weight: .medium))
-                  .foregroundStyle(NativePalette.textPrimary)
-              }
-            }
-
-            Divider()
-
-            dialogKVRow(model.L("出口", "Exit")) {
-              Text(exitSummary)
-                .font(.system(size: 12.5, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(exitSummary == "—" ? NativePalette.textTertiary : NativePalette.textPrimary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            }
-
-            Divider()
-
-            dialogKVRow(model.L("延迟", "Latency")) {
-              Text(latencyText)
-                .font(.system(size: 12.5, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(latencyText == "—" ? NativePalette.textTertiary : NativePalette.textPrimary)
-            }
+            closePanel()
+            model.route = .proxy
           }
 
-          NativeSection(model.L("运行与用量", "Runtime & Usage")) {
-            dialogKVRow(model.L("运行沙箱", "Sandboxes")) {
-              dialogLinkButton(sandboxSummary) {
-                closePanel()
-                model.route = .sandboxes
-              }
-            }
+          NativeDivider()
 
-            Divider()
+          DialogLinkRow(title: model.L("沙箱", "Sandboxes"), value: sandboxSummary) {
+            closePanel()
+            model.route = .sandboxes
+          }
 
-            dialogKVRow(model.L("活跃连接", "Active Flows")) {
-              dialogLinkButton("\(activeFlows)", accent: activeFlows > 0) {
-                closePanel()
-                model.openRouting(.live)
-              }
-            }
+          NativeDivider()
 
-            Divider()
+          DialogLinkRow(title: model.L("连接", "Connections"), value: "\(activeFlows)") {
+            closePanel()
+            model.openRouting(.live)
+          }
 
-            dialogKVRow(model.L("近 24 小时用量", "24h Usage")) {
-              dialogLinkButton(usageSummary, muted: usageSummary == "—") {
-                closePanel()
-                model.openMonitor(.usage)
-                model.refreshMonitor()
-              }
-            }
+          NativeDivider()
+
+          DialogLinkRow(title: model.L("近 24 小时", "Last 24 hours"), value: usageSummary) {
+            closePanel()
+            model.openMonitor(.usage)
+            model.refreshMonitor()
           }
         }
         .padding(16)
-
-        NativeDialogFooter {
-          Button(model.L("完成", "Done")) {
-            closePanel()
-          }
-          .buttonStyle(NativePrimaryButtonStyle())
-          .keyboardShortcut(.defaultAction)
-        }
       }
     }
 
@@ -537,79 +379,28 @@
       _ key: String,
       @ViewBuilder value: () -> Value
     ) -> some View {
-      HStack(alignment: .center, spacing: 10) {
+      HStack(alignment: .center, spacing: 8) {
         Text(key)
-          .font(.system(size: 12.5, weight: .medium))
+          .font(.ui(.body, .medium))
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(1)
         Spacer(minLength: 8)
         value()
       }
       .padding(.horizontal, NativeMetrics.rowPadH)
-      .frame(minHeight: 37)
-    }
-
-    private func dialogLinkButton(
-      _ label: String,
-      accent: Bool = false,
-      muted: Bool = false,
-      action: @escaping () -> Void
-    ) -> some View {
-      Button(action: action) {
-        HStack(spacing: 4) {
-          Text(label)
-            .font(.system(size: 12.5, weight: .medium))
-            .monospacedDigit()
-            .foregroundStyle(
-              accent
-                ? NativePalette.accent
-                : (muted ? NativePalette.textTertiary : NativePalette.textPrimary)
-            )
-            .lineLimit(1)
-          PhosphorIcon(.caretRight, size: 10)
-            .foregroundStyle(NativePalette.textTertiary)
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .focusEffectDisabled()
-    }
-
-    private func dialogSubtleSectionLink(
-      _ label: String,
-      action: @escaping () -> Void
-    ) -> some View {
-      Button(action: action) {
-        HStack(spacing: 3) {
-          Text(label)
-            .font(.system(size: 11.5, weight: .regular))
-            .foregroundStyle(NativePalette.textSecondary)
-            .lineLimit(1)
-          PhosphorIcon(.caretRight, size: 9.5)
-            .foregroundStyle(NativePalette.textTertiary)
-        }
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .focusEffectDisabled()
+      .frame(minHeight: 36)
     }
 
     @ViewBuilder
     private func workspaceStatusDot(for ws: WorkspaceSummary) -> some View {
       if model.staleProfileChangedVM(forWorkspacePath: ws.path) != nil {
-        Circle()
-          .fill(NativePalette.warning)
-          .frame(width: 6, height: 6)
+        NativeStatusDot(color: NativePalette.warning)
       } else if !model.runningVMs(forWorkspacePath: ws.path).isEmpty
         || model.runningWorkspaceSet.contains(ws.path)
       {
-        Circle()
-          .fill(NativePalette.success)
-          .frame(width: 6, height: 6)
+        NativeStatusDot(color: NativePalette.success)
       } else {
-        Circle()
-          .strokeBorder(NativePalette.textTertiary, lineWidth: 1.25)
-          .frame(width: 6, height: 6)
+        NativeStatusDot(color: NativePalette.iconMuted, isHollow: true)
       }
     }
 
@@ -681,20 +472,13 @@
 
     private func hostBridgeSummary(for proj: ProjectSettingsResponse?) -> String {
       let agent = proj?.settings.agent
-      let mcp = agent?.hostMCP ?? HostMCPSettings()
-      if mcp.effectiveEnabled {
-        let packCount = mcp.effectivePacks.count
-        let cmdCount = mcp.effectiveAllowRunCommand ? mcp.effectiveAllowedCommands.count : 0
-        return model.L(
-          "已开 · \(packCount) 能力 / \(cmdCount) 命令",
-          "On · \(packCount) packs / \(cmdCount) cmds"
-        )
+      if (agent?.hostMCP ?? HostMCPSettings()).effectiveEnabled {
+        return model.L("已开", "On")
       }
       let binaries = agent?.hostBinaries ?? []
-      if !binaries.isEmpty {
-        return model.L("遗留直连 (\(binaries.count))", "Legacy (\(binaries.count))")
-      }
-      return model.L("已关闭", "Off")
+      return binaries.isEmpty
+        ? model.L("已关", "Off")
+        : model.L("旧版 (\(binaries.count))", "Legacy (\(binaries.count))")
     }
 
     private func workspaceFlowCount(for ws: WorkspaceSummary) -> Int {
@@ -771,7 +555,7 @@
       list.append(.divider)
       list.append(
         .item(
-          model.L("＋ 新建独立账号并绑定…", "+ New Isolated Account…"),
+          model.L("新建账号…", "New Account…"),
           systemImage: "plus.circle"
         ) {
           model.openAccountWizard(
@@ -803,7 +587,7 @@
       model.saveProjectSettings(
         settings,
         workspacePath: workspacePath,
-        toastMessage: model.L("已移除挂载目录", "Removed mounted folder")
+        toastMessage: model.L("已移除", "Folder removed")
       )
     }
 
@@ -869,13 +653,13 @@
       return model.L("已连接", "Connected")
     }
 
-    private var overviewLatencyText: String {
+    private var overviewShieldSummary: String {
       guard let test = model.proxyTestResult, test.ok,
         let ms = test.apiLatencyMs ?? test.httpLatencyMs ?? test.dnsLatencyMs
       else {
-        return "—"
+        return overviewExitSummary
       }
-      return "\(ms) ms"
+      return "\(overviewExitSummary) · \(ms) ms"
     }
 
     private var overviewSandboxSummary: String {
@@ -902,7 +686,7 @@
         return String(format: "%.1fM", Double(count) / 1_000_000.0)
       }
       if count >= 1_000 {
-        return String(format: "%.1fk", Double(count) / 1_000.0)
+        return String(format: "%.1fK", Double(count) / 1_000.0)
       }
       return "\(count)"
     }
@@ -912,6 +696,40 @@
         return "<$0.01"
       }
       return String(format: "$%.2f", usd)
+    }
+  }
+
+  /// A row that leads somewhere else: the whole row is the button.
+  private struct DialogLinkRow: View {
+    let title: String
+    var value = ""
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+      Button(action: action) {
+        HStack(spacing: 8) {
+          Text(title)
+            .font(.ui(.body, .medium))
+            .foregroundStyle(NativePalette.textPrimary)
+          Spacer(minLength: 8)
+          Text(value)
+            .font(.ui(.body).monospacedDigit())
+            .foregroundStyle(NativePalette.textSecondary)
+            .truncationMode(.middle)
+          PhosphorIcon(.caretRight, size: .xs)
+            .foregroundStyle(NativePalette.iconMuted)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, NativeMetrics.rowPadH)
+        .frame(minHeight: 36)
+        .background(hovered ? NativePalette.surfaceSubtle : Color.clear)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .focusEffectDisabled()
+      .animation(NativeMotion.hover, value: hovered)
+      .onHover { hovered = $0 }
     }
   }
 #endif

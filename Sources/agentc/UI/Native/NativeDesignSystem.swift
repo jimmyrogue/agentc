@@ -20,69 +20,82 @@
       })
     }
 
-    static let sidebar = dynamic(light: 0xF2F2F3, dark: 0x1F1F22)
-    static let canvas = dynamic(light: 0xFAFAFA, dark: 0x252528)
-    static let surface = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
-    static let onboardingArtSurface = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
-    static let surfaceSubtle = dynamic(light: 0xF3F3F4, dark: 0x35353A)
-    static let surfaceHover = dynamic(light: 0xEBEBEC, dark: 0x3D3D43)
-    static let surfaceCode = dynamic(light: 0xF5F5F6, dark: 0x212124)
-    static let sidebarSelection = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
-    static let sidebarHover = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.04, darkAlpha: 0.055)
+    // MARK: Surfaces (neutrals tinted with the accent's blue, darkest to lightest in dark mode)
 
-    static let border = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.085, darkAlpha: 0.095)
-    static let borderStrong = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.165, darkAlpha: 0.18)
-    static let track = dynamic(light: 0x18181A, dark: 0xFFFFFF, lightAlpha: 0.075, darkAlpha: 0.10)
+    static let sidebar = dynamic(light: 0xEEF1F7, dark: 0x151820)
+    static let canvas = dynamic(light: 0xF7F9FD, dark: 0x181B23)
+    static let surface = dynamic(light: 0xFFFFFF, dark: 0x20242E)
+    static let surfaceSubtle = dynamic(light: 0xEEF1F7, dark: 0x292E3A)
+    static let surfaceHover = dynamic(light: 0xE4E9F2, dark: 0x313745)
+    static let surfaceCode = dynamic(light: 0xF3F6FB, dark: 0x181B23)
+    static let sidebarSelection = dynamic(light: 0xFFFFFF, dark: 0x292E3A)
+    static let sidebarHover = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.05, darkAlpha: 0.06)
 
-    static let textPrimary = dynamic(light: 0x18181A, dark: 0xF2F2F4)
-    static let textSecondary = dynamic(light: 0x626268, dark: 0xA6A6AE)
-    static let textTertiary = dynamic(light: 0x92929A, dark: 0x787882)
+    static let border = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.10, darkAlpha: 0.10)
+    static let borderStrong = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.19, darkAlpha: 0.19)
+    static let track = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.08, darkAlpha: 0.11)
 
-    static let primaryBg = dynamic(light: 0x1C1C1E, dark: 0xF2F2F4)
-    static let primaryFg = dynamic(light: 0xFFFFFF, dark: 0x1C1C1E)
-    static let monogramBg = dynamic(light: 0x1C1C1E, dark: 0x2C2C30)
-    static let monogramFg = dynamic(light: 0xFFFFFF, dark: 0xF2F2F4)
+    // MARK: Text (each at least 4.5:1 on every surface above, in both appearances)
 
-    static let enji = dynamic(light: 0x8C2D2B, dark: 0xD87773)
-    static let accent = dynamic(light: 0x3563C7, dark: 0x6EA0F7)
-    static let accentSubtle = dynamic(light: 0x3563C7, dark: 0x6EA0F7, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let textPrimary = dynamic(light: 0x1A1F2B, dark: 0xECEEF3)
+    static let textSecondary = dynamic(light: 0x525866, dark: 0xB0B6C3)
+    static let textTertiary = dynamic(light: 0x626877, dark: 0x9BA1AF)
+    /// Carets, separators and other decoration. At least 3:1; never use it for words.
+    static let iconMuted = dynamic(light: 0x7C8394, dark: 0x7F8698)
 
-    static let success = dynamic(light: 0x1E7A50, dark: 0x4CC38A)
-    static let successSubtle = dynamic(light: 0x1E7A50, dark: 0x4CC38A, lightAlpha: 0.10, darkAlpha: 0.14)
-    static let warning = dynamic(light: 0xB56914, dark: 0xE6AD55)
-    static let warningSubtle = dynamic(light: 0xB56914, dark: 0xE6AD55, lightAlpha: 0.10, darkAlpha: 0.14)
-    static let danger = dynamic(light: 0xC23A34, dark: 0xEE7B75)
-    static let dangerSubtle = dynamic(light: 0xC23A34, dark: 0xEE7B75, lightAlpha: 0.10, darkAlpha: 0.14)
-    static let info = dynamic(light: 0x0E7490, dark: 0x38BDF8)
-    static let seriesTokens = dynamic(light: 0xC25E0C, dark: 0xFB923C)
-    static let seriesSkills = dynamic(light: 0x6D28D9, dark: 0xA78BFA)
+    // MARK: Accent (the only interactive colour)
 
+    static let accent = dynamic(light: 0x3A5BC7, dark: 0x9EB1FF)
+    static let accentSubtle = dynamic(light: 0x3E63DD, dark: 0x9EB1FF, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let accentBorder = dynamic(light: 0x3E63DD, dark: 0x9EB1FF, lightAlpha: 0.34, darkAlpha: 0.36)
+    static let accentSolid = dynamic(light: 0x3E63DD, dark: 0x3E63DD)
+    static let accentSolidHover = dynamic(light: 0x3358D4, dark: 0x3358D4)
+    static let onAccent = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
+
+    // MARK: Status (reserved for state, always next to an icon or a word)
+
+    static let success = dynamic(light: 0x1B7148, dark: 0x3DD68C)
+    static let successSubtle = dynamic(light: 0x1B7148, dark: 0x3DD68C, lightAlpha: 0.10, darkAlpha: 0.13)
+    static let warning = dynamic(light: 0x915100, dark: 0xF0B84B)
+    static let warningSubtle = dynamic(light: 0x915100, dark: 0xF0B84B, lightAlpha: 0.10, darkAlpha: 0.13)
+    static let danger = dynamic(light: 0xBF2A2F, dark: 0xFF9592)
+    static let dangerSubtle = dynamic(light: 0xBF2A2F, dark: 0xFF9592, lightAlpha: 0.10, darkAlpha: 0.13)
+    static let info = dynamic(light: 0x0D6C84, dark: 0x4CCCE6)
+
+    // MARK: Charts (marks only; the three hues stay apart under colour-vision deficiency)
+
+    static let chartPrimary = dynamic(light: 0x3E63DD, dark: 0x5F7BEE)
+    static let chartSecondary = dynamic(light: 0x0A95A8, dark: 0x1FAAB0)
+    static let chartTertiary = dynamic(light: 0xCC5A0A, dark: 0xDD6F22)
+
+    // MARK: Brand marks
+
+    static let monogramBg = dynamic(light: 0x1A1F2B, dark: 0x292E3A)
+    static let monogramFg = dynamic(light: 0xFFFFFF, dark: 0xECEEF3)
     static let agentClaude = dynamic(light: 0xD46B48, dark: 0xE68565)
     static let agentCodex = dynamic(light: 0x158A6C, dark: 0x36C9A8)
     static let agentCopilot = dynamic(light: 0x5E63DF, dark: 0x898EF2)
     static let agentAntigravity = dynamic(light: 0x2F74E6, dark: 0x64A0F8)
 
-    static let tileActiveFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
-    static let tileActiveBorder = dynamic(light: 0x1E7A50, dark: 0x4CC38A, lightAlpha: 0.34, darkAlpha: 0.36)
-    static let tileStaleFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
-    static let tileStaleBorder = dynamic(light: 0xB56914, dark: 0xE6AD55, lightAlpha: 0.38, darkAlpha: 0.38)
-    static let shieldProtectedFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
-    static let shieldProtectedBorder = dynamic(light: 0x1E7A50, dark: 0x4CC38A, lightAlpha: 0.30, darkAlpha: 0.34)
-    static let shieldWarningFill = dynamic(light: 0xFFFFFF, dark: 0x2C2C30)
-    static let shieldWarningBorder = dynamic(light: 0xB56914, dark: 0xE6AD55, lightAlpha: 0.34, darkAlpha: 0.36)
-
     static let workspaceColorTokens: [(id: String, color: Color)] = [
       ("gray", textSecondary),
       ("blue", dynamic(light: 0x2563EB, dark: 0x60A5FA)),
       ("indigo", accent),
-      ("purple", seriesSkills),
+      ("purple", dynamic(light: 0x6550B9, dark: 0xBAA7FF)),
       ("pink", dynamic(light: 0xDB2777, dark: 0xF472B6)),
       ("red", danger),
-      ("orange", seriesTokens),
+      ("orange", dynamic(light: 0xC25E0C, dark: 0xFB923C)),
       ("yellow", warning),
       ("green", success),
       ("teal", info),
     ]
+
+    /// Remaining quota reads the same everywhere: plenty, running low (35% or less), nearly out.
+    static func quotaTint(remainingPercent: Double) -> Color {
+      if remainingPercent > 35 { return success }
+      if remainingPercent >= 20 { return warning }
+      return danger
+    }
 
     static func workspaceTint(for token: String?) -> Color? {
       guard let token, !token.isEmpty, token != "gray" else { return nil }
@@ -90,23 +103,67 @@
     }
   }
 
+  /// Text styles on the macOS type scale. 13pt is the default size and 10pt the smallest allowed.
+  enum NativeTextStyle: CGFloat, CaseIterable, Sendable {
+    /// Headline numbers.
+    case metric = 22
+    /// Popover totals and other secondary headline numbers.
+    case title = 17
+    /// Window, dialog and card titles.
+    case heading = 15
+    /// Controls, row titles and running text.
+    case body = 13
+    /// Row subtitles, tabs and supporting text.
+    case callout = 12
+    /// Column headers, badges and metadata.
+    case subheadline = 11
+    /// Axis labels, counters and other dense annotations.
+    case footnote = 10
+  }
+
+  extension Font {
+    /// The only way native views pick a font size. Set `mono` for paths, commands and identifiers;
+    /// for numbers that change or line up in columns use `.monospacedDigit()` instead.
+    static func ui(
+      _ style: NativeTextStyle,
+      _ weight: Font.Weight = .regular,
+      mono: Bool = false
+    ) -> Font {
+      guard mono else { return .system(size: style.rawValue, weight: weight) }
+      // SF Mono looks a size larger than SF Pro next to body text.
+      let size = style == .body ? NativeTextStyle.callout.rawValue : style.rawValue
+      return .system(size: size, weight: weight, design: .monospaced)
+    }
+  }
+
   enum NativeMetrics {
+    /// Every gap and inset in the native UI comes from this scale.
+    static let spacingScale: [CGFloat] = [0, 1, 2, 4, 6, 8, 12, 16, 20, 24]
+
     static let pagePadding: CGFloat = 20
     static let pageMaxWidth: CGFloat = 1040
-    static let sectionSpacing: CGFloat = 14
+    static let sectionSpacing: CGFloat = 16
+    static let dialogPadding: CGFloat = 16
 
     static let badgeRadius: CGFloat = 4
-    static let controlRadius: CGFloat = 5
-    static let cardRadius: CGFloat = 7
-    static let stageRadius: CGFloat = 7
-    static let tileRadius: CGFloat = 7
+    static let controlRadius: CGFloat = 6
+    static let cardRadius: CGFloat = 10
+    static let stageRadius: CGFloat = 10
+    /// Rounded ends of thin bars: chart bars, quota tracks, legend swatches.
+    static let barRadius: CGFloat = 2
 
-    static let controlHeight: CGFloat = 26
-    static let controlHeightSmall: CGFloat = 26
-    static let rowPadH: CGFloat = 14
-    static let rowPadV: CGFloat = 10
+    static let controlHeight: CGFloat = 28
+    static let controlHeightSmall: CGFloat = 24
+    static let rowPadH: CGFloat = 16
+    static let rowPadV: CGFloat = 8
     static let controlWidth: CGFloat = 236
     static let controlWidthSmall: CGFloat = 148
+    /// Shared width for the controls in a settings form, so their left edges line up.
+    static let formFieldWidth: CGFloat = 320
+    /// How far a borderless control's content sits inside its hit area. Pull the control out by
+    /// this much to line its glyph or text up with the column edge.
+    static let menuContentInset: CGFloat = 8
+    static let iconButtonInset: CGFloat = 7
   }
 
   enum NativeMotion {
@@ -119,13 +176,17 @@
     static let tabIndicator = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.20)
     static let toast = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.24)
     static let reducedFade = Animation.easeOut(duration: 0.14)
+    /// One turn of a refresh icon after a click.
+    static let spin = Animation.timingCurve(0.23, 1, 0.32, 1, duration: 0.60)
+
+    /// `animation`, or a plain fade when Reduce Motion is on. Pair it with `.animation(_:value:)`
+    /// so a selection indicator moves without animating the page it switches.
+    static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
+      reduceMotion ? reducedFade : animation
+    }
 
     static func run(_ animation: Animation, reduceMotion: Bool, _ updates: () -> Void) {
-      if reduceMotion {
-        withAnimation(reducedFade, updates)
-      } else {
-        withAnimation(animation, updates)
-      }
+      withAnimation(resolved(animation, reduceMotion: reduceMotion), updates)
     }
 
     static func popTransition(reduceMotion: Bool, scale: CGFloat = 0.96) -> AnyTransition {
@@ -146,9 +207,69 @@
       if reduceMotion {
         return .opacity
       }
-      return .offset(y: 10).combined(with: .scale(scale: 0.96)).combined(with: .opacity)
+      return .offset(y: 12).combined(with: .scale(scale: 0.96)).combined(with: .opacity)
     }
   }
+
+  private struct NativeContentFadeIn: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isShown: Bool
+
+    init(startsHidden: Bool) {
+      _isShown = State(initialValue: !startsHidden)
+    }
+
+    func body(content: Content) -> some View {
+      content
+        .opacity(isShown || reduceMotion ? 1 : 0)
+        .onAppear {
+          guard !isShown else { return }
+          withAnimation(NativeMotion.contentSwap) { isShown = true }
+        }
+    }
+  }
+
+  private struct NativeContentSwap<Value: Hashable>: ViewModifier {
+    let value: Value
+    @State private var hasAppeared = false
+
+    func body(content: Content) -> some View {
+      content
+        .modifier(NativeContentFadeIn(startsHidden: hasAppeared))
+        .id(value)
+        .onAppear { hasAppeared = true }
+    }
+  }
+
+  extension View {
+    /// Swaps a page or tab: the old content leaves at once and the new content fades in, so the
+    /// two never overlap. The first content is drawn straight away, without a fade.
+    func nativeContentSwap<Value: Hashable>(_ value: Value) -> some View {
+      modifier(NativeContentSwap(value: value))
+    }
+
+    /// The one look for switches: accent when on, small, no visible label.
+    func nativeSwitchStyle() -> some View {
+      toggleStyle(.switch)
+        .controlSize(.small)
+        .tint(NativePalette.accentSolid)
+    }
+  }
+
+  /// Hairline in the border colour. The system `Divider` ignores the palette and turns
+  /// bright in dark mode. Follows the stack axis the same way `Divider` does.
+  struct NativeDivider: View {
+    var body: some View {
+      Divider()
+        .opacity(0)
+        // By default a colour overlay also fills any safe area it touches. Under the title bar
+        // that turned the hairline into a grey strip across the whole window top.
+        .overlay(NativePalette.border, ignoresSafeAreaEdges: [])
+    }
+  }
+
+  /// Separator for system menus, where only the system `Divider` is allowed.
+  typealias NativeMenuSeparator = Divider
 
   struct NativeScalePressButtonStyle: ButtonStyle {
     var scale: CGFloat = 0.97
@@ -179,16 +300,16 @@
 
     let isExpanded: Bool
     var style: Style = .vertical
-    var size: CGFloat = 10
-    var color: Color = NativePalette.textTertiary
+    var size: NativeIconSize = .xs
+    var color: Color = NativePalette.iconMuted
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var symbolName: String {
+    private var symbol: PhosphorSymbol {
       switch style {
       case .trailing:
-        return reduceMotion ? (isExpanded ? "chevron.down" : "chevron.right") : "chevron.right"
+        return reduceMotion && isExpanded ? .caretDown : .caretRight
       case .vertical:
-        return reduceMotion ? (isExpanded ? "chevron.up" : "chevron.down") : "chevron.down"
+        return reduceMotion && isExpanded ? .caretUp : .caretDown
       }
     }
 
@@ -203,8 +324,7 @@
     }
 
     var body: some View {
-      Image(systemName: symbolName)
-        .font(.system(size: size, weight: .semibold))
+      PhosphorIcon(symbol, size: size)
         .foregroundStyle(color)
         .rotationEffect(.degrees(rotationDegrees))
         .animation(reduceMotion ? nil : NativeMotion.disclosure, value: isExpanded)
@@ -232,74 +352,11 @@
     }
   }
 
-  enum NativeSidebarIconEffect: Equatable {
-    case none
-    case pulse
-    case variableColor
-  }
-
-  struct NativeSidebarIcon: View {
-    let systemName: String
-    var selectedSystemName: String? = nil
-    var isSelected: Bool = false
-    var tint: Color? = nil
-    var effect: NativeSidebarIconEffect = .none
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var transitionPulseTrigger = 0
-
-    private var activeSymbolName: String {
-      if isSelected, let selectedSystemName, !selectedSystemName.isEmpty {
-        return selectedSystemName
-      }
-      return systemName
-    }
-
-    private var resolvedForeground: Color {
-      if let tint { return tint }
-      return isSelected ? NativePalette.accent : NativePalette.textSecondary
-    }
-
-    var body: some View {
-      Image(systemName: activeSymbolName)
-        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-        .symbolRenderingMode(.hierarchical)
-        .foregroundStyle(resolvedForeground)
-        .frame(width: 16, height: 16)
-        .scaleEffect((isSelected && !reduceMotion) ? 1.05 : 1.0)
-        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-        .symbolEffect(.pulse.byLayer, options: .nonRepeating, value: transitionPulseTrigger)
-        .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isSelected)
-        .onChange(of: effect) { oldValue, newValue in
-          if !reduceMotion && oldValue == .none && newValue != .none {
-            transitionPulseTrigger &+= 1
-          }
-        }
-    }
-  }
-
-  struct NativeSidebarSectionHeader: View {
-    let title: String
-    var topPadding: CGFloat = 14
-
-    var body: some View {
-      Text(title)
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(NativePalette.textTertiary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.top, topPadding)
-        .padding(.bottom, 3)
-    }
-  }
 
   struct NativeSidebarRow<Trailing: View>: View {
     let title: String
-    let phosphorSymbol: PhosphorSymbol?
-    let systemName: String
-    let selectedSystemName: String?
+    let symbol: PhosphorSymbol
     let isSelected: Bool
-    let iconTint: Color?
-    let iconEffect: NativeSidebarIconEffect
     let selectionNamespace: Namespace.ID?
     let action: () -> Void
     @ViewBuilder let trailing: () -> Trailing
@@ -308,99 +365,56 @@
 
     init(
       title: String,
-      systemName: String,
-      selectedSystemName: String? = nil,
+      phosphor: PhosphorSymbol,
       isSelected: Bool,
-      iconTint: Color? = nil,
-      iconEffect: NativeSidebarIconEffect = .none,
       selectionNamespace: Namespace.ID? = nil,
       action: @escaping () -> Void,
       @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
     ) {
       self.title = title
-      self.phosphorSymbol = nil
-      self.systemName = systemName
-      self.selectedSystemName = selectedSystemName
+      self.symbol = phosphor
       self.isSelected = isSelected
-      self.iconTint = iconTint
-      self.iconEffect = iconEffect
       self.selectionNamespace = selectionNamespace
       self.action = action
       self.trailing = trailing
     }
 
-    init(
-      title: String,
-      phosphor: PhosphorSymbol,
-      isSelected: Bool,
-      iconTint: Color? = nil,
-      selectionNamespace: Namespace.ID? = nil,
-      action: @escaping () -> Void,
-      @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() }
-    ) {
-      self.title = title
-      self.phosphorSymbol = phosphor
-      self.systemName = ""
-      self.selectedSystemName = nil
-      self.isSelected = isSelected
-      self.iconTint = iconTint
-      self.iconEffect = .none
-      self.selectionNamespace = selectionNamespace
-      self.action = action
-      self.trailing = trailing
+    private var selectionPill: some View {
+      RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+        .fill(NativePalette.sidebarSelection)
+        .overlay(
+          RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+            .strokeBorder(NativePalette.border, lineWidth: 1)
+        )
     }
 
     var body: some View {
       Button(action: action) {
         HStack(spacing: 8) {
-          if let phosphorSymbol {
-            PhosphorIcon(phosphorSymbol, size: 15)
-              .foregroundStyle(iconTint ?? (isSelected ? NativePalette.textPrimary : NativePalette.textTertiary))
-              .frame(width: 16, height: 16)
-          } else {
-            NativeSidebarIcon(
-              systemName: systemName,
-              selectedSystemName: selectedSystemName,
-              isSelected: isSelected,
-              tint: iconTint,
-              effect: iconEffect
-            )
-          }
-          Text(title)
-            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+          PhosphorIcon(symbol, size: .lg)
+            .foregroundStyle(isSelected ? NativePalette.accent : NativePalette.textSecondary)
+          NativeStableWeightText(title, style: .body, isEmphasized: isSelected, restingWeight: .regular)
             .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
             .layoutPriority(1)
           Spacer(minLength: 4)
           trailing()
+            .font(.ui(.subheadline).monospacedDigit())
+            .foregroundStyle(isSelected ? NativePalette.textSecondary : NativePalette.textTertiary)
+            .lineLimit(1)
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 8)
         .frame(height: 30)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-          ZStack {
-            if isSelected {
-              if let ns = selectionNamespace, !reduceMotion {
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                  .fill(NativePalette.sidebarSelection)
-                  .overlay(
-                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                      .strokeBorder(NativePalette.border, lineWidth: 1)
-                  )
-                  .matchedGeometryEffect(id: "sidebarActivePill", in: ns)
-              } else {
-                RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                  .fill(NativePalette.sidebarSelection)
-                  .overlay(
-                    RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                      .strokeBorder(NativePalette.border, lineWidth: 1)
-                  )
-              }
-            } else if hovered {
-              RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-                .fill(NativePalette.sidebarHover)
+          if isSelected {
+            if let ns = selectionNamespace, !reduceMotion {
+              selectionPill.matchedGeometryEffect(id: "sidebarActivePill", in: ns)
+            } else {
+              selectionPill
             }
+          } else if hovered {
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
+              .fill(NativePalette.sidebarHover)
           }
         }
         .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
@@ -409,6 +423,41 @@
       .focusEffectDisabled()
       .animation(NativeMotion.hover, value: hovered)
       .onHover { hovered = $0 }
+    }
+  }
+
+  /// A label that turns semibold when selected but always takes the semibold width,
+  /// so its neighbours do not move when the selection changes.
+  struct NativeStableWeightText: View {
+    let text: String
+    let style: NativeTextStyle
+    let isEmphasized: Bool
+    let restingWeight: Font.Weight
+
+    init(
+      _ text: String,
+      style: NativeTextStyle,
+      isEmphasized: Bool,
+      restingWeight: Font.Weight = .medium
+    ) {
+      self.text = text
+      self.style = style
+      self.isEmphasized = isEmphasized
+      self.restingWeight = restingWeight
+    }
+
+    var body: some View {
+      Text(text)
+        .font(.ui(style, .semibold))
+        .hidden()
+        .accessibilityHidden(true)
+        .overlay(alignment: .leading) {
+          Text(text)
+            .font(.ui(style, isEmphasized ? .semibold : restingWeight))
+            .fixedSize()
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
     }
   }
 
@@ -592,52 +641,20 @@
       let compact: Bool
       @Environment(\.isEnabled) private var isEnabled
       @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-      var body: some View {
-        configuration.label
-          .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
-          .foregroundStyle(NativePalette.primaryFg)
-          .padding(.horizontal, compact ? 9 : 12)
-          .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
-          .background(
-            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-              .fill(NativePalette.primaryBg.opacity(configuration.isPressed ? 0.82 : 1.0))
-          )
-          .opacity(isEnabled ? 1.0 : 0.42)
-          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
-          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
-      }
-    }
-  }
-
-  struct NativeSuccessButtonStyle: ButtonStyle {
-    var compact: Bool = false
-
-    func makeBody(configuration: Configuration) -> some View {
-      BodyView(configuration: configuration, compact: compact)
-    }
-
-    private struct BodyView: View {
-      let configuration: Configuration
-      let compact: Bool
-      @Environment(\.isEnabled) private var isEnabled
-      @Environment(\.accessibilityReduceMotion) private var reduceMotion
       @State private var hovered = false
 
       var body: some View {
         configuration.label
-          .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
-          .foregroundStyle(NativePalette.onboardingArtSurface)
-          .padding(.horizontal, compact ? 9 : 12)
+          .font(.ui(compact ? .callout : .body, .medium))
+          .foregroundStyle(NativePalette.onAccent)
+          .padding(.horizontal, compact ? 8 : 12)
           .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .fill(
-                NativePalette.success.opacity(
-                  configuration.isPressed
-                    ? 0.82
-                    : ((hovered && isEnabled) ? 0.91 : 1.0)
-                )
+                (hovered || configuration.isPressed) && isEnabled
+                  ? NativePalette.accentSolidHover
+                  : NativePalette.accentSolid
               )
           )
           .opacity(isEnabled ? 1.0 : 0.42)
@@ -649,79 +666,21 @@
     }
   }
 
-  struct NativeWarningButtonStyle: ButtonStyle {
-    var compact: Bool = false
+  /// Icon and title for a button. Use it instead of `Label`, which draws SF Symbols and picks its own gap.
+  struct NativeButtonLabel: View {
+    let title: String
+    let symbol: PhosphorSymbol
 
-    func makeBody(configuration: Configuration) -> some View {
-      BodyView(configuration: configuration, compact: compact)
+    init(_ title: String, symbol: PhosphorSymbol) {
+      self.title = title
+      self.symbol = symbol
     }
 
-    private struct BodyView: View {
-      let configuration: Configuration
-      let compact: Bool
-      @Environment(\.isEnabled) private var isEnabled
-      @Environment(\.accessibilityReduceMotion) private var reduceMotion
-      @State private var hovered = false
-
-      var body: some View {
-        configuration.label
-          .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
-          .foregroundStyle(NativePalette.onboardingArtSurface)
-          .padding(.horizontal, compact ? 9 : 12)
-          .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
-          .background(
-            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
-              .fill(
-                NativePalette.warning.opacity(
-                  configuration.isPressed
-                    ? 0.82
-                    : ((hovered && isEnabled) ? 0.91 : 1.0)
-                )
-              )
-          )
-          .opacity(isEnabled ? 1.0 : 0.42)
-          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.97 : 1.0)
-          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
-          .animation(NativeMotion.hover, value: hovered)
-          .onHover { hovered = $0 }
-      }
-    }
-  }
-
-  struct NativeOnboardingPillButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-      BodyView(configuration: configuration)
-    }
-
-    private struct BodyView: View {
-      let configuration: Configuration
-      @Environment(\.isEnabled) private var isEnabled
-      @Environment(\.accessibilityReduceMotion) private var reduceMotion
-      @State private var hovered = false
-
-      var body: some View {
-        configuration.label
-          .font(.system(size: 13.5, weight: .semibold))
-          .foregroundStyle(NativePalette.primaryFg)
-          .padding(.horizontal, 18)
-          .frame(maxWidth: .infinity)
-          .frame(height: 40)
-          .background(
-            Capsule()
-              .fill(
-                NativePalette.primaryBg.opacity(
-                  configuration.isPressed
-                    ? 0.84
-                    : ((hovered && isEnabled) ? 0.92 : 1.0)
-                )
-              )
-          )
-          .contentShape(Capsule())
-          .opacity(isEnabled ? 1.0 : 0.44)
-          .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.98 : 1.0)
-          .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
-          .animation(NativeMotion.hover, value: hovered)
-          .onHover { hovered = $0 }
+    var body: some View {
+      HStack(spacing: 6) {
+        PhosphorIcon(symbol, size: .sm)
+        Text(title)
+          .lineLimit(1)
       }
     }
   }
@@ -742,10 +701,10 @@
 
       var body: some View {
         configuration.label
-          .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
+          .font(.ui(compact ? .callout : .body, .medium))
           .foregroundStyle(NativePalette.textPrimary)
           .opacity(isEnabled ? 1.0 : 0.48)
-          .padding(.horizontal, compact ? 9 : 11)
+          .padding(.horizontal, compact ? 8 : 12)
           .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
@@ -788,9 +747,9 @@
 
       var body: some View {
         configuration.label
-          .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
+          .font(.ui(compact ? .callout : .body, .medium))
           .foregroundStyle(NativePalette.danger)
-          .padding(.horizontal, compact ? 9 : 11)
+          .padding(.horizontal, compact ? 8 : 12)
           .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
@@ -827,9 +786,9 @@
 
       var body: some View {
         configuration.label
-          .font(.system(size: 12, weight: .medium))
+          .font(.ui(.callout, .medium))
           .foregroundStyle(subtle ? (hovered ? NativePalette.textPrimary : NativePalette.textSecondary) : NativePalette.textPrimary)
-          .padding(.horizontal, fixedWidth == nil ? 9 : 6)
+          .padding(.horizontal, fixedWidth == nil ? 8 : 6)
           .frame(width: fixedWidth, height: NativeMetrics.controlHeight)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
@@ -872,7 +831,7 @@
     @Binding var selection: Selection
     let options: [Option]
     var horizontalPadding: CGFloat = 16
-    var height: CGFloat = 34
+    var height: CGFloat = 36
     @ViewBuilder let trailing: () -> Trailing
     @Namespace private var underlineNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -881,7 +840,7 @@
       selection: Binding<Selection>,
       options: [Option],
       horizontalPadding: CGFloat = 16,
-      height: CGFloat = 34,
+      height: CGFloat = 36,
       @ViewBuilder trailing: @escaping () -> Trailing
     ) {
       self._selection = selection
@@ -893,50 +852,53 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        HStack(spacing: 18) {
-          ForEach(options) { opt in
-            let isSelected = selection == opt.value
-            Button {
-              NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
+        HStack(spacing: 20) {
+          HStack(spacing: 20) {
+            ForEach(options) { opt in
+              let isSelected = selection == opt.value
+              Button {
                 selection = opt.value
-              }
-            } label: {
-              VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                Text(opt.title)
-                  .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                  .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
-                  .lineLimit(1)
-                Spacer(minLength: 0)
-                ZStack {
-                  Color.clear.frame(height: 1.5)
-                  if isSelected {
-                    if reduceMotion {
-                      Rectangle()
-                        .fill(NativePalette.textPrimary)
-                        .frame(height: 1.5)
-                    } else {
-                      Rectangle()
-                        .fill(NativePalette.textPrimary)
-                        .frame(height: 1.5)
-                        .matchedGeometryEffect(id: "underlineTab", in: underlineNamespace)
+              } label: {
+                VStack(spacing: 0) {
+                  Spacer(minLength: 0)
+                  NativeStableWeightText(opt.title, style: .body, isEmphasized: isSelected)
+                    .foregroundStyle(isSelected ? NativePalette.textPrimary : NativePalette.textSecondary)
+                  Spacer(minLength: 0)
+                  ZStack {
+                    Color.clear.frame(height: 2)
+                    if isSelected {
+                      if reduceMotion {
+                        Rectangle()
+                          .fill(NativePalette.accentSolid)
+                          .frame(height: 2)
+                      } else {
+                        Rectangle()
+                          .fill(NativePalette.accentSolid)
+                          .frame(height: 2)
+                          .matchedGeometryEffect(id: "underlineTab", in: underlineNamespace)
+                      }
                     }
                   }
                 }
+                .frame(height: height)
+                .fixedSize(horizontal: true, vertical: false)
+                .contentShape(Rectangle())
               }
-              .frame(height: height)
-              .fixedSize(horizontal: true, vertical: false)
-              .contentShape(Rectangle())
+              .buttonStyle(.plain)
+              .focusEffectDisabled()
+              .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
           }
+          .animation(
+            NativeMotion.resolved(NativeMotion.tabIndicator, reduceMotion: reduceMotion),
+            value: selection
+          )
           Spacer(minLength: 0)
           trailing()
         }
         .padding(.horizontal, horizontalPadding)
 
-        Divider()
+        NativeDivider()
       }
     }
   }
@@ -946,7 +908,7 @@
       selection: Binding<Selection>,
       options: [Option],
       horizontalPadding: CGFloat = 16,
-      height: CGFloat = 34
+      height: CGFloat = 36
     ) {
       self._selection = selection
       self.options = options
@@ -990,7 +952,7 @@
           return hovered ? NativePalette.textPrimary : NativePalette.textSecondary
         }()
         configuration.label
-          .font(.system(size: compact ? 11.5 : 12.5, weight: .medium))
+          .font(.ui(compact ? .callout : .body, .medium))
           .symbolRenderingMode(.hierarchical)
           .foregroundStyle(fg)
           .frame(width: side, height: side)
@@ -1020,7 +982,7 @@
           .opacity(isEnabled ? 1.0 : 0.42)
           .scaleEffect((configuration.isPressed && isEnabled && !reduceMotion) ? 0.94 : 1.0)
           .animation(reduceMotion ? nil : NativeMotion.press, value: configuration.isPressed)
-          .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isActive)
+          .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: isActive)
           .animation(NativeMotion.hover, value: hovered)
           .onHover { hovered = $0 }
       }
@@ -1051,14 +1013,18 @@
     }
 
     var body: some View {
-      TextField(placeholder, text: $text)
+      TextField(
+        placeholder,
+        text: $text,
+        prompt: Text(placeholder).foregroundStyle(NativePalette.textTertiary)
+      )
         .textFieldStyle(.plain)
-        .font(monospaced ? .system(size: 12.5, design: .monospaced) : .system(size: 12.5))
+        .font(.ui(.body, mono: monospaced))
         .foregroundStyle(NativePalette.textPrimary)
         .multilineTextAlignment(alignment)
         .focused($isFocused)
         .onSubmit { onSubmit?() }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 8)
         .frame(height: NativeMetrics.controlHeight)
         .background(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
@@ -1067,8 +1033,8 @@
         .overlay(
           RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
             .strokeBorder(
-              isFocused ? NativePalette.accent.opacity(0.65) : NativePalette.border,
-              lineWidth: isFocused ? 1.25 : 1
+              isFocused ? NativePalette.accentSolid : NativePalette.border,
+              lineWidth: isFocused ? 1.5 : 1
             )
         )
         .animation(NativeMotion.hover, value: isFocused)
@@ -1078,18 +1044,23 @@
   struct NativeSearchField: View {
     let placeholder: String
     @Binding var text: String
+    /// Matches the height of filter chips in the same row.
+    var compact = false
     @FocusState private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
       HStack(spacing: 6) {
-        Image(systemName: "magnifyingglass")
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(isFocused ? NativePalette.accent : NativePalette.textTertiary)
+        PhosphorIcon(.magnifyingGlass, size: compact ? .sm : .md)
+          .foregroundStyle(isFocused ? NativePalette.accent : NativePalette.iconMuted)
 
-        TextField(placeholder, text: $text)
+        TextField(
+          placeholder,
+          text: $text,
+          prompt: Text(placeholder).foregroundStyle(NativePalette.textTertiary)
+        )
           .textFieldStyle(.plain)
-          .font(.system(size: 12))
+          .font(.ui(compact ? .callout : .body))
           .foregroundStyle(NativePalette.textPrimary)
           .focused($isFocused)
 
@@ -1099,16 +1070,16 @@
               text = ""
             }
           } label: {
-            Image(systemName: "xmark.circle.fill")
-              .font(.system(size: 11.5))
-              .foregroundStyle(NativePalette.textTertiary)
+            PhosphorIcon(.xCircle, size: .md)
+              .foregroundStyle(NativePalette.iconMuted)
+              .contentShape(Rectangle())
           }
           .buttonStyle(NativeScalePressButtonStyle(scale: 0.92))
           .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.92))
         }
       }
-      .padding(.horizontal, 9)
-      .frame(height: NativeMetrics.controlHeight)
+      .padding(.horizontal, 8)
+      .frame(height: compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight)
       .background(
         RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .fill(NativePalette.surface)
@@ -1116,12 +1087,12 @@
       .overlay(
         RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
           .strokeBorder(
-            isFocused ? NativePalette.accent.opacity(0.65) : NativePalette.border,
-            lineWidth: isFocused ? 1.25 : 1
+            isFocused ? NativePalette.accentSolid : NativePalette.border,
+            lineWidth: isFocused ? 1.5 : 1
           )
       )
       .animation(NativeMotion.hover, value: isFocused)
-      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: text.isEmpty)
+      .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: text.isEmpty)
     }
   }
 
@@ -1141,9 +1112,9 @@
         if !items.isEmpty {
           FlowTokenWrap(spacing: 6) {
             ForEach(items, id: \.self) { token in
-              HStack(spacing: 5) {
+              HStack(spacing: 4) {
                 Text(token)
-                  .font(.system(size: 11.5, design: .monospaced))
+                  .font(.ui(.callout, mono: true))
                   .foregroundStyle(NativePalette.textPrimary)
                   .lineLimit(1)
                   .truncationMode(.middle)
@@ -1153,9 +1124,9 @@
                   }
                   onChange()
                 } label: {
-                  Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(NativePalette.textTertiary)
+                  PhosphorIcon(.x, size: .xs)
+                    .foregroundStyle(NativePalette.iconMuted)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(NativeScalePressButtonStyle(scale: 0.9))
               }
@@ -1217,6 +1188,7 @@
 
   struct FlowTokenWrap: Layout {
     var spacing: CGFloat = 6
+    var rowSpacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
       let maxWidth = proposal.width ?? .infinity
@@ -1229,7 +1201,7 @@
         let size = sub.sizeThatFits(.unspecified)
         if x > 0 && x + size.width > maxWidth {
           x = 0
-          y += rowHeight + spacing
+          y += rowHeight + rowSpacing
           rowHeight = 0
         }
         usedWidth = max(usedWidth, x + size.width)
@@ -1248,7 +1220,7 @@
         let size = sub.sizeThatFits(.unspecified)
         if x > bounds.minX && x + size.width > bounds.maxX {
           x = bounds.minX
-          y += rowHeight + spacing
+          y += rowHeight + rowSpacing
           rowHeight = 0
         }
         sub.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
@@ -1271,37 +1243,34 @@
         NativeMotion.run(NativeMotion.selection, reduceMotion: reduceMotion, action)
       } label: {
         Text(title)
-          .font(
-            monospaced
-              ? .system(size: 11.5, weight: isSelected ? .semibold : .medium, design: .monospaced)
-              : .system(size: 11.5, weight: isSelected ? .semibold : .medium)
-          )
-          .padding(.horizontal, 9)
+          .font(.ui(.callout, .medium, mono: monospaced))
+          .padding(.horizontal, 8)
           .frame(height: NativeMetrics.controlHeightSmall)
           .background(
-            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .fill(
                 isSelected
-                  ? NativePalette.primaryBg
+                  ? NativePalette.accentSubtle
                   : (hovered ? NativePalette.surfaceSubtle : NativePalette.surface)
               )
           )
           .overlay(
-            RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+            RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
               .strokeBorder(
                 isSelected
-                  ? NativePalette.primaryBg
+                  ? NativePalette.accentBorder
                   : (hovered ? NativePalette.borderStrong : NativePalette.border),
                 lineWidth: 1
               )
           )
-          .foregroundStyle(isSelected ? NativePalette.primaryFg : (hovered ? NativePalette.textPrimary : NativePalette.textSecondary))
-          .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius))
+          .foregroundStyle(isSelected ? NativePalette.accent : (hovered ? NativePalette.textPrimary : NativePalette.textSecondary))
+          .contentShape(RoundedRectangle(cornerRadius: NativeMetrics.controlRadius))
       }
       .buttonStyle(NativeScalePressButtonStyle(scale: 0.97))
       .focusEffectDisabled()
+      .accessibilityAddTraits(isSelected ? .isSelected : [])
       .animation(NativeMotion.hover, value: hovered)
-      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isSelected)
+      .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: isSelected)
       .onHover { hovered = $0 }
     }
   }
@@ -1311,7 +1280,6 @@
       let value: Selection
       let title: String
       var icon: String? = nil
-      var selectedIcon: String? = nil
       var badgeCount: Int = 0
       var badgeColor: Color = NativePalette.danger
       var id: Selection { value }
@@ -1330,41 +1298,30 @@
           let hovered = hoveredID == opt.value
           Button {
             guard selection != opt.value else { return }
-            NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion) {
-              selection = opt.value
-            }
+            selection = opt.value
           } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
               if let icon = opt.icon {
-                let symbol = (active ? (opt.selectedIcon ?? icon) : icon)
-                Image(systemName: symbol)
-                  .font(.system(size: 11, weight: active ? .semibold : .medium))
+                NativeIcon(icon, size: .sm)
                   .foregroundStyle(active ? NativePalette.accent : NativePalette.textSecondary)
-                  .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
               }
-              Text(opt.title)
-                .font(.system(size: 12, weight: active ? .semibold : .medium))
+              NativeStableWeightText(opt.title, style: .callout, isEmphasized: active)
                 .foregroundStyle(
-                  active
-                    ? NativePalette.textPrimary
-                    : (hovered ? NativePalette.textPrimary.opacity(0.85) : NativePalette.textSecondary)
+                  active || hovered ? NativePalette.textPrimary : NativePalette.textSecondary
                 )
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
               if opt.badgeCount > 0 {
                 Text("\(opt.badgeCount)")
-                  .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                  .font(.ui(.footnote, .semibold).monospacedDigit())
                   .foregroundStyle(opt.badgeColor)
                   .contentTransition(reduceMotion ? .identity : .numericText())
                   .padding(.horizontal, 4)
-                  .padding(.vertical, 0.5)
                   .background(
                     opt.badgeColor.opacity(0.14),
-                    in: RoundedRectangle(cornerRadius: 3)
+                    in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
                   )
               }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(height: NativeMetrics.controlHeight - 4)
             .background {
               if active {
@@ -1373,14 +1330,14 @@
                     .fill(NativePalette.surface)
                     .overlay(
                       RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                        .strokeBorder(NativePalette.border, lineWidth: 1)
                     )
                 } else {
                   RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
                     .fill(NativePalette.surface)
                     .overlay(
                       RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
-                        .strokeBorder(NativePalette.border, lineWidth: 0.75)
+                        .strokeBorder(NativePalette.border, lineWidth: 1)
                     )
                     .shadow(color: .black.opacity(0.05), radius: 1.5, y: 0.5)
                     .matchedGeometryEffect(id: "activeSegmentIndicator", in: indicatorNamespace)
@@ -1394,6 +1351,7 @@
           }
           .buttonStyle(NativeScalePressButtonStyle(scale: 0.98))
           .focusEffectDisabled()
+          .accessibilityAddTraits(active ? .isSelected : [])
           .onHover { isHovering in
             hoveredID = isHovering ? opt.value : (hoveredID == opt.value ? nil : hoveredID)
           }
@@ -1410,7 +1368,69 @@
           .strokeBorder(NativePalette.border, lineWidth: 1)
       )
       .animation(NativeMotion.hover, value: hoveredID)
-      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.tabIndicator, value: selection)
+      .animation(NativeMotion.resolved(NativeMotion.tabIndicator, reduceMotion: reduceMotion), value: selection)
+    }
+  }
+
+  /// Compact choice between two to four views of the same card, for example a chart's metric.
+  struct NativePillPicker<Selection: Hashable>: View {
+    struct Option: Identifiable {
+      let value: Selection
+      let title: String
+      var id: Selection { value }
+    }
+
+    @Binding var selection: Selection
+    let options: [Option]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pillNamespace
+    @State private var hoveredID: Selection?
+
+    private var pill: some View {
+      RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
+        .fill(NativePalette.accentSubtle)
+    }
+
+    var body: some View {
+      HStack(spacing: 4) {
+        ForEach(options) { opt in
+          let active = selection == opt.value
+          Button {
+            guard selection != opt.value else { return }
+            selection = opt.value
+          } label: {
+            NativeStableWeightText(opt.title, style: .subheadline, isEmphasized: active)
+              .foregroundStyle(
+                active
+                  ? NativePalette.accent
+                  : (hoveredID == opt.value ? NativePalette.textPrimary : NativePalette.textSecondary)
+              )
+              .padding(.horizontal, 8)
+              .frame(height: 20)
+              .background {
+                if active {
+                  if reduceMotion {
+                    pill
+                  } else {
+                    pill.matchedGeometryEffect(id: "activePill", in: pillNamespace)
+                  }
+                }
+              }
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(NativeScalePressButtonStyle())
+          .focusEffectDisabled()
+          .accessibilityAddTraits(active ? .isSelected : [])
+          .onHover { isHovering in
+            hoveredID = isHovering ? opt.value : (hoveredID == opt.value ? nil : hoveredID)
+          }
+        }
+      }
+      .animation(NativeMotion.hover, value: hoveredID)
+      .animation(
+        NativeMotion.resolved(NativeMotion.tabIndicator, reduceMotion: reduceMotion),
+        value: selection
+      )
     }
   }
 
@@ -1510,10 +1530,15 @@
     var compact: Bool = false
     var iconOnly: Bool = false
     var borderlessAtRest: Bool = false
+    /// Edges where the label, not the invisible hit area, lines up with the column.
+    var bleed: Edge.Set = []
     var dialogTitle: String? = nil
     var preferSystemMenu: Bool = false
-    let entries: () -> [NativeMenuEntry]
+    var entries: () -> [NativeMenuEntry] = { [] }
     @ViewBuilder let label: () -> LabelContent
+    /// Runs instead of opening a list, for selectors whose choices need a form of their own.
+    var onPress: (() -> Void)? = nil
+    @Environment(\.nativeIsChinese) private var isChinese
 
     @State private var hovered = false
     @State private var isOpen = false
@@ -1523,6 +1548,10 @@
     var body: some View {
       let height = compact ? NativeMetrics.controlHeightSmall : NativeMetrics.controlHeight
       Button {
+        if let onPress {
+          onPress()
+          return
+        }
         let items = entries()
         guard !items.isEmpty else { return }
         if preferSystemMenu {
@@ -1533,7 +1562,7 @@
         }
       } label: {
         label()
-          .padding(.horizontal, iconOnly ? 0 : (borderlessAtRest ? 7 : (compact ? 8 : 10)))
+          .padding(.horizontal, iconOnly ? 0 : ((borderlessAtRest || compact) ? 8 : 12))
           .frame(width: iconOnly ? height : nil, height: height)
           .background(
             RoundedRectangle(cornerRadius: NativeMetrics.controlRadius)
@@ -1562,9 +1591,10 @@
       .animation(NativeMotion.hover, value: hovered)
       .animation(NativeMotion.hover, value: isOpen)
       .onHover { hovered = $0 }
+      .padding(bleed, -NativeMetrics.menuContentInset)
       .sheet(isPresented: $isOpen) {
         NativeMenuSelectionDialog(
-          fallbackTitle: dialogTitle ?? "选择",
+          fallbackTitle: dialogTitle ?? (isChinese ? "选择" : "Choose"),
           entries: builtEntries,
           onDismiss: { isOpen = false }
         )
@@ -1631,6 +1661,65 @@
     }
   }
 
+  /// What a selector shows: an optional mark, words of one size on one baseline, then the caret.
+  struct NativeSelectorLabel<Leading: View>: View {
+    let title: String
+    var prefix: String? = nil
+    var value: String? = nil
+    var valueColor: Color = NativePalette.textSecondary
+    /// `.callout` is for selectors that sit in a line of metadata.
+    var style: NativeTextStyle = .body
+    @ViewBuilder let leading: () -> Leading
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+      _ title: String,
+      prefix: String? = nil,
+      value: String? = nil,
+      valueColor: Color = NativePalette.textSecondary,
+      style: NativeTextStyle = .body,
+      @ViewBuilder leading: @escaping () -> Leading = { EmptyView() }
+    ) {
+      self.title = title
+      self.style = style
+      self.prefix = prefix
+      self.value = value
+      self.valueColor = valueColor
+      self.leading = leading
+    }
+
+    var body: some View {
+      HStack(spacing: 6) {
+        leading()
+
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          if let prefix {
+            Text(prefix)
+              .foregroundStyle(NativePalette.textTertiary)
+              .layoutPriority(1)
+          }
+
+          Text(title)
+            .foregroundStyle(style == .body ? NativePalette.textPrimary : NativePalette.textSecondary)
+            .truncationMode(.middle)
+
+          if let value {
+            Text(value)
+              .monospacedDigit()
+              .foregroundStyle(valueColor)
+              .contentTransition(reduceMotion ? .identity : .numericText())
+              .layoutPriority(1)
+          }
+        }
+        .font(.ui(style))
+        .lineLimit(1)
+
+        PhosphorIcon(.caretDown, size: .xs)
+          .foregroundStyle(NativePalette.iconMuted)
+      }
+    }
+  }
+
   struct NativeDialogHeader<Leading: View, Trailing: View>: View {
     let title: String
     var subtitle: String? = nil
@@ -1657,19 +1746,19 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           leading()
 
           VStack(alignment: .leading, spacing: 2) {
             Text(title)
-              .font(.system(size: 14, weight: .semibold))
+              .font(.ui(.heading, .semibold))
               .foregroundStyle(NativePalette.textPrimary)
               .lineLimit(1)
               .truncationMode(.tail)
 
             if let subtitle, !subtitle.isEmpty {
               Text(subtitle)
-                .font(.system(size: 11.5))
+                .font(.ui(.callout))
                 .foregroundStyle(NativePalette.textSecondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1681,19 +1770,20 @@
 
           if let onClose {
             Button(action: onClose) {
-              PhosphorIcon(.x, size: 13)
+              PhosphorIcon(.x, size: .md)
             }
             .buttonStyle(NativeIconButtonStyle())
             .keyboardShortcut(.cancelAction)
             .focusEffectDisabled()
+            .padding(.trailing, -NativeMetrics.iconButtonInset)
           }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, NativeMetrics.dialogPadding)
         .frame(height: (subtitle?.isEmpty == false) ? 56 : 48)
         .background(NativePalette.surface)
 
         if showDivider {
-          Divider()
+          NativeDivider()
         }
       }
     }
@@ -1755,14 +1845,14 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        Divider()
+        NativeDivider()
         HStack(spacing: 8) {
           leading()
-          Spacer(minLength: 10)
+          Spacer(minLength: 8)
           trailing()
         }
-        .padding(.horizontal, 18)
-        .frame(height: 50)
+        .padding(.horizontal, NativeMetrics.dialogPadding)
+        .frame(height: 52)
         .background(NativePalette.surface)
       }
     }
@@ -1775,10 +1865,16 @@
     }
   }
 
+  extension EnvironmentValues {
+    /// The app's own language setting, for shared controls that have no model to ask.
+    @Entry var nativeIsChinese = false
+  }
+
   struct NativeMenuSelectionDialog: View {
     let fallbackTitle: String
     let entries: [NativeMenuEntry]
     let onDismiss: () -> Void
+    @Environment(\.nativeIsChinese) private var isChinese
     @State private var searchQuery = ""
     @State private var hoveredIndex: Int? = nil
 
@@ -1832,42 +1928,43 @@
 
     var body: some View {
       VStack(spacing: 0) {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           Text(resolvedTitle)
-            .font(.system(size: 13.5, weight: .semibold))
+            .font(.ui(.heading, .semibold))
             .foregroundStyle(NativePalette.textPrimary)
             .lineLimit(1)
           Spacer(minLength: 8)
           Button {
             onDismiss()
           } label: {
-            PhosphorIcon(.x, size: 12.5)
+            PhosphorIcon(.x, size: .md)
           }
           .buttonStyle(NativeIconButtonStyle())
           .keyboardShortcut(.cancelAction)
           .focusEffectDisabled()
+          .padding(.trailing, -NativeMetrics.iconButtonInset)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 44)
+        .padding(.horizontal, NativeMetrics.dialogPadding)
+        .frame(height: 48)
         .background(NativePalette.surface)
 
         if actionCount >= 6 {
-          NativeSearchField(placeholder: "搜索选项…", text: $searchQuery)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+          NativeSearchField(placeholder: isChinese ? "搜索" : "Search", text: $searchQuery)
+            .padding(.horizontal, NativeMetrics.dialogPadding)
+            .padding(.bottom, 12)
             .background(NativePalette.surface)
         }
 
-        Divider()
+        NativeDivider()
 
         ScrollView(.vertical) {
           VStack(spacing: 2) {
             if filteredEntries.isEmpty {
-              Text("无匹配项")
-                .font(.system(size: 12))
+              Text(isChinese ? "无匹配" : "No matches")
+                .font(.ui(.callout))
                 .foregroundStyle(NativePalette.textTertiary)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 22)
+                .padding(.vertical, 24)
             } else {
               ForEach(filteredEntries, id: \.index) { pair in
                 entryRow(pair.entry, rowIndex: pair.index)
@@ -1887,15 +1984,15 @@
     private func entryRow(_ entry: NativeMenuEntry, rowIndex: Int) -> some View {
       switch entry.kind {
       case .divider:
-        Divider()
+        NativeDivider()
           .padding(.vertical, 4)
           .padding(.horizontal, 8)
       case .header(let title):
         Text(title)
-          .font(.system(size: 11, weight: .medium))
+          .font(.ui(.subheadline, .medium))
           .foregroundStyle(NativePalette.textTertiary)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, 10)
+          .padding(.horizontal, 8)
           .padding(.top, 6)
           .padding(.bottom, 2)
       case .action(let title, let checked, let destructive, let image, let systemImage, let enabled, let handler):
@@ -1904,20 +2001,19 @@
           onDismiss()
           handler()
         } label: {
-          HStack(spacing: 9) {
+          HStack(spacing: 8) {
             if let image {
               Image(nsImage: image)
                 .renderingMode(.original)
                 .frame(width: 16, height: 16)
             } else if let systemImage {
-              Image(systemName: systemImage)
-                .font(.system(size: 12, weight: .medium))
+              NativeIcon(systemImage, size: .md)
                 .foregroundStyle(destructive ? NativePalette.danger : NativePalette.textSecondary)
                 .frame(width: 16, height: 16)
             }
 
             Text(title)
-              .font(.system(size: 12.5, weight: checked ? .semibold : .regular))
+              .font(.ui(.body, checked ? .semibold : .regular))
               .foregroundStyle(
                 destructive
                   ? NativePalette.danger
@@ -1929,11 +2025,11 @@
             Spacer(minLength: 8)
 
             if checked {
-              PhosphorIcon(.check, size: 13)
-                .foregroundStyle(NativePalette.success)
+              PhosphorIcon(.check, size: .md)
+                .foregroundStyle(NativePalette.accent)
             }
           }
-          .padding(.horizontal, 10)
+          .padding(.horizontal, 8)
           .frame(height: 34)
           .frame(maxWidth: .infinity, alignment: .leading)
           .background(
@@ -1969,6 +2065,7 @@
     var placeholder: String = ""
     var dialogTitle: String? = nil
     var isDisabled: Bool = false
+    @Environment(\.nativeIsChinese) private var isChinese
 
     @State private var hovered = false
     @State private var isOpen = false
@@ -1984,20 +2081,19 @@
       } label: {
         HStack(spacing: 6) {
           if let leadingIcon {
-            Image(systemName: leadingIcon)
-              .font(.system(size: 11.5, weight: .medium))
+            NativeIcon(leadingIcon, size: .md)
               .foregroundStyle(NativePalette.textSecondary)
           }
           Text(selectedTitle)
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.ui(.body, .medium))
             .foregroundStyle(isDisabled ? NativePalette.textTertiary : NativePalette.textPrimary)
             .lineLimit(1)
             .truncationMode(.tail)
           Spacer(minLength: 6)
-          PhosphorIcon(.caretDown, size: 10)
-            .foregroundStyle(isDisabled ? NativePalette.textTertiary : NativePalette.textSecondary)
+          PhosphorIcon(.caretDown, size: .xs)
+            .foregroundStyle(NativePalette.iconMuted)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .frame(height: NativeMetrics.controlHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
@@ -2026,7 +2122,8 @@
       .onHover { hovered = $0 }
       .sheet(isPresented: $isOpen) {
         NativeMenuSelectionDialog(
-          fallbackTitle: dialogTitle ?? (placeholder.isEmpty ? "选择" : placeholder),
+          fallbackTitle: dialogTitle
+            ?? (placeholder.isEmpty ? (isChinese ? "选择" : "Choose") : placeholder),
           entries: options.map { opt in
             .item(opt.title, checked: opt.value == selection) {
               selection = opt.value
@@ -2034,81 +2131,6 @@
           },
           onDismiss: { isOpen = false }
         )
-      }
-    }
-  }
-
-  struct NativePageScaffold<Trailing: View, Content: View>: View {
-    let title: String
-    let countText: String?
-    let subtitle: String?
-    @ViewBuilder let trailing: () -> Trailing
-    @ViewBuilder let content: () -> Content
-
-    init(
-      title: String,
-      countText: String? = nil,
-      scopeBadge: String? = nil,
-      scopeIsGlobal: Bool = false,
-      subtitle: String? = nil,
-      @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
-      @ViewBuilder content: @escaping () -> Content
-    ) {
-      self.title = title
-      self.countText = countText
-      self.subtitle = subtitle
-      self.trailing = trailing
-      self.content = content
-    }
-
-    var body: some View {
-      ZStack(alignment: .top) {
-        NativePalette.canvas
-          .ignoresSafeArea()
-
-        ScrollView(.vertical) {
-          VStack(alignment: .leading, spacing: 0) {
-            if !title.isEmpty || subtitle != nil {
-              HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                  HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title)
-                      .font(.system(size: 16, weight: .semibold))
-                      .foregroundStyle(NativePalette.textPrimary)
-                    if let countText, !countText.isEmpty {
-                      Text(countText)
-                        .font(.system(size: 12, weight: .regular).monospacedDigit())
-                        .foregroundStyle(NativePalette.textTertiary)
-                    }
-                  }
-                  if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                      .font(.caption)
-                      .foregroundStyle(NativePalette.textSecondary)
-                  }
-                }
-                Spacer(minLength: 8)
-                trailing()
-              }
-              .frame(height: 54)
-            } else {
-              HStack(alignment: .center, spacing: 12) {
-                trailing()
-              }
-              .padding(.top, 12)
-              .padding(.bottom, 12)
-            }
-
-            VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
-              content()
-            }
-          }
-          .padding(.horizontal, NativeMetrics.pagePadding)
-          .padding(.bottom, NativeMetrics.pagePadding)
-          .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollContentBackground(.hidden)
-        .clipped()
       }
     }
   }
@@ -2136,7 +2158,7 @@
         if let title {
           HStack(alignment: .center) {
             Text(title)
-              .font(.system(size: 12, weight: .semibold))
+              .font(.ui(.callout, .semibold))
               .foregroundStyle(NativePalette.textSecondary)
             Spacer()
             headerTrailing()
@@ -2155,7 +2177,7 @@
 
         if let footer, !footer.isEmpty {
           Text(footer)
-            .font(.caption)
+            .font(.ui(.callout))
             .foregroundStyle(NativePalette.textSecondary)
         }
       }
@@ -2181,11 +2203,11 @@
       HStack(alignment: .center, spacing: 16) {
         VStack(alignment: .leading, spacing: 2) {
           Text(title)
-            .font(.system(size: 13, weight: .medium))
+            .font(.ui(.body, .medium))
             .foregroundStyle(NativePalette.textPrimary)
           if let subtitle, !subtitle.isEmpty {
             Text(subtitle)
-              .font(.caption)
+              .font(.ui(.callout))
               .foregroundStyle(NativePalette.textSecondary)
               .fixedSize(horizontal: false, vertical: true)
           }
@@ -2205,10 +2227,11 @@
 
     var body: some View {
       Text(text)
-        .font(.system(size: 10.5, weight: .medium))
+        .font(.ui(.subheadline, .medium).monospacedDigit())
         .foregroundStyle(color)
+        .lineLimit(1)
         .padding(.horizontal, 6)
-        .padding(.vertical, 2)
+        .frame(height: 18)
         .background(
           color.opacity(0.11),
           in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
@@ -2217,13 +2240,21 @@
   }
 
   struct NativeStatusDot: View {
+    static let size: CGFloat = 6
+
     let color: Color
-    var size: CGFloat = 6
+    /// An outline marks "idle", so running and idle differ in shape as well as colour.
+    var isHollow = false
 
     var body: some View {
-      Circle()
-        .fill(color)
-        .frame(width: size, height: size)
+      Group {
+        if isHollow {
+          Circle().strokeBorder(color, lineWidth: 1.25)
+        } else {
+          Circle().fill(color)
+        }
+      }
+      .frame(width: Self.size, height: Self.size)
     }
   }
 
@@ -2235,12 +2266,11 @@
     var action: (() -> Void)? = nil
 
     var body: some View {
-      HStack(alignment: .center, spacing: 10) {
-        Image(systemName: icon)
+      HStack(alignment: .center, spacing: 8) {
+        NativeIcon(icon, size: .md)
           .foregroundStyle(tone)
-          .font(.system(size: 13, weight: .semibold))
         Text(message)
-          .font(.caption)
+          .font(.ui(.callout))
           .foregroundStyle(NativePalette.textPrimary)
           .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 8)
@@ -2249,8 +2279,8 @@
             .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         }
       }
-      .padding(.horizontal, 12)
-      .padding(.vertical, 9)
+      .padding(.horizontal, NativeMetrics.rowPadH)
+      .padding(.vertical, 8)
       .background(
         tone.opacity(0.08),
         in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
@@ -2265,7 +2295,7 @@
   struct NativeKPICell: View {
     let title: String
     let value: String
-    let subtitle: String
+    var subtitle: String? = nil
     var valueColor: Color = NativePalette.textPrimary
     var isSelected: Bool = false
     var action: (() -> Void)? = nil
@@ -2276,7 +2306,7 @@
       Group {
         if let action {
           Button {
-            NativeMotion.run(NativeMotion.tabIndicator, reduceMotion: reduceMotion, action)
+            action()
           } label: {
             cellBody(interactive: true)
           }
@@ -2290,40 +2320,42 @@
     }
 
     private func cellBody(interactive: Bool) -> some View {
-      VStack(alignment: .leading, spacing: 3) {
+      VStack(alignment: .leading, spacing: 2) {
         Text(title)
-          .font(.system(size: 11, weight: .medium))
+          .font(.ui(.subheadline, .medium))
           .foregroundStyle(NativePalette.textSecondary)
           .lineLimit(1)
         Text(value)
-          .font(.system(size: 18, weight: .semibold).monospacedDigit())
+          .font(.ui(.metric, .semibold).monospacedDigit())
           .foregroundStyle(valueColor)
           .contentTransition(reduceMotion ? .identity : .numericText())
           .lineLimit(1)
           .minimumScaleFactor(0.8)
-        Text(subtitle)
-          .font(.system(size: 11))
-          .foregroundStyle(NativePalette.textTertiary)
-          .lineLimit(1)
+        if let subtitle {
+          Text(subtitle)
+            .font(.ui(.subheadline))
+            .foregroundStyle(NativePalette.textTertiary)
+            .lineLimit(1)
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 14)
-      .padding(.vertical, 11)
+      .padding(.horizontal, NativeMetrics.rowPadH)
+      .padding(.vertical, 12)
       .background(
         isSelected
-          ? NativePalette.surfaceSubtle.opacity(0.8)
-          : ((interactive && hovered) ? NativePalette.surfaceSubtle.opacity(0.4) : Color.clear)
+          ? NativePalette.accentSubtle
+          : ((interactive && hovered) ? NativePalette.surfaceSubtle.opacity(0.6) : Color.clear)
       )
       .contentShape(Rectangle())
       .animation(NativeMotion.hover, value: hovered)
-      .animation(reduceMotion ? NativeMotion.reducedFade : NativeMotion.selection, value: isSelected)
+      .animation(NativeMotion.resolved(NativeMotion.selection, reduceMotion: reduceMotion), value: isSelected)
     }
   }
 
   struct NativeEmptyState: View {
     let icon: String
     let title: String
-    let subtitle: String
+    var subtitle: String? = nil
     var primaryTitle: String? = nil
     var primaryAction: (() -> Void)? = nil
     var secondaryTitle: String? = nil
@@ -2331,25 +2363,26 @@
     var secondaryAction: (() -> Void)? = nil
 
     var body: some View {
-      VStack(spacing: 10) {
-        Image(systemName: icon)
-          .font(.system(size: 19, weight: .medium))
-          .foregroundStyle(NativePalette.textTertiary)
-          .frame(width: 38, height: 38)
+      VStack(spacing: 12) {
+        NativeIcon(icon, size: .xl)
+          .foregroundStyle(NativePalette.textSecondary)
+          .frame(width: 40, height: 40)
           .background(
             NativePalette.surfaceSubtle,
             in: RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
           )
 
-        VStack(spacing: 3) {
+        VStack(spacing: 4) {
           Text(title)
-            .font(.system(size: 13.5, weight: .semibold))
+            .font(.ui(.heading, .semibold))
             .foregroundStyle(NativePalette.textPrimary)
-          Text(subtitle)
-            .font(.caption)
-            .foregroundStyle(NativePalette.textSecondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 380)
+          if let subtitle {
+            Text(subtitle)
+              .font(.ui(.callout))
+              .foregroundStyle(NativePalette.textSecondary)
+              .multilineTextAlignment(.center)
+              .frame(maxWidth: 380)
+          }
         }
 
         if primaryTitle != nil || secondaryTitle != nil {
@@ -2361,7 +2394,10 @@
             if let secondaryTitle, let secondaryAction {
               Button(action: secondaryAction) {
                 if let secondaryIcon {
-                  Label(secondaryTitle, systemImage: secondaryIcon)
+                  HStack(spacing: 6) {
+                    NativeIcon(secondaryIcon, size: .md)
+                    Text(secondaryTitle)
+                  }
                 } else {
                   Text(secondaryTitle)
                 }
@@ -2373,7 +2409,7 @@
         }
       }
       .frame(maxWidth: .infinity)
-      .padding(.vertical, 26)
+      .padding(.vertical, 24)
       .padding(.horizontal, 16)
     }
   }
@@ -2383,10 +2419,10 @@
 
     var body: some View {
       Text(text)
-        .font(.system(size: 12.5))
+        .font(.ui(.body))
         .foregroundStyle(NativePalette.textSecondary)
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 22)
+        .padding(.vertical, 24)
     }
   }
 

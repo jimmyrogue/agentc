@@ -43,7 +43,6 @@
   enum NativeMonitorTab: String, CaseIterable, Identifiable, Hashable {
     case usage
     case feed
-    case hostMCP
     case diagnostics
     var id: String { rawValue }
   }
@@ -66,13 +65,6 @@
     case files
     case tools
     case identity
-    case json
-    var id: String { rawValue }
-  }
-
-  enum NativeInspectorTab: String, CaseIterable, Identifiable, Hashable {
-    case config
-    case files
     case json
     var id: String { rawValue }
   }
@@ -225,6 +217,13 @@
       }
     }
 
+    /// Project shown on the Host MCP activity tab. Empty means every project.
+    var hostMCPTraceWorkspace: String = "" {
+      didSet {
+        if oldValue != hostMCPTraceWorkspace { refreshHostMCPTraces() }
+      }
+    }
+
     var selectedRoutingProfile: String = ""
     var routingWorkspacePath: String = "" {
       didSet {
@@ -239,12 +238,10 @@
     }
 
     var selectedInspectedProfile: String = "default"
-    var isInspectorPresented: Bool = false
     var showOverviewDialog: Bool = false
     var isShowingWorkspaceDetailDialog: Bool = false
     var inspectedWorkspacePath: String? = nil
     var didDismissWorkspaceInspectorSelection: Bool = false
-    var inspectorTab: NativeInspectorTab = .config
     var projectSettingsTab: NativeProjectSettingsTab = .runtime
     var isShowingProjectSettings = false
     var preferencesTab: NativePreferencesTab = .general
@@ -413,14 +410,10 @@
 
     func inspectWorkspace(
       _ workspacePath: String?,
-      tab: NativeInspectorTab? = nil,
       presentInspector: Bool = true
     ) {
       didDismissWorkspaceInspectorSelection = (workspacePath == nil)
       inspectedWorkspacePath = workspacePath
-      if let tab {
-        inspectorTab = tab
-      }
       if presentInspector {
         if let workspacePath, !workspacePath.isEmpty {
           isShowingWorkspaceDetailDialog = true
@@ -547,7 +540,7 @@
     func clearExtensionsActivity() {
       ClaudeExtensionActivityStore.shared.clear()
       extensionsStats = ClaudeExtensionActivityStore.shared.snapshot(window: extensionsWindow)
-      showToast(L("已清空扩展活动记录", "Cleared extension activity logs"))
+      showToast(L("已清空", "Cleared"))
     }
 
     func saveExtensionsConfig(_ config: ClaudeExtensionsConfig, showToast: Bool = true) {
@@ -556,11 +549,11 @@
         try ClaudeExtensionsStore.save(normalized)
         extensionsConfig = ClaudeExtensionsStore.load()
         if showToast {
-          self.showToast(L("扩展配置已保存", "Extension settings saved"))
+          self.showToast(L("已保存", "Saved"))
         }
       } catch {
         self.showToast(
-          L("保存扩展配置失败：\(error.localizedDescription)", "Failed to save extension settings: \(error.localizedDescription)"),
+          L("保存失败：\(error.localizedDescription)", "Couldn't save: \(error.localizedDescription)"),
           isError: true
         )
       }
@@ -568,9 +561,9 @@
 
     func sendTestExtensionNotification() {
       let playSound = extensionsConfig.notifications.playSound
-      let title = L("通知已就绪", "Notifications Ready")
+      let title = L("通知已开启", "Notifications are on")
       let subtitle = L("Claude 扩展", "Claude Extensions")
-      let body = L("长任务完成或等待确认时，将通过 agentc 提醒你。", "You will be notified here when a long Claude turn completes or needs input.")
+      let body = L("任务完成或需要确认时会提醒你", "You'll hear when a task finishes or needs you")
       Task.detached(priority: .userInitiated) {
         ClaudeHostNotifier.send(
           title: title,
@@ -590,7 +583,7 @@
           self.refreshExtensionsStats()
         }
       }
-      showToast(L("已发送测试通知", "Test notification sent"))
+      showToast(L("已发送", "Sent"))
     }
 
     func saveTranslatorConfig(_ config: TranslatorConfig, showToast: Bool = true) {
@@ -599,11 +592,11 @@
         try TranslatorStore.save(normalized)
         translatorConfig = TranslatorStore.load()
         if showToast {
-          self.showToast(L("翻译配置已保存", "Translator settings saved"))
+          self.showToast(L("已保存", "Saved"))
         }
       } catch {
         self.showToast(
-          L("保存翻译配置失败：\(error.localizedDescription)", "Failed to save translator settings: \(error.localizedDescription)"),
+          L("保存失败：\(error.localizedDescription)", "Couldn't save: \(error.localizedDescription)"),
           isError: true
         )
       }
@@ -615,10 +608,10 @@
       let result = await TranslatorGateway.testConnection(config: config)
       translatorTestResult = result
       if result.ok {
-        showToast(L("翻译接口测试通过（\(result.latencyMs)ms）", "Translator test passed (\(result.latencyMs)ms)"))
+        showToast(L("连接正常 · \(result.latencyMs) ms", "Connected · \(result.latencyMs) ms"))
       } else {
         showToast(
-          result.error ?? L("翻译接口测试失败", "Translator test failed"),
+          result.error ?? L("连接失败", "Can't connect"),
           isError: true
         )
       }
@@ -672,7 +665,7 @@
       refreshBridgeApprovalHistory()
       cliStatus = service.ensureCLILinked()
       launchAtLogin = service.getLaunchAtLoginStatus()
-      await refreshAll(showFeedback: false)
+      await refreshAll()
 
       let svc = service
       Task.detached(priority: .utility) { [weak self] in
@@ -704,8 +697,7 @@
     }
 
     private var isViewingHostMCPTraces: Bool {
-      (route == .monitor && monitorTab == .hostMCP)
-        || (route == .hostMCP && hostMCPTab == .traces)
+      route == .hostMCP && hostMCPTab == .traces
     }
 
     private func syncPollingLifecycle() {
@@ -761,7 +753,7 @@
         } else {
           availableUpdate = nil
           if manual {
-            showToast(L("当前已是最新版本", "You're up to date"))
+            showToast(L("已是最新版本", "You're up to date"))
           }
         }
       } catch {
@@ -783,17 +775,17 @@
       let pct = Int((updateProgress * 100).rounded())
       switch updateStage {
       case "downloading":
-        return L("下载中 \(pct)%...", "Downloading \(pct)%...")
+        return L("下载中 \(pct)%", "Downloading \(pct)%")
       case "verifying":
-        return L("校验签名与哈希...", "Verifying checksum...")
+        return L("校验中…", "Verifying…")
       case "extracting":
-        return L("正在解压...", "Extracting...")
+        return L("解压中…", "Unpacking…")
       case "installing":
-        return L("正在安装并重启...", "Installing & relaunching...")
+        return L("安装中…", "Installing…")
       case "done":
-        return L("正在重启...", "Relaunching...")
+        return L("重启中…", "Restarting…")
       default:
-        return L("准备更新...", "Preparing update...")
+        return L("准备中…", "Preparing…")
       }
     }
 
@@ -831,7 +823,7 @@
     func clearBridgeApprovalHistory(workspacePath: String?) {
       HostBridgeApprovalStore.clearHistory(workspacePath: workspacePath)
       refreshBridgeApprovalHistory()
-      showToast(L("已清空申请记录", "Cleared request history"))
+      showToast(L("已清空", "Cleared"))
     }
 
     func promoteHistoryEntryToAlways(_ entry: HostBridgeApprovalHistoryEntry) {
@@ -844,9 +836,9 @@
         projectCache.removeValue(forKey: entry.workspacePath)
         reloadActiveProject()
         refreshBridgeApprovalHistory()
-        showToast(L("已将 \(entry.command) 设为永久允许", "Permanently allowed \(entry.command)"))
+        showToast(L("已始终允许 \(entry.command)", "\(entry.command) is always allowed"))
       } catch {
-        showToast(L("保存失败：\(error.localizedDescription)", "Failed to save: \(error.localizedDescription)"), isError: true)
+        showToast(L("保存失败：\(error.localizedDescription)", "Couldn't save: \(error.localizedDescription)"), isError: true)
       }
     }
 
@@ -919,7 +911,7 @@
         try HostBridgeApprovalStore.submitResponse(request: req, decision: decision)
       } catch {
         showToast(
-          L("写入授权结果失败：\(error.localizedDescription)", "Failed to submit approval: \(error.localizedDescription)"),
+          L("无法提交：\(error.localizedDescription)", "Couldn't send your answer: \(error.localizedDescription)"),
           isError: true
         )
       }
@@ -946,7 +938,7 @@
       }
     }
 
-    func refreshAll(showFeedback: Bool = false) async {
+    func refreshAll() async {
       isRefreshing = true
       defer { isRefreshing = false }
 
@@ -987,9 +979,22 @@
         startSetupPolling()
       }
       scheduleDerivedStateRefresh()
-      if showFeedback {
-        showToast(L("已刷新状态", "Refreshed"))
+    }
+
+    /// The toolbar button and ⌘R: refreshes the shared state, then what the open page shows.
+    func refreshCurrentPage() async {
+      await refreshAll()
+      switch route {
+      case .agents:
+        async let versions: Void = fetchLatestAgentVersions(force: true)
+        async let quotas: Void = refreshBoundProfileQuotas(force: true)
+        _ = await (versions, quotas)
+      case .hostMCP:
+        refreshHostMCPTraces()
+      default:
+        break
       }
+      showToast(L("已刷新", "Refreshed"))
     }
 
     func refreshResourcesIfStale() {
@@ -1267,7 +1272,7 @@
         self.lastResourcesRefreshAt = Date()
         self.scheduleDerivedStateRefresh()
       }
-      showToast(L("已为账号方案「\(name)」生成新设备指纹", "Reset device identity for \(name)"))
+      showToast(L("已重置 \(name) 的设备 ID", "New device ID for \(name)"))
     }
 
     func effectiveRouteNodeName(for identity: ProfileIdentity?) -> String? {
@@ -1321,8 +1326,8 @@
         {
           warnings.append(
             L(
-              "高危地区警告：当前代理出口位于 \(routeCC)，不在 Anthropic 支持地区名单内，请切换海外节点。",
-              "Unsupported region: current proxy exits in \(routeCC), which is not supported by Anthropic."
+              "Anthropic 不支持 \(routeCC)，请换节点",
+              "Anthropic doesn't support \(routeCC). Switch nodes"
             )
           )
         }
@@ -1333,8 +1338,8 @@
         {
           warnings.append(
             L(
-              "跨区提醒：账号方案「\(activeProfileName)」历史绑定地区为 \(boundCC)，当前出口为 \(routeCC)，建议切回同区节点或新建独立账号。",
-              "Region mismatch: Profile '\(activeProfileName)' is bound to \(boundCC), while current route exits in \(routeCC)."
+              "\(activeProfileName) 应使用 \(boundCC)，当前出口是 \(routeCC)",
+              "\(activeProfileName) should use \(boundCC), but the exit is \(routeCC)"
             )
           )
         }
@@ -1345,8 +1350,8 @@
         {
           warnings.append(
             L(
-              "时区不一致：手动时区为 \(explicitTZ)，当前线路时区为 \(routeTZ)。",
-              "Timezone mismatch: manual TZ (\(explicitTZ)) differs from route TZ (\(routeTZ))."
+              "时区是 \(explicitTZ)，出口在 \(routeTZ)",
+              "Time zone is \(explicitTZ), but the exit is in \(routeTZ)"
             )
           )
         }
@@ -1356,8 +1361,8 @@
       {
         warnings.append(
           L(
-            "账号方案「\(activeProfileName)」已绑定地区 \(boundCC)，当前未开启代理，启动将被保护拦截。",
-            "Profile '\(activeProfileName)' is bound to \(boundCC) while proxy is off. Launch guard is active."
+            "\(activeProfileName) 绑定了 \(boundCC)，开启代理后才能启动",
+            "\(activeProfileName) is set to \(boundCC). Turn on the proxy to start it"
           )
         )
       }
@@ -1365,8 +1370,8 @@
       if hasAbsoluteWorktree {
         warnings.append(
           L(
-            "Worktree 宿主机路径暴露：当前目录 .git 指向绝对宿主机路径，建议运行 git worktree repair --relative-paths。",
-            "Worktree host path exposure: .git points to an absolute host path. Run git worktree repair --relative-paths."
+            ".git 使用了本机绝对路径，请运行 git worktree repair --relative-paths",
+            ".git uses an absolute path. Run git worktree repair --relative-paths"
           )
         )
       }
@@ -1384,33 +1389,33 @@
         !proxyEnabled && !hasCustomSocks
       {
         return L(
-          "账号方案「\(profName)」已绑定地区 \(boundCC)，未开启代理已拦截启动，防止本机 IP 直连。",
-          "Launch blocked: profile '\(profName)' is bound to \(boundCC). Enable proxy to prevent direct host IP exposure."
+          "未启动：\(profName) 绑定了 \(boundCC)，请先开启代理",
+          "Not started: \(profName) is set to \(boundCC). Turn on the proxy first"
         )
       }
 
       guard proj?.settings.agent?.strictRegionGuard == true else { return nil }
       if !proxyEnabled && !hasCustomSocks {
-        return L("已开启启动保护：请先开启网络代理或配置 SOCKS5。", "Launch blocked: enable Network Proxy or configure SOCKS5 first.")
+        return L("未启动：请先开启代理或设置 SOCKS5", "Not started: turn on the proxy or set up SOCKS5 first")
       }
       if proxyEnabled, (effectiveRouteNodeName(for: identity) ?? "").isEmpty {
-        return L("已开启启动保护：当前未选择可用代理节点。", "Launch blocked: no proxy node selected.")
+        return L("未启动：请先选择节点", "Not started: choose a node first")
       }
       if proxyEnabled {
         let routeGeo = effectiveRouteGeo(for: identity)
         guard let routeCC = routeGeo?.countryCode?.uppercased(), !routeCC.isEmpty else {
           return L(
-            "已开启启动保护：当前线路尚未探测出口地区，请先在「网络与路由」检测连通性。",
-            "Launch blocked: exit region not yet verified. Run a connectivity check in Network first."
+            "未启动：请先在「防封网络」测试一次",
+            "Not started: run a test in Network Shield first"
           )
         }
         if ProxySidecar.unsupportedRegionCodes.contains(routeCC) {
-          return L("已拦截启动：当前出口地区 \(routeCC) 不在支持名单内，请先切换节点。", "Launch blocked: exit region \(routeCC) is unsupported.")
+          return L("未启动：\(routeCC) 不受支持，请换节点", "Not started: \(routeCC) isn't supported. Switch nodes")
         }
         if let boundCC = identity.boundCountryCode?.uppercased(), !boundCC.isEmpty, boundCC != routeCC {
           return L(
-            "已拦截启动：账号方案「\(profName)」绑定地区为 \(boundCC)，与当前出口 \(routeCC) 不一致。",
-            "Launch blocked: profile '\(profName)' is bound to \(boundCC), current exit is \(routeCC)."
+            "未启动：\(profName) 应使用 \(boundCC)，当前出口是 \(routeCC)",
+            "Not started: \(profName) should use \(boundCC), but the exit is \(routeCC)"
           )
         }
       }
@@ -1469,7 +1474,7 @@
         self.workspaces = updated
         reloadActiveProject()
         self.overview = await service.overview()
-        showToast(L("已创建体验沙箱 ~/agentc-playground", "Created playground ~/agentc-playground"))
+        showToast(L("已创建 ~/agentc-playground", "Created ~/agentc-playground"))
       } catch {
         showToast(error.localizedDescription, isError: true)
       }
@@ -1499,7 +1504,7 @@
           iconColor: iconColor
         )
         scheduleDerivedStateRefresh()
-        showToast(L("项目外观已更新", "Workspace appearance updated"))
+        showToast(L("已保存", "Saved"))
       } catch {
         showToast(error.localizedDescription, isError: true)
       }
@@ -1546,8 +1551,8 @@
         }
         showToast(
           L(
-            "首次运行环境正在自动准备中，完成后即可启动",
-            "Runtime is preparing automatically. Ready to launch shortly."
+            "正在准备沙箱，稍后再试",
+            "The sandbox is still being set up. Try again shortly"
           )
         )
         return
@@ -1572,13 +1577,13 @@
           workspacePath: workspacePath
         )
         if res.copyOnly {
-          copyText(res.command, toastMessage: L("已复制启动命令", "Copied launch command"))
+          copyText(res.command, toastMessage: L("已复制命令", "Command copied"))
         } else {
           let agentName = KnownAgentDescriptor.descriptor(for: agentId ?? "claude").name
           showToast(
             mode == "sh"
-              ? L("已打开容器 Shell", "Opened container shell")
-              : L("已启动 \(agentName)", "Launched \(agentName)")
+              ? L("已打开终端", "Shell opened")
+              : L("已打开 \(agentName)", "\(agentName) opened")
           )
         }
         try? await Task.sleep(for: .milliseconds(500))
@@ -1593,10 +1598,10 @@
 
     func setupStepLabel(_ id: String) -> String {
       switch id {
-      case "bootstrap": return L("引导组件", "Bootstrap")
-      case "presets": return L("预设脚本", "Presets")
-      case "kernel": return L("Linux 内核", "Linux Kernel")
-      case "image": return L("基础镜像", "Base Image")
+      case "bootstrap": return L("沙箱引擎", "Sandbox engine")
+      case "presets": return L("安装脚本", "Install scripts")
+      case "kernel": return L("Linux 内核", "Linux kernel")
+      case "image": return L("系统镜像", "System image")
       default: return id
       }
     }
@@ -1657,16 +1662,16 @@
     func installCLILink() {
       cliStatus = service.ensureCLILinked()
       if cliStatus?.installed == true {
-        showToast(L("已安装 agentc 命令行链接", "Linked agentc CLI"))
+        showToast(L("已安装 agentc 命令", "agentc command installed"))
       } else {
-        showToast(L("CLI 链接失败，请检查 ~/.local/bin 权限", "Failed to link CLI in ~/.local/bin"), isError: true)
+        showToast(L("无法写入 ~/.local/bin", "Can't write to ~/.local/bin"), isError: true)
       }
     }
 
     func addCLIToShellProfile() {
       do {
         cliStatus = try service.addCLIToShellProfile()
-        showToast(L("已将 ~/.local/bin 写入 Shell 配置，重开终端生效", "Added ~/.local/bin to shell profile"))
+        showToast(L("已加入 PATH，重开终端生效", "Added to PATH. Reopen Terminal to use it"))
       } catch {
         showToast(error.localizedDescription, isError: true)
       }
@@ -1676,9 +1681,9 @@
       do {
         launchAtLogin = try service.setLaunchAtLogin(enabled)
         if launchAtLogin?.requiresApproval == true {
-          showToast(L("请在系统设置中批准 agentc 登录项", "Approve agentc in System Settings Login Items"))
+          showToast(L("请在系统设置 → 登录项中允许", "Allow it in System Settings → Login Items"))
         } else {
-          showToast(enabled ? L("已开启开机自启", "Launch at Login enabled") : L("已关闭开机自启", "Launch at Login disabled"))
+          showToast(enabled ? L("登录时会打开", "Opens at login") : L("登录时不再打开", "No longer opens at login"))
         }
       } catch {
         launchAtLogin = service.getLaunchAtLoginStatus()
@@ -1700,7 +1705,7 @@
           self.setupStatus = st
           if !st.running {
             self.isPreparingSetup = false
-            await self.refreshAll(showFeedback: false)
+            await self.refreshAll()
             if st.ready {
               self.showToast(self.L("运行环境准备完成", "Environment ready"))
             } else if let err = st.error {
@@ -1730,7 +1735,7 @@
         self.proxyTestResult = nil
         self.personaDetection = nil
         scheduleDerivedStateRefresh()
-        showToast(L("代理配置已保存", "Proxy settings saved"))
+        showToast(L("已保存", "Saved"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {
@@ -1754,7 +1759,7 @@
         self.proxyTestResult = nil
         self.personaDetection = nil
         scheduleDerivedStateRefresh()
-        showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
+        showToast(L("已导入 \(updated.nodes.count) 个节点，代理已开启", "Proxy is on · nodes imported: \(updated.nodes.count)"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {
@@ -1773,7 +1778,7 @@
           self.proxyTestResult = nil
           self.personaDetection = nil
           scheduleDerivedStateRefresh()
-          showToast(L("已导入 \(updated.nodes.count) 个节点并开启全局代理", "Imported \(updated.nodes.count) node(s)"))
+          showToast(L("已导入 \(updated.nodes.count) 个节点，代理已开启", "Proxy is on · nodes imported: \(updated.nodes.count)"))
         }
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
@@ -1790,9 +1795,9 @@
       self.proxyStatus = service.getProxyStatus()
       scheduleDerivedStateRefresh()
       if res.ok {
-        showToast(L("代理连通正常 · 出口 \(res.exitIP ?? "-")", "Proxy OK · Exit \(res.exitIP ?? "-")"))
+        showToast(L("已连接 · \(res.exitIP ?? "-")", "Connected · \(res.exitIP ?? "-")"))
       } else {
-        showToast(res.error ?? L("代理测试失败", "Proxy test failed"), isError: true)
+        showToast(res.error ?? L("连接失败", "Can't connect"), isError: true)
       }
     }
 
@@ -1804,7 +1809,7 @@
       self.proxyStatus = service.getProxyStatus()
       scheduleDerivedStateRefresh()
       if !res.ok {
-        showToast(res.error ?? L("线路环境检测失败", "Route detection failed"), isError: true)
+        showToast(res.error ?? L("检测失败", "Check failed"), isError: true)
       }
       return res
     }
@@ -1814,7 +1819,7 @@
       defer { isUpdatingConfigs = false }
       do {
         self.configs = try await service.updateConfigs()
-        showToast(L("预设仓库已更新", "Presets updated"))
+        showToast(L("安装脚本已更新", "Install scripts updated"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {
@@ -1910,8 +1915,8 @@
         }
         showToast(
           L(
-            "已打开「\(profileName)」专属浏览器",
-            "Opened dedicated browser for '\(profileName)'"
+            "已打开 \(profileName) 的浏览器",
+            "Browser opened for \(profileName)"
           )
         )
       } catch let err as UIServiceError {
@@ -1980,12 +1985,12 @@
           terminal: terminals?.selectedTerminal
         )
         if res.copyOnly {
-          copyText(res.command, toastMessage: L("已复制登录命令", "Copied sign-in command"))
+          copyText(res.command, toastMessage: L("已复制命令", "Command copied"))
         } else {
           showToast(
             L(
-              "已在终端打开登录窗口，登录完成后会自动识别",
-              "Opened terminal for sign-in"
+              "请在终端里完成登录",
+              "Finish signing in in Terminal"
             )
           )
         }
@@ -2030,7 +2035,7 @@
         settings,
         workspacePath: workspacePath,
         toastMessage: showFeedback
-          ? L("已切换至账号「\(displayProfile)」", "Switched to profile '\(displayProfile)'")
+          ? L("已切换到 \(displayProfile)", "Switched to \(displayProfile)")
           : nil
       )
       if let refreshed = try? service.listProfiles() {
@@ -2128,7 +2133,7 @@
         updatingAgentKeys.remove(key)
       }
 
-      let targetLabel = agentId ?? L("全部已装 Agent", "installed agents")
+      let targetLabel = agentId ?? L("全部 AI 工具", "all AI tools")
       if let agentId {
         agentUpdateErrors.removeValue(forKey: "\(profileName):\(agentId)")
       } else {
@@ -2136,7 +2141,7 @@
           agentUpdateErrors.removeValue(forKey: "\(profileName):\(id)")
         }
       }
-      showToast(L("正在更新「\(profileName)」的 \(targetLabel)…", "Updating \(targetLabel) in '\(profileName)'…"))
+      showToast(L("正在更新 \(profileName) 的 \(targetLabel)…", "Updating \(targetLabel) in \(profileName)…"))
 
       do {
         let response = try await service.updateProfileAgents(
@@ -2152,7 +2157,7 @@
         }
         for item in failed {
           agentUpdateErrors["\(profileName):\(item.agentId)"] =
-            item.error ?? L("更新失败（未返回错误详情）", "Update failed (no error details)")
+            item.error ?? L("更新失败", "Update failed")
         }
 
         if failed.isEmpty {
@@ -2162,14 +2167,14 @@
             }
             return item.agentId
           }.joined(separator: "、")
-          showToast(L("已更新「\(profileName)」：\(details)", "Updated '\(profileName)': \(details)"))
+          showToast(L("\(profileName) 已更新：\(details)", "Updated \(profileName): \(details)"))
         } else {
           let failSummary = failed.map { item -> String in
             let reason = item.error ?? "failed"
             return "\(item.agentId): \(reason)"
           }.joined(separator: "; ")
           showToast(
-            L("「\(profileName)」更新失败：\(failSummary)", "Update failed in '\(profileName)': \(failSummary)"),
+            L("\(profileName) 更新失败：\(failSummary)", "Couldn't update \(profileName): \(failSummary)"),
             isError: true
           )
         }
@@ -2202,7 +2207,7 @@
         if !latest.isEmpty {
           self.latestAgentVersions.merge(latest) { _, new in new }
         }
-        showToast(L("已刷新「\(profileName)」的当前与最新版本", "Refreshed current and latest agent versions for '\(profileName)'"))
+        showToast(L("已检查更新", "Checked for updates"))
       } catch let err as UIServiceError {
         let latest = await latestFetch
         if !latest.isEmpty {
@@ -2309,7 +2314,7 @@
     func deleteImage(reference: String) async {
       do {
         self.images = try await service.deleteImage(reference: reference)
-        showToast(L("已删除镜像", "Deleted image"))
+        showToast(L("已删除", "Removed"))
       } catch let err as UIServiceError {
         showToast(err.message, isError: true)
       } catch {
@@ -2327,9 +2332,9 @@
         }
       }
       if removed > 0 {
-        showToast(L("已清理 \(removed) 个未使用镜像", "Pruned \(removed) unused image(s)"))
+        showToast(L("已删除 \(removed) 个镜像", "Images removed: \(removed)"))
       } else {
-        showToast(L("没有可清理的镜像", "No images were removed"), isError: true)
+        showToast(L("没有删除任何镜像", "No images were removed"), isError: true)
       }
     }
 
@@ -2351,24 +2356,10 @@
           }
         }
       }
-      refreshHostMCPTraces()
-    }
-
-    private func monitorWindowSinceDate(_ window: String) -> Date? {
-      switch window {
-      case "24h":
-        return Date().addingTimeInterval(-24 * 3600)
-      case "7d":
-        return Date().addingTimeInterval(-7 * 24 * 3600)
-      default:
-        return nil
-      }
     }
 
     func refreshHostMCPTraces() {
-      let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
-      let window = monitorWindow
-      let since = monitorWindowSinceDate(window)
+      let ws = hostMCPTraceWorkspace.isEmpty ? nil : hostMCPTraceWorkspace
       let pack = hostMCPPackFilter.isEmpty ? nil : hostMCPPackFilter
       let status = hostMCPStatusFilter
       let rawSearch = hostMCPSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2378,7 +2369,6 @@
         pack: pack,
         status: status,
         searchText: search,
-        since: since,
         limit: 250
       )
       hostMCPTracesRefreshTask?.cancel()
@@ -2387,12 +2377,11 @@
           HostMCPTraceStore.shared.loadTraces(query)
         }.value
         guard !Task.isCancelled, let self else { return }
-        let currentWs = self.monitorWorkspaceFilter.isEmpty ? nil : self.monitorWorkspaceFilter
+        let currentWs = self.hostMCPTraceWorkspace.isEmpty ? nil : self.hostMCPTraceWorkspace
         let currentPack = self.hostMCPPackFilter.isEmpty ? nil : self.hostMCPPackFilter
         let currentSearchRaw = self.hostMCPSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentSearch = currentSearchRaw.isEmpty ? nil : currentSearchRaw
-        guard self.monitorWindow == window
-          && currentWs == ws
+        guard currentWs == ws
           && currentPack == pack
           && self.hostMCPStatusFilter == status
           && currentSearch == search
@@ -2412,7 +2401,7 @@
     }
 
     func clearHostMCPTraces() {
-      let ws = monitorWorkspaceFilter.isEmpty ? nil : monitorWorkspaceFilter
+      let ws = hostMCPTraceWorkspace.isEmpty ? nil : hostMCPTraceWorkspace
       Task { [weak self] in
         await Task.detached(priority: .userInitiated) {
           HostMCPTraceStore.shared.clearTraces(workspacePath: ws)
@@ -2420,7 +2409,7 @@
         guard let self else { return }
         self.selectedHostMCPTraceId = nil
         self.refreshHostMCPTraces()
-        self.showToast(self.L("已清空宿主机 MCP 调用记录", "Host MCP traces cleared"))
+        self.showToast(self.L("已清空", "Activity cleared"))
       }
     }
 
@@ -2479,12 +2468,10 @@
       Task { [weak self] in
         await Task.detached(priority: .userInitiated) {
           _ = svc.clearMonitorLogs()
-          HostMCPTraceStore.shared.clearTraces(workspacePath: nil)
         }.value
         guard let self else { return }
-        self.selectedHostMCPTraceId = nil
         self.refreshMonitor()
-        self.showToast(self.L("已清空统计日志", "Monitor logs cleared"))
+        self.showToast(self.L("已清空", "Logs cleared"))
       }
     }
 
@@ -2496,13 +2483,13 @@
     func stopSession(sessionId: String) {
       let count = service.stopSessions(sessionId: sessionId)
       if count > 0 {
-        showToast(L("已发送停止信号", "Sent stop signal"))
+        showToast(L("正在停止", "Stopping"))
         Task {
           try? await Task.sleep(for: .milliseconds(700))
-          await refreshAll(showFeedback: false)
+          await refreshAll()
         }
       } else {
-        showToast(L("该会话已退出", "Session already exited"))
+        showToast(L("已停止", "Already stopped"))
         refreshMonitor()
       }
     }
@@ -2510,20 +2497,20 @@
     func stopWorkspaceSessions(workspacePath: String) {
       let count = service.stopSessions(workspacePath: workspacePath)
       if count > 0 {
-        showToast(L("已停止 \(count) 个虚拟机会话", "Stopped \(count) VM session(s)"))
+        showToast(L("正在停止 \(count) 个沙箱", "Sandboxes stopping: \(count)"))
         Task {
           try? await Task.sleep(for: .milliseconds(700))
-          await refreshAll(showFeedback: false)
+          await refreshAll()
         }
       } else {
-        showToast(L("没有正在运行的会话", "No running sessions"))
-        Task { await refreshAll(showFeedback: false) }
+        showToast(L("没有运行中的沙箱", "No sandbox is running"))
+        Task { await refreshAll() }
       }
     }
 
     func exportMonitorAudit() async {
       guard let snapshot = monitorData else {
-        showToast(L("暂无可导出的监控数据", "No monitor data to export"), isError: true)
+        showToast(L("没有可导出的数据", "Nothing to export"), isError: true)
         return
       }
       let panel = NSSavePanel()
@@ -2542,7 +2529,7 @@
         var data = try encoder.encode(snapshot)
         data.append(0x0A)
         try data.write(to: destURL, options: .atomic)
-        showToast(L("已导出审计日志至 \(destURL.lastPathComponent)", "Exported \(destURL.lastPathComponent)"))
+        showToast(L("已导出 \(destURL.lastPathComponent)", "Exported \(destURL.lastPathComponent)"))
       } catch {
         showToast(error.localizedDescription, isError: true)
       }
@@ -2568,8 +2555,8 @@
       if count > 0 {
         showToast(
           force
-            ? L("已发送强制终止信号", "Sent force kill signal")
-            : L("已发送停止信号", "Sent stop signal")
+            ? L("正在强制停止", "Force stopping")
+            : L("正在停止", "Stopping")
         )
         Task { [weak self] in
           try? await Task.sleep(for: .milliseconds(700))
@@ -2580,7 +2567,7 @@
         }
       } else {
         stoppingSessionIDs.remove(sessionId)
-        showToast(L("该虚拟机已退出", "VM already exited"))
+        showToast(L("已停止", "Already stopped"))
         refreshVMs()
       }
     }
@@ -2588,7 +2575,7 @@
     func stopAllVMs() {
       let count = service.stopSessions()
       if count > 0 {
-        showToast(L("已发送停止信号（\(count) 台虚拟机）", "Sent stop signal to \(count) VM(s)"))
+        showToast(L("正在停止 \(count) 个沙箱", "Sandboxes stopping: \(count)"))
         Task { [weak self] in
           try? await Task.sleep(for: .milliseconds(800))
           guard let self else { return }
@@ -2597,7 +2584,7 @@
           if self.route == .monitor { self.refreshMonitor() }
         }
       } else {
-        showToast(L("当前没有运行中的虚拟机", "No running VMs"))
+        showToast(L("没有运行中的沙箱", "No sandbox is running"))
         refreshVMs()
       }
     }
