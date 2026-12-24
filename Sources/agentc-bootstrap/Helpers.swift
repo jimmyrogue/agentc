@@ -86,15 +86,16 @@
     }
 
     static func scrubInternalEnvironment() {
-      guard var cursor = environ else { return }
+      // Glibc imports `environ` as non-optional and Musl as optional.
+      var cursor: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>? = environ
       var names: [String] = []
-      while let entryPtr = cursor.pointee {
+      while let current = cursor, let entryPtr = current.pointee {
         let entry = String(cString: entryPtr)
         let name = entry.firstIndex(of: "=").map { entry[..<$0] } ?? entry[...]
         if name.hasPrefix("AGENTC_") {
           names.append(String(name))
         }
-        cursor = cursor.advanced(by: 1)
+        cursor = current.advanced(by: 1)
       }
       for name in names {
         _ = unsetenv(name)

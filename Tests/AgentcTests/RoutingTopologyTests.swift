@@ -159,8 +159,18 @@ struct RoutingTopologyTests {
     #expect(!forwardJSON.textOutput.contains("Bob-Studio.local"))
     #expect(forwardJSON.textOutput.contains("/tmp/out.log"))
     #expect(forwardJSON.matchedRuleIDs.contains("workspace"))
-    #expect(forwardJSON.matchedRuleIDs.contains("macos-temp"))
     #expect(forwardJSON.matchedRuleIDs.contains("hostnames"))
+
+    // On its own: the rule is recognized by added /tmp paths, and on Linux the workspace above
+    // is itself in /tmp.
+    let forwardTemp = RoutingTopologyBuilder.simulatePathNAT(
+      router: built.router,
+      entries: built.entries,
+      input: "/var/folders/ab/cdef0123456789/T/out.log",
+      direction: .hostToGuest
+    )
+    #expect(forwardTemp.textOutput == "/tmp/out.log")
+    #expect(forwardTemp.matchedRuleIDs == ["macos-temp"])
 
     // Homebrew bidirectional round-trip
     let brewForward = RoutingTopologyBuilder.simulatePathNAT(

@@ -1,16 +1,11 @@
 import AgentIsolation
+import Foundation
 import Synchronization
 
 #if canImport(Darwin)
   import Darwin
 #elseif canImport(Glibc)
   import Glibc
-#endif
-
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
 #endif
 
 struct MonitorActionItem: Codable, Sendable, Equatable, Identifiable {

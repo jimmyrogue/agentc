@@ -3,6 +3,10 @@ import Foundation
 import HostBridge
 import Synchronization
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 #if canImport(Darwin)
   import Darwin
 #elseif canImport(Glibc)

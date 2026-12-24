@@ -3,6 +3,10 @@ import Foundation
 import HostBridge
 import Testing
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 @testable import agentc
 
 @Suite("Built-in Claude Code Translator")

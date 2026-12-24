@@ -1,8 +1,4 @@
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
-#endif
+import Foundation
 
 /// Detects linked git worktrees (and git submodules) whose `.git` file points to
 /// a git directory outside the mounted workspace, and computes a safe container

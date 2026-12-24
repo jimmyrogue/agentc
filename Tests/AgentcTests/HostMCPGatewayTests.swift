@@ -1036,7 +1036,8 @@ struct HostMCPGatewayTests {
     try serverProcess.run()
     defer {
       if serverProcess.isRunning {
-        serverProcess.terminate()
+        // Not SIGTERM: on Linux the child can inherit a signal mask that blocks it.
+        kill(serverProcess.processIdentifier, SIGKILL)
         serverProcess.waitUntilExit()
       }
     }

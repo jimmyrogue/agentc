@@ -3,6 +3,10 @@ import Foundation
 
 #if canImport(Darwin)
   import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#elseif canImport(Musl)
+  import Musl
 #endif
 #if canImport(AppKit)
   import AppKit
@@ -720,7 +724,7 @@ enum HostMCPPermissionChecker {
     let errFD = errPipe.fileHandleForReading.fileDescriptor
     DispatchQueue.global(qos: .utility).async {
       var buf = [UInt8](repeating: 0, count: 2048)
-      while Darwin.read(errFD, &buf, buf.count) > 0 {}
+      while read(errFD, &buf, buf.count) > 0 {}
     }
 
     let writeFD = inPipe.fileHandleForWriting.fileDescriptor
@@ -736,7 +740,7 @@ enum HostMCPPermissionChecker {
         guard let base = ptr.baseAddress else { return false }
         var written = 0
         while written < ptr.count {
-          let n = Darwin.write(writeFD, base.advanced(by: written), ptr.count - written)
+          let n = write(writeFD, base.advanced(by: written), ptr.count - written)
           if n > 0 {
             written += n
           } else if n < 0 && errno == EINTR {
@@ -767,9 +771,9 @@ enum HostMCPPermissionChecker {
         let rem = deadline.timeIntervalSinceNow
         if rem <= 0 { return nil }
         var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
-        let rc = Darwin.poll(&pfd, 1, Int32(min(150, max(10, Int(rem * 1000)))))
+        let rc = poll(&pfd, 1, Int32(min(150, max(10, Int(rem * 1000)))))
         if rc <= 0 { continue }
-        let n = rawBuf.withUnsafeMutableBytes { Darwin.read(readFD, $0.baseAddress, $0.count) }
+        let n = rawBuf.withUnsafeMutableBytes { read(readFD, $0.baseAddress, $0.count) }
         if n > 0 {
           try? framing.append(Data(rawBuf.prefix(n)))
         } else if n == 0 {

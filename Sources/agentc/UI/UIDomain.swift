@@ -1,4 +1,5 @@
 import AgentIsolation
+import Foundation
 import NIOHTTP1
 import Subprocess
 import Synchronization
@@ -17,10 +18,8 @@ import Synchronization
   import SystemPackage
 #endif
 
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
 #endif
 
 struct UIServiceConfig: Sendable {

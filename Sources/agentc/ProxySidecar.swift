@@ -3,6 +3,10 @@ import Foundation
 import Subprocess
 import Synchronization
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 #if canImport(Darwin)
   import Darwin
 #elseif canImport(Glibc)
@@ -988,58 +992,75 @@ final class ProxySidecar: Sendable {
     try? FileManager.default.removeItem(at: workDir)
   }
 
-  /// Checks via `proc_pidpath` (with `proc_name` / `PROC_PIDTBSDINFO` fallback when a running
+  /// Checks via `proc_pidpath` or `/proc` (with `proc_name` / `PROC_PIDTBSDINFO` fallback when a running
   /// binary's previous `.app` bundle was unlinked during an atomic update) that `pid` still
   /// belongs to the expected executable and is not a zombie before signaling or listing.
   static func isProcessNamed(_ pid: Int32, matching expectedSubstr: String) -> Bool {
     guard pid > 1 else { return false }
     let needle = expectedSubstr.lowercased()
 
-    var bsd = proc_bsdinfo()
-    let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
-    let bsdLen = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize)
-    if bsdLen == bsdSize && bsd.pbi_status == 5 {
-      // SZOMB == 5: exited zombie process
+    #if canImport(Darwin)
+      var bsd = proc_bsdinfo()
+      let bsdSize = Int32(MemoryLayout<proc_bsdinfo>.stride)
+      let bsdLen = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &bsd, bsdSize)
+      if bsdLen == bsdSize && bsd.pbi_status == 5 {
+        // SZOMB == 5: exited zombie process
+        return false
+      }
+
+      var pathBuf = [UInt8](repeating: 0, count: 4096)
+      let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
+      if len > 0 {
+        let fullPath = String(decoding: pathBuf.prefix(Int(len)), as: UTF8.self)
+        let base = URL(fileURLWithPath: fullPath).lastPathComponent.lowercased()
+        return base.contains(needle)
+      }
+
+      var nameBuf = [UInt8](repeating: 0, count: 256)
+      let nameLen = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
+      if nameLen > 0 {
+        let procName = String(decoding: nameBuf.prefix { $0 != 0 }, as: UTF8.self).lowercased()
+        if procName.contains(needle) {
+          return true
+        }
+      }
+
+      if bsdLen == bsdSize {
+        let pbiName = withUnsafePointer(to: bsd.pbi_name) { ptr in
+          ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN * 2)) {
+            String(cString: $0).lowercased()
+          }
+        }
+        if !pbiName.isEmpty && pbiName.contains(needle) {
+          return true
+        }
+        let pbiComm = withUnsafePointer(to: bsd.pbi_comm) { ptr in
+          ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) {
+            String(cString: $0).lowercased()
+          }
+        }
+        if !pbiComm.isEmpty && pbiComm.contains(needle) {
+          return true
+        }
+      }
+
       return false
-    }
+    #else
+      // "pid (name) state …": the name may itself contain spaces and parentheses.
+      guard let data = FileManager.default.contents(atPath: "/proc/\(pid)/stat") else {
+        return false
+      }
+      let stat = String(decoding: data, as: UTF8.self)
+      guard let open = stat.firstIndex(of: "("), let close = stat.lastIndex(of: ")"),
+        open < close, !stat[close...].hasPrefix(") Z")
+      else { return false }
 
-    var pathBuf = [UInt8](repeating: 0, count: 4096)
-    let len = proc_pidpath(pid, &pathBuf, UInt32(pathBuf.count))
-    if len > 0 {
-      let fullPath = String(decoding: pathBuf.prefix(Int(len)), as: UTF8.self)
-      let base = URL(fileURLWithPath: fullPath).lastPathComponent.lowercased()
-      return base.contains(needle)
-    }
-
-    var nameBuf = [UInt8](repeating: 0, count: 256)
-    let nameLen = proc_name(pid, &nameBuf, UInt32(nameBuf.count))
-    if nameLen > 0 {
-      let procName = String(decoding: nameBuf.prefix { $0 != 0 }, as: UTF8.self).lowercased()
-      if procName.contains(needle) {
-        return true
+      let link = "/proc/\(pid)/exe"
+      if let path = try? FileManager.default.destinationOfSymbolicLink(atPath: link) {
+        return URL(fileURLWithPath: path).lastPathComponent.lowercased().contains(needle)
       }
-    }
-
-    if bsdLen == bsdSize {
-      let pbiName = withUnsafePointer(to: bsd.pbi_name) { ptr in
-        ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN * 2)) {
-          String(cString: $0).lowercased()
-        }
-      }
-      if !pbiName.isEmpty && pbiName.contains(needle) {
-        return true
-      }
-      let pbiComm = withUnsafePointer(to: bsd.pbi_comm) { ptr in
-        ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN)) {
-          String(cString: $0).lowercased()
-        }
-      }
-      if !pbiComm.isEmpty && pbiComm.contains(needle) {
-        return true
-      }
-    }
-
-    return false
+      return stat[stat.index(after: open)..<close].lowercased().contains(needle)
+    #endif
   }
 
   /// Sends SIGTERM and escalates to SIGKILL if the target mihomo process does not exit promptly.
@@ -1396,7 +1417,8 @@ final class ProxySidecar: Sendable {
     )
     guard ready else {
       if proc.isRunning {
-        proc.terminate()
+        // Not SIGTERM: on Linux the child can inherit a signal mask that blocks it.
+        _ = kill(proc.processIdentifier, SIGKILL)
         proc.waitUntilExit()
       }
       var errText =
@@ -1675,25 +1697,29 @@ final class ProxySidecar: Sendable {
   /// DNS listener so the upstream DoH HTTPS/2 connection through the exit proxy
   /// is established during VM boot rather than stalling the guest's first lookup.
   static func warmDoHListener(dnsPort: UInt16) {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    let fd = socket(AF_INET, SocketConstants.stream, 0)
     guard fd >= 0 else { return }
     defer { close(fd) }
 
-    var noSigPipe: Int32 = 1
-    _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    #if canImport(Darwin)
+      var noSigPipe: Int32 = 1
+      _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    #endif
     var tv = timeval(tv_sec: 5, tv_usec: 0)
     _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
     var addr = sockaddr_in()
-    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    #if canImport(Darwin)
+      addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    #endif
     addr.sin_family = sa_family_t(AF_INET)
     addr.sin_port = dnsPort.bigEndian
     addr.sin_addr.s_addr = inet_addr("127.0.0.1")
 
     let connected = withUnsafePointer(to: &addr) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
       }
     }
     guard connected == 0 else { return }
@@ -1710,16 +1736,16 @@ final class ProxySidecar: Sendable {
     let framed: [UInt8] = [UInt8((query.count >> 8) & 0xFF), UInt8(query.count & 0xFF)] + query
     let sent = framed.withUnsafeBytes { buf -> Int in
       guard let base = buf.baseAddress else { return -1 }
-      return Darwin.send(fd, base, buf.count, 0)
+      return send(fd, base, buf.count, SocketConstants.sendFlags)
     }
     guard sent == framed.count else { return }
 
     var header = [UInt8](repeating: 0, count: 2)
-    guard Darwin.recv(fd, &header, 2, MSG_WAITALL) == 2 else { return }
+    guard recv(fd, &header, 2, SocketConstants.waitAll) == 2 else { return }
     let respLen = (Int(header[0]) << 8) | Int(header[1])
     guard respLen >= 12, respLen <= 4096 else { return }
     var discard = [UInt8](repeating: 0, count: respLen)
-    _ = Darwin.recv(fd, &discard, respLen, MSG_WAITALL)
+    _ = recv(fd, &discard, respLen, SocketConstants.waitAll)
   }
 
   private static func probeDNSOverSOCKS5(
@@ -1732,12 +1758,14 @@ final class ProxySidecar: Sendable {
       return (false, nil, "Invalid DNS IPv4 host \(dnsHost)")
     }
     let start = DispatchTime.now()
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    let fd = socket(AF_INET, SocketConstants.stream, 0)
     guard fd >= 0 else { return (false, nil, "socket failed") }
     defer { close(fd) }
 
-    var noSigPipe: Int32 = 1
-    _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    #if canImport(Darwin)
+      var noSigPipe: Int32 = 1
+      _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+    #endif
     var tv = timeval(tv_sec: 6, tv_usec: 0)
     _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
     _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -1761,7 +1789,8 @@ final class ProxySidecar: Sendable {
       bytes.withUnsafeBytes { buf in
         var sent = 0
         while sent < buf.count {
-          let n = Darwin.send(fd, buf.baseAddress!.advanced(by: sent), buf.count - sent, 0)
+          let n = send(
+            fd, buf.baseAddress!.advanced(by: sent), buf.count - sent, SocketConstants.sendFlags)
           if n <= 0 { return false }
           sent += n
         }
@@ -1774,7 +1803,7 @@ final class ProxySidecar: Sendable {
       var got = 0
       while got < count {
         let n = out.withUnsafeMutableBytes { buf in
-          Darwin.recv(fd, buf.baseAddress!.advanced(by: got), count - got, 0)
+          recv(fd, buf.baseAddress!.advanced(by: got), count - got, 0)
         }
         if n <= 0 { return nil }
         got += n
@@ -2017,7 +2046,7 @@ final class ProxySidecar: Sendable {
   }
 
   private static func allocateEphemeralLoopbackPort() throws -> UInt16 {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    let fd = socket(AF_INET, SocketConstants.stream, 0)
     guard fd >= 0 else {
       throw ProxySidecarError.startupFailed("Could not allocate local socket.")
     }
@@ -2071,7 +2100,7 @@ final class ProxySidecar: Sendable {
   }
 
   private static func canConnectLoopback(port: UInt16) -> Bool {
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    let fd = socket(AF_INET, SocketConstants.stream, 0)
     guard fd >= 0 else { return false }
     defer { close(fd) }
 

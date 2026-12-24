@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 
 #if canImport(Darwin)
@@ -6,12 +7,6 @@ import Synchronization
   import Glibc
 #elseif canImport(Musl)
   import Musl
-#endif
-
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
 #endif
 
 public struct TelemetrySessionRecord: Codable, Sendable, Equatable {
@@ -176,6 +171,7 @@ public final class TelemetryStore: Sendable {
         || name == "swiftpm-testing-helper"
         || name.hasSuffix("PackageTests")
         || name.hasSuffix("Tests")
+        || name.hasSuffix(".xctest")  // On Linux the test bundle is the program itself.
         || name.contains("testing-helper")
       {
         return true

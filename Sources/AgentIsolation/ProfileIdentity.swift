@@ -1,8 +1,4 @@
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
-#endif
+import Foundation
 
 /// Persistent, realistic hardware & network identity scoped to a single agentc Profile.
 /// Keeps `/etc/machine-id`, default hostname, LAN subnet/MAC, and bound exit region

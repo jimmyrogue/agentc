@@ -209,7 +209,7 @@ struct GitPushTests {
     fallback: HostBridgeApprovalDecision = .deny
   ) throws -> [JSONValue] {
     var sockets: [Int32] = [0, 0]
-    try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0)
+    try #require(socketpair(AF_UNIX, SocketConstants.stream, 0, &sockets) == 0)
     let server = sockets[1]
     let gateway = fixture.gateway { _ in fallback }
     let stopped = Mutex(false)

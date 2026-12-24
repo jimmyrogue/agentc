@@ -264,15 +264,17 @@ enum SessionRunner {
       disableTelemetry: disableTelemetry,
       telemetryMode: telemetryMode
     )
-    if effectiveHostOTelPort != nil, guestEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil {
-      guestEnv.removeValue(forKey: "DISABLE_TELEMETRY")
-      guestEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
-      guestEnv["OTEL_METRICS_EXPORTER"] = "otlp"
-      guestEnv["OTEL_LOGS_EXPORTER"] = "otlp"
-      guestEnv["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/json"
-      guestEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://\(OTelCollectorServer.guestHostname):\(OTelCollectorServer.guestPort)"
-      guestEnv["OTEL_LOG_TOOL_DETAILS"] = "1"
-    }
+    #if os(macOS)
+      if effectiveHostOTelPort != nil, guestEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil {
+        guestEnv.removeValue(forKey: "DISABLE_TELEMETRY")
+        guestEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
+        guestEnv["OTEL_METRICS_EXPORTER"] = "otlp"
+        guestEnv["OTEL_LOGS_EXPORTER"] = "otlp"
+        guestEnv["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/json"
+        guestEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://\(OTelCollectorServer.guestHostname):\(OTelCollectorServer.guestPort)"
+        guestEnv["OTEL_LOG_TOOL_DETAILS"] = "1"
+      }
+    #endif
 
     var isolationConfig = IsolationConfig(
       image: resolvedImage,

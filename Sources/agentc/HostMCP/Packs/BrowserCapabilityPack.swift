@@ -1,6 +1,10 @@
 import AgentIsolation
 import Foundation
 
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
 enum BrowserCapabilityPack {
   static func tools() -> [HostMCPToolDefinition] {
     [

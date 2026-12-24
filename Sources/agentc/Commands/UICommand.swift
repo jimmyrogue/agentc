@@ -1,6 +1,6 @@
 import ArgumentParser
 import Dispatch
-import Synchronization
+import Foundation
 
 #if canImport(Darwin)
   import Darwin
@@ -8,12 +8,6 @@ import Synchronization
   import Glibc
 #elseif canImport(Musl)
   import Musl
-#endif
-
-#if canImport(FoundationEssentials)
-  import FoundationEssentials
-#else
-  import Foundation
 #endif
 
 struct UICommand: AsyncParsableCommand, LoggedCommand {
@@ -150,36 +144,20 @@ struct UICommand: AsyncParsableCommand, LoggedCommand {
     defer { server.stop() }
 
     print(server.url)
-    fflush(stdout)
+    fflush(nil)
     await waitForShutdownSignal()
   }
 
   private func waitForShutdownSignal() async {
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      let queue = DispatchQueue(label: "agentc.ui.signal")
-      signal(SIGINT, SIG_IGN)
-      signal(SIGTERM, SIG_IGN)
-
-      let sigInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: queue)
-      let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: queue)
-      let resumed = Mutex(false)
-
-      let handler: @Sendable () -> Void = {
-        let shouldResume = resumed.withLock { state -> Bool in
-          if state { return false }
-          state = true
-          return true
-        }
-        guard shouldResume else { return }
-        sigInt.cancel()
-        sigTerm.cancel()
-        continuation.resume()
-      }
-
-      sigInt.setEventHandler(handler: handler)
-      sigTerm.setEventHandler(handler: handler)
-      sigInt.resume()
-      sigTerm.resume()
+    let (signals, continuation) = AsyncStream<Void>.makeStream()
+    let sources = [SIGINT, SIGTERM].map { number in
+      signal(number, SIG_IGN)
+      let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+      source.setEventHandler { continuation.yield() }
+      source.resume()
+      return source
     }
+    defer { for source in sources { source.cancel() } }
+    for await _ in signals { break }
   }
 }
