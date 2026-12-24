@@ -786,6 +786,7 @@
     /// Retained until VM stop, including error paths. The interface also retains
     /// it while Virtualization owns the packet endpoint.
     let networkHelper: SOCKSNetworkHelper?
+    private let openFileRelief: Task<Void, Never>
 
     init(
       id: String,
@@ -803,9 +804,13 @@
       self.sessionDirectory = sessionDirectory
       self.sessionLock = sessionLock
       self.networkHelper = networkHelper
+      openFileRelief = Task { await OpenFilePressure.relieve(container) }
     }
 
-    deinit { networkHelper?.stop() }
+    deinit {
+      openFileRelief.cancel()
+      networkHelper?.stop()
+    }
 
     public func wait(timeoutInSeconds: Int64?) async throws -> Int32 {
       let exitStatus: ExitStatus
@@ -836,6 +841,7 @@
     }
 
     public func stop() async throws {
+      openFileRelief.cancel()
       terminal?.tryReset()
       do {
         try await underlyingContainer.stop()
