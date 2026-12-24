@@ -58,7 +58,7 @@ final class UIServer: Sendable {
       let channel = try bootstrap.bind(host: "127.0.0.1", port: Int(port)).wait()
       guard let boundPort = channel.localAddress?.port, boundPort > 0 && boundPort <= 65535 else {
         try? channel.close().wait()
-        try? group.syncShutdownGracefully()
+        group.shutdownGracefully { _ in }
         throw ServerError("Failed to determine bound port for UI server.")
       }
       return UIServer(
@@ -68,7 +68,7 @@ final class UIServer: Sendable {
         channel: channel
       )
     } catch {
-      try? group.syncShutdownGracefully()
+      group.shutdownGracefully { _ in }
       throw error
     }
   }
@@ -81,7 +81,9 @@ final class UIServer: Sendable {
     }
     guard !alreadyStopped else { return }
     try? channel.close().wait()
-    try? group.syncShutdownGracefully()
+    // Not waited for: that would block a thread of Swift's shared pool, and when enough callers
+    // do so at once, nothing is left to finish the shutdown.
+    group.shutdownGracefully { _ in }
   }
 
   private static func generateAuthToken() -> String {

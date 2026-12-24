@@ -6,6 +6,8 @@
   struct NativeHostMCPTracesView: View {
     @Bindable var model: NativeAppModel
     @State private var containerWidth: CGFloat = 960
+    /// The selected call's arguments, formatted once instead of on every redraw.
+    @State private var formattedArguments: (id: String, text: String)? = nil
     @State private var loadedResultText: String? = nil
     @State private var loadedResultTraceId: String? = nil
     @State private var loadedScreenshot: NSImage? = nil
@@ -144,6 +146,9 @@
         }
       }
       .task(id: selectedRecord?.id) {
+        formattedArguments = selectedRecord.map {
+          ($0.id, JSONValue.prettyPrinted($0.argumentsJSON))
+        }
         await loadResultAssets(for: selectedRecord)
       }
       .sheet(isPresented: $showScreenshotSheet) {
@@ -465,7 +470,8 @@
     }
 
     private func argumentsSection(_ rec: HostMCPTraceRecord) -> some View {
-      let formatted = prettyPrintedJSON(rec.argumentsJSON)
+      let formatted =
+        formattedArguments.flatMap { $0.id == rec.id ? $0.text : nil } ?? rec.argumentsJSON
       return VStack(alignment: .leading, spacing: 6) {
         HStack {
           Text(model.L("参数", "Arguments"))
@@ -831,22 +837,6 @@
       let kb = Double(bytes) / 1024.0
       if kb < 1024 { return String(format: "%.1f KB", kb) }
       return String(format: "%.1f MB", kb / 1024.0)
-    }
-
-    private func prettyPrintedJSON(_ raw: String) -> String {
-      let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !trimmed.isEmpty,
-        let data = trimmed.data(using: .utf8),
-        let obj = try? JSONSerialization.jsonObject(with: data),
-        let pretty = try? JSONSerialization.data(
-          withJSONObject: obj,
-          options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        ),
-        let str = String(data: pretty, encoding: .utf8)
-      else {
-        return raw
-      }
-      return str
     }
   }
 #endif

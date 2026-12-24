@@ -86,19 +86,21 @@ final class MCPProxyServer: Sendable {
       let channel = try bootstrap.bind(host: "127.0.0.1", port: Int(listenPort)).wait()
       guard let boundPort = channel.localAddress?.port, boundPort > 0 && boundPort <= 65535 else {
         try? channel.close().wait()
-        try? group.syncShutdownGracefully()
+        group.shutdownGracefully { _ in }
         throw MCPProxyError("Failed to determine bound port for MCP proxy.")
       }
       return MCPProxyServer(port: UInt16(boundPort), group: group, channel: channel)
     } catch {
-      try? group.syncShutdownGracefully()
+      group.shutdownGracefully { _ in }
       throw error
     }
   }
 
   func stop() {
     try? channel.close().wait()
-    try? group.syncShutdownGracefully()
+    // Not waited for: that would block a thread of Swift's shared pool, and when enough callers
+    // do so at once, nothing is left to finish the shutdown.
+    group.shutdownGracefully { _ in }
   }
 
   /// Collects local macOS/Linux hostnames to redact from MCP responses.

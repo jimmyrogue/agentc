@@ -55,7 +55,10 @@ struct PathUtilTests {
     #expect(AgentIsolationPathUtils.isReservedHostMountDestination("/agent-isolation/agents"))
     #expect(AgentIsolationPathUtils.isReservedHostMountDestination("/agent-isolation/toolkit"))
     #expect(AgentIsolationPathUtils.isReservedHostMountDestination("/entrypoint-bootstrap"))
-    #expect(!AgentIsolationPathUtils.isReservedHostMountDestination("/home/agent/project"))
+    // Neither inside a reserved folder nor around one, but a similar name is fine.
+    #expect(AgentIsolationPathUtils.isReservedHostMountDestination("/home/agent/project"))
+    #expect(AgentIsolationPathUtils.isReservedHostMountDestination("/home"))
+    #expect(!AgentIsolationPathUtils.isReservedHostMountDestination("/home/agent2/project"))
   }
 
   @Test("legacyWorkspaceContainerPath format is full sha256")

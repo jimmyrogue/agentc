@@ -126,6 +126,16 @@ enum JSONValue: Sendable, Equatable, Codable {
     guard let data = try? encoder.encode(self) else { return "null" }
     return String(decoding: data, as: UTF8.self)
   }
+
+  /// Indents JSON text for reading. Returns other text unchanged.
+  static func prettyPrinted(_ text: String) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)),
+      let data = try? encoder.encode(value)
+    else { return text }
+    return String(decoding: data, as: UTF8.self)
+  }
 }
 
 extension JSONValue: ExpressibleByNilLiteral {

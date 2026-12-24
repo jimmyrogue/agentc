@@ -8,7 +8,7 @@ import Testing
 struct SOCKS5OptionsTests {
   @Test func unsetAndPrecedence() throws {
     let absent = try SharedOptions.parse(["--runtime", "apple-container"])
-    #expect(try absent.resolveSOCKS5Proxy() == nil)
+    #expect(try absent.resolveSOCKS5Proxy(environment: [:]) == nil)
     let settings = ProjectSettings(agent: .init(socks5Proxy: "socks5://localhost:1080"))
     #expect(try absent.resolveSOCKS5Proxy(projectSettings: settings)?.port == 1080)
     #expect(try absent.resolveSOCKS5Proxy(projectSettings: settings)?.dns == .default)
@@ -43,11 +43,13 @@ struct SOCKS5OptionsTests {
 
   @Test func dnsWithoutProxyIsRejected() throws {
     let explicit = try SharedOptions.parse(["--socks5-dns", "9.9.9.9:53"])
-    #expect(throws: SOCKS5Proxy.ConfigurationError.self) { try explicit.resolveSOCKS5Proxy() }
+    #expect(throws: SOCKS5Proxy.ConfigurationError.self) {
+      try explicit.resolveSOCKS5Proxy(environment: [:])
+    }
     let inherited = try SharedOptions.parse([])
     #expect(throws: SOCKS5Proxy.ConfigurationError.self) {
       try inherited.resolveSOCKS5Proxy(
-        projectSettings: .init(agent: .init(socks5Dns: "tcp://9.9.9.9:53")))
+        projectSettings: .init(agent: .init(socks5Dns: "tcp://9.9.9.9:53")), environment: [:])
     }
   }
 
@@ -93,7 +95,11 @@ struct SOCKS5OptionsTests {
         "--socks5-proxy", "socks5://user:secret@localhost:1080",
         "--socks5-dns", "tcp://9.9.9.9:53",
       ],
-    ] {
+    ]
+    // DNS alone is fine when this machine's own environment names a proxy.
+    where policy.contains("--socks5-proxy")
+      || ProcessInfo.processInfo.environment["AGENTC_SOCKS5_PROXY"] == nil
+    {
       let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
       defer { try? FileManager.default.removeItem(at: root) }
       var command = try InitCommand.parse(

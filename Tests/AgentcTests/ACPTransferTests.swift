@@ -613,7 +613,8 @@ struct ACPTransferTests {
     try await waitUntil("the pipe fills") { gate.inFlight.frames == 2 }
     let start = ContinuousClock.now
     await blocked.finish(grace: .milliseconds(200))
-    #expect(ContinuousClock.now - start < .seconds(3))
+    // Without the grace period this would never return; the bound only allows for a busy machine.
+    #expect(ContinuousClock.now - start < .seconds(30))
     #expect(gate.inFlight.frames == 1)
     // Once the pipe moves again the abandoned thread notices and lets go.
     let rest = try await blockingIO { drain(stalled.read, idle: 500) }

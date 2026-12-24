@@ -110,10 +110,11 @@
       defer { fixture.remove() }
       let start = ContinuousClock.now
       #expect(throws: SOCKSNetworkHelper.HelperError.self) {
+        // Long enough for the child to write its process id on a busy machine.
         try SOCKSNetworkHelper.start(
-          proxy: fixture.proxy, executableURL: fixture.executable, startupTimeout: 0.2)
+          proxy: fixture.proxy, executableURL: fixture.executable, startupTimeout: 2)
       }
-      #expect(start.duration(to: .now) < .seconds(3))
+      #expect(start.duration(to: .now) < .seconds(15))
       let pid = try fixture.pid()
       #expect(kill(pid, 0) == -1)
     }

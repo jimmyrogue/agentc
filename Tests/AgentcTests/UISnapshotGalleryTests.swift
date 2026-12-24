@@ -147,7 +147,8 @@
           "\(name)-\(appearance.name) drew no content in its main area"
         )
         let png = try #require(bitmap.representation(using: .png, properties: [:]))
-        Attachment.record(png, named: "\(name)-\(appearance.name).png")
+        // Bytes, because `Data` is only attachable with some Swift and Xcode combinations.
+        Attachment.record([UInt8](png), named: "\(name)-\(appearance.name).png")
       }
     }
 
