@@ -206,12 +206,15 @@ struct GitPushTests {
   /// it open and end the session. Returns what the program received.
   private func session(
     _ fixture: GitFixture, capabilities: String, answer: String?,
-    fallback: HostBridgeApprovalDecision = .deny
+    fallback: HostBridgeApprovalDecision = .deny, whileAsking: @escaping @Sendable () -> Void = {}
   ) throws -> [JSONValue] {
     var sockets: [Int32] = [0, 0]
     try #require(socketpair(AF_UNIX, SocketConstants.stream, 0, &sockets) == 0)
     let server = sockets[1]
-    let gateway = fixture.gateway { _ in fallback }
+    let gateway = fixture.gateway { _ in
+      whileAsking()
+      return fallback
+    }
     let stopped = Mutex(false)
     let finished = DispatchSemaphore(value: 0)
     Thread.detachNewThread {
@@ -314,5 +317,36 @@ struct GitPushTests {
     }
     #expect(received.count == 2)
     #expect(try (fixture.remoteHead("refs/heads/main") != before) == answer)
+  }
+
+  /// Waiting for a person takes minutes, so it must not use up the threads that Swift shares
+  /// between all of the app's work. There is one per core.
+  @Test("More open questions than cores don't hold each other up")
+  func manyOpenQuestions() async throws {
+    let fixture = try GitFixture()
+    defer { fixture.remove() }
+    try fixture.git(["commit", "-q", "--allow-empty", "-m", "x"])
+    let count = ProcessInfo.processInfo.activeProcessorCount + 1
+    let open = Mutex(0)
+    let mostOpen = Mutex(0)
+    try await withThrowingTaskGroup(of: Void.self) { group in
+      for _ in 0..<count {
+        group.addTask {
+          _ = try await blockingIO {
+            try session(fixture, capabilities: "{}", answer: nil) {
+              open.withLock { $0 += 1 }
+              let deadline = Date().addingTimeInterval(20)
+              while open.withLock({ $0 }) < count, Date() < deadline { usleep(20_000) }
+              let now = open.withLock { $0 }
+              mostOpen.withLock { $0 = max($0, now) }
+            }
+          }
+        }
+      }
+      // Answered together, or after 20 seconds if the rest never got to ask.
+      try await group.next()
+      #expect(mostOpen.withLock { $0 } == count)
+      try await group.waitForAll()
+    }
   }
 }

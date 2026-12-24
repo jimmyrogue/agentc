@@ -550,7 +550,7 @@ enum HostMCPBridgeTransport {
 
     func dispatchMessage(_ message: MCPFramedMessage) throws {
       let box = AsyncResultBox<JSONRPCResponse?>()
-      let task = Task {
+      let task = Task(executorPreference: BlockingExecutor.shared) {
         let response = await gateway.handlePayload(
           message.payload, client: client, isCancelled: { isStopped() || Task.isCancelled })
         box.complete(response)
