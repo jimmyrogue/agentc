@@ -209,8 +209,7 @@ enum BootstrapManager {
         }
       }
     #endif
-    if let arg0 = CommandLine.arguments.first, !arg0.isEmpty {
-      let resolvedExe = URL(fileURLWithPath: arg0).resolvingSymlinksInPath()
+    if let resolvedExe = ExecutableLocation.url {
       let sibling = resolvedExe
         .deletingLastPathComponent()
         .deletingLastPathComponent()
