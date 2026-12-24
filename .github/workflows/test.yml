@@ -250,7 +250,7 @@ jobs:
 
       - name: Build base image locally
         if: needs.changes.outputs.integration == 'true'
-        run: docker build -t ghcr.io/laosb/claudec:latest .
+        run: docker build -t ghcr.io/jimmyrogue/agentc:latest .
 
       - name: Build bootstrap binary
         if: needs.changes.outputs.integration == 'true'
