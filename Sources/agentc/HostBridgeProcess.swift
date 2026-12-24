@@ -21,8 +21,23 @@ final class HostBridgeProcess {
   private var output: Int32
   private var errorOutput: Int32
   private var reaped = false
+  private let account: RestrictedAccount?
 
-  init(command: String, arguments: [String], environment: [String: String], cwd: String) throws {
+  /// With an `account`, the command runs as that account and gets only `environment`.
+  init(
+    command: String, arguments: [String], environment: [String: String], cwd: String,
+    account: RestrictedAccount? = nil
+  ) throws {
+    self.account = account
+    var command = command
+    var arguments = arguments
+    var environment = environment
+    if let account {
+      let line = account.commandLine(command, arguments, environment: environment, cwd: cwd)
+      command = line[0]
+      arguments = Array(line.dropFirst())
+      environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+    }
     var opened: [Int32] = []
     defer { for fd in opened { close(fd) } }
     let stdin = try BridgePOSIX.pipe()
@@ -61,6 +76,10 @@ final class HostBridgeProcess {
     var flags = Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)
     #if canImport(Darwin)
       flags |= Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)
+      if account != nil {
+        // Without a terminal of its own, sudo leaves the command in this process group.
+        flags = flags & ~Int16(POSIX_SPAWN_SETPGROUP) | Int16(POSIX_SPAWN_SETSID)
+      }
     #endif
     try check(posix_spawnattr_setflags(&attributes, flags))
     let strings = ([command] + arguments).map { strdup($0)! }
@@ -98,12 +117,21 @@ final class HostBridgeProcess {
     if !reaped {
       // Keep the leader unreaped until the final group signal, preventing PID
       // reuse while cleaning up children that inherited its process group.
-      kill(-pid, SIGTERM)
+      signalGroup(SIGTERM)
       usleep(200_000)
-      kill(-pid, SIGKILL)
+      signalGroup(SIGKILL)
       var status: Int32 = 0
-      while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+      if account == nil {
+        while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+      } else {
+        // sudo itself can't be killed from here; it exits after its command. Don't hang on it.
+        for _ in 0..<50 where waitpid(pid, &status, WNOHANG) == 0 { usleep(100_000) }
+      }
     }
+  }
+
+  private func signalGroup(_ number: Int32) {
+    if let account { account.signal(number, launchedBy: pid) } else { kill(-pid, number) }
   }
 
   struct RelayStats: Sendable {
@@ -152,7 +180,7 @@ final class HostBridgeProcess {
           let ended = info.si_signo == SIGCHLD
         #endif
         if ended {
-          kill(-pid, SIGKILL)
+          signalGroup(SIGKILL)
           var value: Int32 = 0
           var waited: pid_t
           repeat { waited = waitpid(pid, &value, 0) } while waited < 0 && errno == EINTR
@@ -225,7 +253,7 @@ final class HostBridgeProcess {
                 $0.0 == String(decoding: frame.data, as: UTF8.self)
               })?.1
             else { throw BridgeError("Unsupported host bridge signal") }
-            if status == nil { kill(-pid, number) }
+            if status == nil { signalGroup(number) }
           default: throw BridgeError("Unexpected host bridge request")
           }
         }

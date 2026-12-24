@@ -107,6 +107,7 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
       ImagesCommand.self,
       ProfilesCommand.self,
       ConfigsCommand.self,
+      ToolsCommand.self,
       UICommand.self,
       UpdateCommand.self,
       VersionCommand.self,

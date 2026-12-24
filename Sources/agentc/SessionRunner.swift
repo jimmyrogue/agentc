@@ -389,8 +389,20 @@ enum SessionRunner {
     }
     let effectiveRegionCode = resolvedExitCountry ?? profileIdentity.boundCountryCode?.uppercased()
 
+    var macTools: [MacTool] = []
+    for name in try MacToolsStore().tools(for: workspace) {
+      guard RestrictedAccount.isInstalled else {
+        logger.warning("Mac programs are off: run \"agentc tools setup\" to create their account.")
+        break
+      }
+      do { macTools.append(try MacTool.resolve(name)) } catch {
+        logger.warning("Mac program skipped: \(error)")
+      }
+    }
+
     var bridge: HostBridgeBroker?
     if !hostBinaries.isEmpty
+      || !macTools.isEmpty
       || allowHostRequests
       || hostMCPEnabled
       || activeExtensionPlugin
@@ -405,7 +417,7 @@ enum SessionRunner {
       let containerWsPath = AgentIsolationPathUtils.containerMountPath(
         for: workspace, scheme: isolationConfig.mountPathScheme)
       let hostBridgeRouter: PathNATRouter?
-      if socks5Proxy != nil {
+      if socks5Proxy != nil || !macTools.isEmpty {
         hostBridgeRouter = PathNATRouterBuilder.buildHostBridgeRouter(
           workspace: workspace,
           profileHomeDir: profileHomeDir,
@@ -419,6 +431,7 @@ enum SessionRunner {
       }
       bridge = try HostBridgeBroker(
         mappings: hostBinaries,
+        macTools: macTools,
         workspace: workspace.path,
         containerWorkspacePath: containerWsPath,
         allowRequests: allowHostRequests,

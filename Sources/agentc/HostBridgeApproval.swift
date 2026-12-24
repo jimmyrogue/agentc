@@ -47,6 +47,10 @@ enum HostCommandResolver {
     return (st.st_mode & S_IFMT) == S_IFDIR
   }
 
+  static func isReservedInContainer(_ command: String) -> Bool {
+    containerReservedNames.contains(command)
+  }
+
   static func containerSafePath(for command: String) -> String {
     if containerReservedNames.contains(command) {
       return "/usr/local/bin/host-\(command)"

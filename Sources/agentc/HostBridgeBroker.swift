@@ -26,6 +26,9 @@ final class HostBridgeBroker: Sendable {
   private let root: URL
   private let listener: Int32
   private let mappings: [String: HostBinaryMapping]
+  /// Whichever way one of these is requested, it runs as the restricted account.
+  private let macToolPaths: Set<String>
+  private let account: RestrictedAccount
   private let allowRequests: Bool
   private let workspace: String
   private let sessionId: String?
@@ -45,7 +48,9 @@ final class HostBridgeBroker: Sendable {
   private let workers = DispatchGroup()
 
   init(
-    mappings declarations: [HostBinaryMapping],
+    mappings: [HostBinaryMapping],
+    macTools: [MacTool] = [],
+    account: RestrictedAccount = .standard,
     workspace: String,
     containerWorkspacePath: String? = nil,
     allowRequests: Bool = false,
@@ -68,7 +73,16 @@ final class HostBridgeBroker: Sendable {
     emitHostMCPLiveFlow: Bool = true,
     hostMCPApprovalHandler: (@Sendable (HostMCPApprovalContext) -> HostBridgeApprovalDecision)? = nil
   ) throws {
-    try Self.validate(declarations)
+    // A tool enabled for the restricted account replaces one that would run as the user.
+    let toolPaths = Set(macTools.map(\.containerPath))
+    let declarations = mappings.filter { !toolPaths.contains($0.containerPath) }
+    let toolMappings = macTools.map {
+      HostBinaryMapping(
+        containerPath: $0.containerPath, hostCommand: $0.hostPath,
+        forwardEnvironment: MacTool.forwardedEnvironment)
+    }
+    try Self.validate(declarations + toolMappings)
+    self.account = account
     self.workspace = workspace
     self.allowRequests = allowRequests
     self.sessionId = sessionId
@@ -81,7 +95,7 @@ final class HostBridgeBroker: Sendable {
     self.hostEnvironment = sanitizedEnv
     var mappings: [String: HostBinaryMapping] = [:]
     var entries: [BridgeManifest.Entry] = []
-    for mapping in declarations {
+    for mapping in declarations + toolMappings {
       let id = UUID().uuidString
       mappings[id] = mapping
       entries.append(
@@ -167,6 +181,7 @@ final class HostBridgeBroker: Sendable {
       self.translatorGateway = nil
     }
     self.mappings = mappings
+    self.macToolPaths = toolPaths
     manifest = .init(
       token: UUID().uuidString + UUID().uuidString,
       workspacePath: containerWorkspacePath,
@@ -656,12 +671,16 @@ final class HostBridgeBroker: Sendable {
         forwardedArguments = request.arguments
       }
       emitBridgeFlow(phase: .forwarding)
-      let environment = try Self.environment(for: request, mapping: mapping, host: hostEnvironment)
+      let isMacTool = macToolPaths.contains(mapping.containerPath)
+      let environment = try Self.environment(
+        for: request, mapping: mapping,
+        host: isMacTool
+          ? hostEnvironment.filter { ["TZ", "LANG", "LC_ALL"].contains($0.key) } : hostEnvironment)
       let effectiveCwd = Self.resolveExecutionCwd(
         workspace: workspace, relativeCwd: request.relativeCwd)
       let process = try HostBridgeProcess(
         command: mapping.hostCommand, arguments: (mapping.arguments ?? []) + forwardedArguments,
-        environment: environment, cwd: effectiveCwd)
+        environment: environment, cwd: effectiveCwd, account: isMacTool ? account : nil)
       if let shimCmd = emitShimCommand {
         try connection.enqueue(.init(.shim, Data(shimCmd.utf8)))
       }

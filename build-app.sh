@@ -147,6 +147,8 @@ if [[ -d "${SCRIPT_DIR}/Sources/agentc/Resources/Onboarding" ]]; then
     cp -R "${SCRIPT_DIR}/Sources/agentc/Resources/Onboarding" "${RESOURCES_DIR}/Onboarding"
 fi
 
+cp "${SCRIPT_DIR}/scripts/devtools-account.sh" "${RESOURCES_DIR}/devtools-account.sh"
+
 if [[ -d "${SCRIPT_DIR}/Sources/agentc/Resources/Plugins" ]]; then
     cp -R "${SCRIPT_DIR}/Sources/agentc/Resources/Plugins" "${RESOURCES_DIR}/Plugins"
 fi
