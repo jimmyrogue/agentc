@@ -277,9 +277,12 @@ jobs:
           docker pull docker.io/library/buildpack-deps:scm
           docker pull docker.io/library/swift:6.4.2
 
+      # Foundation's networking links libcurl. The static SDK brings its own.
       - name: Build native release binary
         if: needs.changes.outputs.integration == 'true'
-        run: bash build.sh --runtimes docker
+        run: |
+          sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev
+          bash build.sh --runtimes docker
 
       - name: Test native release binary
         if: needs.changes.outputs.integration == 'true'
