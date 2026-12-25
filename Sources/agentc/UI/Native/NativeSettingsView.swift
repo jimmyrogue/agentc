@@ -3133,32 +3133,6 @@
             .buttonStyle(NativeSecondaryButtonStyle(compact: true))
           }
         }
-
-        NativeSection(model.L("高级工具（按需打开）", "Advanced Tools")) {
-          NativeSettingRow(
-            model.L("宿主机 MCP 桥接", "Host MCP Bridge"),
-            subtitle: model.L("仅在完整隔离 VM 模式下需要", "Only needed in Isolated Linux VM mode")
-          ) {
-            Button(model.L("打开", "Open")) {
-              dismiss()
-              model.openHostMCP(.overview)
-            }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-          }
-
-          NativeDivider()
-
-          NativeSettingRow(
-            model.L("Claude 扩展", "Claude Extensions"),
-            subtitle: model.L("翻译、脱敏、状态条与通知", "Translation, privacy, status line, notifications")
-          ) {
-            Button(model.L("打开", "Open")) {
-              dismiss()
-              model.openExtensions(.overview)
-            }
-            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
-          }
-        }
       }
     }
 

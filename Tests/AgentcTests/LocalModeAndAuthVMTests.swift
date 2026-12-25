@@ -496,4 +496,76 @@ struct LocalModeAndAuthVMTests {
     try Data().write(to: tmp)
     #expect(try LocalSessionRunner.streamingSHA256Hex(of: tmp) == sha)
   }
+
+  #if os(macOS)
+    @Test("LocalTranslatorServer stages plugin with local bridgePath and serves requests over Unix socket")
+    func localTranslatorServerEndToEnd() throws {
+      let tmp = FileManager.default.temporaryDirectory
+        .appendingPathComponent("agentc-local-tr-\(UUID().uuidString)", isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: tmp) }
+      try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+      // Create minimal plugin source dir.
+      let srcPlugin = tmp.appendingPathComponent("src-plugin", isDirectory: true)
+      try FileManager.default.createDirectory(
+        at: srcPlugin.appendingPathComponent(".claude-plugin", isDirectory: true),
+        withIntermediateDirectories: true
+      )
+      try FileManager.default.createDirectory(
+        at: srcPlugin.appendingPathComponent("hooks", isDirectory: true),
+        withIntermediateDirectories: true
+      )
+      try Data("{\"name\":\"test\"}".utf8).write(
+        to: srcPlugin.appendingPathComponent(".claude-plugin/plugin.json"))
+      try Data("export {}".utf8).write(
+        to: srcPlugin.appendingPathComponent("hooks/register.ts"))
+
+      let server = try LocalTranslatorServer.start(
+        pluginSourceDir: srcPlugin,
+        config: TranslatorConfig(),
+        translationEnabled: true,
+        extensions: ClaudeExtensionsConfig(),
+        workspacePath: tmp.path,
+        sessionId: "test-session",
+        profile: "default",
+        executablePath: "/bin/echo",
+        homeDirectory: tmp
+      )
+      defer { server.stop() }
+
+      // Verify staged runtime config points to the session bridge wrapper script.
+      let runtimeTS = try String(
+        contentsOf: server.pluginDir.appendingPathComponent("hooks/agentc-runtime-config.ts"),
+        encoding: .utf8
+      )
+      #expect(runtimeTS.contains(server.bridgeScriptURL.path))
+
+      // Send an invalid JSON payload over the Unix socket and verify clean JSON error response.
+      let clientFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+      try #require(clientFD >= 0)
+      defer { _ = Darwin.close(clientFD) }
+      var addr = sockaddr_un()
+      addr.sun_family = sa_family_t(AF_UNIX)
+      let bytes = Array(server.socketURL.path.utf8CString)
+      withUnsafeMutableBytes(of: &addr.sun_path) { dst in
+        bytes.withUnsafeBytes { src in dst.copyMemory(from: src) }
+      }
+      let connected = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.connect(clientFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+      }
+      try #require(connected == 0)
+
+      let req = Array("not-json".utf8)
+      _ = req.withUnsafeBytes { Darwin.write(clientFD, $0.baseAddress, $0.count) }
+      _ = Darwin.shutdown(clientFD, SHUT_WR)
+
+      var respBuf = [UInt8](repeating: 0, count: 1024)
+      let n = respBuf.withUnsafeMutableBytes { Darwin.read(clientFD, $0.baseAddress, $0.count) }
+      try #require(n > 0)
+      let respStr = String(decoding: respBuf.prefix(n), as: UTF8.self)
+      #expect(respStr.contains("\"ok\":false"))
+    }
+  #endif
 }

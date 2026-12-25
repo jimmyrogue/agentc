@@ -135,6 +135,7 @@ enum LocalSessionRunner {
     // 2. Enforce region guard & auto-sync timezone from exit IP (identical safety guarantees to VM mode).
     let strictRegionGuard = projectSettings?.agent?.strictRegionGuard == true
     var autoSyncedTimezone: String?
+    var resolvedExitCountry: String?
     if socks5Proxy != nil {
       let geo: RouteGeoSnapshot?
       let routeDesc: String
@@ -154,7 +155,7 @@ enum LocalSessionRunner {
       }
 
       if let geo {
-        let resolvedExitCountry = geo.countryCode?.uppercased()
+        resolvedExitCountry = geo.countryCode?.uppercased()
         if options.timezone == nil, vmProxyConfig.autoSyncTimezone,
           let validTZ = try? OverseasPersona.validateTimezone(geo.timezone)
         {
@@ -212,11 +213,97 @@ enum LocalSessionRunner {
       logger.info("Installed native Claude Code \(installed.version) → \(installed.binaryURL.path)")
     }
 
-    let (targetExecutable, targetArguments) = try resolveCommand(
+    var (targetExecutable, targetArguments) = try resolveCommand(
       primaryAgent: primaryAgent,
       entrypoint: entrypoint,
       arguments: arguments
     )
+
+    // 3b. Wire built-in Claude Code extensions (auto-translation, privacy masking,
+    //     notifications, status line) over a session-private Unix domain socket so API
+    //     keys stay in the parent process while Seatbelt still blocks direct outbound IPs.
+    var localTranslatorServer: LocalTranslatorServer?
+    defer { localTranslatorServer?.stop() }
+
+    if entrypoint == nil && primaryAgent.lowercased() == "claude" {
+      let globalTranslatorConfig = TranslatorStore.load()
+      let translatorRequested =
+        projectSettings?.agent?.translatorEnabled ?? globalTranslatorConfig.enabled
+      let extensionsConfig = ClaudeExtensionsStore.load()
+      let wantsClaudeExtensionPlugin =
+        translatorRequested
+        || extensionsConfig.privacy.enabled
+        || extensionsConfig.notifications.enabled
+
+      if wantsClaudeExtensionPlugin {
+        if let pluginSourceDir = TranslatorPluginManager.resolvePluginDirectory() {
+          if translatorRequested && !globalTranslatorConfig.isConfigured {
+            logger.warning(
+              "Built-in translator is enabled, but API endpoint/model/key is incomplete. Configure it in agentc.app → 高级 → 自动翻译与扩展."
+            )
+          }
+          do {
+            let server = try LocalTranslatorServer.start(
+              pluginSourceDir: pluginSourceDir,
+              config: globalTranslatorConfig,
+              translationEnabled: translatorRequested,
+              extensions: extensionsConfig,
+              workspacePath: workspace.path,
+              sessionId: sessionId,
+              profile: profileName
+            )
+            localTranslatorServer = server
+            targetArguments = TranslatorPluginManager.injectPluginArguments(
+              into: targetArguments,
+              pluginPath: server.pluginDir.path
+            )
+            var features: [String] = []
+            if translatorRequested {
+              features.append(
+                "translator(trigger=\(globalTranslatorConfig.outputTrigger), mode=\(globalTranslatorConfig.outputMode))"
+              )
+            }
+            if extensionsConfig.privacy.enabled { features.append("privacy") }
+            if extensionsConfig.notifications.enabled { features.append("notifications") }
+            logger.info("Enabled local Claude Code extensions: \(features.joined(separator: ", "))")
+          } catch {
+            logger.warning("Failed to start local Claude extension bridge: \(error.localizedDescription)")
+          }
+        } else {
+          logger.warning(
+            "Built-in Claude extension plugin is enabled, but bundled plugin resources were not found."
+          )
+        }
+      }
+
+      if extensionsConfig.statusLine.enabled,
+        let slSourceDir = ClaudeStatusLineManager.resolveScriptDirectory(),
+        let jsRuntime = resolveHostBinary(named: "bun") ?? resolveHostBinary(named: "node")
+      {
+        let localSLDir = profileDir.appendingPathComponent("statusline", isDirectory: true)
+        let effectiveRegionCode = resolvedExitCountry ?? profileIdentity.boundCountryCode?.uppercased()
+        do {
+          try ClaudeStatusLineManager.stageSessionStatusLine(
+            from: slSourceDir,
+            to: localSLDir,
+            config: extensionsConfig.statusLine,
+            regionCode: effectiveRegionCode
+          )
+          let scriptPath = localSLDir.appendingPathComponent("statusline.mjs").path
+          let escapedRuntime = jsRuntime.contains(" ") ? "\"\(jsRuntime)\"" : jsRuntime
+          let escapedScript = scriptPath.contains(" ") ? "\"\(scriptPath)\"" : scriptPath
+          try ClaudeStatusLineManager.syncSettings(
+            profileHomeDir: profileHomeDir,
+            enabled: true,
+            command: "\(escapedRuntime) \(escapedScript)"
+          )
+        } catch {
+          logger.warning("Failed to configure local Claude status line: \(error.localizedDescription)")
+        }
+      } else {
+        try? ClaudeStatusLineManager.syncSettings(profileHomeDir: profileHomeDir, enabled: false)
+      }
+    }
 
     // 4. Sync profile credentials (Linux Auth VM .credentials.json ↔ macOS Keychain).
     if primaryAgent == "claude" || entrypoint != nil {

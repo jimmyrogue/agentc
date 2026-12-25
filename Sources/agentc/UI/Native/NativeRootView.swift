@@ -86,10 +86,8 @@
         return model.L("工作台", "Projects")
       case .agents:
         return model.L("账号与认证", "Accounts")
-      case .hostMCP:
-        return model.L("宿主机 MCP", "Host MCP")
-      case .translator:
-        return model.L("扩展", "Extensions")
+      case .hostMCP, .translator:
+        return model.L("高级", "Advanced")
       case .proxy:
         return model.L("网络与围栏", "Network")
       case .routing:
@@ -99,7 +97,7 @@
       }
     }
 
-    private var isSecondaryAdvancedRoute: Bool {
+    private var isAdvancedRoute: Bool {
       model.route == .hostMCP || model.route == .translator
     }
 
@@ -117,8 +115,8 @@
                 .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
             }
 
-            if isSecondaryAdvancedRoute {
-              advancedRouteBackBanner
+            if isAdvancedRoute {
+              advancedSectionTabBar
             }
 
             activeDetailRoute
@@ -335,6 +333,23 @@
                 .contentTransition(reduceMotion ? .identity : .numericText())
             }
           }
+
+          NativeSidebarRow(
+            title: model.L("高级", "Advanced"),
+            phosphor: .slidersHorizontal,
+            isSelected: isAdvancedRoute,
+            selectionNamespace: sidebarNamespace,
+            action: {
+              if !isAdvancedRoute {
+                selectRoute(.translator) { model.openExtensions(model.extensionsTab) }
+              }
+            }
+          ) {
+            if model.translatorConfig.enabled {
+              Text(model.L("翻译", "Trans"))
+                .foregroundStyle(NativePalette.accent)
+            }
+          }
         }
         .animation(
           NativeMotion.resolved(NativeMotion.tabIndicator, reduceMotion: reduceMotion),
@@ -399,32 +414,39 @@
       .background(NativePalette.sidebar.ignoresSafeArea())
     }
 
-    private var advancedRouteBackBanner: some View {
+    private var advancedSectionTabBar: some View {
       VStack(spacing: 0) {
-        HStack(spacing: 8) {
-          Button {
-            selectRoute(.workspaces)
-          } label: {
-            HStack(spacing: 4) {
-              PhosphorIcon(.arrowLeft, size: .sm)
-              Text(model.L("返回工作台", "Back to Projects"))
-            }
-          }
-          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+        HStack(spacing: 12) {
+          NativeSegmentedControl(
+            selection: Binding<NativeRoute>(
+              get: { model.route == .hostMCP ? .hostMCP : .translator },
+              set: { next in
+                if next == .hostMCP {
+                  selectRoute(.hostMCP) { model.openHostMCP(model.hostMCPTab) }
+                } else {
+                  selectRoute(.translator) { model.openExtensions(model.extensionsTab) }
+                }
+              }
+            ),
+            options: [
+              .init(value: .translator, title: model.L("自动翻译与扩展", "Translation & Extensions")),
+              .init(value: .hostMCP, title: model.L("宿主机 MCP", "Host MCP")),
+            ]
+          )
+
+          Spacer(minLength: 8)
 
           Text(
             model.route == .hostMCP
-              ? model.L("VM 高级工具 · 仅在隔离 VM 模式下使用", "VM Advanced Tool · Used in Isolated VM mode")
-              : model.L("Claude 扩展配置", "Claude Extension Settings")
+              ? model.L("仅在隔离 VM 模式下生效", "Isolated VM mode only")
+              : model.L("本地极速与隔离 VM 均可用", "Works in Local Fast & Isolated VM")
           )
           .font(.ui(.callout))
           .foregroundStyle(NativePalette.textSecondary)
           .lineLimit(1)
-
-          Spacer(minLength: 8)
         }
         .padding(.horizontal, NativeMetrics.pagePadding)
-        .frame(height: 36)
+        .frame(height: 44)
         .background(NativePalette.surfaceSubtle)
 
         NativeDivider()

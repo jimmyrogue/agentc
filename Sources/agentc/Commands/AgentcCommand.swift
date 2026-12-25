@@ -19,14 +19,25 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
   var thirdPartyNotices = false
 
   static func main() {
-    if Array(CommandLine.arguments.dropFirst()) == ["--third-party-notices"] {
+    let rawArgs = Array(CommandLine.arguments.dropFirst())
+    if rawArgs.count == 2, rawArgs[0] == LocalTranslatorServer.bridgeFlag {
+      let status = LocalTranslatorServer.runBridgeClient(socketPath: rawArgs[1])
+      #if canImport(Darwin)
+        Darwin.exit(status)
+      #elseif canImport(Glibc)
+        Glibc.exit(status)
+      #elseif canImport(Musl)
+        Musl.exit(status)
+      #endif
+    }
+
+    if rawArgs == ["--third-party-notices"] {
       print(ThirdPartyNotices.text)
       return
     }
 
     #if os(macOS) && canImport(AppKit) && canImport(SwiftUI)
       // Run the native AppKit/SwiftUI app on the raw main thread before dispatchMain().
-      let rawArgs = Array(CommandLine.arguments.dropFirst())
       let isAppBundleLaunch =
         Bundle.main.bundleURL.pathExtension == "app"
         && (rawArgs.isEmpty || rawArgs.allSatisfy { $0.hasPrefix("-psn_") })

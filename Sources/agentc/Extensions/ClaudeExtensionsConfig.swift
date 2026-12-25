@@ -409,7 +409,11 @@ enum ClaudeStatusLineManager {
   /// Idempotently syncs `statusLine` in `<profileHomeDir>/.claude/settings.json`.
   /// When disabled, only removes entries previously managed by agentc — never overwrites
   /// a user's own custom `statusLine`.
-  static func syncSettings(profileHomeDir: URL, enabled: Bool) throws {
+  static func syncSettings(
+    profileHomeDir: URL,
+    enabled: Bool,
+    command: String = containerCommand
+  ) throws {
     let fm = FileManager.default
     let claudeDir = profileHomeDir.appendingPathComponent(".claude", isDirectory: true)
     let settingsURL = claudeDir.appendingPathComponent("settings.json")
@@ -436,13 +440,15 @@ enum ClaudeStatusLineManager {
 
     let currentStatusLine = root["statusLine"] as? [String: Any]
     let currentCmd = currentStatusLine?["command"] as? String ?? ""
-    let isManagedByAgentc = currentCmd.contains(containerDirPath)
+    let isManagedByAgentc =
+      currentCmd.contains(containerDirPath)
+      || (currentCmd.contains(".agentc/") && currentCmd.contains("statusline.mjs"))
 
     var changed = false
     if enabled {
       let alreadyDesired =
         (currentStatusLine?["type"] as? String) == "command"
-        && currentCmd == containerCommand
+        && currentCmd == command
       if !alreadyDesired {
         // Backup user's previous custom statusLine command so disabling can restore it.
         if !currentCmd.isEmpty && !isManagedByAgentc && root["agentcPreviousStatusLine"] == nil {
@@ -450,7 +456,7 @@ enum ClaudeStatusLineManager {
         }
         root["statusLine"] = [
           "type": "command",
-          "command": containerCommand,
+          "command": command,
         ]
         changed = true
       }

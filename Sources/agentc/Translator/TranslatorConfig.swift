@@ -356,7 +356,8 @@ enum TranslatorPluginManager {
     config: TranslatorConfig,
     translationEnabled: Bool = true,
     extensions: ClaudeExtensionsConfig = ClaudeExtensionsConfig(),
-    workspaceName: String = ""
+    workspaceName: String = "",
+    bridgePath: String = TranslatorGateway.containerExecutablePath
   ) throws {
     let fm = FileManager.default
     if fm.fileExists(atPath: destinationDir.path) {
@@ -369,7 +370,8 @@ enum TranslatorPluginManager {
       config.runtimeConfigTypeScript(
         translationEnabled: translationEnabled,
         extensions: extensions,
-        workspaceName: workspaceName
+        workspaceName: workspaceName,
+        bridgePath: bridgePath
       ).utf8
     ).write(to: runtimeConfigURL, options: .atomic)
     try? fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: runtimeConfigURL.path)
