@@ -40,7 +40,7 @@ enum LocalSessionRunner {
     return projectSettings?.agent?.executionMode ?? .vm
   }
 
-  /// Resolves the Seatbelt network fence mode: CLI `--local-network` → project settings → `.strict`.
+  /// Resolves the Seatbelt network fence mode: CLI `--local-network` → project settings → `.proxyOnly`.
   static func resolveFenceMode(
     options: SharedOptions,
     projectSettings: ProjectSettings?,
@@ -52,7 +52,7 @@ enum LocalSessionRunner {
     if let configured = projectSettings?.agent?.localNetworkFence {
       return configured
     }
-    return proxyActive ? .strict : .off
+    return proxyActive ? .proxyOnly : .off
   }
 
   static func run(
@@ -78,6 +78,7 @@ enum LocalSessionRunner {
     let (profileName, profileDir) = try options.resolveProfile(projectSettings: projectSettings)
     let profileHomeDir = profileDir.appendingPathComponent("home", isDirectory: true)
     try FileManager.default.createDirectory(at: profileHomeDir, withIntermediateDirectories: true)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: profileHomeDir.path)
     var profileIdentity = ProfileIdentityStore.loadOrCreate(in: profileDir)
 
     let configNames = options.resolveConfigurations(
@@ -328,21 +329,30 @@ enum LocalSessionRunner {
     }
 
     // 4. Sync profile credentials (Linux Auth VM .credentials.json ↔ macOS Keychain).
-    if primaryAgent == "claude" || entrypoint != nil {
+    let isClaudeOrShell = primaryAgent.lowercased() == "claude" || entrypoint != nil
+    if isClaudeOrShell {
       ProfileCredentialSync.prepareForLocalLaunch(profileHomeDir: profileHomeDir)
     }
     defer {
-      if primaryAgent == "claude" || entrypoint != nil {
+      if isClaudeOrShell {
         ProfileCredentialSync.persistAfterLocalExit(profileHomeDir: profileHomeDir)
       }
     }
 
     // 5. Start loopback OTel collector (stays 100% on 127.0.0.1, never leaves the Mac)
-    //    so Monitor captures token usage, cost, and tool calls for local sessions.
+    //    so Monitor captures token usage, cost, and tool calls for local sessions,
+    //    while strictly honoring explicit user telemetry opt-outs (`silent`, `minimal`,
+    //    or `disableTelemetry: true`).
     let telemetryMode = projectSettings?.agent?.telemetryMode
+    let normalizedTelemetryMode =
+      telemetryMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let telemetryOptedOut =
+      normalizedTelemetryMode == "silent"
+      || normalizedTelemetryMode == "minimal"
+      || (normalizedTelemetryMode == nil && projectSettings?.agent?.disableTelemetry == true)
     let captureLocalOTel =
       (projectSettings?.agent?.captureLocalOTel ?? true)
-      && telemetryMode != "silent"
+      && !telemetryOptedOut
     #if os(macOS)
       var otelServer: OTelCollectorServer?
       if captureLocalOTel {
@@ -350,8 +360,10 @@ enum LocalSessionRunner {
       }
       defer { otelServer?.stop() }
       let effectiveHostOTelPort = otelServer?.port
+      let effectiveHostOTelAuthHeader = otelServer?.otlpHeadersValue
     #else
       let effectiveHostOTelPort: UInt16? = nil
+      let effectiveHostOTelAuthHeader: String? = nil
     #endif
 
     // Build isolated process environment (preserving native macOS dev tools while
@@ -376,7 +388,8 @@ enum LocalSessionRunner {
       locale: effectiveLocale,
       explicitTelemetryMode: telemetryMode,
       explicitDisableTelemetry: projectSettings?.agent?.disableTelemetry,
-      otelEndpointPort: effectiveHostOTelPort
+      otelEndpointPort: effectiveHostOTelPort,
+      otelAuthHeader: effectiveHostOTelAuthHeader
     )
 
     // 6. Wrap with macOS Seatbelt pure network fence so no child process can leak direct IP.
@@ -457,17 +470,42 @@ enum LocalSessionRunner {
     locale: String?,
     explicitTelemetryMode: String? = nil,
     explicitDisableTelemetry: Bool? = nil,
-    otelEndpointPort: UInt16? = nil
+    otelEndpointPort: UInt16? = nil,
+    otelAuthHeader: String? = nil
   ) -> [String: String] {
-    var env = baseHostEnvironment.filter { !$0.key.hasPrefix("AGENTC_") }
-
-    // Strip any ambient host proxy variables first so stale Clash/system proxies never leak in.
-    let proxyKeys = [
-      "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+    let lowerProxyKeys: Set<String> = [
       "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+      "ftp_proxy", "rsync_proxy", "npm_config_proxy", "npm_config_https_proxy",
+      "pip_proxy", "goproxy",
     ]
-    for key in proxyKeys {
-      env.removeValue(forKey: key)
+    let strippedHostMetadataKeys: Set<String> = [
+      "__CF_USER_TEXT_ENCODING",
+      "Apple_PubSub_Socket_Render",
+      "XPC_FLAGS",
+      "XPC_SERVICE_NAME",
+      "CFBundleIdentifier",
+      "SECURITYSESSIONID",
+      "LaunchInstanceID",
+      "TERM_SESSION_ID",
+    ]
+    let strippedHostAuthKeys: Set<String> = [
+      "CLAUDE_CONFIG_DIR",
+      "CODEX_HOME",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+    ]
+
+    var env = baseHostEnvironment.filter { key, _ in
+      let upper = key.uppercased()
+      let lower = key.lowercased()
+      if upper.hasPrefix("AGENTC_") { return false }
+      if upper.hasPrefix("OTEL_") { return false }
+      if lowerProxyKeys.contains(lower) { return false }
+      if strippedHostMetadataKeys.contains(key) { return false }
+      if strippedHostAuthKeys.contains(key) { return false }
+      return true
     }
 
     // Route ALL outbound traffic (API, OAuth, Statsig, telemetry, git, curl, python, npm)
@@ -498,20 +536,25 @@ enum LocalSessionRunner {
       env["LANGUAGE"] = base == short ? base : "\(base):\(short)"
     }
 
-    // Isolate agent profile directories without touching host ~/.claude or ~/.codex.
+    // Isolate agent profile directories without touching host ~/.claude or ~/.codex
+    // (always isolate CODEX_HOME too so `agentc sh --local` running `codex` stays isolated).
     let claudeConfigDir = ProfileCredentialSync.claudeConfigDir(profileHomeDir: profileHomeDir)
     env["CLAUDE_CONFIG_DIR"] = claudeConfigDir.path
-    if primaryAgent == "codex" {
-      let codexDir = profileHomeDir.appendingPathComponent(".codex", isDirectory: true)
-      try? FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
-      env["CODEX_HOME"] = codexDir.path
-    }
+    let codexDir = profileHomeDir.appendingPathComponent(".codex", isDirectory: true)
+    try? FileManager.default.createDirectory(at: codexDir, withIntermediateDirectories: true)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: codexDir.path)
+    env["CODEX_HOME"] = codexDir.path
 
     // In local mode, keep telemetry & Statsig Feature Flags enabled by default so
     // official Claude Code behaves naturally (Message Threads, Auto Mode review)
-    // while all traffic exits cleanly through the proxy. Only apply restrictions
-    // when the user explicitly opted into them.
+    // while all traffic exits cleanly through the proxy. Strictly honor explicit
+    // opt-outs (`silent`, `minimal`, or `disableTelemetry: true`).
     let mode = explicitTelemetryMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let telemetryOptedOut =
+      mode == "silent"
+      || mode == "minimal"
+      || (mode == nil && explicitDisableTelemetry == true)
+
     if mode == "silent" {
       env["DISABLE_TELEMETRY"] = "1"
       env["DISABLE_ERROR_REPORTING"] = "1"
@@ -525,18 +568,34 @@ enum LocalSessionRunner {
       env["DO_NOT_TRACK"] = "1"
     }
 
-    if let otelEndpointPort, mode != "silent", env["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil {
-      env.removeValue(forKey: "DISABLE_TELEMETRY")
+    if let otelEndpointPort, !telemetryOptedOut {
       env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
       env["OTEL_METRICS_EXPORTER"] = "otlp"
       env["OTEL_LOGS_EXPORTER"] = "otlp"
       env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/json"
       env["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:\(otelEndpointPort)"
+      if let otelAuthHeader, !otelAuthHeader.isEmpty {
+        env["OTEL_EXPORTER_OTLP_HEADERS"] = otelAuthHeader
+      }
       env["OTEL_LOG_TOOL_DETAILS"] = "1"
     }
 
-    // Apply explicit user overrides last (blocking AGENTC_*).
-    for (key, value) in userOverrides where !key.hasPrefix("AGENTC_") {
+    // Apply explicit user overrides last, while protecting security-critical isolation
+    // variables so an untrusted workspace `.agentc/settings.json` cannot defeat the
+    // proxy route, config-dir isolation, or loopback OTel sink.
+    let proxyActive = httpProxyURL != nil || allProxyURL != nil
+    let protectedUpperKeys: Set<String> = [
+      "CLAUDE_CONFIG_DIR",
+      "CODEX_HOME",
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "OTEL_EXPORTER_OTLP_HEADERS",
+    ]
+    for (key, value) in userOverrides {
+      let upper = key.uppercased()
+      let lower = key.lowercased()
+      if upper.hasPrefix("AGENTC_") { continue }
+      if protectedUpperKeys.contains(upper) { continue }
+      if proxyActive && lowerProxyKeys.contains(lower) { continue }
       env[key] = value
     }
     return env

@@ -60,7 +60,7 @@ struct SharedOptions: ParsableArguments {
 
   @Option(
     name: .customLong("local-network"),
-    help: "Outbound network fence in --local mode: strict (default), proxy-only, or off."
+    help: "Outbound network fence in --local mode: proxy-only (default), strict, or off."
   )
   var localNetwork: LocalNetworkFenceMode?
 

@@ -1,5 +1,6 @@
 #if os(macOS)
   import AgentIsolation
+  import CFNetwork
   import CryptoKit
   import Darwin
   import Foundation
@@ -137,7 +138,17 @@
       return Array(padded.prefix(3))
     }
 
-    static func fetchManifest() async throws -> UpdateManifest {
+    static var isOfflineMode: Bool {
+      let raw = ProcessInfo.processInfo.environment["AGENTC_OFFLINE"]?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+      return raw == "1" || raw == "true" || raw == "yes"
+    }
+
+    static func fetchManifest(httpProxyPort: UInt16? = nil) async throws -> UpdateManifest {
+      if isOfflineMode {
+        throw AppUpdateError.networkFailure("Offline mode (AGENTC_OFFLINE=1) disabled update checks.")
+      }
       let urlStr = manifestURLString
       guard let url = URL(string: urlStr) else {
         throw AppUpdateError.invalidManifestURL(urlStr)
@@ -145,10 +156,26 @@
       var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
       req.setValue("agentc-updater/\(BuildInfo.version)", forHTTPHeaderField: "User-Agent")
 
+      let cfg = URLSessionConfiguration.ephemeral
+      cfg.timeoutIntervalForRequest = 15
+      cfg.timeoutIntervalForResource = 20
+      if let httpProxyPort, httpProxyPort > 0 {
+        cfg.connectionProxyDictionary = [
+          kCFNetworkProxiesHTTPEnable as String: 1,
+          kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
+          kCFNetworkProxiesHTTPPort as String: Int(httpProxyPort),
+          kCFNetworkProxiesHTTPSEnable as String: 1,
+          kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
+          kCFNetworkProxiesHTTPSPort as String: Int(httpProxyPort),
+        ]
+      }
+      let session = URLSession(configuration: cfg)
+      defer { session.invalidateAndCancel() }
+
       let data: Data
       let response: URLResponse
       do {
-        (data, response) = try await URLSession.shared.data(for: req)
+        (data, response) = try await session.data(for: req)
       } catch {
         throw AppUpdateError.networkFailure(error.localizedDescription)
       }
@@ -163,8 +190,8 @@
     }
 
     /// Checks remote manifest and returns it if newer than the running version, else `nil`.
-    static func checkForUpdate() async throws -> UpdateManifest? {
-      let manifest = try await fetchManifest()
+    static func checkForUpdate(httpProxyPort: UInt16? = nil) async throws -> UpdateManifest? {
+      let manifest = try await fetchManifest(httpProxyPort: httpProxyPort)
       let current = currentVersionInfo()
       if isNewer(
         manifest,

@@ -1958,29 +1958,33 @@ final class ProxySidecar: Sendable {
 
   private static func probeIPIntelligenceOverSOCKS5(port: UInt16) -> IPIntelProbeResult {
     let start = DispatchTime.now()
+    // Prefer encrypted HTTPS GeoIP so transit/exit MITM cannot spoof region or IP metadata.
     let res = runCurlProcess(args: [
       "-sS", "--max-time", "8", "--max-filesize", "65536",
       "--socks5-hostname", "127.0.0.1:\(port)",
-      "http://ip-api.com/json/?fields=status,country,countryCode,city,isp,org,as,hosting,proxy,mobile,query",
+      "https://ipwho.is/",
     ])
     if res.launchError == nil, res.status == 0 {
       let elapsedMs = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
       if let obj = try? JSONSerialization.jsonObject(with: res.stdout) as? [String: Any],
-        (obj["status"] as? String) == "success",
-        let ip = obj["query"] as? String, !ip.isEmpty
+        (obj["success"] as? Bool) != false,
+        let ip = obj["ip"] as? String, !ip.isEmpty
       {
+        let conn = obj["connection"] as? [String: Any]
+        let asnStr: String? = (conn?["asn"] as? Int).map { "AS\($0)" }
+          ?? (conn?["asn"] as? String)
         return IPIntelProbeResult(
           ok: true,
           latencyMs: elapsedMs,
           ip: ip,
-          countryCode: obj["countryCode"] as? String,
+          countryCode: obj["country_code"] as? String,
           country: obj["country"] as? String,
           city: obj["city"] as? String,
-          isp: (obj["isp"] as? String) ?? (obj["org"] as? String),
-          asn: obj["as"] as? String,
-          isHosting: obj["hosting"] as? Bool,
-          isProxy: obj["proxy"] as? Bool,
-          isMobile: obj["mobile"] as? Bool,
+          isp: (conn?["isp"] as? String) ?? (conn?["org"] as? String),
+          asn: asnStr,
+          isHosting: nil,
+          isProxy: nil,
+          isMobile: nil,
           error: nil
         )
       }
@@ -2361,27 +2365,28 @@ extension ProxySidecar {
       }
     }
 
+    // Encrypted HTTPS fallback so region-guard verification never trusts plaintext HTTP.
     if let res = fetchGeoJSON(
-      url: "http://ip-api.com/json/?fields=status,message,country,countryCode,city,timezone,query",
+      url: "https://ipapi.co/json/",
       socks5HostPort: socks5HostPort,
       credentials: credentials
     ) {
-      if (res["status"] as? String) == "success",
+      if (res["error"] as? Bool) != true,
         let tz = res["timezone"] as? String, !tz.isEmpty
       {
         return (
           GeoInfo(
-            ip: res["query"] as? String,
-            country: res["country"] as? String,
-            countryCode: res["countryCode"] as? String,
+            ip: res["ip"] as? String,
+            country: res["country_name"] as? String,
+            countryCode: res["country_code"] as? String,
             city: res["city"] as? String,
             timezone: tz
           ),
           nil
         )
       }
-      if let msg = res["message"] as? String, !msg.isEmpty {
-        return (nil, msg)
+      if let reason = res["reason"] as? String, !reason.isEmpty {
+        return (nil, reason)
       }
     }
 

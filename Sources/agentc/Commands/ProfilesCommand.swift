@@ -158,7 +158,10 @@ struct ProfilesRemoveCommand: AsyncParsableCommand, LoggedCommand {
     var failed = false
     for name in names {
       do {
+        let profileHome = storage.appendingPathComponent(name, isDirectory: true)
+          .appendingPathComponent("home", isDirectory: true)
         try manager.delete(name: name)
+        ProfileCredentialSync.deleteKeychainCredentials(profileHomeDir: profileHome)
         logger.info("removed profile \"\(name)\"")
       } catch ProfileManagerError.profileNotFound {
         if force {

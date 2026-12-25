@@ -445,7 +445,7 @@
     }
 
     private var localFenceMode: LocalNetworkFenceMode {
-      model.projectCache[workspace.path]?.settings.agent?.localNetworkFence ?? .strict
+      model.projectCache[workspace.path]?.settings.agent?.localNetworkFence ?? .proxyOnly
     }
 
     private var extraMountCount: Int {
@@ -674,7 +674,7 @@
       var agent = settings.agent ?? ProjectSettings.AgentSettings()
       agent.executionMode = mode == .vm ? nil : mode
       if let fence {
-        agent.localNetworkFence = fence == .strict ? nil : fence
+        agent.localNetworkFence = fence == .proxyOnly ? nil : fence
       } else if mode == .vm {
         agent.localNetworkFence = nil
       }

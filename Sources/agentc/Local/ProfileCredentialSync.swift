@@ -5,6 +5,14 @@ import Synchronization
   import CryptoKit
 #endif
 
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#elseif canImport(Musl)
+  import Musl
+#endif
+
 /// Keeps Claude Code credentials and global config synchronized between:
 /// - Linux VM profiles (`<profileHomeDir>/.claude/.credentials.json` + `<profileHomeDir>/.claude.json`), and
 /// - macOS local execution (`CLAUDE_CONFIG_DIR=<profileHomeDir>/.claude`, where Claude Code
@@ -198,6 +206,22 @@ enum ProfileCredentialSync {
     return false
   }
 
+  /// Removes the profile's dedicated macOS Keychain credentials entry when a profile is
+  /// deleted so a newly created profile with the same name can never inherit stale tokens.
+  @discardableResult
+  static func deleteKeychainCredentials(profileHomeDir: URL) -> Bool {
+    #if os(macOS)
+      let configDir = claudeConfigDir(profileHomeDir: profileHomeDir)
+      let service = macOSKeychainServiceName(for: configDir.path)
+      let account = ProcessInfo.processInfo.userName
+      return runSecurity(arguments: [
+        "delete-generic-password", "-s", service, "-a", account,
+      ]) != nil
+    #else
+      return false
+    #endif
+  }
+
   // MARK: - File & Keychain Helpers
 
   static func syncGlobalConfig(source: URL, destination: URL) {
@@ -212,15 +236,51 @@ enum ProfileCredentialSync {
 
     guard !fm.fileExists(atPath: destination.path) || srcDate > dstDate else { return }
     guard let data = try? Data(contentsOf: source), !data.isEmpty else { return }
-    try? data.write(to: destination, options: .atomic)
-    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+    writePrivateFile(data, to: destination)
   }
 
   private static func writeCredentialsFile(_ data: Data, to url: URL) {
     let fm = FileManager.default
-    try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try? data.write(to: url, options: .atomic)
-    try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    let dir = url.deletingLastPathComponent()
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+    writePrivateFile(data, to: url)
+  }
+
+  /// Writes `data` atomically with `0600` permissions from creation (never briefly world-readable).
+  static func writePrivateFile(_ data: Data, to url: URL) {
+    let fm = FileManager.default
+    let dir = url.deletingLastPathComponent()
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    let tmpURL = dir.appendingPathComponent(".\(url.lastPathComponent).tmp.\(UUID().uuidString)")
+    let fd = open(tmpURL.path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+    guard fd >= 0 else {
+      try? data.write(to: url, options: .atomic)
+      try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+      return
+    }
+    var writeOK = true
+    data.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return }
+      var written = 0
+      while written < raw.count {
+        let n = write(fd, base.advanced(by: written), raw.count - written)
+        if n > 0 {
+          written += n
+        } else if n < 0 && errno == EINTR {
+          continue
+        } else {
+          writeOK = false
+          break
+        }
+      }
+    }
+    _ = fchmod(fd, S_IRUSR | S_IWUSR)
+    _ = close(fd)
+    if writeOK, rename(tmpURL.path, url.path) == 0 {
+      return
+    }
+    _ = unlink(tmpURL.path)
   }
 
   #if os(macOS)

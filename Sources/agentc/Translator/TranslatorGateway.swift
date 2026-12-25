@@ -111,6 +111,7 @@ final class TranslatorGateway: Sendable {
   private let sessionId: String?
   private let workspacePath: String?
   private let profile: String?
+  private let translationEnabledOverride: Bool?
   private let urlSession: URLSession
 
   init(
@@ -120,6 +121,7 @@ final class TranslatorGateway: Sendable {
     sessionId: String? = nil,
     workspacePath: String? = nil,
     profile: String? = nil,
+    translationEnabledOverride: Bool? = nil,
     urlSession: URLSession? = nil
   ) {
     self.configURL = configURL
@@ -128,6 +130,7 @@ final class TranslatorGateway: Sendable {
     self.sessionId = sessionId
     self.workspacePath = workspacePath
     self.profile = profile
+    self.translationEnabledOverride = translationEnabledOverride
     if let urlSession {
       self.urlSession = urlSession
     } else {
@@ -148,6 +151,13 @@ final class TranslatorGateway: Sendable {
     switch action {
     case "translate":
       let config = TranslatorStore.load(from: configURL)
+      let effectiveEnabled = translationEnabledOverride ?? config.enabled
+      guard effectiveEnabled else {
+        return .failure(
+          kind: "disabled",
+          message: "Translation is disabled for this session."
+        )
+      }
       let systemPrompt = req.systemPrompt ?? ""
       let text = req.text ?? ""
       let maxTokens = min(max(req.maxTokens ?? 1024, 64), 8192)

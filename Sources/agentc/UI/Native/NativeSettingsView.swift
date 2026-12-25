@@ -1673,8 +1673,8 @@
       let mode = currentAgent.executionMode ?? .vm
       if mode == .local {
         parts.append("--local")
-        let fence = currentAgent.localNetworkFence ?? .strict
-        if fence != .strict {
+        let fence = currentAgent.localNetworkFence ?? .proxyOnly
+        if fence != .proxyOnly {
           parts.append("--local-network \(fence.rawValue)")
         }
       }
@@ -1699,7 +1699,7 @@
 
     var body: some View {
       let execMode = currentAgent.executionMode ?? .vm
-      let fenceMode = currentAgent.localNetworkFence ?? .strict
+      let fenceMode = currentAgent.localNetworkFence ?? .proxyOnly
 
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         NativeSection {
@@ -1741,7 +1741,7 @@
                   set: { newFence in
                     var s = currentSettings
                     var a = s.agent ?? ProjectSettings.AgentSettings()
-                    a.localNetworkFence = newFence == .strict ? nil : newFence
+                    a.localNetworkFence = newFence == .proxyOnly ? nil : newFence
                     s.agent = a
                     model.saveProjectSettings(s)
                   }

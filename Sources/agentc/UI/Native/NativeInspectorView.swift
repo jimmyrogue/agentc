@@ -181,7 +181,7 @@
       let profileName = resolvedProfileName(for: ws, proj: proj)
       let fullImage = resolvedImageName(for: ws, proj: proj)
       let execMode = proj?.settings.agent?.executionMode ?? .vm
-      let fenceMode = proj?.settings.agent?.localNetworkFence ?? .strict
+      let fenceMode = proj?.settings.agent?.localNetworkFence ?? .proxyOnly
       let flowCount = workspaceFlowCount(for: ws)
 
       return NativeSection {
@@ -674,7 +674,7 @@
     private func saveLocalNetworkFence(_ mode: LocalNetworkFenceMode, workspacePath: String) {
       var settings = model.loadProject(for: workspacePath)?.settings ?? ProjectSettings()
       var agent = settings.agent ?? ProjectSettings.AgentSettings()
-      agent.localNetworkFence = (mode == .strict) ? nil : mode
+      agent.localNetworkFence = (mode == .proxyOnly) ? nil : mode
       settings.agent = agent
       model.saveProjectSettings(settings, workspacePath: workspacePath)
     }

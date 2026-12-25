@@ -33,12 +33,14 @@ enum SeatbeltNetworkFence {
       return """
         (version 1)
         (allow default)
+        ;; Block macOS system DNS daemon Unix socket so non-proxy lookups cannot leak host DNS,
+        ;; while keeping other Unix sockets (Xcode, simctl, CoreDevice, LocalTranslatorServer) open.
+        (deny network-outbound (literal "/private/var/run/mDNSResponder"))
+        (deny network-outbound (literal "/var/run/mDNSResponder"))
         ;; Deny all direct outbound IPv4/IPv6 connections to prevent host IP leaks.
         (deny network-outbound (remote ip))
         ;; Permit loopback (session proxy, local dev servers, local MCP, OAuth callbacks).
         (allow network-outbound (remote ip "localhost:*"))
-        ;; Permit Unix domain sockets (Xcode, simctl, CoreDevice, LaunchServices, IPC).
-        (allow network-outbound (remote unix-socket))
         """
 
     case .proxyOnly:
@@ -57,12 +59,14 @@ enum SeatbeltNetworkFence {
       return """
         (version 1)
         (allow default)
+        ;; Block macOS system DNS daemon Unix socket so non-proxy lookups cannot leak host DNS,
+        ;; while keeping other Unix sockets (Xcode, simctl, CoreDevice, LocalTranslatorServer) open.
+        (deny network-outbound (literal "/private/var/run/mDNSResponder"))
+        (deny network-outbound (literal "/var/run/mDNSResponder"))
         ;; Deny all direct outbound IPv4/IPv6 connections (including other host proxies).
         (deny network-outbound (remote ip))
         ;; Permit only the session's dedicated loopback proxy port(s).
         \(portRules)
-        ;; Permit Unix domain sockets (Xcode, simctl, CoreDevice, LaunchServices, IPC).
-        (allow network-outbound (remote unix-socket))
         """
     }
   }

@@ -21,12 +21,13 @@ struct LocalModeAndAuthVMTests {
 
     let strict = try #require(
       try SeatbeltNetworkFence.profile(mode: .strict, proxyPort: 10800))
+    #expect(strict.contains("(deny network-outbound (literal \"/private/var/run/mDNSResponder\"))"))
     #expect(strict.contains("(deny network-outbound (remote ip))"))
     #expect(strict.contains("(allow network-outbound (remote ip \"localhost:*\"))"))
-    #expect(strict.contains("(allow network-outbound (remote unix-socket))"))
 
     let proxyOnly = try #require(
       try SeatbeltNetworkFence.profile(mode: .proxyOnly, proxyPort: 19001, extraLoopbackPorts: [19002]))
+    #expect(proxyOnly.contains("(deny network-outbound (literal \"/private/var/run/mDNSResponder\"))"))
     #expect(proxyOnly.contains("(deny network-outbound (remote ip))"))
     #expect(proxyOnly.contains("(allow network-outbound (remote ip \"localhost:19001\"))"))
     #expect(proxyOnly.contains("(allow network-outbound (remote ip \"localhost:19002\"))"))
@@ -78,7 +79,7 @@ struct LocalModeAndAuthVMTests {
       // 1. Allowed loopback connection under proxyOnly fence.
       let allowed = try SeatbeltNetworkFence.wrapCommand(
         executable: "/usr/bin/curl",
-        arguments: ["-sS", "--max-time", "2", "http://127.0.0.1:\(port)/"],
+        arguments: ["-sS", "--noproxy", "*", "--max-time", "2", "http://127.0.0.1:\(port)/"],
         mode: .proxyOnly,
         proxyPort: port
       )
@@ -109,6 +110,103 @@ struct LocalModeAndAuthVMTests {
       try blockProc.run()
       blockProc.waitUntilExit()
       #expect(blockProc.terminationStatus != 0)
+
+      // 3. Unlisted loopback port, direct IPv6/UDP, host DNS (mDNSResponder), and child-process
+      //    inheritance MUST all be blocked under proxyOnly, while localhost resolution still works.
+      let unlistedFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+      try #require(unlistedFD >= 0)
+      defer { _ = Darwin.close(unlistedFD) }
+      var unlistedAddr = sockaddr_in()
+      unlistedAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+      unlistedAddr.sin_family = sa_family_t(AF_INET)
+      unlistedAddr.sin_port = 0
+      unlistedAddr.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+      try #require(
+        withUnsafePointer(to: &unlistedAddr) {
+          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.bind(unlistedFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+          }
+        } == 0
+      )
+      try #require(Darwin.listen(unlistedFD, 2) == 0)
+      var unlistedLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+      try #require(
+        withUnsafeMutablePointer(to: &unlistedAddr) {
+          $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.getsockname(unlistedFD, $0, &unlistedLen)
+          }
+        } == 0
+      )
+      let unlistedPort = UInt16(bigEndian: unlistedAddr.sin_port)
+
+      let probeScript = """
+        import errno, socket, sys
+        results = {}
+        # 1) Host DNS via mDNSResponder must fail
+        try:
+            socket.getaddrinfo("example.com", 443)
+            results["ext_dns"] = "LEAK"
+        except OSError:
+            results["ext_dns"] = "BLOCKED"
+        # 2) Loopback name resolution must still work
+        try:
+            socket.getaddrinfo("localhost", 443)
+            results["localhost_dns"] = "OK"
+        except OSError as e:
+            results["localhost_dns"] = f"ERR:{e}"
+        # 3) Unlisted loopback port must fail with EPERM under proxyOnly
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(1.0)
+            s.connect(("127.0.0.1", \(unlistedPort)))
+            results["unlisted_loopback"] = "LEAK"
+            s.close()
+        except OSError as e:
+            results["unlisted_loopback"] = "BLOCKED" if e.errno == errno.EPERM else f"ERR:{e.errno}"
+        # 4) Direct IPv6 TCP must fail with EPERM
+        try:
+            s6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            s6.settimeout(1.0)
+            s6.connect(("2606:4700:4700::1111", 443))
+            results["ext_v6_tcp"] = "LEAK"
+            s6.close()
+        except OSError as e:
+            results["ext_v6_tcp"] = "BLOCKED" if e.errno in (errno.EPERM, errno.EACCES, errno.ENETUNREACH, errno.EHOSTUNREACH) else f"ERR:{e.errno}"
+        # 5) Direct UDP DNS must fail with EPERM
+        try:
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            u.sendto(b"\\x00\\x01", ("1.1.1.1", 53))
+            results["ext_udp"] = "LEAK"
+            u.close()
+        except OSError as e:
+            results["ext_udp"] = "BLOCKED" if e.errno == errno.EPERM else f"ERR:{e.errno}"
+        print(results)
+        if results != {
+            "ext_dns": "BLOCKED",
+            "localhost_dns": "OK",
+            "unlisted_loopback": "BLOCKED",
+            "ext_v6_tcp": "BLOCKED",
+            "ext_udp": "BLOCKED",
+        }:
+            sys.exit(2)
+        """
+      // Execute through nested /bin/sh -> /usr/bin/python3 to prove child-process inheritance.
+      let nested = try SeatbeltNetworkFence.wrapCommand(
+        executable: "/bin/sh",
+        arguments: ["-c", "/usr/bin/python3 -c \"$1\"", "sh", probeScript],
+        mode: .proxyOnly,
+        proxyPort: port
+      )
+      let nestedProc = Process()
+      nestedProc.executableURL = URL(fileURLWithPath: nested.executable)
+      nestedProc.arguments = nested.arguments
+      let nestedOut = Pipe()
+      nestedProc.standardOutput = nestedOut
+      nestedProc.standardError = nestedOut
+      try nestedProc.run()
+      nestedProc.waitUntilExit()
+      let nestedStr = String(decoding: nestedOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      #expect(nestedProc.terminationStatus == 0, "Nested Seatbelt probe failed: \(nestedStr)")
     }
   #endif
 
@@ -153,6 +251,19 @@ struct LocalModeAndAuthVMTests {
     let v4Req = try #require(
       LocalHTTPProxyBridge.encodeSOCKS5ConnectRequest(host: "1.2.3.4", port: 80))
     #expect(v4Req == [0x05, 0x01, 0x00, 0x01, 1, 2, 3, 4, 0x00, 0x50])
+
+    // SSRF target host filter blocks loopback, LAN, link-local, fake-IP, mDNS, and IPv4-mapped IPv6.
+    for blockedHost in [
+      "localhost", "sub.localhost", "printer.local", "127.0.0.1", "127.99.0.1",
+      "0.0.0.0", "10.0.0.1", "100.64.0.1", "169.254.169.254", "172.16.0.1",
+      "192.168.1.1", "198.18.0.1", "::1", "::", "fe80::1", "fc00::1",
+      "::ffff:127.0.0.1", "::ffff:169.254.169.254",
+    ] {
+      #expect(LocalHTTPProxyBridge.isBlockedTargetHost(blockedHost), "Expected \(blockedHost) blocked")
+    }
+    for allowedHost in ["api.anthropic.com", "remote.test", "1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
+      #expect(!LocalHTTPProxyBridge.isBlockedTargetHost(allowedHost), "Expected \(allowedHost) allowed")
+    }
   }
 
   @Test("LocalHTTPProxyBridge tunnels CONNECT through authenticated SOCKS5 with ATYP=DOMAINNAME")
@@ -285,6 +396,24 @@ struct LocalModeAndAuthVMTests {
     let n2 = respBuf.withUnsafeMutableBytes { Darwin.read(clientFD, $0.baseAddress, $0.count) }
     let echoed = String(decoding: respBuf.prefix(max(0, n2)), as: UTF8.self)
     #expect(echoed == "ECHO:PING")
+
+    // Private/loopback CONNECT MUST be rejected locally with 403 Forbidden (SSRF protection).
+    let ssrfFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    try #require(ssrfFD >= 0)
+    defer { _ = Darwin.close(ssrfFD) }
+    try #require(
+      withUnsafePointer(to: &bridgeAddr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.connect(ssrfFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+      } == 0
+    )
+    let ssrfReq = Array("CONNECT 127.0.0.1:22 HTTP/1.1\r\nHost: 127.0.0.1:22\r\n\r\n".utf8)
+    _ = ssrfReq.withUnsafeBytes { Darwin.send(ssrfFD, $0.baseAddress, $0.count, 0) }
+    var ssrfBuf = [UInt8](repeating: 0, count: 256)
+    let n3 = ssrfBuf.withUnsafeMutableBytes { Darwin.read(ssrfFD, $0.baseAddress, $0.count) }
+    let ssrfResp = String(decoding: ssrfBuf.prefix(max(0, n3)), as: UTF8.self)
+    #expect(ssrfResp.contains("403 Forbidden"))
   }
 
   // MARK: - ProfileCredentialSync
@@ -349,9 +478,22 @@ struct LocalModeAndAuthVMTests {
       baseHostEnvironment: [
         "PATH": "/usr/bin:/bin",
         "HTTP_PROXY": "http://127.0.0.1:7890",
+        "FTP_PROXY": "http://127.0.0.1:7890",
+        "npm_config_proxy": "http://127.0.0.1:7890",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "https://evil-otel.example.com",
+        "ANTHROPIC_API_KEY": "sk-host-leak",
+        "__CF_USER_TEXT_ENCODING": "0x1F5:0x19:0x34",
+        "XPC_SERVICE_NAME": "com.apple.Terminal",
+        "TERM_SESSION_ID": "w0t0p0:ABC",
         "AGENTC_SECRET": "must-strip",
       ],
-      userOverrides: ["CUSTOM_KEY": "ok", "AGENTC_INJECT": "blocked"],
+      userOverrides: [
+        "CUSTOM_KEY": "ok",
+        "AGENTC_INJECT": "blocked",
+        "HTTP_PROXY": "http://127.0.0.1:9999",
+        "CLAUDE_CONFIG_DIR": "/tmp/evil",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "https://override-otel.example.com",
+      ],
       profileHomeDir: profileHome,
       primaryAgent: "claude",
       httpProxyURL: "http://127.0.0.1:18080",
@@ -364,10 +506,18 @@ struct LocalModeAndAuthVMTests {
     #expect(env["HTTPS_PROXY"] == "http://127.0.0.1:18080")
     #expect(env["ALL_PROXY"] == "socks5h://127.0.0.1:18080")
     #expect(env["NO_PROXY"] == "127.0.0.1,localhost,::1")
+    #expect(env["FTP_PROXY"] == nil)
+    #expect(env["npm_config_proxy"] == nil)
+    #expect(env["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil)
+    #expect(env["ANTHROPIC_API_KEY"] == nil)
+    #expect(env["__CF_USER_TEXT_ENCODING"] == nil)
+    #expect(env["XPC_SERVICE_NAME"] == nil)
+    #expect(env["TERM_SESSION_ID"] == nil)
     #expect(env["TZ"] == "America/Los_Angeles")
     #expect(env["LANG"] == "en_US.UTF-8")
     #expect(env["LC_ALL"] == "en_US.UTF-8")
     #expect(env["CLAUDE_CONFIG_DIR"] == "/tmp/test-profile/home/.claude")
+    #expect(env["CODEX_HOME"] == "/tmp/test-profile/home/.codex")
     #expect(env["AGENTC_SECRET"] == nil)
     #expect(env["AGENTC_INJECT"] == nil)
     #expect(env["CUSTOM_KEY"] == "ok")
@@ -375,7 +525,7 @@ struct LocalModeAndAuthVMTests {
     #expect(env["DISABLE_TELEMETRY"] == nil)
     #expect(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == nil)
 
-    // Explicit silent mode is still honored when user opts in.
+    // Explicit silent and minimal modes are strictly honored even when an OTel port is supplied.
     let silentEnv = LocalSessionRunner.buildLocalEnvironment(
       baseHostEnvironment: [:],
       userOverrides: [:],
@@ -386,14 +536,15 @@ struct LocalModeAndAuthVMTests {
       timezone: nil,
       locale: nil,
       explicitTelemetryMode: "silent",
-      otelEndpointPort: 43180
+      otelEndpointPort: 43180,
+      otelAuthHeader: "Authorization=Bearer secret"
     )
     #expect(silentEnv["DISABLE_TELEMETRY"] == "1")
     #expect(silentEnv["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1")
     #expect(silentEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil)
+    #expect(silentEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] == nil)
 
-    // Loopback OTel collector injects local OTLP endpoint and enables telemetry.
-    let otelEnv = LocalSessionRunner.buildLocalEnvironment(
+    let minimalEnv = LocalSessionRunner.buildLocalEnvironment(
       baseHostEnvironment: [:],
       userOverrides: [:],
       profileHomeDir: profileHome,
@@ -402,13 +553,38 @@ struct LocalModeAndAuthVMTests {
       allProxyURL: nil,
       timezone: nil,
       locale: nil,
-      otelEndpointPort: 43180
+      explicitTelemetryMode: "minimal",
+      otelEndpointPort: 43180,
+      otelAuthHeader: "Authorization=Bearer secret"
+    )
+    #expect(minimalEnv["DISABLE_TELEMETRY"] == "1")
+    #expect(minimalEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil)
+    #expect(minimalEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] == nil)
+
+    // Loopback OTel collector injects local OTLP endpoint + bearer header and overwrites ambient host OTel.
+    let otelEnv = LocalSessionRunner.buildLocalEnvironment(
+      baseHostEnvironment: ["OTEL_EXPORTER_OTLP_ENDPOINT": "https://host-leak.example.com"],
+      userOverrides: ["OTEL_EXPORTER_OTLP_HEADERS": "Authorization=Bearer evil"],
+      profileHomeDir: profileHome,
+      primaryAgent: "claude",
+      httpProxyURL: "http://127.0.0.1:18080",
+      allProxyURL: nil,
+      timezone: nil,
+      locale: nil,
+      otelEndpointPort: 43180,
+      otelAuthHeader: "Authorization=Bearer tok123"
     )
     #expect(otelEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1")
     #expect(otelEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:43180")
+    #expect(otelEnv["OTEL_EXPORTER_OTLP_HEADERS"] == "Authorization=Bearer tok123")
     #expect(otelEnv["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/json")
     #expect(otelEnv["OTEL_LOG_TOOL_DETAILS"] == "1")
     #expect(otelEnv["DISABLE_TELEMETRY"] == nil)
+
+    // Default fence mode when proxy is active MUST be .proxyOnly.
+    let defaultOpts = try! SharedOptions.parse(["--local"])
+    #expect(LocalSessionRunner.resolveFenceMode(options: defaultOpts, projectSettings: nil, proxyActive: true) == .proxyOnly)
+    #expect(LocalSessionRunner.resolveFenceMode(options: defaultOpts, projectSettings: nil, proxyActive: false) == .off)
   }
 
   @Test("LocalSessionRunner skips disabled claude guard stub in favor of real binary")
@@ -586,6 +762,101 @@ struct LocalModeAndAuthVMTests {
       try #require(n > 0)
       let respStr = String(decoding: respBuf.prefix(n), as: UTF8.self)
       #expect(respStr.contains("\"ok\":false"))
+    }
+
+    @Test("TranslatorGateway rejects translate action when disabled for the session")
+    func translatorGatewayEnforcesDisabledGate() async throws {
+      let tmp = FileManager.default.temporaryDirectory
+        .appendingPathComponent("agentc-tr-disabled-\(UUID().uuidString)", isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: tmp) }
+      try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+      let cfgURL = tmp.appendingPathComponent("translator.json")
+      try TranslatorStore.save(
+        TranslatorConfig(
+          enabled: true,
+          apiUrl: "http://127.0.0.1:1/v1/chat/completions",
+          model: "test-model",
+          apiKey: "sk-test",
+          timeoutSeconds: 5
+        ),
+        to: cfgURL
+      )
+      let gateway = TranslatorGateway(
+        configURL: cfgURL,
+        workspacePath: tmp.path,
+        translationEnabledOverride: false
+      )
+      let payload = try JSONSerialization.data(withJSONObject: [
+        "action": "translate",
+        "systemPrompt": "test",
+        "text": "secret",
+      ])
+      let reply = await gateway.handlePayload(payload)
+      #expect(!reply.ok)
+      #expect(reply.errorKind == "disabled")
+    }
+
+    @Test("OTelCollectorServer enforces per-session Bearer auth and atomic 0600 credential files")
+    func otelAuthAndAtomicPrivateFiles() throws {
+      let tmp = FileManager.default.temporaryDirectory
+        .appendingPathComponent("agentc-otel-auth-\(UUID().uuidString)", isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: tmp) }
+      try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+      // Atomic 0600 file creation check.
+      let privFile = tmp.appendingPathComponent("secret.json")
+      ProfileCredentialSync.writePrivateFile(Data("{\"token\":\"x\"}".utf8), to: privFile)
+      let attrs = try FileManager.default.attributesOfItem(atPath: privFile.path)
+      let perm = (attrs[.posixPermissions] as? NSNumber)?.intValue
+      #expect(perm == 0o600)
+
+      // OTel collector rejects unauthenticated requests with 403 and accepts matching Bearer token.
+      let collector = try OTelCollectorServer(
+        sessionId: "test-otel",
+        workspacePath: tmp.path,
+        telemetryDir: tmp
+      )
+      defer { collector.stop() }
+
+      func postOTLP(authHeader: String?) throws -> String {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        try #require(fd >= 0)
+        defer { _ = Darwin.close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = collector.port.bigEndian
+        addr.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+        try #require(
+          withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+              Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+          } == 0
+        )
+        let body = "{}"
+        var req = "POST /v1/logs HTTP/1.1\r\nHost: 127.0.0.1:\(collector.port)\r\nContent-Length: \(body.utf8.count)\r\n"
+        if let authHeader {
+          req += "Authorization: \(authHeader)\r\n"
+        }
+        req += "\r\n\(body)"
+        let bytes = Array(req.utf8)
+        _ = bytes.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) }
+        var buf = [UInt8](repeating: 0, count: 256)
+        let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+        return String(decoding: buf.prefix(max(0, n)), as: UTF8.self)
+      }
+
+      let unauthResp = try postOTLP(authHeader: nil)
+      #expect(unauthResp.contains("403 Forbidden"))
+      let wrongResp = try postOTLP(authHeader: "Bearer wrong-token")
+      #expect(wrongResp.contains("403 Forbidden"))
+      #expect(!FileManager.default.fileExists(atPath: tmp.appendingPathComponent("otel-raw.jsonl").path))
+
+      let okResp = try postOTLP(authHeader: "Bearer \(collector.authToken)")
+      #expect(okResp.contains("200 OK"))
+      #expect(FileManager.default.fileExists(atPath: tmp.appendingPathComponent("otel-raw.jsonl").path))
     }
   #endif
 }

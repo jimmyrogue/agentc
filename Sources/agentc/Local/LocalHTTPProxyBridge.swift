@@ -56,7 +56,8 @@ final class LocalHTTPProxyBridge: Sendable {
     upstream: SOCKS5Proxy,
     listenPort: UInt16 = 0,
     connectTimeout: TimeAmount = .seconds(10),
-    telemetry: TelemetryContext? = nil
+    telemetry: TelemetryContext? = nil,
+    allowPrivateTargets: Bool = false
   ) throws -> LocalHTTPProxyBridge {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
     do {
@@ -68,7 +69,8 @@ final class LocalHTTPProxyBridge: Sendable {
             LocalHTTPFrontendHandler(
               upstream: upstream,
               connectTimeout: connectTimeout,
-              telemetry: telemetry
+              telemetry: telemetry,
+              allowPrivateTargets: allowPrivateTargets
             )
           )
         }
@@ -234,6 +236,75 @@ final class LocalHTTPProxyBridge: Sendable {
     return [0x05, 0x01, 0x00, 0x03, UInt8(domainBytes.count)] + domainBytes + [portHi, portLo]
   }
 
+  /// Blocks loopback, link-local, RFC1918/ULA private LAN, CGNAT, fake-IP, multicast,
+  /// and local mDNS hostnames so fenced processes cannot SSRF host loopback/LAN services
+  /// through an external SOCKS5 proxy.
+  static func isBlockedTargetHost(_ rawHost: String) -> Bool {
+    let cleaned = stripIPv6Brackets(rawHost)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    let trimmed = cleaned.hasSuffix(".") ? String(cleaned.dropLast()) : cleaned
+    if trimmed.isEmpty { return true }
+    if trimmed == "localhost" || trimmed.hasSuffix(".localhost")
+      || trimmed == "ip6-localhost" || trimmed == "ip6-loopback"
+      || trimmed.hasSuffix(".local")
+    {
+      return true
+    }
+
+    var ipv4 = in_addr()
+    if trimmed.withCString({ inet_pton(AF_INET, $0, &ipv4) }) == 1 {
+      return isBlockedIPv4(UInt32(bigEndian: ipv4.s_addr))
+    }
+
+    // Strip optional IPv6 zone index (e.g. fe80::1%en0) before parsing.
+    let v6Candidate = trimmed.split(separator: "%", maxSplits: 1).first.map(String.init) ?? trimmed
+    var ipv6 = in6_addr()
+    if v6Candidate.withCString({ inet_pton(AF_INET6, $0, &ipv6) }) == 1 {
+      var bytes = [UInt8](repeating: 0, count: 16)
+      withUnsafeBytes(of: &ipv6) { raw in
+        for i in 0..<16 { bytes[i] = raw[i] }
+      }
+      return isBlockedIPv6(bytes)
+    }
+
+    return false
+  }
+
+  private static func isBlockedIPv4(_ addr: UInt32) -> Bool {
+    let b0 = (addr >> 24) & 0xff
+    let b1 = (addr >> 16) & 0xff
+    if b0 == 0 { return true }                              // 0.0.0.0/8 unspecified
+    if b0 == 10 { return true }                             // 10.0.0.0/8 RFC 1918
+    if b0 == 100 && (b1 & 0xc0) == 64 { return true }       // 100.64.0.0/10 CGNAT / Tailscale
+    if b0 == 127 { return true }                            // 127.0.0.0/8 loopback
+    if b0 == 169 && b1 == 254 { return true }               // 169.254.0.0/16 link-local / metadata
+    if b0 == 172 && (b1 & 0xf0) == 16 { return true }       // 172.16.0.0/12 RFC 1918
+    if b0 == 192 && b1 == 168 { return true }               // 192.168.0.0/16 RFC 1918
+    if b0 == 198 && (b1 == 18 || b1 == 19) { return true }  // 198.18.0.0/15 benchmarking / Clash fake-IP
+    if b0 >= 224 { return true }                            // 224.0.0.0/4 multicast + 240/4 reserved
+    return false
+  }
+
+  private static func isBlockedIPv6(_ bytes: [UInt8]) -> Bool {
+    guard bytes.count == 16 else { return true }
+    // :: (unspecified) and ::1 (loopback)
+    if bytes[0..<15].allSatisfy({ $0 == 0 }) && (bytes[15] == 0 || bytes[15] == 1) {
+      return true
+    }
+    // IPv4-mapped IPv6 ::ffff:0:0/96
+    if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff {
+      let v4 =
+        (UInt32(bytes[12]) << 24) | (UInt32(bytes[13]) << 16) | (UInt32(bytes[14]) << 8)
+        | UInt32(bytes[15])
+      return isBlockedIPv4(v4)
+    }
+    if (bytes[0] & 0xfe) == 0xfc { return true }            // fc00::/7 ULA private
+    if bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80 { return true }  // fe80::/10 link-local
+    if bytes[0] == 0xff { return true }                     // ff00::/8 multicast
+    return false
+  }
+
   private static func stripIPv6Brackets(_ host: String) -> String {
     if host.hasPrefix("["), host.hasSuffix("]") {
       return String(host.dropFirst().dropLast())
@@ -283,6 +354,7 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
   private let upstream: SOCKS5Proxy
   private let connectTimeout: TimeAmount
   private let telemetry: LocalHTTPProxyBridge.TelemetryContext?
+  private let allowPrivateTargets: Bool
   private var state: State = .readingHead
   private var headBuffer = ByteBuffer()
   private var pendingToUpstream: [ByteBuffer] = []
@@ -303,11 +375,13 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
   init(
     upstream: SOCKS5Proxy,
     connectTimeout: TimeAmount,
-    telemetry: LocalHTTPProxyBridge.TelemetryContext? = nil
+    telemetry: LocalHTTPProxyBridge.TelemetryContext? = nil,
+    allowPrivateTargets: Bool = false
   ) {
     self.upstream = upstream
     self.connectTimeout = connectTimeout
     self.telemetry = telemetry
+    self.allowPrivateTargets = allowPrivateTargets
   }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -484,6 +558,19 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
       host: targetHost, port: targetPort)
     else {
       sendErrorAndClose(context: context, status: "400 Bad Request")
+      return
+    }
+
+    if !allowPrivateTargets && LocalHTTPProxyBridge.isBlockedTargetHost(targetHost) {
+      if telemetry != nil {
+        flowID = "local-net-\(UUID().uuidString.prefix(12).lowercased())"
+        flowHost = targetHost
+        flowPort = targetPort
+        flowIsConnect = isConnectTunnel
+        flowStartedAt = ContinuousClock.now
+        emitFlowIfNeeded(phase: .failed, errorMessage: "Blocked private or loopback target host")
+      }
+      sendErrorAndClose(context: context, status: "403 Forbidden")
       return
     }
 

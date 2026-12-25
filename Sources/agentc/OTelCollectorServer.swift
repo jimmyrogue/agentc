@@ -16,6 +16,8 @@
     private static let maxRawFileBytes: UInt64 = 10 * 1024 * 1024
 
     let port: UInt16
+    let authToken: String
+    var otlpHeadersValue: String { "Authorization=Bearer \(authToken)" }
     private let sessionId: String
     private let workspacePath: String
     private let listenerFD: Int32
@@ -27,6 +29,8 @@
     init(sessionId: String, workspacePath: String, telemetryDir: URL = TelemetryStore.defaultTelemetryDirectory()) throws {
       self.sessionId = sessionId
       self.workspacePath = workspacePath
+      var rng = SystemRandomNumberGenerator()
+      self.authToken = String(format: "%016llx%016llx", rng.next(), rng.next())
       self.rawLogURL = telemetryDir.appendingPathComponent("otel-raw.jsonl")
       try? FileManager.default.createDirectory(at: telemetryDir, withIntermediateDirectories: true)
 
@@ -149,7 +153,16 @@
 
       if let end = headerEnd {
         let headerStr = String(decoding: raw[..<end], as: UTF8.self)
-        let firstLine = headerStr.split(separator: "\r\n").first.map(String.init) ?? ""
+        let lines = headerStr.split(separator: "\r\n", omittingEmptySubsequences: false)
+        guard isAuthorizedRequest(headerLines: lines) else {
+          let forbidden =
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\nConnection: close\r\n\r\nForbidden"
+          _ = forbidden.withCString { ptr in
+            Darwin.send(fd, ptr, strlen(ptr), 0)
+          }
+          return
+        }
+        let firstLine = lines.first.map(String.init) ?? ""
         let parts = firstLine.split(separator: " ")
         let path = parts.count >= 2 ? String(parts[1]) : "/v1/logs"
         let body = raw.subdata(in: end..<min(raw.count, end + max(0, expectedContentLength)))
@@ -163,6 +176,42 @@
       _ = response.withCString { ptr in
         Darwin.send(fd, ptr, strlen(ptr), 0)
       }
+    }
+
+    private func isAuthorizedRequest(headerLines: [Substring]) -> Bool {
+      var hostHeader: String?
+      var authHeader: String?
+      for line in headerLines.dropFirst() {
+        guard let colon = line.firstIndex(of: ":") else { continue }
+        let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+        let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+        if name == "host" {
+          hostHeader = value.lowercased()
+        } else if name == "authorization" {
+          authHeader = value
+        }
+      }
+
+      if let hostHeader {
+        let hostOnly: String
+        if hostHeader.hasPrefix("[") {
+          hostOnly = hostHeader.split(separator: "]", maxSplits: 1).first.map { String($0) + "]" } ?? hostHeader
+        } else {
+          hostOnly = hostHeader.split(separator: ":", maxSplits: 1).first.map(String.init) ?? hostHeader
+        }
+        let allowedHosts: Set<String> = ["127.0.0.1", "localhost", "[::1]", Self.guestHostname]
+        guard allowedHosts.contains(hostOnly) else { return false }
+      }
+
+      guard let authHeader else { return false }
+      let expected = Array("Bearer \(authToken)".utf8)
+      let provided = Array(authHeader.utf8)
+      guard expected.count == provided.count else { return false }
+      var diff: UInt8 = 0
+      for i in 0..<expected.count {
+        diff |= expected[i] ^ provided[i]
+      }
+      return diff == 0
     }
 
     private func processOTLP(path: String, body: Data) {

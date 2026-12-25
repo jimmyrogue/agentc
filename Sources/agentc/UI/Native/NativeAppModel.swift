@@ -755,6 +755,7 @@
         didAutoStartSetup = true
         await prepareSetup()
       } else if !shouldDeferSetupForFirstRunProxy,
+        !AppUpdater.isOfflineMode,
         LocalSessionRunner.resolveHostBinary(named: "claude") == nil
       {
         Task { [weak self] in
@@ -807,7 +808,7 @@
     }
 
     func startPeriodicUpdateCheck() {
-      guard updatePollTask == nil else { return }
+      guard updatePollTask == nil, !AppUpdater.isOfflineMode else { return }
       updatePollTask = Task { [weak self] in
         try? await Task.sleep(for: .seconds(4))
         while !Task.isCancelled {
@@ -819,12 +820,14 @@
 
     func checkForUpdates(manual: Bool = false) async {
       guard !isCheckingUpdate, !isInstallingUpdate else { return }
+      if !manual && AppUpdater.isOfflineMode { return }
       isCheckingUpdate = true
       updateError = nil
       defer { isCheckingUpdate = false }
 
       do {
-        if let manifest = try await AppUpdater.checkForUpdate() {
+        let httpProxyPort = await service.acquireGlobalBackgroundHTTPProxyPort()
+        if let manifest = try await AppUpdater.checkForUpdate(httpProxyPort: httpProxyPort) {
           availableUpdate = manifest
           if manual {
             dismissedUpdateVersion = nil
@@ -1705,6 +1708,7 @@
       }
       do {
         var sidecar: ProxySidecar?
+        var extBridge: LocalHTTPProxyBridge?
         var httpProxyURL: String?
         let vmProxyConfig = VMProxyStore.load()
         if vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
@@ -1715,8 +1719,21 @@
           )
           sidecar = started
           httpProxyURL = started.httpProxyURL
+        } else if let rawEnvProxy = ProcessInfo.processInfo.environment["AGENTC_SOCKS5_PROXY"],
+          !rawEnvProxy.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          let extProxy = try? SOCKS5Proxy(
+            url: rawEnvProxy,
+            environment: ProcessInfo.processInfo.environment
+          )
+        {
+          let bridge = try LocalHTTPProxyBridge.start(upstream: extProxy)
+          extBridge = bridge
+          httpProxyURL = bridge.proxyURL
         }
-        defer { sidecar?.stop() }
+        defer {
+          extBridge?.stop()
+          sidecar?.stop()
+        }
 
         let installed = try await LocalSessionRunner.installNativeClaudeBinary(
           httpProxyURL: httpProxyURL

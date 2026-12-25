@@ -124,7 +124,8 @@ final class LocalTranslatorServer: Sendable {
       ?? TranslatorGateway(
         sessionId: sessionId,
         workspacePath: workspacePath,
-        profile: profile
+        profile: profile,
+        translationEnabledOverride: translationEnabled
       )
 
     let server = LocalTranslatorServer(

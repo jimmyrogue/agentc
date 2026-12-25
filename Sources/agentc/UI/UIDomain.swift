@@ -1,4 +1,7 @@
 import AgentIsolation
+#if canImport(CFNetwork)
+  import CFNetwork
+#endif
 import Foundation
 import NIOHTTP1
 import Subprocess
@@ -2821,12 +2824,25 @@ final class UIService: Sendable {
     return false
   }
 
+  /// Returns an active loopback HTTP proxy port from the global proxy pool when enabled,
+  /// allowing background GUI metadata checks to avoid leaking direct host IP.
+  func acquireGlobalBackgroundHTTPProxyPort() async -> UInt16? {
+    let cfg = VMProxyStore.load(from: config.proxyConfigFile)
+    guard cfg.enabled, !cfg.nodes.isEmpty else { return nil }
+    guard let sidecar = try? await quotaProxyPool.acquire(for: cfg) else { return nil }
+    return sidecar.socks5Proxy.port
+  }
+
   /// Fetch latest upstream versions for all supported coding agents in parallel.
   func fetchLatestAgentVersions() async -> [String: String] {
-    await withTaskGroup(of: (String, String?).self) { group in
+    #if os(macOS)
+      if AppUpdater.isOfflineMode { return [:] }
+    #endif
+    let httpProxyPort = await acquireGlobalBackgroundHTTPProxyPort()
+    return await withTaskGroup(of: (String, String?).self) { group in
       for agentId in Self.supportedUpdateAgentOrder {
         group.addTask {
-          let ver = await Self.fetchLatestAgentVersion(for: agentId)
+          let ver = await Self.fetchLatestAgentVersion(for: agentId, httpProxyPort: httpProxyPort)
           return (agentId, ver)
         }
       }
@@ -2871,10 +2887,26 @@ final class UIService: Sendable {
     )
   }
 
-  private static func fetchLatestAgentVersion(for agentId: String) async -> String? {
+  private static func fetchLatestAgentVersion(
+    for agentId: String,
+    httpProxyPort: UInt16? = nil
+  ) async -> String? {
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = 8
     config.timeoutIntervalForResource = 10
+    config.httpAdditionalHeaders = ["User-Agent": "agentc"]
+    #if os(macOS)
+      if let httpProxyPort, httpProxyPort > 0 {
+        config.connectionProxyDictionary = [
+          kCFNetworkProxiesHTTPEnable as String: 1,
+          kCFNetworkProxiesHTTPProxy as String: "127.0.0.1",
+          kCFNetworkProxiesHTTPPort as String: Int(httpProxyPort),
+          kCFNetworkProxiesHTTPSEnable as String: 1,
+          kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1",
+          kCFNetworkProxiesHTTPSPort as String: Int(httpProxyPort),
+        ]
+      }
+    #endif
     let session = URLSession(configuration: config)
     defer { session.invalidateAndCancel() }
 
@@ -2985,6 +3017,9 @@ final class UIService: Sendable {
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     do {
       try manager.delete(name: trimmed)
+      ProfileCredentialSync.deleteKeychainCredentials(
+        profileHomeDir: targetDir.appendingPathComponent("home", isDirectory: true)
+      )
       Self.invalidateProfileSizeCache(for: targetPath)
     } catch let error as ProfileManagerError {
       throw mapProfileError(error)
@@ -3025,7 +3060,15 @@ final class UIService: Sendable {
   }
 
   func getConfigs(updateMessage: String? = nil) async -> ConfigRepoResponse {
-    let status = await ConfigurationsManager.status(at: config.configurationsDir)
+    #if os(macOS)
+      let shouldCheckRemote = !AppUpdater.isOfflineMode
+    #else
+      let shouldCheckRemote = true
+    #endif
+    let status = await ConfigurationsManager.status(
+      at: config.configurationsDir,
+      checkRemote: shouldCheckRemote
+    )
     let items = configurationItems()
     let available = items.map(\.name)
 
@@ -3756,7 +3799,7 @@ final class UIService: Sendable {
     if let agent = settings.agent {
       if agent.executionMode == .local {
         parts.append("--local")
-        if let fence = agent.localNetworkFence, fence != .strict {
+        if let fence = agent.localNetworkFence {
           parts.append("--local-network")
           parts.append(fence.rawValue)
         }
