@@ -13,7 +13,7 @@
 #include <string.h>
 #include <time.h>
 
-#define FLOW_COUNT 128
+#define FLOW_COUNT 160
 struct flow {
   struct tcp_pcb *listener;
   struct tcp_pcb *pcb;
@@ -179,6 +179,47 @@ int agentc_lwip_listen(unsigned slot, uint16_t port) {
   tcp_ext_arg_set(f->listener, extension_id, f);
   tcp_ext_arg_set_callbacks(f->listener, extension_id, &listener_extensions);
   f->state = 1;
+  return 1;
+}
+
+static err_t active_connected(void *arg, struct tcp_pcb *pcb, err_t err) {
+  struct flow *f = arg;
+  if (err != ERR_OK || f->pcb != pcb) return ERR_VAL;
+  f->state = 2;
+  tcp_recv(pcb, received);
+  tcp_nagle_disable(pcb);
+  return ERR_OK;
+}
+
+int agentc_lwip_connect(unsigned slot, uint16_t local_port,
+                        uint32_t dest_ip, uint16_t dest_port) {
+  if (slot >= FLOW_COUNT) return 0;
+  struct flow *f = &flows[slot];
+  if (f->pcb || f->listener || f->received) return 0;
+  memset(f, 0, sizeof(*f));
+  struct tcp_pcb *pcb = tcp_new();
+  if (pcb == NULL) return 0;
+  if (tcp_bind(pcb, netif_ip_addr4(&interface), local_port) != ERR_OK) {
+    tcp_abort(pcb); return 0;
+  }
+  f->pcb = pcb;
+  tcp_arg(pcb, f);
+  tcp_err(pcb, connection_error);
+  tcp_ext_arg_set(pcb, extension_id, f);
+  tcp_ext_arg_set_callbacks(pcb, extension_id, &child_extensions);
+  ip4_addr_t remote;
+  IP4_ADDR(&remote,
+           (dest_ip >> 24) & 0xff,
+           (dest_ip >> 16) & 0xff,
+           (dest_ip >> 8) & 0xff,
+           dest_ip & 0xff);
+  f->state = 1;
+  if (tcp_connect(pcb, &remote, dest_port, active_connected) != ERR_OK) {
+    f->pcb = NULL;
+    f->state = 0;
+    tcp_abort(pcb);
+    return 0;
+  }
   return 1;
 }
 

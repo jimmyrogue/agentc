@@ -927,6 +927,8 @@ final class ProxySidecar: Sendable {
   let socks5Proxy: SOCKS5Proxy
   let selectedNodeName: String
   let routeLabel: String
+  var httpProxyPort: UInt16 { socks5Proxy.port }
+  var httpProxyURL: String { "http://127.0.0.1:\(socks5Proxy.port)" }
   private let process: Process
   private let workDir: URL
   private let logFile: URL?
@@ -1213,7 +1215,9 @@ final class ProxySidecar: Sendable {
     usePrimaryDNSFallback: Bool
   ) -> [String: Any] {
     var config: [String: Any] = [
-      "socks-port": Int(socksPort),
+      // mixed-port serves both HTTP CONNECT (required by Bun/Claude Code) and SOCKS5
+      // on the same loopback port with zero extra proxy processes.
+      "mixed-port": Int(socksPort),
       "bind-address": "127.0.0.1",
       "allow-lan": false,
       "mode": "rule",

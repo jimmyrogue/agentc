@@ -110,6 +110,7 @@ enum Packet {
   enum Inbound {
     case arp([UInt8])
     case tcp([UInt8], Tuple, syn: Bool)
+    case hostForwardReply([UInt8])
     case dns(DNSQuery)
     case udp(Datagram)
   }
@@ -168,6 +169,7 @@ enum Packet {
     _ bytes: [UInt8],
     allowedGatewayTCPPort: UInt16? = nil,
     extraGatewayTCPPort: UInt16? = nil,
+    hostForwardPortRange: ClosedRange<UInt16>? = nil,
     identity: SOCKSNetworkIdentity = .legacyDefault
   ) -> Inbound? {
     guard bytes.count >= 14, bytes.count <= 1514,
@@ -205,6 +207,12 @@ enum Packet {
       guard headerLength >= 20, headerLength <= b.count - 34,
         transportChecksum(b) == 0, u16(b, 34) != 0, destPort != 0
       else { return nil }
+      if destination == identity.gatewayIP,
+        let hostForwardPortRange,
+        hostForwardPortRange.contains(destPort)
+      {
+        return .hostForwardReply(b)
+      }
       let allowedGatewayTCP =
         destination == identity.gatewayIP
         && (destPort == 53

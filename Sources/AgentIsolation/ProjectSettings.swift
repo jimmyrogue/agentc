@@ -4,6 +4,28 @@
   import Foundation
 #endif
 
+/// Execution mode for an agent session.
+public enum ExecutionMode: String, Codable, Sendable, CaseIterable, Equatable {
+  /// Full isolated Linux VM container (default, strongest filesystem isolation).
+  case vm
+  /// Native macOS local execution behind agentc's proxy sidecar, isolated
+  /// CLAUDE_CONFIG_DIR/profile persona, and macOS Seatbelt pure network fence.
+  case local
+}
+
+/// Outbound network fence policy applied to local-mode agent sessions on macOS.
+public enum LocalNetworkFenceMode: String, Codable, Sendable, CaseIterable, Equatable {
+  /// Blocks all direct non-loopback outbound IP traffic; permits localhost (proxy,
+  /// local dev servers, local MCP) and Unix domain sockets (Xcode, simctl, IPC).
+  case strict
+  /// Blocks all outbound IP traffic except the session's exact loopback proxy port
+  /// (and Unix domain sockets). Prevents escaping via other host proxies.
+  case proxyOnly = "proxy-only"
+  /// Disables the Seatbelt kernel fence and relies only on proxy environment variables.
+  /// Use when local tools must reach LAN devices (e.g., Wi-Fi physical devices).
+  case off
+}
+
 /// Project-level settings loaded from `.agentc/settings.json`.
 ///
 /// Place this file in your project root (or any ancestor directory) to set defaults
@@ -87,6 +109,11 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     /// Optional per-project override for the built-in Claude Code bidirectional translator.
     /// `nil` inherits the global setting from `~/.agentc/translator.json`.
     public var translatorEnabled: Bool?
+    /// Execution mode: `.vm` (default isolated container) or `.local` (native macOS host
+    /// with proxy sidecar, isolated profile dir, and Seatbelt pure network fence).
+    public var executionMode: ExecutionMode?
+    /// Outbound network fence mode when `executionMode == .local` (default: `.strict`).
+    public var localNetworkFence: LocalNetworkFenceMode?
 
     public struct MCPProxySettings: Codable, Sendable, Equatable {
       /// Localhost HTTP MCP upstream URL on the host (e.g. "http://127.0.0.1:3425").
@@ -141,7 +168,9 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       mcpProxy: MCPProxySettings? = nil,
       hostMCP: HostMCPSettings? = nil,
       acp: ACPSettings? = nil,
-      translatorEnabled: Bool? = nil
+      translatorEnabled: Bool? = nil,
+      executionMode: ExecutionMode? = nil,
+      localNetworkFence: LocalNetworkFenceMode? = nil
     ) {
       self.image = image
       self.hostname = hostname
@@ -172,6 +201,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.hostMCP = hostMCP
       self.acp = acp
       self.translatorEnabled = translatorEnabled
+      self.executionMode = executionMode
+      self.localNetworkFence = localNetworkFence
     }
   }
 

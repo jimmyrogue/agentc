@@ -35,6 +35,8 @@
       hostMCPPort: UInt16? = nil,
       guestMCPPort: UInt16? = nil,
       hostOTelPort: UInt16? = nil,
+      hostForwardPort: UInt16? = nil,
+      guestInboundPort: UInt16? = nil,
       identity: SOCKSNetworkIdentity = .legacyDefault,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
@@ -48,6 +50,8 @@
               try start(
                 proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
                 hostOTelPort: hostOTelPort,
+                hostForwardPort: hostForwardPort,
+                guestInboundPort: guestInboundPort,
                 identity: identity, executableURL: executableURL, startupTimeout: startupTimeout)
             })
         }
@@ -69,6 +73,8 @@
       hostMCPPort: UInt16? = nil,
       guestMCPPort: UInt16? = nil,
       hostOTelPort: UInt16? = nil,
+      hostForwardPort: UInt16? = nil,
+      guestInboundPort: UInt16? = nil,
       identity: SOCKSNetworkIdentity = .legacyDefault,
       executableURL: URL? = nil,
       startupTimeout: TimeInterval = 10
@@ -78,7 +84,10 @@
       }
       let configuration = Configuration(
         proxy: proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
-        hostOTelPort: hostOTelPort, identity: identity)
+        hostOTelPort: hostOTelPort,
+        hostForwardPort: hostForwardPort,
+        guestInboundPort: guestInboundPort,
+        identity: identity)
       try configuration.validate()
       let frame = try configuration.frame()
       guard let executable = executableURL ?? Bundle.main.executableURL,
@@ -214,6 +223,8 @@
           controlFD: STDOUT_FILENO, hostMCPPort: configuration.hostMCPPort,
           guestMCPPort: configuration.guestMCPPort,
           hostOTelPort: configuration.hostOTelPort,
+          hostForwardPort: configuration.hostForwardPort,
+          guestInboundPort: configuration.guestInboundPort,
           identity: configuration.identity ?? .legacyDefault)
         return 0
       } catch {
@@ -230,11 +241,15 @@
       let hostMCPPort: UInt16?
       let guestMCPPort: UInt16?
       let hostOTelPort: UInt16?
+      let hostForwardPort: UInt16?
+      let guestInboundPort: UInt16?
       let identity: SOCKSNetworkIdentity?
 
       init(
         proxy: SOCKS5Proxy, hostMCPPort: UInt16?, guestMCPPort: UInt16? = nil,
         hostOTelPort: UInt16? = nil,
+        hostForwardPort: UInt16? = nil,
+        guestInboundPort: UInt16? = nil,
         identity: SOCKSNetworkIdentity? = nil
       ) {
         version = 1
@@ -242,6 +257,8 @@
         self.hostMCPPort = hostMCPPort
         self.guestMCPPort = guestMCPPort
         self.hostOTelPort = hostOTelPort
+        self.hostForwardPort = hostForwardPort
+        self.guestInboundPort = guestInboundPort
         self.identity = identity
       }
 
@@ -251,6 +268,8 @@
         guard version == 1, !proxy.host.isEmpty, proxy.host.utf8.count <= 1024,
           !proxy.host.contains("\0"), proxy.port != 0, hostMCPPort != 0,
           guestMCPPort != 0, guestMCPPort != 53,
+          (hostForwardPort == nil) == (guestInboundPort == nil),
+          hostForwardPort != 0, guestInboundPort != 0,
           (identity?.isValid ?? true),
           (proxy.username == nil) == (proxy.password == nil),
           [proxy.username, proxy.password].compactMap({ $0 }).allSatisfy({

@@ -28,6 +28,8 @@ struct EnvironmentVariableOption: ExpressibleByArgument, Sendable, Equatable {
 }
 
 extension MountPathScheme: ExpressibleByArgument {}
+extension ExecutionMode: ExpressibleByArgument {}
+extension LocalNetworkFenceMode: ExpressibleByArgument {}
 
 struct SharedOptions: ParsableArguments {
   @OptionGroup var logging: LoggingOptions
@@ -42,6 +44,25 @@ struct SharedOptions: ParsableArguments {
 
   @Option(name: .shortAndLong, help: "Container runtime.")
   var runtime: RuntimeChoice?
+
+  @Flag(
+    name: .long,
+    help:
+      "Run the agent natively on macOS behind agentc's overseas proxy, isolated CLAUDE_CONFIG_DIR, and Seatbelt network fence (no VM)."
+  )
+  var local: Bool = false
+
+  @Flag(
+    name: .long,
+    help: "Force isolated VM container mode (overrides project agent.executionMode = 'local')."
+  )
+  var vm: Bool = false
+
+  @Option(
+    name: .customLong("local-network"),
+    help: "Outbound network fence in --local mode: strict (default), proxy-only, or off."
+  )
+  var localNetwork: LocalNetworkFenceMode?
 
   @Option(name: .shortAndLong, help: "Profile name (stored at ~/.agentc/profiles/<name>/).")
   var profile: String?

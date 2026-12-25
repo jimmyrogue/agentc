@@ -52,6 +52,9 @@
         #"{"version":1,"proxy":{"host":"localhost","port":0}}"#,
         #"{"version":1,"proxy":{"host":"localhost","port":1080,"username":"u"}}"#,
         #"{"version":1,"proxy":{"host":"localhost","port":1080},"hostMCPPort":0}"#,
+        #"{"version":1,"proxy":{"host":"localhost","port":1080},"hostForwardPort":3000}"#,
+        #"{"version":1,"proxy":{"host":"localhost","port":1080},"guestInboundPort":3000}"#,
+        #"{"version":1,"proxy":{"host":"localhost","port":1080},"hostForwardPort":0,"guestInboundPort":3000}"#,
       ] {
         let config = try JSONDecoder().decode(
           SOCKSNetworkHelper.Configuration.self, from: Data(json.utf8))

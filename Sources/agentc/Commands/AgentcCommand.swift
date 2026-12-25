@@ -101,6 +101,7 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
       """,
     subcommands: [
       RunCommand.self,
+      AuthCommand.self,
       ACPCommand.self,
       ShellCommand.self,
       InitCommand.self,

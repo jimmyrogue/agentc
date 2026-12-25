@@ -52,13 +52,33 @@ struct ShellCommand: AsyncParsableCommand, LoggedCommand {
       entrypointOverride = ["/bin/bash", "-c", command.joined(separator: " ")]
     }
 
-    let exitCode = try await SessionRunner.run(
-      options: options,
-      configurationsPositional: nil,
-      allocateTTY: allocateTTY,
-      arguments: [],
-      entrypoint: entrypointOverride
-    )
+    let projectSettings = try options.loadLocatedProjectSettings()?.settings
+    let exitCode: Int32
+    if try LocalSessionRunner.resolveExecutionMode(options: options, projectSettings: projectSettings)
+      == .local
+    {
+      let localEntrypoint: [String]
+      if command.isEmpty {
+        let defaultShell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
+        localEntrypoint = [defaultShell]
+      } else {
+        localEntrypoint = ["/bin/sh", "-c", command.joined(separator: " ")]
+      }
+      exitCode = try await LocalSessionRunner.run(
+        options: options,
+        configurationsPositional: nil,
+        arguments: [],
+        entrypoint: localEntrypoint
+      )
+    } else {
+      exitCode = try await SessionRunner.run(
+        options: options,
+        configurationsPositional: nil,
+        allocateTTY: allocateTTY,
+        arguments: [],
+        entrypoint: entrypointOverride
+      )
+    }
     throw ExitCode(exitCode)
   }
 }

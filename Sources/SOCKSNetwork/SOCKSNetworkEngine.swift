@@ -3,6 +3,7 @@
   import CSOCKSNetwork
   import Darwin
   import Foundation
+  import Synchronization
 
   public enum SOCKSNetworkEngine {
     /// Runs exactly once in a private child process. Descriptors are borrowed,
@@ -10,12 +11,15 @@
     public static func run(
       proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
       guestMCPPort: UInt16? = nil, hostOTelPort: UInt16? = nil,
+      hostForwardPort: UInt16? = nil, guestInboundPort: UInt16? = nil,
       identity: SOCKSNetworkIdentity = .legacyDefault
     ) async throws {
       let engine = PacketEngine(
         proxy: proxy, packetFD: packetFD,
         controlFD: controlFD, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
         hostOTelPort: hostOTelPort,
+        hostForwardPort: hostForwardPort,
+        guestInboundPort: guestInboundPort,
         identity: identity)
       try await engine.run()
     }
@@ -83,16 +87,132 @@
       var receiving: Task<Void, Never>?
     }
 
+    private enum HostReadOutcome: Sendable {
+      case data(Data)
+      case eof
+      case retry
+      case failed
+    }
+
+    /// Coordinates POSIX socket close across concurrent poll/read/send blocks
+    /// so an active I/O call never races with FD reuse after `close()`.
+    private final class ManagedSocketFD: Sendable {
+      private struct State {
+        var fd: Int32
+        var activeOps: Int = 0
+        var closed: Bool = false
+      }
+
+      private let state: Mutex<State>
+
+      init(fd: Int32) {
+        self.state = Mutex(State(fd: fd))
+      }
+
+      var isClosed: Bool {
+        state.withLock { $0.closed }
+      }
+
+      func withFD<T>(_ body: (Int32) -> T) -> T? {
+        let fd: Int32? = state.withLock { st in
+          guard !st.closed, st.fd >= 0 else { return nil }
+          st.activeOps += 1
+          return st.fd
+        }
+        guard let fd else { return nil }
+        defer {
+          let fdToClose: Int32? = state.withLock { st in
+            st.activeOps -= 1
+            if st.closed && st.activeOps == 0 && st.fd >= 0 {
+              let closing = st.fd
+              st.fd = -1
+              return closing
+            }
+            return nil
+          }
+          if let fdToClose {
+            _ = Darwin.close(fdToClose)
+          }
+        }
+        return body(fd)
+      }
+
+      func shutdownWrite() {
+        let fd: Int32? = state.withLock { st in
+          (!st.closed && st.fd >= 0) ? st.fd : nil
+        }
+        if let fd {
+          _ = Darwin.shutdown(fd, SHUT_WR)
+        }
+      }
+
+      func close() {
+        let action: (shutdownFD: Int32?, closeFD: Int32?) = state.withLock { st in
+          guard !st.closed else { return (nil, nil) }
+          st.closed = true
+          guard st.fd >= 0 else { return (nil, nil) }
+          let current = st.fd
+          if st.activeOps == 0 {
+            st.fd = -1
+            return (current, current)
+          }
+          return (current, nil)
+        }
+        if let shutdownFD = action.shutdownFD {
+          _ = Darwin.shutdown(shutdownFD, SHUT_RDWR)
+        }
+        if let closeFD = action.closeFD {
+          _ = Darwin.close(closeFD)
+        }
+      }
+
+      deinit {
+        let fdToClose: Int32? = state.withLock { st in
+          guard st.fd >= 0 else { return nil }
+          let closing = st.fd
+          st.fd = -1
+          st.closed = true
+          return closing
+        }
+        if let fdToClose {
+          _ = Darwin.close(fdToClose)
+        }
+      }
+    }
+
+    private struct InboundForwardFlow {
+      let generation: UInt64
+      let hostSocket: ManagedSocketFD
+      let created: ContinuousClock.Instant
+      var activity: ContinuousClock.Instant
+      var retired: ContinuousClock.Instant?
+      var connected = false
+      var hostEOF = false
+      var guestEOF = false
+      var tasks: [Task<Void, Never>] = []
+      var uploadWaiter: Waiter?
+      var downloadWaiter: Waiter?
+    }
+
+    private static let inboundSlotBase: UInt32 = 128
+    private static let inboundSlotCount: UInt32 = 32
+    private static let inboundPortBase: UInt16 = 21000
+
     private let proxy: SOCKS5Proxy
     private let packetFD: Int32
     private let controlFD: Int32
     private let hostMCPPort: UInt16?
     private let guestMCPPort: UInt16?
     private let hostOTelPort: UInt16?
+    private let hostForwardPort: UInt16?
+    private let guestInboundPort: UInt16?
     private let identity: SOCKSNetworkIdentity
     private let output = LWIPOutput()
     private let clock = ContinuousClock()
     private var flows: [UInt32: Flow] = [:]
+    private var inboundFlows: [UInt32: InboundForwardFlow] = [:]
+    private var forwardListenerFD: Int32 = -1
+    private var forwardAcceptSource: (any DispatchSourceRead)?
     private var tuples: [Packet.Tuple: UInt32] = [:]
     private var dns: [UInt64: DNSJob] = [:]
     private var dnsCache = DNSResponseCache()
@@ -107,6 +227,7 @@
     init(
       proxy: SOCKS5Proxy, packetFD: Int32, controlFD: Int32, hostMCPPort: UInt16?,
       guestMCPPort: UInt16? = nil, hostOTelPort: UInt16? = nil,
+      hostForwardPort: UInt16? = nil, guestInboundPort: UInt16? = nil,
       identity: SOCKSNetworkIdentity = .legacyDefault
     ) {
       self.proxy = proxy
@@ -115,6 +236,8 @@
       self.hostMCPPort = hostMCPPort
       self.guestMCPPort = guestMCPPort
       self.hostOTelPort = hostOTelPort
+      self.hostForwardPort = hostForwardPort
+      self.guestInboundPort = guestInboundPort
       self.identity = identity
     }
 
@@ -146,6 +269,9 @@
           == 0
       else { throw PacketEngineError.system(errno) }
       guard output.initialize(identity: identity) else { throw PacketEngineError.alreadyInitialized }
+      if let hostForwardPort, guestInboundPort != nil {
+        try startHostForwardListener(port: hostForwardPort)
+      }
       let wakeups = PacketEngineWakeups(packetFD: packetFD, controlFD: controlFD)
       self.wakeups = wakeups
       defer { self.wakeups = nil }
@@ -211,17 +337,24 @@
     private func process(_ bytes: [UInt8]) {
       let allowedMCPPort = hostMCPPort != nil ? (guestMCPPort ?? hostMCPPort) : nil
       let allowedOTelPort: UInt16? = hostOTelPort != nil ? 4318 : nil
+      let forwardPortRange: ClosedRange<UInt16>? =
+        (hostForwardPort != nil && guestInboundPort != nil)
+        ? Self.inboundPortBase...(Self.inboundPortBase + UInt16(Self.inboundSlotCount - 1))
+        : nil
       guard
         let packet = Packet.inbound(
           bytes,
           allowedGatewayTCPPort: allowedMCPPort,
           extraGatewayTCPPort: allowedOTelPort,
+          hostForwardPortRange: forwardPortRange,
           identity: identity)
       else {
         return
       }
       switch packet {
       case .arp(let frame):
+        LWIPOutput.input(frame)
+      case .hostForwardReply(let frame):
         LWIPOutput.input(frame)
       case .tcp(let frame, let tuple, let syn):
         var slot = tuples[tuple]
@@ -286,14 +419,19 @@
         var translated = frame
         if frame.count >= 54 && Packet.u16(frame, 12) == 0x0800 && frame[23] == 6 {
           let port = Packet.u16(frame, 34)
-          guard port >= 20000, port < 20128,
-            let flow = flows[UInt32(port - 20000)],
-            let packet = Packet.translatedOutbound(frame, tuple: flow.tuple, identity: identity)
-          else {
-            output.removeFirst()
-            continue
+          let inboundPortEnd = Self.inboundPortBase + UInt16(Self.inboundSlotCount)
+          if port >= Self.inboundPortBase && port < inboundPortEnd {
+            translated = frame
+          } else {
+            guard port >= 20000, port < 20128,
+              let flow = flows[UInt32(port - 20000)],
+              let packet = Packet.translatedOutbound(frame, tuple: flow.tuple, identity: identity)
+            else {
+              output.removeFirst()
+              continue
+            }
+            translated = packet
           }
-          translated = packet
         }
         let sent = translated.withUnsafeBytes {
           Darwin.send(packetFD, $0.baseAddress, $0.count, 0)
@@ -355,6 +493,7 @@
           retireUDP(tuple)
         }
       }
+      maintainInboundForwards(now: now)
     }
 
     private func active(_ slot: UInt32, _ generation: UInt64) -> Bool {
@@ -403,6 +542,21 @@
             || (waiter.reason == .retry && retry)
         {
           flows[slot]?.downloadWaiter = nil
+          waiter.continuation.resume()
+        }
+      }
+      for slot in inboundFlows.keys {
+        if let waiter = inboundFlows[slot]?.uploadWaiter,
+          agentc_lwip_readable(slot) > 0 || agentc_lwip_eof(slot) != 0
+        {
+          inboundFlows[slot]?.uploadWaiter = nil
+          waiter.continuation.resume()
+        }
+        if let waiter = inboundFlows[slot]?.downloadWaiter,
+          (waiter.reason == .capacity && agentc_lwip_send_capacity(slot) >= 16384)
+            || (waiter.reason == .retry && retry)
+        {
+          inboundFlows[slot]?.downloadWaiter = nil
           waiter.continuation.resume()
         }
       }
@@ -1102,6 +1256,8 @@
 
     private func shutdown() async {
       stopped = true
+      stopHostForwardListener()
+      for slot in Array(inboundFlows.keys) { retireInbound(slot) }
       for slot in Array(flows.keys) { retire(slot) }
       for tuple in Array(udpFlows.keys) { retireUDP(tuple) }
       for job in dns.values {
@@ -1112,6 +1268,292 @@
       // In particular, do not return to run's flag-restoring defers (or to the
       // descriptor owner) until Dispatch's cancellation handlers have completed.
       await wakeups?.stopAndWait()
+    }
+
+    // MARK: - Host-to-Guest Loopback Port Forwarding
+
+    private func inboundLocalPort(_ slot: UInt32) -> UInt16 {
+      Self.inboundPortBase + UInt16(slot - Self.inboundSlotBase)
+    }
+
+    private func startHostForwardListener(port: UInt16) throws {
+      let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+      guard fd >= 0 else { throw PacketEngineError.system(errno) }
+      var one: Int32 = 1
+      _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+      _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+      var addr = sockaddr_in()
+      addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+      addr.sin_family = sa_family_t(AF_INET)
+      addr.sin_port = port.bigEndian
+      addr.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+      let bound = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+      }
+      guard bound == 0, Darwin.listen(fd, 32) == 0,
+        fcntl(fd, F_SETFD, FD_CLOEXEC) == 0,
+        fcntl(fd, F_SETFL, O_NONBLOCK) == 0
+      else {
+        let code = errno
+        _ = Darwin.close(fd)
+        throw PacketEngineError.system(code)
+      }
+      forwardListenerFD = fd
+      let queue = DispatchQueue(label: "agentc.socks-network.forward-accept")
+      let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+      source.setEventHandler { [weak self] in
+        while true {
+          let clientFD = Darwin.accept(fd, nil, nil)
+          if clientFD < 0 {
+            if errno == EINTR { continue }
+            break
+          }
+          var noSig: Int32 = 1
+          _ = setsockopt(
+            clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSig, socklen_t(MemoryLayout<Int32>.size))
+          _ = fcntl(clientFD, F_SETFD, FD_CLOEXEC)
+          _ = fcntl(clientFD, F_SETFL, O_NONBLOCK)
+          Task { await self?.acceptInbound(fd: clientFD) }
+        }
+      }
+      source.setCancelHandler {
+        _ = Darwin.close(fd)
+      }
+      forwardAcceptSource = source
+      source.resume()
+    }
+
+    private func stopHostForwardListener() {
+      forwardAcceptSource?.cancel()
+      forwardAcceptSource = nil
+      forwardListenerFD = -1
+    }
+
+    private func acceptInbound(fd: Int32) {
+      guard !stopped, let guestInboundPort else {
+        _ = Darwin.close(fd)
+        return
+      }
+      let slotRange = Self.inboundSlotBase..<(Self.inboundSlotBase + Self.inboundSlotCount)
+      guard let slot = slotRange.first(where: { inboundFlows[$0] == nil }),
+        agentc_lwip_connect(slot, inboundLocalPort(slot), identity.guestIP, guestInboundPort) != 0
+      else {
+        _ = Darwin.close(fd)
+        return
+      }
+      serial &+= 1
+      let now = clock.now
+      inboundFlows[slot] = InboundForwardFlow(
+        generation: serial, hostSocket: ManagedSocketFD(fd: fd), created: now, activity: now)
+      wakeups?.signal()
+    }
+
+    private func activeInbound(_ slot: UInt32, _ generation: UInt64) -> Bool {
+      let state = agentc_lwip_state(slot)
+      return !stopped && inboundFlows[slot]?.generation == generation
+        && inboundFlows[slot]?.retired == nil && (state == 2 || state == 4)
+    }
+
+    private func waitInbound(
+      _ slot: UInt32, _ generation: UInt64, for reason: WaitReason, since observed: UInt64
+    ) async {
+      guard activeInbound(slot, generation), !Task.isCancelled else { return }
+      switch reason {
+      case .upload:
+        if agentc_lwip_readable(slot) > 0 || agentc_lwip_eof(slot) != 0 { return }
+      case .capacity:
+        if agentc_lwip_send_capacity(slot) >= 16384 { return }
+      case .retry:
+        if progress != observed { return }
+      }
+      await withCheckedContinuation { continuation in
+        let waiter = Waiter(reason: reason, continuation: continuation)
+        if reason == .upload {
+          inboundFlows[slot]?.uploadWaiter = waiter
+        } else {
+          inboundFlows[slot]?.downloadWaiter = waiter
+        }
+      }
+    }
+
+    private func maintainInboundForwards(now: ContinuousClock.Instant) {
+      for slot in Array(inboundFlows.keys) {
+        guard let flow = inboundFlows[slot] else { continue }
+        let state = agentc_lwip_state(slot)
+        if flow.retired != nil {
+          if state == 0 && !output.containsTCP(sourcePort: inboundLocalPort(slot)) {
+            inboundFlows.removeValue(forKey: slot)
+          }
+          continue
+        }
+        if state == 0
+          || (!flow.connected && flow.created.duration(to: now) > .seconds(10))
+          || flow.activity.duration(to: now) > .seconds(3600)
+        {
+          retireInbound(slot)
+        } else if state == 2 && !flow.connected {
+          inboundFlows[slot]?.connected = true
+          let gen = flow.generation
+          let hostSocket = flow.hostSocket
+          let h2g = Task {
+            await self.pumpHostToGuest(slot: slot, generation: gen, hostSocket: hostSocket)
+          }
+          let g2h = Task {
+            await self.pumpGuestToHost(slot: slot, generation: gen, hostSocket: hostSocket)
+          }
+          inboundFlows[slot]?.tasks = [h2g, g2h]
+        }
+      }
+    }
+
+    private func pumpHostToGuest(
+      slot: UInt32, generation: UInt64, hostSocket: ManagedSocketFD
+    ) async {
+      let ioQueue = DispatchQueue(label: "agentc.socks-network.h2g.\(slot)")
+      while activeInbound(slot, generation) && !Task.isCancelled && !hostSocket.isClosed {
+        guard agentc_lwip_send_capacity(slot) >= 16384 else {
+          await waitInbound(slot, generation, for: .capacity, since: progress)
+          continue
+        }
+        let readResult: HostReadOutcome = await withCheckedContinuation { cont in
+          ioQueue.async {
+            let outcome: HostReadOutcome? = hostSocket.withFD { fd in
+              var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+              let rc = Darwin.poll(&pfd, 1, 100)
+              if rc == 0 {
+                return .retry
+              }
+              if rc < 0 {
+                return errno == EINTR ? .retry : .failed
+              }
+              if (pfd.revents & Int16(POLLNVAL)) != 0 {
+                return .failed
+              }
+              var buf = [UInt8](repeating: 0, count: 16384)
+              let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
+              if n > 0 {
+                return .data(Data(buf.prefix(n)))
+              } else if n == 0 {
+                return .eof
+              } else if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR {
+                if (pfd.revents & Int16(POLLERR | POLLHUP)) != 0 {
+                  return .eof
+                }
+                return .retry
+              } else {
+                return .failed
+              }
+            }
+            cont.resume(returning: outcome ?? .failed)
+          }
+        }
+        guard activeInbound(slot, generation) else { return }
+        switch readResult {
+        case .retry:
+          continue
+        case .eof:
+          while activeInbound(slot, generation) && agentc_lwip_finish(slot) == 0 {
+            await waitInbound(slot, generation, for: .retry, since: progress)
+          }
+          inboundFlows[slot]?.hostEOF = true
+          finishInboundIfComplete(slot)
+          wakeups?.signal()
+          return
+        case .data(let data):
+          while activeInbound(slot, generation) && !LWIPOutput.write(slot: slot, data: data) {
+            await waitInbound(slot, generation, for: .retry, since: progress)
+          }
+          inboundFlows[slot]?.activity = clock.now
+          wakeups?.signal()
+        case .failed:
+          retireInbound(slot)
+          return
+        }
+      }
+    }
+
+    private func pumpGuestToHost(
+      slot: UInt32, generation: UInt64, hostSocket: ManagedSocketFD
+    ) async {
+      let ioQueue = DispatchQueue(label: "agentc.socks-network.g2h.\(slot)")
+      while activeInbound(slot, generation) && !Task.isCancelled && !hostSocket.isClosed {
+        let data = LWIPOutput.read(slot: slot)
+        if !data.isEmpty {
+          let ok: Bool = await withCheckedContinuation { cont in
+            ioQueue.async {
+              let sentAll: Bool? = hostSocket.withFD { fd in
+                var offset = 0
+                let bytes = [UInt8](data)
+                while offset < bytes.count {
+                  if hostSocket.isClosed { return false }
+                  var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                  let rc = Darwin.poll(&pfd, 1, 100)
+                  if rc == 0 { continue }
+                  if rc < 0 {
+                    if errno == EINTR { continue }
+                    return false
+                  }
+                  if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                    return false
+                  }
+                  let n = bytes.withUnsafeBytes {
+                    Darwin.send(fd, $0.baseAddress!.advanced(by: offset), bytes.count - offset, 0)
+                  }
+                  if n > 0 {
+                    offset += n
+                  } else if n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                    continue
+                  } else {
+                    return false
+                  }
+                }
+                return true
+              }
+              cont.resume(returning: sentAll ?? false)
+            }
+          }
+          guard activeInbound(slot, generation) else { return }
+          guard ok else {
+            retireInbound(slot)
+            return
+          }
+          agentc_lwip_consume(slot, data.count)
+          inboundFlows[slot]?.activity = clock.now
+          resumeWaiters(retry: true)
+          wakeups?.signal()
+        } else if agentc_lwip_eof(slot) != 0 {
+          hostSocket.shutdownWrite()
+          inboundFlows[slot]?.guestEOF = true
+          finishInboundIfComplete(slot)
+          return
+        } else {
+          await waitInbound(slot, generation, for: .upload, since: progress)
+        }
+      }
+    }
+
+    private func finishInboundIfComplete(_ slot: UInt32) {
+      guard let flow = inboundFlows[slot], flow.hostEOF, flow.guestEOF else { return }
+      flow.hostSocket.close()
+      agentc_lwip_release(slot)
+      inboundFlows[slot]?.retired = clock.now
+      wakeups?.signal()
+    }
+
+    private func retireInbound(_ slot: UInt32) {
+      guard let flow = inboundFlows[slot], flow.retired == nil else { return }
+      for task in flow.tasks { task.cancel() }
+      flow.hostSocket.close()
+      agentc_lwip_abort(slot)
+      flow.uploadWaiter?.continuation.resume()
+      flow.downloadWaiter?.continuation.resume()
+      inboundFlows[slot]?.tasks = []
+      inboundFlows[slot]?.uploadWaiter = nil
+      inboundFlows[slot]?.downloadWaiter = nil
+      inboundFlows[slot]?.retired = clock.now
+      wakeups?.signal()
     }
   }
 #endif

@@ -112,6 +112,8 @@ enum SessionRunner {
     }
 
     let profileHomeDir = profileDir.appending(path: "home")
+    // Pull any tokens refreshed in macOS Local Mode back into .credentials.json before VM boot.
+    ProfileCredentialSync.persistAfterLocalExit(profileHomeDir: profileHomeDir)
     let configurationsDir = options.resolveConfigurationsDir()
     let configNames = options.resolveConfigurations(
       positional: configurationsPositional, profileDir: profileDir,
@@ -618,6 +620,10 @@ enum SessionRunner {
       }
       TelemetryStore.shared.recordSessionEnd(
         sessionId: sessionId, exitCode: exitCode, stopRequested: stopRequested())
+      // Sync any tokens obtained or refreshed inside the VM into macOS Local Mode Keychain.
+      if primaryAgent == "claude" || entrypoint != nil {
+        ProfileCredentialSync.prepareForLocalLaunch(profileHomeDir: profileHomeDir)
+      }
       return exitCode
     } catch {
       TelemetryStore.shared.recordSessionEnd(

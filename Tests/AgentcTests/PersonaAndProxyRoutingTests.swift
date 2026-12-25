@@ -90,7 +90,7 @@ struct PersonaAndProxyRoutingTests {
       usePrimaryDNSFallback: false
     )
 
-    #expect(dohCfg["socks-port"] as? Int == 10800)
+    #expect(dohCfg["mixed-port"] as? Int == 10800)
     #expect(dohCfg["bind-address"] as? String == "127.0.0.1")
     #expect(dohCfg["ipv6"] as? Bool == false)
 

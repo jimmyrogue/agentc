@@ -34,6 +34,8 @@
     private let hostMCPPort: UInt16?
     private let guestMCPPort: UInt16?
     private let hostOTelPort: UInt16?
+    private let hostForwardPort: UInt16?
+    private let guestInboundPort: UInt16?
     private var manager: ContainerManager?
     private var imageStore: ImageStore?
 
@@ -51,6 +53,8 @@
       self.hostMCPPort = config.hostMCPPort
       self.guestMCPPort = config.guestMCPPort
       self.hostOTelPort = config.hostOTelPort
+      self.hostForwardPort = config.hostForwardPort
+      self.guestInboundPort = config.guestInboundPort
     }
 
     /// Where the image store — and with it the rootfs cache and session
@@ -364,6 +368,8 @@
           let helper = try await SOCKSNetworkHelper.launch(
             proxy: socks5Proxy, hostMCPPort: hostMCPPort, guestMCPPort: guestMCPPort,
             hostOTelPort: hostOTelPort,
+            hostForwardPort: hostForwardPort,
+            guestInboundPort: guestInboundPort,
             identity: netIdentity)
           networkHelper = helper
           socksInterface = try SOCKSNetworkInterface(helper: helper)

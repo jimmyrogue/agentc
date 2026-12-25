@@ -121,5 +121,20 @@
       #expect(Packet.inbound(frame, identity: id) != nil)
       #expect(Packet.inbound(frame, identity: .legacyDefault) == nil)
     }
+
+    @Test("Packet.inbound accepts gateway TCP replies strictly within hostForwardPortRange when enabled")
+    func inboundHostForwardReplyRange() {
+      let replyFrame = Self.tcpSYN(destination: Packet.gateway, port: 21005)
+      // Blocked when host forwarding is off.
+      #expect(Packet.inbound(replyFrame) == nil)
+      // Blocked outside configured range.
+      #expect(Packet.inbound(Self.tcpSYN(destination: Packet.gateway, port: 21099), hostForwardPortRange: 21000...21031) == nil)
+      // Accepted inside configured range as .hostForwardReply.
+      if case .hostForwardReply = Packet.inbound(replyFrame, hostForwardPortRange: 21000...21031) {
+        // pass
+      } else {
+        Issue.record("Expected .hostForwardReply for gateway reply inside configured range")
+      }
+    }
   }
 #endif

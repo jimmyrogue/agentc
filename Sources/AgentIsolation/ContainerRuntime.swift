@@ -134,6 +134,11 @@ public struct ContainerRuntimeConfiguration: Sendable {
   public var hostMCPPort: UInt16?
   public var guestMCPPort: UInt16?
   public var hostOTelPort: UInt16?
+  /// Optional host-to-guest loopback port forward (`127.0.0.1:hostForwardPort` -> `guestIP:guestInboundPort`).
+  /// Used by `agentc auth --isolated-browser` so the user can view an isolated browser VM
+  /// over loopback while 100% of guest outbound traffic remains locked behind SOCKS5.
+  public var hostForwardPort: UInt16?
+  public var guestInboundPort: UInt16?
 
   public init(
     storagePath: String,
@@ -145,7 +150,9 @@ public struct ContainerRuntimeConfiguration: Sendable {
     socks5Proxy: SOCKS5Proxy? = nil,
     hostMCPPort: UInt16? = nil,
     guestMCPPort: UInt16? = nil,
-    hostOTelPort: UInt16? = nil
+    hostOTelPort: UInt16? = nil,
+    hostForwardPort: UInt16? = nil,
+    guestInboundPort: UInt16? = nil
   ) {
     self.storagePath = storagePath
     self.endpoint = endpoint
@@ -157,6 +164,8 @@ public struct ContainerRuntimeConfiguration: Sendable {
     self.hostMCPPort = hostMCPPort
     self.guestMCPPort = guestMCPPort
     self.hostOTelPort = hostOTelPort
+    self.hostForwardPort = hostForwardPort
+    self.guestInboundPort = guestInboundPort
   }
 }
 

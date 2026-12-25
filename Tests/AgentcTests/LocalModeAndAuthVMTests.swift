@@ -1,0 +1,499 @@
+import AgentIsolation
+import Foundation
+import NIOCore
+import NIOPosix
+import Testing
+
+@testable import agentc
+
+#if canImport(Darwin)
+  import Darwin
+#endif
+
+@Suite("Local Mode, Network Fence, Credential Sync & Auth VM")
+struct LocalModeAndAuthVMTests {
+
+  // MARK: - SeatbeltNetworkFence
+
+  @Test("SeatbeltNetworkFence generates strict, proxy-only, and off profiles")
+  func seatbeltProfileGeneration() throws {
+    #expect(try SeatbeltNetworkFence.profile(mode: .off, proxyPort: 10800) == nil)
+
+    let strict = try #require(
+      try SeatbeltNetworkFence.profile(mode: .strict, proxyPort: 10800))
+    #expect(strict.contains("(deny network-outbound (remote ip))"))
+    #expect(strict.contains("(allow network-outbound (remote ip \"localhost:*\"))"))
+    #expect(strict.contains("(allow network-outbound (remote unix-socket))"))
+
+    let proxyOnly = try #require(
+      try SeatbeltNetworkFence.profile(mode: .proxyOnly, proxyPort: 19001, extraLoopbackPorts: [19002]))
+    #expect(proxyOnly.contains("(deny network-outbound (remote ip))"))
+    #expect(proxyOnly.contains("(allow network-outbound (remote ip \"localhost:19001\"))"))
+    #expect(proxyOnly.contains("(allow network-outbound (remote ip \"localhost:19002\"))"))
+    #expect(!proxyOnly.contains("localhost:*"))
+
+    #expect(throws: SeatbeltNetworkFence.FenceError.self) {
+      _ = try SeatbeltNetworkFence.profile(mode: .proxyOnly, proxyPort: nil)
+    }
+  }
+
+  #if os(macOS)
+    @Test("SeatbeltNetworkFence blocks external IP and permits loopback proxy port in real sandbox-exec")
+    func seatbeltLiveKernelEnforcement() throws {
+      // Spin up a tiny loopback TCP server on 127.0.0.1:0.
+      let serverFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+      try #require(serverFD >= 0)
+      defer { _ = Darwin.close(serverFD) }
+      var addr = sockaddr_in()
+      addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+      addr.sin_family = sa_family_t(AF_INET)
+      addr.sin_port = 0
+      addr.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+      let bound = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+      }
+      try #require(bound == 0)
+      try #require(Darwin.listen(serverFD, 4) == 0)
+      var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+      let named = withUnsafeMutablePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.getsockname(serverFD, $0, &len)
+        }
+      }
+      try #require(named == 0)
+      let port = UInt16(bigEndian: addr.sin_port)
+
+      Thread.detachNewThread {
+        for _ in 0..<2 {
+          let client = Darwin.accept(serverFD, nil, nil)
+          guard client >= 0 else { break }
+          let reply = Array("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".utf8)
+          _ = reply.withUnsafeBytes { Darwin.send(client, $0.baseAddress, $0.count, 0) }
+          _ = Darwin.close(client)
+        }
+      }
+
+      // 1. Allowed loopback connection under proxyOnly fence.
+      let allowed = try SeatbeltNetworkFence.wrapCommand(
+        executable: "/usr/bin/curl",
+        arguments: ["-sS", "--max-time", "2", "http://127.0.0.1:\(port)/"],
+        mode: .proxyOnly,
+        proxyPort: port
+      )
+      let okProc = Process()
+      okProc.executableURL = URL(fileURLWithPath: allowed.executable)
+      okProc.arguments = allowed.arguments
+      let okOut = Pipe()
+      okProc.standardOutput = okOut
+      okProc.standardError = FileHandle.nullDevice
+      try okProc.run()
+      okProc.waitUntilExit()
+      let okBody = String(decoding: okOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      #expect(okProc.terminationStatus == 0)
+      #expect(okBody == "OK")
+
+      // 2. Direct external IPv4 connection MUST be blocked immediately by Seatbelt.
+      let blocked = try SeatbeltNetworkFence.wrapCommand(
+        executable: "/usr/bin/curl",
+        arguments: ["-sS", "--max-time", "2", "https://1.1.1.1"],
+        mode: .strict,
+        proxyPort: port
+      )
+      let blockProc = Process()
+      blockProc.executableURL = URL(fileURLWithPath: blocked.executable)
+      blockProc.arguments = blocked.arguments
+      blockProc.standardOutput = FileHandle.nullDevice
+      blockProc.standardError = FileHandle.nullDevice
+      try blockProc.run()
+      blockProc.waitUntilExit()
+      #expect(blockProc.terminationStatus != 0)
+    }
+  #endif
+
+  // MARK: - LocalHTTPProxyBridge
+
+  @Test("LocalHTTPProxyBridge parses CONNECT and plain HTTP requests and encodes SOCKS5 remote DNS")
+  func httpBridgeParsingAndEncoding() throws {
+    let connect = try #require(
+      LocalHTTPProxyBridge.parseRequestHead(
+        "CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443"))
+    #expect(connect == .connect(host: "api.anthropic.com", port: 443))
+
+    let ipv6Connect = try #require(
+      LocalHTTPProxyBridge.parseRequestHead("CONNECT [::1]:8443 HTTP/1.1\r\nHost: [::1]:8443"))
+    #expect(ipv6Connect == .connect(host: "::1", port: 8443))
+
+    let plain = try #require(
+      LocalHTTPProxyBridge.parseRequestHead(
+        "GET http://example.com:8080/v1/test?x=1 HTTP/1.1\r\nHost: example.com:8080\r\nProxy-Connection: keep-alive\r\nProxy-Authorization: Basic abc\r\nUser-Agent: test"
+      ))
+    if case .http(let host, let port, let rewritten) = plain {
+      #expect(host == "example.com")
+      #expect(port == 8080)
+      #expect(rewritten.hasPrefix("GET /v1/test?x=1 HTTP/1.1\r\n"))
+      #expect(!rewritten.contains("Proxy-Connection"))
+      #expect(!rewritten.contains("Proxy-Authorization"))
+      #expect(rewritten.contains("Connection: close\r\n"))
+    } else {
+      Issue.record("Expected .http parsed request")
+    }
+
+    // Domain name MUST use ATYP=0x03 (remote DNS, never host DNS).
+    let domainReq = try #require(
+      LocalHTTPProxyBridge.encodeSOCKS5ConnectRequest(host: "api.anthropic.com", port: 443))
+    #expect(domainReq[0] == 0x05)
+    #expect(domainReq[1] == 0x01)
+    #expect(domainReq[3] == 0x03)
+    #expect(domainReq[4] == UInt8("api.anthropic.com".utf8.count))
+    #expect(domainReq.suffix(2) == [0x01, 0xbb])
+
+    // IPv4 MUST use ATYP=0x01.
+    let v4Req = try #require(
+      LocalHTTPProxyBridge.encodeSOCKS5ConnectRequest(host: "1.2.3.4", port: 80))
+    #expect(v4Req == [0x05, 0x01, 0x00, 0x01, 1, 2, 3, 4, 0x00, 0x50])
+  }
+
+  @Test("LocalHTTPProxyBridge tunnels CONNECT through authenticated SOCKS5 with ATYP=DOMAINNAME")
+  func httpBridgeLiveTunnelOverAuthenticatedSOCKS5() throws {
+    // Mock authenticated SOCKS5 server that expects user="u1", pass="p1",
+    // ATYP=0x03 domain="remote.test", port=443, then echoes payload prefixed with "ECHO:".
+    let socksFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    try #require(socksFD >= 0)
+    defer { _ = Darwin.close(socksFD) }
+    var addr = sockaddr_in()
+    #if canImport(Darwin)
+      addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    #endif
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = 0
+    addr.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+    try #require(
+      withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.bind(socksFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+      } == 0
+    )
+    try #require(Darwin.listen(socksFD, 4) == 0)
+    var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+    try #require(
+      withUnsafeMutablePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.getsockname(socksFD, $0, &len)
+        }
+      } == 0
+    )
+    let socksPort = UInt16(bigEndian: addr.sin_port)
+
+    let observedDomain = DispatchSemaphore(value: 0)
+    final class Box: @unchecked Sendable {
+      var domain: String = ""
+      var authOK = false
+    }
+    let box = Box()
+
+    Thread.detachNewThread {
+      let c = Darwin.accept(socksFD, nil, nil)
+      guard c >= 0 else { return }
+      defer { _ = Darwin.close(c) }
+      func readExact(_ n: Int) -> [UInt8]? {
+        var out = [UInt8]()
+        var buf = [UInt8](repeating: 0, count: n)
+        while out.count < n {
+          let r = buf.withUnsafeMutableBytes { Darwin.read(c, $0.baseAddress, n - out.count) }
+          if r <= 0 { return nil }
+          out.append(contentsOf: buf.prefix(r))
+        }
+        return out
+      }
+      func writeAll(_ bytes: [UInt8]) {
+        _ = bytes.withUnsafeBytes { Darwin.send(c, $0.baseAddress, $0.count, 0) }
+      }
+      guard let greeting = readExact(3), greeting == [5, 1, 2] else { return }
+      writeAll([5, 2])
+      guard let authHead = readExact(2), authHead[0] == 1 else { return }
+      guard let uBytes = readExact(Int(authHead[1])),
+        let pLen = readExact(1),
+        let pBytes = readExact(Int(pLen[0]))
+      else { return }
+      if String(decoding: uBytes, as: UTF8.self) == "u1"
+        && String(decoding: pBytes, as: UTF8.self) == "p1"
+      {
+        box.authOK = true
+        writeAll([1, 0])
+      } else {
+        writeAll([1, 1])
+        return
+      }
+      guard let reqHead = readExact(5), reqHead[0] == 5, reqHead[1] == 1, reqHead[3] == 3 else {
+        return
+      }
+      let domLen = Int(reqHead[4])
+      guard let domBytes = readExact(domLen), let portBytes = readExact(2), portBytes == [0x01, 0xbb]
+      else { return }
+      box.domain = String(decoding: domBytes, as: UTF8.self)
+      observedDomain.signal()
+      writeAll([5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+
+      // Echo one message over the tunnel.
+      if let ping = readExact(4) {
+        writeAll(Array("ECHO:".utf8) + ping)
+      }
+    }
+
+    let upstream = try SOCKS5Proxy(
+      url: "socks5://127.0.0.1:\(socksPort)",
+      environment: ["AGENTC_SOCKS5_USERNAME": "u1", "AGENTC_SOCKS5_PASSWORD": "p1"]
+    )
+    let bridge = try LocalHTTPProxyBridge.start(upstream: upstream)
+    defer { bridge.stop() }
+
+    // Connect directly to the bridge and perform HTTP CONNECT.
+    let clientFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    try #require(clientFD >= 0)
+    defer { _ = Darwin.close(clientFD) }
+    var bridgeAddr = sockaddr_in()
+    #if canImport(Darwin)
+      bridgeAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    #endif
+    bridgeAddr.sin_family = sa_family_t(AF_INET)
+    bridgeAddr.sin_port = bridge.port.bigEndian
+    bridgeAddr.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+    try #require(
+      withUnsafePointer(to: &bridgeAddr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          Darwin.connect(clientFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+      } == 0
+    )
+
+    let connectReq = Array("CONNECT remote.test:443 HTTP/1.1\r\nHost: remote.test:443\r\n\r\n".utf8)
+    _ = connectReq.withUnsafeBytes { Darwin.send(clientFD, $0.baseAddress, $0.count, 0) }
+
+    var respBuf = [UInt8](repeating: 0, count: 256)
+    let n1 = respBuf.withUnsafeMutableBytes { Darwin.read(clientFD, $0.baseAddress, $0.count) }
+    let headerStr = String(decoding: respBuf.prefix(max(0, n1)), as: UTF8.self)
+    #expect(headerStr.contains("200 Connection Established"))
+    #expect(observedDomain.wait(timeout: .now() + .seconds(3)) == .success)
+    #expect(box.authOK)
+    #expect(box.domain == "remote.test")
+
+    let ping = Array("PING".utf8)
+    _ = ping.withUnsafeBytes { Darwin.send(clientFD, $0.baseAddress, $0.count, 0) }
+    let n2 = respBuf.withUnsafeMutableBytes { Darwin.read(clientFD, $0.baseAddress, $0.count) }
+    let echoed = String(decoding: respBuf.prefix(max(0, n2)), as: UTF8.self)
+    #expect(echoed == "ECHO:PING")
+  }
+
+  // MARK: - ProfileCredentialSync
+
+  @Test("ProfileCredentialSync computes Keychain service hash, decodes hex, and picks fresher tokens")
+  func credentialSyncLogic() throws {
+    let svc = ProfileCredentialSync.macOSKeychainServiceName(for: "/Users/test/.agentc/profiles/us/home/.claude")
+    #expect(svc.hasPrefix("Claude Code-credentials-"))
+    #expect(svc.count == "Claude Code-credentials-".count + 8)
+
+    let jsonA = Data(#"{"claudeAiOauth":{"accessToken":"tok-a","refreshToken":"ref-a","expiresAt":1000}}"#.utf8)
+    let jsonB = Data(#"{"claudeAiOauth":{"accessToken":"tok-b","refreshToken":"ref-b","expiresAt":2000}}"#.utf8)
+    let snapA = try #require(ProfileCredentialSync.parseCredentials(jsonA))
+    let snapB = try #require(ProfileCredentialSync.parseCredentials(jsonB))
+
+    #expect(ProfileCredentialSync.decideSyncDirection(file: nil, keychain: nil) == .inSync)
+    #expect(ProfileCredentialSync.decideSyncDirection(file: snapA, keychain: nil) == .fileToKeychain)
+    #expect(ProfileCredentialSync.decideSyncDirection(file: nil, keychain: snapA) == .keychainToFile)
+    #expect(ProfileCredentialSync.decideSyncDirection(file: snapA, keychain: snapA) == .inSync)
+    #expect(ProfileCredentialSync.decideSyncDirection(file: snapB, keychain: snapA) == .fileToKeychain)
+    #expect(ProfileCredentialSync.decideSyncDirection(file: snapA, keychain: snapB) == .keychainToFile)
+
+    // Hex-encoded output from macOS `security find-generic-password -w`
+    let hexEncoded = jsonA.map { String(format: "%02x", $0) }.joined()
+    let decoded = ProfileCredentialSync.decodeSecurityPasswordOutput(Data(hexEncoded.utf8))
+    #expect(ProfileCredentialSync.parseCredentials(decoded)?.accessToken == "tok-a")
+
+    #if os(macOS)
+      // Interactive `security -i` command keeps tokens out of process argv via `-X <hex>`
+      let interactiveCmd = ProfileCredentialSync.buildInteractiveKeychainAddCommand(
+        service: svc, account: "jimmy", payloadData: jsonA)
+      #expect(interactiveCmd.contains("add-generic-password -U"))
+      #expect(interactiveCmd.contains("-X \(hexEncoded)"))
+      #expect(!interactiveCmd.contains("tok-a"))
+    #endif
+  }
+
+  @Test("ProfileCredentialSync syncs .claude.json between VM home and CLAUDE_CONFIG_DIR")
+  func credentialSyncGlobalConfig() throws {
+    let tmp = FileManager.default.temporaryDirectory
+      .appendingPathComponent("agentc-cred-sync-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    let claudeDir = tmp.appendingPathComponent(".claude", isDirectory: true)
+    try FileManager.default.createDirectory(at: claudeDir, withIntermediateDirectories: true)
+
+    let vmFile = tmp.appendingPathComponent(".claude.json")
+    let localFile = claudeDir.appendingPathComponent(".claude.json")
+    try Data(#"{"oauthAccount":{"emailAddress":"a@example.com"}}"#.utf8).write(to: vmFile)
+
+    ProfileCredentialSync.syncGlobalConfig(source: vmFile, destination: localFile)
+    #expect(FileManager.default.fileExists(atPath: localFile.path))
+    let copied = try String(contentsOf: localFile, encoding: .utf8)
+    #expect(copied.contains("a@example.com"))
+  }
+
+  // MARK: - LocalSessionRunner & AuthVMRunner
+
+  @Test("LocalSessionRunner builds proxy-routed environment keeping telemetry/Feature Flags on by default")
+  func localEnvironmentConstruction() {
+    let profileHome = URL(fileURLWithPath: "/tmp/test-profile/home")
+    let env = LocalSessionRunner.buildLocalEnvironment(
+      baseHostEnvironment: [
+        "PATH": "/usr/bin:/bin",
+        "HTTP_PROXY": "http://127.0.0.1:7890",
+        "AGENTC_SECRET": "must-strip",
+      ],
+      userOverrides: ["CUSTOM_KEY": "ok", "AGENTC_INJECT": "blocked"],
+      profileHomeDir: profileHome,
+      primaryAgent: "claude",
+      httpProxyURL: "http://127.0.0.1:18080",
+      allProxyURL: "socks5h://127.0.0.1:18080",
+      timezone: "America/Los_Angeles",
+      locale: "en_US.UTF-8"
+    )
+
+    #expect(env["HTTP_PROXY"] == "http://127.0.0.1:18080")
+    #expect(env["HTTPS_PROXY"] == "http://127.0.0.1:18080")
+    #expect(env["ALL_PROXY"] == "socks5h://127.0.0.1:18080")
+    #expect(env["NO_PROXY"] == "127.0.0.1,localhost,::1")
+    #expect(env["TZ"] == "America/Los_Angeles")
+    #expect(env["LANG"] == "en_US.UTF-8")
+    #expect(env["LC_ALL"] == "en_US.UTF-8")
+    #expect(env["CLAUDE_CONFIG_DIR"] == "/tmp/test-profile/home/.claude")
+    #expect(env["AGENTC_SECRET"] == nil)
+    #expect(env["AGENTC_INJECT"] == nil)
+    #expect(env["CUSTOM_KEY"] == "ok")
+    // Telemetry & Feature Flags remain enabled by default so official Claude Code works naturally.
+    #expect(env["DISABLE_TELEMETRY"] == nil)
+    #expect(env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == nil)
+
+    // Explicit silent mode is still honored when user opts in.
+    let silentEnv = LocalSessionRunner.buildLocalEnvironment(
+      baseHostEnvironment: [:],
+      userOverrides: [:],
+      profileHomeDir: profileHome,
+      primaryAgent: "claude",
+      httpProxyURL: "http://127.0.0.1:18080",
+      allProxyURL: nil,
+      timezone: nil,
+      locale: nil,
+      explicitTelemetryMode: "silent"
+    )
+    #expect(silentEnv["DISABLE_TELEMETRY"] == "1")
+    #expect(silentEnv["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1")
+  }
+
+  @Test("LocalSessionRunner skips disabled claude guard stub in favor of real binary")
+  func resolveHostBinarySkipsDisabledStub() throws {
+    let tmp = FileManager.default.temporaryDirectory
+      .appendingPathComponent("agentc-bin-res-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let localBin = tmp.appendingPathComponent(".local/bin", isDirectory: true)
+    let agentcBin = tmp.appendingPathComponent(".agentc/bin", isDirectory: true)
+    try FileManager.default.createDirectory(at: localBin, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: agentcBin, withIntermediateDirectories: true)
+
+    let stub = localBin.appendingPathComponent("claude")
+    try "#!/usr/bin/env bash\necho \"Error: Host macOS 'claude' CLI has been disabled\"\nexit 1\n"
+      .write(to: stub, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+
+    let realBin = agentcBin.appendingPathComponent("claude")
+    try "#!/bin/sh\necho real\n".write(to: realBin, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: realBin.path)
+
+    #expect(LocalSessionRunner.isDisabledClaudeGuardStub(atPath: stub.path))
+    #expect(!LocalSessionRunner.isDisabledClaudeGuardStub(atPath: realBin.path))
+
+    let resolved = LocalSessionRunner.resolveHostBinary(
+      named: "claude",
+      homeDirectory: tmp,
+      environment: ["PATH": localBin.path]
+    )
+    #expect(resolved == realBin.path)
+
+    // When only a disabled stub exists, resolveHostBinary must return nil rather than executing it.
+    try FileManager.default.removeItem(at: realBin)
+    let onlyStubResolved = LocalSessionRunner.resolveHostBinary(
+      named: "claude",
+      homeDirectory: tmp,
+      environment: ["PATH": localBin.path]
+    )
+    #expect(onlyStubResolved == nil)
+  }
+
+  @Test("AuthVMRunner builds auth arguments and ProjectSettings round-trips executionMode")
+  func authArgsAndProjectSettingsPreview() throws {
+    #expect(AuthVMRunner.authArguments(agent: "claude", interactive: false) == ["auth", "login"])
+    #expect(AuthVMRunner.authArguments(agent: "codex", interactive: false) == ["login"])
+    #expect(AuthVMRunner.authArguments(agent: "claude", interactive: true) == [])
+
+    // Conflicting --local and --vm flags must fail validation rather than silently picking one.
+    var conflictOpts = try SharedOptions.parse(["--local", "--vm"])
+    #expect(throws: Error.self) {
+      _ = try LocalSessionRunner.resolveExecutionMode(options: conflictOpts, projectSettings: nil)
+    }
+    conflictOpts = try SharedOptions.parse(["--local"])
+    #expect(try LocalSessionRunner.resolveExecutionMode(options: conflictOpts, projectSettings: nil) == .local)
+    #expect(LocalHTTPProxyBridge.parseRequestHead("G\u{0007}T http://example.com/ HTTP/1.1\r\nHost: example.com") == nil)
+    #expect(AuthVMRunner.defaultAuthURL(for: "claude") == "https://claude.ai")
+    #expect(AuthVMRunner.defaultAuthURL(for: "codex") == "https://chatgpt.com")
+
+    let settings = ProjectSettings(
+      agent: .init(
+        profile: "work-us",
+        executionMode: .local,
+        localNetworkFence: .proxyOnly
+      )
+    )
+    let encoded = try JSONEncoder().encode(settings)
+    let decoded = try JSONDecoder().decode(ProjectSettings.self, from: encoded)
+    #expect(decoded == settings)
+
+    let preview = UIService.commandPreview(for: settings)
+    #expect(preview.contains("--local"))
+    #expect(preview.contains("--local-network proxy-only"))
+    #expect(preview.contains("-p work-us"))
+  }
+
+  @Test("LocalSessionRunner validates Claude release version, manifest SHA-256, and streaming hash")
+  func nativeClaudeInstallerValidation() throws {
+    #expect(LocalSessionRunner.isValidReleaseVersion("2.1.358"))
+    #expect(LocalSessionRunner.isValidReleaseVersion("2.1.358-beta.1"))
+    #expect(!LocalSessionRunner.isValidReleaseVersion(""))
+    #expect(!LocalSessionRunner.isValidReleaseVersion("<html>403</html>"))
+    #expect(!LocalSessionRunner.isValidReleaseVersion("2.1.358/../../evil"))
+    #expect(!LocalSessionRunner.isValidReleaseVersion("2.1"))
+
+    let sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    let manifest = Data(
+      """
+      {
+        "version": "2.1.358",
+        "platforms": {
+          "darwin-arm64": { "checksum": "\(sha.uppercased())" },
+          "darwin-x64": { "checksum": "not-a-valid-hash" }
+        }
+      }
+      """.utf8
+    )
+    #expect(LocalSessionRunner.parseManifestChecksum(manifest, platform: "darwin-arm64") == sha)
+    #expect(LocalSessionRunner.parseManifestChecksum(manifest, platform: "darwin-x64") == nil)
+    #expect(LocalSessionRunner.parseManifestChecksum(manifest, platform: "linux-arm64") == nil)
+
+    let tmp = FileManager.default.temporaryDirectory
+      .appendingPathComponent("agentc-sha-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    try Data().write(to: tmp)
+    #expect(try LocalSessionRunner.streamingSHA256Hex(of: tmp) == sha)
+  }
+}

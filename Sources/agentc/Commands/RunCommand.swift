@@ -42,12 +42,23 @@ struct RunCommand: AsyncParsableCommand, LoggedCommand {
     let resolvedArguments = options.resolveArguments(
       entrypointArguments: entrypointArguments, projectSettings: projectSettings)
 
-    let exitCode = try await SessionRunner.run(
-      options: options,
-      configurationsPositional: options.configurationsFlag,
-      allocateTTY: allocateTTY,
-      arguments: resolvedArguments
-    )
+    let exitCode: Int32
+    if try LocalSessionRunner.resolveExecutionMode(options: options, projectSettings: projectSettings)
+      == .local
+    {
+      exitCode = try await LocalSessionRunner.run(
+        options: options,
+        configurationsPositional: options.configurationsFlag,
+        arguments: resolvedArguments
+      )
+    } else {
+      exitCode = try await SessionRunner.run(
+        options: options,
+        configurationsPositional: options.configurationsFlag,
+        allocateTTY: allocateTTY,
+        arguments: resolvedArguments
+      )
+    }
     throw ExitCode(exitCode)
   }
 }

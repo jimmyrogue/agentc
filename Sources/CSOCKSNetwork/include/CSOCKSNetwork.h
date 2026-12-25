@@ -13,6 +13,8 @@ int agentc_lwip_init_with_identity(agentc_lwip_output output, void *context,
 void agentc_lwip_input(const uint8_t *bytes, size_t length);
 void agentc_lwip_tick(void);
 int agentc_lwip_listen(unsigned slot, uint16_t port);
+int agentc_lwip_connect(unsigned slot, uint16_t local_port,
+                        uint32_t dest_ip, uint16_t dest_port);
 /* 0 = destroyed, 1 = pending handshake, 2 = accepted, 3 = closing,
  * 4 = orderly PCB destruction, but upstream bytes/FIN still need draining.
  * A slot MUST NOT be reused before state 0, including TCP TIME_WAIT. */
