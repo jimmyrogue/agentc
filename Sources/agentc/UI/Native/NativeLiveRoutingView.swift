@@ -737,7 +737,7 @@
             if snapshot.sources.isEmpty {
               emptyStageSlot(
                 icon: "terminal",
-                title: model.L("没有运行中的沙箱", "No sandbox running")
+                title: model.L("没有运行中的会话", "No active sessions")
               )
             } else {
               ForEach(snapshot.sources) { src in

@@ -878,7 +878,7 @@
     private var runningSandboxesSection: some View {
       VStack(alignment: .leading, spacing: 6) {
         HStack {
-          Text(model.L("沙箱", "Sandboxes"))
+          Text(model.L("会话", "Sessions"))
             .font(.ui(.footnote, .semibold))
             .foregroundStyle(NativePalette.textSecondary)
           Spacer()
@@ -1150,7 +1150,7 @@
           HStack(alignment: .center, spacing: 0) {
             VStack(spacing: 6) {
               if visibleSources.isEmpty {
-                popoverMiniEmptyNode(model.L("没有沙箱", "No sandbox"))
+                popoverMiniEmptyNode(model.L("没有运行中会话", "No active session"))
               } else {
                 ForEach(visibleSources) { src in
                   popoverMiniSourceNode(src, isFocused: focused?.sourceKey == src.id)

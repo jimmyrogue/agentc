@@ -2387,23 +2387,27 @@
             .labelsHidden()
           }
 
-          if !isLocalMode {
-            NativeDivider()
+          NativeDivider()
 
-            NativeSettingRow(model.L("在本机记录 OTel 事件", "Record OTel events on this Mac")) {
-              Toggle(
-                "",
-                isOn: Binding(
-                  get: { captureLocalOTel },
-                  set: { newValue in
-                    captureLocalOTel = newValue
-                    saveNow(showToast: false)
-                  }
-                )
+          NativeSettingRow(
+            model.L("在本机记录 OTel 事件", "Record OTel events on this Mac"),
+            subtitle: model.L(
+              "仅写入本机监控日志，不外发（记录 Token、费用与工具调用）",
+              "Local-only monitor log for tokens, cost, and tool calls"
+            )
+          ) {
+            Toggle(
+              "",
+              isOn: Binding(
+                get: { captureLocalOTel },
+                set: { newValue in
+                  captureLocalOTel = newValue
+                  saveNow(showToast: false)
+                }
               )
-              .nativeSwitchStyle()
-              .labelsHidden()
-            }
+            )
+            .nativeSwitchStyle()
+            .labelsHidden()
           }
         }
 
@@ -2532,7 +2536,7 @@
         telemetryMode = (a?.disableTelemetry ?? true) ? "minimal" : "default"
       }
       strictRegionGuard = a?.strictRegionGuard ?? false
-      captureLocalOTel = a?.captureLocalOTel ?? false
+      captureLocalOTel = a?.captureLocalOTel ?? (a?.executionMode == .local)
       model.refreshActiveProfileIdentity()
       DispatchQueue.main.async { isLoading = false }
     }
@@ -2580,7 +2584,7 @@
       a.telemetryMode = telemetryMode
       a.disableTelemetry = telemetryMode != "default"
       a.strictRegionGuard = strictRegionGuard
-      a.captureLocalOTel = captureLocalOTel ? true : nil
+      a.captureLocalOTel = captureLocalOTel
       s.agent = a
       model.saveProjectSettings(s, toastMessage: showToast ? model.L("已保存", "Saved") : nil)
     }

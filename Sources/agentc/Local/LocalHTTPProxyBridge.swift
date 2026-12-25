@@ -28,6 +28,18 @@ final class LocalHTTPProxyBridge: Sendable {
     var errorDescription: String? { message }
   }
 
+  struct TelemetryContext: Sendable {
+    let sessionId: String
+    let workspacePath: String
+    let profile: String
+    let agent: String
+    let routeLabel: String
+
+    var workspaceName: String {
+      URL(fileURLWithPath: workspacePath).lastPathComponent
+    }
+  }
+
   let port: UInt16
   var proxyURL: String { "http://127.0.0.1:\(port)" }
 
@@ -43,7 +55,8 @@ final class LocalHTTPProxyBridge: Sendable {
   static func start(
     upstream: SOCKS5Proxy,
     listenPort: UInt16 = 0,
-    connectTimeout: TimeAmount = .seconds(10)
+    connectTimeout: TimeAmount = .seconds(10),
+    telemetry: TelemetryContext? = nil
   ) throws -> LocalHTTPProxyBridge {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
     do {
@@ -52,7 +65,11 @@ final class LocalHTTPProxyBridge: Sendable {
         .serverChannelOption(.socketOption(.so_reuseaddr), value: 1)
         .childChannelInitializer { channel in
           channel.pipeline.addHandler(
-            LocalHTTPFrontendHandler(upstream: upstream, connectTimeout: connectTimeout)
+            LocalHTTPFrontendHandler(
+              upstream: upstream,
+              connectTimeout: connectTimeout,
+              telemetry: telemetry
+            )
           )
         }
         .childChannelOption(.socketOption(.so_reuseaddr), value: 1)
@@ -265,6 +282,7 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
 
   private let upstream: SOCKS5Proxy
   private let connectTimeout: TimeAmount
+  private let telemetry: LocalHTTPProxyBridge.TelemetryContext?
   private var state: State = .readingHead
   private var headBuffer = ByteBuffer()
   private var pendingToUpstream: [ByteBuffer] = []
@@ -272,9 +290,24 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
   private var clientInputClosed = false
   private var upstreamChannel: (any Channel)?
 
-  init(upstream: SOCKS5Proxy, connectTimeout: TimeAmount) {
+  private var flowID: String?
+  private var flowHost: String?
+  private var flowPort: UInt16 = 0
+  private var flowIsConnect: Bool = true
+  private var flowStartedAt: ContinuousClock.Instant?
+  private var flowFirstDownAt: ContinuousClock.Instant?
+  private var flowBytesUp: Int64 = 0
+  private var flowBytesDown: Int64 = 0
+  private var flowTerminalEmitted: Bool = false
+
+  init(
+    upstream: SOCKS5Proxy,
+    connectTimeout: TimeAmount,
+    telemetry: LocalHTTPProxyBridge.TelemetryContext? = nil
+  ) {
     self.upstream = upstream
     self.connectTimeout = connectTimeout
+    self.telemetry = telemetry
   }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -321,6 +354,7 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
       }
 
     case .relaying(let peer):
+      flowBytesUp += Int64(buf.readableBytes)
       peer.writeAndFlush(buf, promise: nil)
 
     case .closed:
@@ -340,6 +374,7 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
   }
 
   func channelInactive(context: ChannelHandlerContext) {
+    emitFlowIfNeeded(phase: .done, errorMessage: nil)
     state = .closed
     pendingToUpstream.removeAll(keepingCapacity: false)
     pendingBytes = 0
@@ -349,10 +384,74 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
   }
 
   func errorCaught(context: ChannelHandlerContext, error: any Error) {
+    emitFlowIfNeeded(phase: .failed, errorMessage: error.localizedDescription)
     state = .closed
     upstreamChannel?.close(promise: nil)
     upstreamChannel = nil
     context.close(promise: nil)
+  }
+
+  private func emitFlowIfNeeded(phase: LiveFlowPhase, errorMessage: String?) {
+    guard let telemetry, let flowID, let host = flowHost, let startedAt = flowStartedAt else {
+      return
+    }
+    if phase.isTerminal {
+      guard !flowTerminalEmitted else { return }
+      flowTerminalEmitted = true
+    } else if flowTerminalEmitted {
+      return
+    }
+    let now = ContinuousClock.now
+    let elapsed = startedAt.duration(to: now)
+    let durationMs = max(
+      0, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
+    let ttftMs: Int? = flowFirstDownAt.map { first in
+      let d = startedAt.duration(to: first)
+      return max(0, Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000))
+    }
+    let title = "\(host):\(flowPort)"
+    let targetKey = "net:\(host)"
+    let proto = flowIsConnect ? "TLS" : "HTTP"
+    let hops: [LiveFlowHop] = [
+      .init(id: "proxy:local", label: telemetry.routeLabel, role: "proxy"),
+      .init(id: targetKey, label: title, role: "target"),
+    ]
+    LiveFlowClient.shared.emit(
+      LiveFlowEvent(
+        id: flowID,
+        sessionId: telemetry.sessionId,
+        workspacePath: telemetry.workspacePath,
+        workspaceName: telemetry.workspaceName,
+        profile: telemetry.profile,
+        agent: telemetry.agent,
+        channel: .network,
+        phase: phase,
+        title: title,
+        subtitle: "\(proto) · \(telemetry.routeLabel)",
+        targetKey: targetKey,
+        targetLabel: host,
+        hops: hops,
+        bytesUp: flowBytesUp,
+        bytesDown: flowBytesDown,
+        ttftMs: ttftMs,
+        durationMs: phase.isTerminal ? durationMs : nil,
+        errorMessage: errorMessage,
+        detail: telemetry.routeLabel
+      )
+    )
+    if phase == .failed, let errorMessage, !errorMessage.isEmpty {
+      TelemetryStore.shared.recordEvent(
+        TelemetryEvent(
+          sessionId: telemetry.sessionId,
+          workspacePath: telemetry.workspacePath,
+          kind: .error,
+          title: "Proxy · \(title)",
+          detail: telemetry.routeLabel,
+          ok: false,
+          errorMessage: errorMessage
+        )
+      )
+    }
   }
 
   private func connectUpstream(
@@ -388,6 +487,16 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
       return
     }
 
+    if telemetry != nil {
+      flowID = "local-net-\(UUID().uuidString.prefix(12).lowercased())"
+      flowHost = targetHost
+      flowPort = targetPort
+      flowIsConnect = isConnectTunnel
+      flowStartedAt = ContinuousClock.now
+      flowBytesUp = Int64(pendingBytes)
+      emitFlowIfNeeded(phase: .started, errorMessage: nil)
+    }
+
     let backendHandler = LocalSOCKS5BackendHandler(
       upstream: upstream,
       connectRequestBytes: socksRequest,
@@ -404,6 +513,7 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
         }
         self.state = .relaying(peerChannel)
         self.upstreamChannel = peerChannel
+        self.emitFlowIfNeeded(phase: .forwarding, errorMessage: nil)
 
         if isConnectTunnel {
           var okBuf = clientChannel.allocator.buffer(capacity: 39)
@@ -412,6 +522,7 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
         } else if let rewrittenHead {
           var headBuf = peerChannel.allocator.buffer(capacity: rewrittenHead.utf8.count)
           headBuf.writeString(rewrittenHead)
+          self.flowBytesUp += Int64(headBuf.readableBytes)
           peerChannel.write(headBuf, promise: nil)
         }
 
@@ -429,8 +540,16 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
           peerChannel.close(mode: .output, promise: nil)
         }
       },
-      onFailed: { [weak self] _ in
+      onDownstreamBytes: { [weak self] count in
+        guard let self, count > 0 else { return }
+        if self.flowFirstDownAt == nil {
+          self.flowFirstDownAt = ContinuousClock.now
+        }
+        self.flowBytesDown += Int64(count)
+      },
+      onFailed: { [weak self] reason in
         guard let self else { return }
+        self.emitFlowIfNeeded(phase: .failed, errorMessage: reason)
         if case .connecting = self.state {
           self.state = .closed
           self.sendErrorOnChannel(clientChannel, status: "502 Bad Gateway")
@@ -458,8 +577,9 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
           return
         }
         self.upstreamChannel = channel
-      case .failure:
+      case .failure(let err):
         guard let self else { return }
+        self.emitFlowIfNeeded(phase: .failed, errorMessage: err.localizedDescription)
         if case .connecting = self.state {
           self.state = .closed
           self.sendErrorOnChannel(clientChannel, status: "502 Bad Gateway")
@@ -521,6 +641,7 @@ private final class LocalSOCKS5BackendHandler: ChannelInboundHandler, @unchecked
   private let clientChannel: any Channel
   private let handshakeTimeout: TimeAmount
   private let onEstablished: (any Channel) -> Void
+  private let onDownstreamBytes: (Int) -> Void
   private let onFailed: (String) -> Void
 
   private var phase: Phase = .awaitingMethodSelection
@@ -533,6 +654,7 @@ private final class LocalSOCKS5BackendHandler: ChannelInboundHandler, @unchecked
     clientChannel: any Channel,
     handshakeTimeout: TimeAmount,
     onEstablished: @escaping (any Channel) -> Void,
+    onDownstreamBytes: @escaping (Int) -> Void = { _ in },
     onFailed: @escaping (String) -> Void
   ) {
     self.upstream = upstream
@@ -540,6 +662,7 @@ private final class LocalSOCKS5BackendHandler: ChannelInboundHandler, @unchecked
     self.clientChannel = clientChannel
     self.handshakeTimeout = handshakeTimeout
     self.onEstablished = onEstablished
+    self.onDownstreamBytes = onDownstreamBytes
     self.onFailed = onFailed
   }
 
@@ -557,6 +680,7 @@ private final class LocalSOCKS5BackendHandler: ChannelInboundHandler, @unchecked
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
     var chunk = unwrapInboundIn(data)
     if phase == .relaying {
+      onDownstreamBytes(chunk.readableBytes)
       clientChannel.writeAndFlush(chunk, promise: nil)
       return
     }
@@ -669,6 +793,7 @@ private final class LocalSOCKS5BackendHandler: ChannelInboundHandler, @unchecked
         if buffer.readableBytes > 0 {
           let trailing = buffer.slice()
           buffer.clear()
+          onDownstreamBytes(trailing.readableBytes)
           clientChannel.writeAndFlush(trailing, promise: nil)
         }
         return

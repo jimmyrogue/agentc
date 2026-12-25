@@ -108,17 +108,39 @@ enum LocalSessionRunner {
       )
       proxySidecar = sidecar
       socks5Proxy = sidecar.socks5Proxy
-      httpProxyPort = sidecar.httpProxyPort
-      httpProxyURL = sidecar.httpProxyURL
-      allProxyURL = "socks5h://127.0.0.1:\(sidecar.socks5Proxy.port)"
+      // Front mihomo with LocalHTTPProxyBridge so every outbound CONNECT/HTTP request
+      // is reported in real time to Monitor → LiveFlow with sub-millisecond loopback cost.
+      let bridge = try LocalHTTPProxyBridge.start(
+        upstream: sidecar.socks5Proxy,
+        telemetry: .init(
+          sessionId: sessionId,
+          workspacePath: workspace.path,
+          profile: profileName,
+          agent: primaryAgent,
+          routeLabel: sidecar.routeLabel
+        )
+      )
+      httpBridge = bridge
+      httpProxyPort = bridge.port
+      httpProxyURL = bridge.proxyURL
+      allProxyURL = bridge.proxyURL
       logger.info(
-        "Local mode proxy ready on \(sidecar.httpProxyURL) (mixed-port) via '\(sidecar.selectedNodeName)'"
+        "Local mode proxy ready on \(bridge.proxyURL) → '\(sidecar.selectedNodeName)' (LiveFlow enabled)"
       )
     } else if let extProxy = try resolveExternalSOCKS5Proxy(
       options: options, projectSettings: projectSettings)
     {
       socks5Proxy = extProxy
-      let bridge = try LocalHTTPProxyBridge.start(upstream: extProxy)
+      let bridge = try LocalHTTPProxyBridge.start(
+        upstream: extProxy,
+        telemetry: .init(
+          sessionId: sessionId,
+          workspacePath: workspace.path,
+          profile: profileName,
+          agent: primaryAgent,
+          routeLabel: "\(extProxy.host):\(extProxy.port)"
+        )
+      )
       httpBridge = bridge
       httpProxyPort = bridge.port
       httpProxyURL = bridge.proxyURL
@@ -315,8 +337,25 @@ enum LocalSessionRunner {
       }
     }
 
-    // 5. Build isolated process environment (preserving native macOS dev tools while
-    //    routing ALL traffic including telemetry/Statsig through the session proxy).
+    // 5. Start loopback OTel collector (stays 100% on 127.0.0.1, never leaves the Mac)
+    //    so Monitor captures token usage, cost, and tool calls for local sessions.
+    let telemetryMode = projectSettings?.agent?.telemetryMode
+    let captureLocalOTel =
+      (projectSettings?.agent?.captureLocalOTel ?? true)
+      && telemetryMode != "silent"
+    #if os(macOS)
+      var otelServer: OTelCollectorServer?
+      if captureLocalOTel {
+        otelServer = try? OTelCollectorServer(sessionId: sessionId, workspacePath: workspace.path)
+      }
+      defer { otelServer?.stop() }
+      let effectiveHostOTelPort = otelServer?.port
+    #else
+      let effectiveHostOTelPort: UInt16? = nil
+    #endif
+
+    // Build isolated process environment (preserving native macOS dev tools while
+    // routing ALL traffic including telemetry/Statsig through the session proxy).
     let effectiveTimezone =
       try options.resolveTimezone(projectSettings: projectSettings)
       ?? autoSyncedTimezone
@@ -335,8 +374,9 @@ enum LocalSessionRunner {
       allProxyURL: allProxyURL,
       timezone: effectiveTimezone,
       locale: effectiveLocale,
-      explicitTelemetryMode: projectSettings?.agent?.telemetryMode,
-      explicitDisableTelemetry: projectSettings?.agent?.disableTelemetry
+      explicitTelemetryMode: telemetryMode,
+      explicitDisableTelemetry: projectSettings?.agent?.disableTelemetry,
+      otelEndpointPort: effectiveHostOTelPort
     )
 
     // 6. Wrap with macOS Seatbelt pure network fence so no child process can leak direct IP.
@@ -345,11 +385,13 @@ enum LocalSessionRunner {
       projectSettings: projectSettings,
       proxyActive: socks5Proxy != nil
     )
+    let extraLoopbackPorts: [UInt16] = effectiveHostOTelPort.map { [$0] } ?? []
     let (launchExecutable, launchArguments) = try SeatbeltNetworkFence.wrapCommand(
       executable: targetExecutable,
       arguments: targetArguments,
       mode: fenceMode,
-      proxyPort: httpProxyPort
+      proxyPort: httpProxyPort,
+      extraLoopbackPorts: extraLoopbackPorts
     )
 
     if fenceMode != .off {
@@ -414,7 +456,8 @@ enum LocalSessionRunner {
     timezone: String?,
     locale: String?,
     explicitTelemetryMode: String? = nil,
-    explicitDisableTelemetry: Bool? = nil
+    explicitDisableTelemetry: Bool? = nil,
+    otelEndpointPort: UInt16? = nil
   ) -> [String: String] {
     var env = baseHostEnvironment.filter { !$0.key.hasPrefix("AGENTC_") }
 
@@ -480,6 +523,16 @@ enum LocalSessionRunner {
       env["DISABLE_ERROR_REPORTING"] = "1"
       env["DISABLE_BUG_COMMAND"] = "1"
       env["DO_NOT_TRACK"] = "1"
+    }
+
+    if let otelEndpointPort, mode != "silent", env["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil {
+      env.removeValue(forKey: "DISABLE_TELEMETRY")
+      env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "1"
+      env["OTEL_METRICS_EXPORTER"] = "otlp"
+      env["OTEL_LOGS_EXPORTER"] = "otlp"
+      env["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/json"
+      env["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://127.0.0.1:\(otelEndpointPort)"
+      env["OTEL_LOG_TOOL_DETAILS"] = "1"
     }
 
     // Apply explicit user overrides last (blocking AGENTC_*).

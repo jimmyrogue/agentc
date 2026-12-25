@@ -385,10 +385,30 @@ struct LocalModeAndAuthVMTests {
       allProxyURL: nil,
       timezone: nil,
       locale: nil,
-      explicitTelemetryMode: "silent"
+      explicitTelemetryMode: "silent",
+      otelEndpointPort: 43180
     )
     #expect(silentEnv["DISABLE_TELEMETRY"] == "1")
     #expect(silentEnv["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1")
+    #expect(silentEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == nil)
+
+    // Loopback OTel collector injects local OTLP endpoint and enables telemetry.
+    let otelEnv = LocalSessionRunner.buildLocalEnvironment(
+      baseHostEnvironment: [:],
+      userOverrides: [:],
+      profileHomeDir: profileHome,
+      primaryAgent: "claude",
+      httpProxyURL: "http://127.0.0.1:18080",
+      allProxyURL: nil,
+      timezone: nil,
+      locale: nil,
+      otelEndpointPort: 43180
+    )
+    #expect(otelEnv["CLAUDE_CODE_ENABLE_TELEMETRY"] == "1")
+    #expect(otelEnv["OTEL_EXPORTER_OTLP_ENDPOINT"] == "http://127.0.0.1:43180")
+    #expect(otelEnv["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/json")
+    #expect(otelEnv["OTEL_LOG_TOOL_DETAILS"] == "1")
+    #expect(otelEnv["DISABLE_TELEMETRY"] == nil)
   }
 
   @Test("LocalSessionRunner skips disabled claude guard stub in favor of real binary")
