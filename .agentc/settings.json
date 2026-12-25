@@ -5,7 +5,35 @@
       "claude"
     ],
     "cpus" : 4,
+    "disableTelemetry" : true,
+    "hostCommandApprovalPolicy" : "always",
+    "hostMCP" : {
+      "allowedCommands" : [
+        "xcrun",
+        "xcodebuild",
+        "adb",
+        "hdc",
+        "terminal-browser",
+        "git",
+        "gh",
+        "plutil",
+        "sips",
+        "ls",
+        "ps",
+        "lsof",
+        "grep",
+        "pgrep",
+        "swift"
+      ],
+      "writeApprovalPolicy" : "always"
+    },
+    "hostname" : "node-f5b3",
     "image" : "ghcr.io/jimmyrogue/agentc-dev:latest",
-    "memoryMiB" : 2560
+    "locale" : "en_US.UTF-8",
+    "memoryMiB" : 2560,
+    "profile" : "us-main",
+    "strictRegionGuard" : true,
+    "telemetryMode" : "minimal",
+    "timezone" : "America/New_York"
   }
 }
