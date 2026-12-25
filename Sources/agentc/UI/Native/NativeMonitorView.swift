@@ -9,6 +9,7 @@
 
     var body: some View {
       let errorCount = model.monitorData?.totals.errorCount ?? 0
+      let activeFlows = model.liveFlowSnapshot.activeCount
 
       ZStack(alignment: .top) {
         NativePalette.canvas
@@ -20,6 +21,12 @@
               selection: $model.monitorTab,
               options: [
                 .init(value: .usage, title: model.L("用量", "Usage")),
+                .init(
+                  value: .live,
+                  title: activeFlows > 0
+                    ? model.L("实时流量 \(activeFlows)", "Live \(activeFlows)")
+                    : model.L("实时流量", "Live")
+                ),
                 .init(value: .feed, title: model.L("活动", "Activity")),
                 .init(
                   value: .diagnostics,
@@ -31,62 +38,69 @@
               horizontalPadding: 0,
               height: 42
             ) {
-              HStack(spacing: 8) {
-                NativeDropdown(
-                  selection: $model.monitorWorkspaceFilter,
-                  options: [
-                    .init(value: "", title: model.L("全部项目", "All Projects"))
-                  ] + (model.workspaces?.workspaces ?? []).map {
-                    .init(value: $0.path, title: $0.name)
-                  },
-                  leadingIcon: "folder",
-                  dialogTitle: model.L("项目", "Project")
-                )
-                .frame(width: 140)
-                .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
+              if model.monitorTab != .live {
+                HStack(spacing: 8) {
+                  NativeDropdown(
+                    selection: $model.monitorWorkspaceFilter,
+                    options: [
+                      .init(value: "", title: model.L("全部项目", "All Projects"))
+                    ] + (model.workspaces?.workspaces ?? []).map {
+                      .init(value: $0.path, title: $0.name)
+                    },
+                    leadingIcon: "folder",
+                    dialogTitle: model.L("项目", "Project")
+                  )
+                  .frame(width: 140)
+                  .onChange(of: model.monitorWorkspaceFilter) { _, _ in model.refreshMonitor() }
 
-                NativeSegmentedControl(
-                  selection: $model.monitorWindow,
-                  options: [
-                    .init(value: "24h", title: "24h"),
-                    .init(value: "7d", title: model.L("7天", "7d")),
-                    .init(value: "all", title: model.L("全部", "All")),
-                  ]
-                )
-                .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
+                  NativeSegmentedControl(
+                    selection: $model.monitorWindow,
+                    options: [
+                      .init(value: "24h", title: "24h"),
+                      .init(value: "7d", title: model.L("7天", "7d")),
+                      .init(value: "all", title: model.L("全部", "All")),
+                    ]
+                  )
+                  .onChange(of: model.monitorWindow) { _, _ in model.refreshMonitor() }
 
-                NativeMenuButton(
-                  iconOnly: true,
-                  borderlessAtRest: true,
-                  dialogTitle: model.L("日志", "Logs"),
-                  entries: {
-                  [
-                    .item(model.L("导出 JSON…", "Export JSON…"), systemImage: "square.and.arrow.up") {
-                      Task { await model.exportMonitorAudit() }
-                    },
-                    .item(model.L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
-                      if let dir = model.monitorData?.telemetryDir {
-                        model.revealPath(dir)
-                      }
-                    },
-                    .divider,
-                    .item(model.L("清空日志", "Clear Logs"), destructive: true, systemImage: "trash") {
-                      model.clearMonitorLogs()
-                    },
-                  ]
-                }) {
-                  PhosphorIcon(.dotsThree, size: .md)
-                    .foregroundStyle(NativePalette.textSecondary)
+                  NativeMenuButton(
+                    iconOnly: true,
+                    borderlessAtRest: true,
+                    dialogTitle: model.L("日志", "Logs"),
+                    entries: {
+                      [
+                        .item(model.L("导出 JSON…", "Export JSON…"), systemImage: "square.and.arrow.up") {
+                          Task { await model.exportMonitorAudit() }
+                        },
+                        .item(model.L("在访达中显示", "Reveal in Finder"), systemImage: "folder") {
+                          if let dir = model.monitorData?.telemetryDir {
+                            model.revealPath(dir)
+                          }
+                        },
+                        .divider,
+                        .item(model.L("清空日志", "Clear Logs"), destructive: true, systemImage: "trash") {
+                          model.clearMonitorLogs()
+                        },
+                      ]
+                    }
+                  ) {
+                    PhosphorIcon(.dotsThree, size: .md)
+                      .foregroundStyle(NativePalette.textSecondary)
+                  }
                 }
               }
             }
             .padding(.top, 6)
 
             Group {
-              if let data = model.monitorData {
+              if model.monitorTab == .live {
+                LiveRoutingMapPane(model: model)
+              } else if let data = model.monitorData {
                 switch model.monitorTab {
                 case .usage:
                   MonitorUsageAndToolsPane(model: model, data: data)
+                case .live:
+                  LiveRoutingMapPane(model: model)
                 case .feed:
                   MonitorEventsPane(model: model, data: data)
                 case .diagnostics:

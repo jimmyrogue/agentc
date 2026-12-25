@@ -47,6 +47,7 @@
         ("10-topology", { model.route = .routing; model.routingTab = .topology }),
         ("11-path-nat", { model.route = .routing; model.routingTab = .pathNAT }),
         ("12-usage", { model.route = .monitor; model.monitorTab = .usage }),
+        ("12b-activity-live", { model.route = .monitor; model.monitorTab = .live }),
         ("13-commands", { model.route = .monitor; model.monitorTab = .feed }),
         ("14-diagnostics", { model.route = .monitor; model.monitorTab = .diagnostics }),
       ]
@@ -76,11 +77,11 @@
       )
       try record(popover, model: model, name: "20-popover", size: nil)
       try record(NativeSystemOverviewDialog(model: model), model: model, name: "21-overview", size: nil)
-      for tab in [NativePreferencesTab.general, .images, .about] {
+      for tab in [NativePreferencesTab.general, .appearance, .images, .about] {
         model.preferencesTab = tab
         try record(
           NativePreferencesSheet(model: model), model: model, name: "22-preferences-\(tab)",
-          size: NSSize(width: 580, height: 420))
+          size: NSSize(width: 580, height: 528))
       }
       for tab in [NativeProjectSettingsTab.runtime, .files, .identity, .tools, .json] {
         model.projectSettingsTab = tab
@@ -347,6 +348,15 @@
       }
 
       model = NativeAppModel(service: service)
+      // Showcase both Local Fast Mode and Isolated VM Mode in the workspace gallery.
+      var localProj = ProjectSettings()
+      var localAgent = ProjectSettings.AgentSettings()
+      localAgent.profile = "claude-us"
+      localAgent.configurations = ["claude"]
+      localAgent.executionMode = .local
+      localAgent.localNetworkFence = .strict
+      localProj.agent = localAgent
+      model.saveProjectSettings(localProj, workspacePath: workspaces[0].path)
       model.workspaces = service.listWorkspaces()
       model.profiles = try service.listProfiles()
       model.inspectedWorkspacePath = workspaces[0].path

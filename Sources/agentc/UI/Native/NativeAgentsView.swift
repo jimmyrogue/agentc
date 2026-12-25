@@ -113,15 +113,27 @@
 
     private var pageHeader: some View {
       HStack(alignment: .center, spacing: 8) {
-        Text(
-          model.L(
-            "\(availableProfiles.count) 个账号",
-            availableProfiles.count == 1 ? "1 account" : "\(availableProfiles.count) accounts"
+        VStack(alignment: .leading, spacing: 2) {
+          Text(
+            model.L(
+              "\(availableProfiles.count) 个隔离账号",
+              availableProfiles.count == 1 ? "1 isolated account" : "\(availableProfiles.count) isolated accounts"
+            )
           )
-        )
-        .font(.ui(.callout))
-        .foregroundStyle(NativePalette.textSecondary)
-        .lineLimit(1)
+          .font(.ui(.body, .semibold))
+          .foregroundStyle(NativePalette.textPrimary)
+          .lineLimit(1)
+
+          Text(
+            model.L(
+              "在极简 Auth VM 中登录或注册，凭据自动同步至本机 Keychain 供本地极速运行",
+              "Sign in or register in a minimal Auth VM; credentials sync to macOS Keychain for Local Fast Mode"
+            )
+          )
+          .font(.ui(.callout))
+          .foregroundStyle(NativePalette.textSecondary)
+          .lineLimit(1)
+        }
 
         Spacer(minLength: 8)
 
@@ -321,6 +333,18 @@
         }
 
         Button {
+          Task {
+            await model.launchProfileLoginTerminal(
+              profileName: item.name,
+              agentId: primaryAgentForWeb,
+              isolatedBrowser: true
+            )
+          }
+        } label: {
+          Label(model.L("独立 Chromium VM", "Isolated Chromium VM"), systemImage: "externaldrive")
+        }
+
+        Button {
           onTogglePanel(.cli)
         } label: {
           Label(model.L("CLI 与登录", "CLI & Sign-in"), systemImage: "terminal")
@@ -349,16 +373,25 @@
     }
 
     private var identityRow: some View {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
+      let isSignedIn = !signedInAgentIDs.isEmpty || primaryQuotaSnapshot != nil
+      return HStack(alignment: .center, spacing: 8) {
         Text(displayAccountName)
           .font(.ui(.heading, .semibold))
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(1)
 
+        NativeBadge(
+          text: isSignedIn
+            ? model.L("本地就绪", "Local Ready")
+            : model.L("需登录", "Sign-in Needed"),
+          color: isSignedIn ? NativePalette.success : NativePalette.warning
+        )
+
         if let code = regionCode {
-          Text(isRegionRestricted ? model.L("\(code) 受限", "\(code) restricted") : code)
-            .font(.ui(.callout, .medium))
-            .foregroundStyle(isRegionRestricted ? NativePalette.danger : NativePalette.textTertiary)
+          NativeBadge(
+            text: isRegionRestricted ? model.L("\(code) 受限", "\(code) Restricted") : code,
+            color: isRegionRestricted ? NativePalette.danger : NativePalette.info
+          )
         }
 
         if let plan = accountPlanLabel, !plan.isEmpty {
@@ -426,14 +459,11 @@
         let minPct = primaryQuotaWindow?.remaining ?? 0
         let fill = NativePalette.quotaTint(remainingPercent: minPct)
 
-        VStack(alignment: .trailing, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
           HStack(spacing: 0) {
             ForEach(Array(windows.enumerated()), id: \.element.id) { idx, win in
               if idx > 0 {
-                Rectangle()
-                  .fill(NativePalette.border)
-                  .frame(width: 1, height: 14)
-                  .padding(.horizontal, 12)
+                Spacer(minLength: 8)
               }
               let pctInt = Int(max(0, min(100, win.remainingPercent)).rounded())
               HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -486,7 +516,45 @@
     }
 
     private var actions: some View {
-      HStack(spacing: 6) {
+      let needsSignIn = signedInAgentIDs.isEmpty && primaryQuotaSnapshot == nil
+      return HStack(spacing: 6) {
+        if needsSignIn {
+          Button {
+            Task {
+              await model.launchProfileLoginTerminal(
+                profileName: item.name,
+                agentId: primaryAgentForWeb,
+                isolatedBrowser: false
+              )
+            }
+          } label: {
+            HStack(spacing: 6) {
+              PhosphorIcon(.key, size: .sm)
+              Text(model.L("Auth 登录", "Auth VM"))
+            }
+          }
+          .buttonStyle(NativePrimaryButtonStyle(compact: true))
+          .help(model.L("启动极简零挂载 Auth VM 登录并同步到本地", "Sign in inside minimal zero-mount Auth VM and sync locally"))
+        } else {
+          Button {
+            Task {
+              await model.launchProfileLoginTerminal(
+                profileName: item.name,
+                agentId: primaryAgentForWeb,
+                isolatedBrowser: false
+              )
+            }
+          } label: {
+            HStack(spacing: 6) {
+              PhosphorIcon(.key, size: .sm)
+                .foregroundStyle(NativePalette.accent)
+              Text(model.L("Auth 登录", "Auth VM"))
+            }
+          }
+          .buttonStyle(NativeRowActionButtonStyle())
+          .help(model.L("在极简 Auth VM 中重新登录或刷新凭据", "Re-authenticate inside minimal Auth VM"))
+        }
+
         Button {
           Task {
             await model.launchOAuthBrowser(
@@ -501,8 +569,8 @@
             Text(model.L("浏览器", "Browser"))
           }
         }
-        .buttonStyle(NativeRowActionButtonStyle())
-        .help(model.L("打开此账号的浏览器", "Open this account's browser"))
+        .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+        .help(model.L("打开此账号专属代理浏览器（与工作台一致）", "Open this account's proxy-bound browser (same as Projects)"))
 
         NativeMenuButton(
           compact: true,
@@ -511,6 +579,24 @@
           dialogTitle: displayAccountName,
           entries: {
             [
+              .item(
+                model.L("独立 Chromium VM（深度隔离）", "Isolated Chromium VM"),
+                systemImage: "externaldrive"
+              ) {
+                Task {
+                  await model.launchProfileLoginTerminal(
+                    profileName: item.name,
+                    agentId: primaryAgentForWeb,
+                    isolatedBrowser: true
+                  )
+                }
+              },
+              .item(
+                model.L("CLI 与凭据详情…", "CLI & Credentials…"),
+                systemImage: "terminal"
+              ) {
+                onTogglePanel(.cli)
+              },
               .item(
                 model.L("在访达中显示", "Reveal in Finder"),
                 systemImage: "folder"

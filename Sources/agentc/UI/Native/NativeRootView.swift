@@ -82,23 +82,25 @@
 
     private var currentRouteTitle: String {
       switch model.route {
-      case .workspaces:
-        return model.L("项目", "Projects")
-      case .sandboxes:
-        return model.L("项目", "Projects")
+      case .workspaces, .sandboxes:
+        return model.L("工作台", "Projects")
       case .agents:
-        return model.L("账号", "Accounts")
+        return model.L("账号与认证", "Accounts")
       case .hostMCP:
         return model.L("宿主机 MCP", "Host MCP")
       case .translator:
         return model.L("扩展", "Extensions")
       case .proxy:
-        return model.L("防封网络", "Network Shield")
+        return model.L("网络与围栏", "Network")
       case .routing:
-        return model.L("流量", "Traffic")
+        return model.L("监控 · 流量", "Activity · Traffic")
       case .monitor:
-        return model.L("用量与日志", "Usage & Logs")
+        return model.L("监控", "Activity")
       }
+    }
+
+    private var isSecondaryAdvancedRoute: Bool {
+      model.route == .hostMCP || model.route == .translator
     }
 
     var body: some View {
@@ -115,6 +117,10 @@
                 .transition(NativeMotion.disclosureTransition(reduceMotion: reduceMotion))
             }
 
+            if isSecondaryAdvancedRoute {
+              advancedRouteBackBanner
+            }
+
             activeDetailRoute
               .nativeContentSwap(detailRoute)
               .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
@@ -123,12 +129,14 @@
           .background(NativePalette.canvas)
         }
         .navigationSplitViewStyle(.balanced)
+        .id(model.themeRevision)
 
         if let toast = model.toast {
           toastOverlay(toast)
         }
       }
       .background(NativePalette.canvas.ignoresSafeArea())
+      .preferredColorScheme(model.appearanceMode.preferredColorScheme)
       .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
       .animation(
         NativeMotion.resolved(NativeMotion.disclosure, reduceMotion: reduceMotion),
@@ -262,33 +270,26 @@
       let workspaceCount = model.workspaces?.workspaces.count ?? 0
       let runningCount = model.runningVMCount
       let profileCount = model.profiles?.profiles.count ?? 0
-      let hostMCPEnabled = model.project?.settings.agent?.hostMCP?.effectiveEnabled ?? true
-      let enabledExtensionsCount = [
-        model.translatorConfig.enabled,
-        model.extensionsConfig.privacy.enabled,
-        model.extensionsConfig.statusLine.enabled,
-        model.extensionsConfig.notifications.enabled,
-      ].filter { $0 }.count
       let activeFlows = model.liveFlowSnapshot.activeCount
       let proxyEnabled = isProxyActive
       let countryCode = currentNetworkCountryCode
+      let seatbeltReady = FileManager.default.isExecutableFile(atPath: SeatbeltNetworkFence.sandboxExecPath)
 
       return VStack(spacing: 0) {
-        // Not a scroll view: seven rows always fit, and in apps built for macOS 15 a scroll view that
-        // touches the title bar draws its rows one title bar too low, away from where clicks land.
-        VStack(alignment: .leading, spacing: 2) {
+        // Focused 4-pillar sidebar built around Local Fast Mode + Minimal Auth VM.
+        // Not a scroll view: four rows always fit and keep macOS 15 titlebar hit-testing exact.
+        VStack(alignment: .leading, spacing: 4) {
           NativeSidebarRow(
-            title: model.L("项目", "Projects"),
+            title: model.L("工作台", "Projects"),
             phosphor: .folderSimple,
             isSelected: model.route == .workspaces || model.route == .sandboxes,
             selectionNamespace: sidebarNamespace,
             action: { selectRoute(.workspaces) }
           ) {
             if runningCount > 0 {
-              Text(
-                model.L("\(runningCount) 运行", "\(runningCount) running")
-              )
-              .contentTransition(reduceMotion ? .identity : .numericText())
+              Text(model.L("\(runningCount) 运行", "\(runningCount) live"))
+                .foregroundStyle(NativePalette.success)
+                .contentTransition(reduceMotion ? .identity : .numericText())
             } else if workspaceCount > 0 {
               Text("\(workspaceCount)")
             }
@@ -307,35 +308,7 @@
           }
 
           NativeSidebarRow(
-            title: model.L("宿主机 MCP", "Host MCP"),
-            phosphor: .linkSimple,
-            isSelected: model.route == .hostMCP,
-            selectionNamespace: sidebarNamespace,
-            action: { selectRoute(.hostMCP) { model.openHostMCP(model.hostMCPTab) } }
-          ) {
-            Text(
-              hostMCPEnabled ? model.L("已开", "On") : model.L("已关", "Off")
-            )
-          }
-
-          NativeSidebarRow(
-            title: model.L("扩展", "Extensions"),
-            phosphor: .sparkle,
-            isSelected: model.route == .translator,
-            selectionNamespace: sidebarNamespace,
-            action: { selectRoute(.translator) { model.openExtensions() } }
-          ) {
-            Text(
-              enabledExtensionsCount > 0 ? "\(enabledExtensionsCount)/4" : model.L("未开", "Off")
-            )
-          }
-
-          NativeDivider()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
-
-          NativeSidebarRow(
-            title: model.L("防封网络", "Network Shield"),
+            title: model.L("网络", "Network"),
             phosphor: .shieldCheck,
             isSelected: model.route == .proxy,
             selectionNamespace: sidebarNamespace,
@@ -346,64 +319,116 @@
                 ? (countryCode ?? model.L("已开", "On"))
                 : model.L("未开", "Off")
             )
+            .foregroundStyle(proxyEnabled ? NativePalette.success : NativePalette.textTertiary)
           }
 
           NativeSidebarRow(
-            title: model.L("流量", "Traffic"),
-            phosphor: .graph,
-            isSelected: model.route == .routing,
+            title: model.L("监控", "Activity"),
+            phosphor: .chartBar,
+            isSelected: model.route == .monitor || model.route == .routing,
             selectionNamespace: sidebarNamespace,
-            action: { selectRoute(.routing) { model.openRouting(model.routingTab) } }
+            action: { selectRoute(.monitor) { model.openMonitor(model.monitorTab) } }
           ) {
             if activeFlows > 0 {
               Text("\(activeFlows)")
+                .foregroundStyle(NativePalette.accent)
                 .contentTransition(reduceMotion ? .identity : .numericText())
             }
           }
-
-          NativeSidebarRow(
-            title: model.L("用量与日志", "Usage & Logs"),
-            phosphor: .chartBar,
-            isSelected: model.route == .monitor,
-            selectionNamespace: sidebarNamespace,
-            action: { selectRoute(.monitor) { model.openMonitor(model.monitorTab) } }
-          )
         }
         .animation(
           NativeMotion.resolved(NativeMotion.tabIndicator, reduceMotion: reduceMotion),
           value: detailRoute
         )
         .padding(.horizontal, 8)
-        .padding(.top, 4)
+        .padding(.top, 8)
         .padding(.bottom, 12)
 
         Spacer(minLength: 0)
 
+        NativeDivider()
+          .padding(.horizontal, 12)
+
         HStack(spacing: 6) {
           NativeStatusDot(
-            color: isRuntimeReady ? NativePalette.success : NativePalette.warning
+            color: (seatbeltReady && (proxyEnabled || isRuntimeReady))
+              ? NativePalette.success
+              : NativePalette.warning
           )
-          Text(runtimeShortLabel)
-            .font(.ui(.callout))
-            .foregroundStyle(NativePalette.textSecondary)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
+          Text(
+            seatbeltReady
+              ? model.L("本地围栏就绪", "Fence Ready")
+              : runtimeShortLabel
+          )
+          .font(.ui(.callout))
+          .foregroundStyle(NativePalette.textSecondary)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
 
           Spacer(minLength: 4)
+
+          Button {
+            model.openPreferences(.appearance)
+          } label: {
+            PhosphorIcon(.sparkle, size: .md)
+          }
+          .buttonStyle(
+            NativeIconButtonStyle(
+              isActive: model.showPreferencesSheet && model.preferencesTab == .appearance
+            )
+          )
+          .focusEffectDisabled()
+          .help(model.L("切换外观与 Rex 主题", "Appearance & Rex Themes"))
 
           Button {
             model.openPreferences(.general)
           } label: {
             PhosphorIcon(.gearSix, size: .md)
           }
-          .buttonStyle(NativeIconButtonStyle(isActive: model.showPreferencesSheet))
+          .buttonStyle(
+            NativeIconButtonStyle(
+              isActive: model.showPreferencesSheet && model.preferencesTab != .appearance
+            )
+          )
           .focusEffectDisabled()
-          .help(model.L("设置 (⌘,)", "Settings (⌘,)"))
+          .help(model.L("设置与高级工具 (⌘,)", "Settings & Advanced Tools (⌘,)"))
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
       }
       .background(NativePalette.sidebar.ignoresSafeArea())
+    }
+
+    private var advancedRouteBackBanner: some View {
+      VStack(spacing: 0) {
+        HStack(spacing: 8) {
+          Button {
+            selectRoute(.workspaces)
+          } label: {
+            HStack(spacing: 4) {
+              PhosphorIcon(.arrowLeft, size: .sm)
+              Text(model.L("返回工作台", "Back to Projects"))
+            }
+          }
+          .buttonStyle(NativeRowActionButtonStyle(subtle: true))
+
+          Text(
+            model.route == .hostMCP
+              ? model.L("VM 高级工具 · 仅在隔离 VM 模式下使用", "VM Advanced Tool · Used in Isolated VM mode")
+              : model.L("Claude 扩展配置", "Claude Extension Settings")
+          )
+          .font(.ui(.callout))
+          .foregroundStyle(NativePalette.textSecondary)
+          .lineLimit(1)
+
+          Spacer(minLength: 8)
+        }
+        .padding(.horizontal, NativeMetrics.pagePadding)
+        .frame(height: 36)
+        .background(NativePalette.surfaceSubtle)
+
+        NativeDivider()
+      }
     }
 
     /// Projects and sandboxes are two tabs of one page, so moving between them is not a page change.

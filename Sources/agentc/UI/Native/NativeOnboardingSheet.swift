@@ -870,8 +870,23 @@
       let imageDone = setupReady || (items.first(where: { $0.id == "image" })?.installed == true)
       let imageActive = setupRunning && !imageDone && currentStep == "image"
 
+      let _ = model.localClaudeInstallRevision
+      let localClaudeDone = LocalSessionRunner.resolveHostBinary(named: "claude") != nil
+      let localClaudeActive = model.isInstallingLocalClaude
+
       return VStack(alignment: .leading, spacing: 12) {
         OnboardingHairlineGroup {
+          vmComponentRow(
+            icon: .shieldCheck,
+            title: model.L("本机原生 Claude CLI（本地极速）", "Native Claude CLI (Local Fast)"),
+            done: localClaudeDone,
+            active: localClaudeActive,
+            actionTitle: model.L("安装", "Install"),
+            action: {
+              Task { await model.installLocalNativeClaude() }
+            }
+          )
+          NativeDivider()
           vmComponentRow(
             icon: .cpu,
             title: model.L("沙箱引擎", "Sandbox engine"),
@@ -922,7 +937,9 @@
       icon: PhosphorSymbol,
       title: String,
       done: Bool,
-      active: Bool
+      active: Bool,
+      actionTitle: String? = nil,
+      action: (() -> Void)? = nil
     ) -> some View {
       OnboardingInfoRow(
         icon: icon,
@@ -946,6 +963,9 @@
               tone: .accent
             )
           }
+        } else if let actionTitle, let action {
+          Button(actionTitle, action: action)
+            .buttonStyle(NativeSecondaryButtonStyle(compact: true))
         } else {
           OnboardingSoftPill(
             text: model.L("未下载", "Not downloaded"),

@@ -1712,10 +1712,31 @@ final class UIService: Sendable {
       execCmd += " -p \(Self.shellQuoteIfNeeded(prof))"
     }
     let projectSettings = try? getProject(workspacePath: workspacePath).settings
-    if !(projectSettings?.agent?.hostBinaries ?? []).isEmpty {
+    if projectSettings?.agent?.executionMode == .local {
+      execArgs.append("--local")
+      execCmd += " --local"
+      if let fence = projectSettings?.agent?.localNetworkFence, fence != .strict {
+        execArgs += ["--local-network", fence.rawValue]
+        execCmd += " --local-network \(Self.shellQuoteIfNeeded(fence.rawValue))"
+      }
+    } else if !(projectSettings?.agent?.hostBinaries ?? []).isEmpty {
       execArgs.append("--allow-host-binaries")
       execCmd += " --allow-host-binaries"
     }
+    return try await launchCommandInTerminal(
+      execArgs: execArgs,
+      execCmd: execCmd,
+      workspacePath: workspacePath,
+      terminal: terminal
+    )
+  }
+
+  private func launchCommandInTerminal(
+    execArgs: [String],
+    execCmd: String,
+    workspacePath: String,
+    terminal: String? = nil
+  ) async throws -> LaunchResponse {
     let fullShellCommand = "cd \(Self.shellQuoteIfNeeded(workspacePath)) && \(execCmd)"
 
     let available = Self.detectTerminals()
@@ -1963,7 +1984,8 @@ final class UIService: Sendable {
   func launchProfileLoginTerminal(
     profileName: String,
     agentId: String,
-    terminal: String? = nil
+    terminal: String? = nil,
+    isolatedBrowser: Bool = false
   ) async throws -> LaunchResponse {
     let trimmedProfile = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedAgent = agentId.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1977,20 +1999,25 @@ final class UIService: Sendable {
     let fm = FileManager.default
     let profileDir = config.profilesDir.appendingPathComponent(trimmedProfile, isDirectory: true)
     let homeDir = profileDir.appendingPathComponent("home", isDirectory: true)
-    let loginWorkspace = profileDir.appendingPathComponent("login-workspace", isDirectory: true)
     do {
       try fm.createDirectory(at: homeDir, withIntermediateDirectories: true)
-      try fm.createDirectory(at: loginWorkspace, withIntermediateDirectories: true)
     } catch {
       throw UIServiceError(.internalServerError, error.localizedDescription)
     }
 
-    return try await launch(
-      mode: "run",
-      configurations: trimmedAgent,
-      terminal: terminal,
-      workspacePath: loginWorkspace.path,
-      profileOverride: trimmedProfile
+    let binPath = Self.resolveAgentcExecutablePath()
+    var execArgs = [binPath, "auth", "-p", trimmedProfile, "-a", trimmedAgent]
+    var execCmd =
+      "\(Self.shellQuoteIfNeeded(binPath)) auth -p \(Self.shellQuoteIfNeeded(trimmedProfile)) -a \(Self.shellQuoteIfNeeded(trimmedAgent))"
+    if isolatedBrowser {
+      execArgs.append("--isolated-browser")
+      execCmd += " --isolated-browser"
+    }
+    return try await launchCommandInTerminal(
+      execArgs: execArgs,
+      execCmd: execCmd,
+      workspacePath: profileDir.path,
+      terminal: terminal
     )
   }
 
@@ -2329,14 +2356,16 @@ final class UIService: Sendable {
 
   private func detectLoggedInAgents(homeDir: URL, fm: FileManager) -> [String] {
     let checks: [(label: String, paths: [String])] = [
-      ("Claude", [".claude/.credentials.json", ".claude.json", ".claude/projects"]),
+      ("Claude", [".claude/.credentials.json", ".claude/.claude.json", ".claude.json", ".claude/projects"]),
       ("Codex", [".codex/auth.json", ".codex/sessions"]),
       ("Antigravity", [".gemini/antigravity-cli/brain", ".gemini/antigravity-cli"]),
       ("Copilot", [".copilot/config.json", ".copilot/session-state"]),
     ]
     var result: [String] = []
     for item in checks {
-      if item.paths.contains(where: { fm.fileExists(atPath: homeDir.appendingPathComponent($0).path) }) {
+      let hasFile = item.paths.contains(where: { fm.fileExists(atPath: homeDir.appendingPathComponent($0).path) })
+      let hasCred = item.label == "Claude" && ProfileCredentialSync.hasClaudeCredentials(profileHomeDir: homeDir)
+      if hasFile || hasCred {
         result.append(item.label)
       }
     }
@@ -2408,7 +2437,7 @@ final class UIService: Sendable {
     let localBin = homeDir.appendingPathComponent(".local/bin", isDirectory: true)
     let cachedVersions = Self.loadCachedAgentVersions(in: profileDir)
     let loginPathsByAgent: [String: [String]] = [
-      "claude": [".claude/.credentials.json", ".claude.json", ".claude/projects"],
+      "claude": [".claude/.credentials.json", ".claude/.claude.json", ".claude.json", ".claude/projects"],
       "codex": [".codex/auth.json", ".codex/sessions"],
       "agy": [".gemini/antigravity-cli/brain", ".gemini/antigravity-cli"],
       "copilot": [".copilot/config.json", ".copilot/session-state"],
@@ -2418,9 +2447,11 @@ final class UIService: Sendable {
       let binPath = localBin.appendingPathComponent(agentId).path
       let attrs = try? fm.attributesOfItem(atPath: binPath)
       let installed = attrs != nil
-      let loggedIn = (loginPathsByAgent[agentId] ?? []).contains {
-        fm.fileExists(atPath: homeDir.appendingPathComponent($0).path)
-      }
+      let loggedIn =
+        (loginPathsByAgent[agentId] ?? []).contains {
+          fm.fileExists(atPath: homeDir.appendingPathComponent($0).path)
+        }
+        || (agentId == "claude" && ProfileCredentialSync.hasClaudeCredentials(profileHomeDir: homeDir))
       let updatedAt = (attrs?[.modificationDate] as? Date).map(ProfilesCommand.formatDate)
 
       var version: String? = nil
@@ -3723,6 +3754,13 @@ final class UIService: Sendable {
   static func commandPreview(for settings: ProjectSettings) -> String {
     var parts = ["agentc", "run"]
     if let agent = settings.agent {
+      if agent.executionMode == .local {
+        parts.append("--local")
+        if let fence = agent.localNetworkFence, fence != .strict {
+          parts.append("--local-network")
+          parts.append(fence.rawValue)
+        }
+      }
       if let configs = agent.configurations, !configs.isEmpty, configs != ["claude"] {
         parts.append("-c")
         parts.append(configs.joined(separator: ","))

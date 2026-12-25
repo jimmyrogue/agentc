@@ -122,7 +122,9 @@
       case "apple.terminal", "terminal": self = .terminalWindow
       case "checkmark": self = .check
       case "checkmark.circle.fill": self = .checkCircle
-      case "checkmark.shield": self = .shieldCheck
+      case "checkmark.shield", "bolt.shield": self = .shieldCheck
+      case "externaldrive", "shippingbox", "server.rack": self = .hardDrives
+      case "lock.shield", "shield": self = .shield
       case "chevron.down": self = .caretDown
       case "chevron.left": self = .caretLeft
       case "chevron.right": self = .caretRight

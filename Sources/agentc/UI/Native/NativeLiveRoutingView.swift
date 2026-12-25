@@ -1713,8 +1713,11 @@
       return Text(text)
         .font(.ui(.footnote, .semibold).monospacedDigit())
         .foregroundStyle(NativePalette.textSecondary)
-        .padding(.horizontal, 4)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 6)
         .padding(.vertical, 2)
+        .frame(minWidth: 40)
         .background(
           NativePalette.surface,
           in: RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
@@ -1723,7 +1726,6 @@
           RoundedRectangle(cornerRadius: NativeMetrics.badgeRadius)
             .stroke(NativePalette.border, lineWidth: 1)
         )
-        .frame(width: 34)
     }
 
     private func hopChip(_ label: String, emphasized: Bool, tint: Color? = nil) -> some View {

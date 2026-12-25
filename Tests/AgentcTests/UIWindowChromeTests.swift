@@ -113,7 +113,7 @@
       var columns: [(x: Int, top: Int, bottom: Int)] = []
       for x in 0..<bitmap.pixelsWide {
         let rows = (0..<bitmap.pixelsHigh).filter { y in
-          (bitmap.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.75
+          (bitmap.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.65
         }
         if let top = rows.first, let bottom = rows.last { columns.append((x, top, bottom)) }
       }

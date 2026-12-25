@@ -45,6 +45,90 @@
         : "\(Int(megabytes.rounded())) MB"
     }
 
+    private var activeRouteSummary: String {
+      guard isNetworkProtected, let proxy = model.proxyStatus else {
+        return model.L("防封代理未开启", "Proxy Off")
+      }
+      var parts: [String] = []
+      if let cc = inferredGlobalProxyCountryCode {
+        parts.append(cc)
+      }
+      if let landing = proxy.landingProxy?.trimmingCharacters(in: .whitespacesAndNewlines), !landing.isEmpty {
+        parts.append(landing)
+      } else if let node = proxy.selectedNode?.trimmingCharacters(in: .whitespacesAndNewlines), !node.isEmpty {
+        parts.append(node)
+      }
+      if let tz = proxy.cachedRouteTimezone?.trimmingCharacters(in: .whitespacesAndNewlines), !tz.isEmpty {
+        parts.append(tz)
+      }
+      return parts.isEmpty ? model.L("防封代理已开启", "Proxy On") : parts.joined(separator: " · ")
+    }
+
+    private var localProjectCount: Int {
+      allWorkspaces.filter {
+        model.projectCache[$0.path]?.settings.agent?.executionMode == .local
+      }.count
+    }
+
+    private var commandDeckStrip: some View {
+      let seatbeltReady = FileManager.default.isExecutableFile(atPath: SeatbeltNetworkFence.sandboxExecPath)
+      return HStack(spacing: 12) {
+        Button {
+          model.openProxy()
+        } label: {
+          HStack(spacing: 6) {
+            NativeStatusDot(color: isNetworkProtected ? NativePalette.success : NativePalette.warning)
+            Text(activeRouteSummary)
+              .font(.ui(.callout, .medium))
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(1)
+              .truncationMode(.tail)
+          }
+        }
+        .buttonStyle(.plain)
+        .help(model.L("查看或切换出口代理", "View or switch exit proxy"))
+
+        Rectangle()
+          .fill(NativePalette.border)
+          .frame(width: 1, height: 12)
+
+        HStack(spacing: 6) {
+          PhosphorIcon(.shieldCheck, size: .sm)
+            .foregroundStyle(seatbeltReady ? NativePalette.accent : NativePalette.warning)
+          Text(
+            seatbeltReady
+              ? model.L("本地围栏就绪", "Fence Ready")
+              : model.L("仅 VM 模式", "VM Only")
+          )
+          .font(.ui(.callout))
+          .foregroundStyle(NativePalette.textSecondary)
+          .lineLimit(1)
+        }
+
+        Spacer(minLength: 8)
+
+        if !allWorkspaces.isEmpty {
+          Text(
+            model.L(
+              "\(localProjectCount) 本地 · \(max(0, allWorkspaces.count - localProjectCount)) VM",
+              "\(localProjectCount) local · \(max(0, allWorkspaces.count - localProjectCount)) VM"
+            )
+          )
+          .font(.ui(.subheadline, .medium).monospacedDigit())
+          .foregroundStyle(NativePalette.textTertiary)
+          .lineLimit(1)
+        }
+      }
+      .padding(.horizontal, 12)
+      .frame(height: 36)
+      .background(NativePalette.surface)
+      .clipShape(RoundedRectangle(cornerRadius: NativeMetrics.cardRadius))
+      .overlay(
+        RoundedRectangle(cornerRadius: NativeMetrics.cardRadius)
+          .strokeBorder(NativePalette.border, lineWidth: 1)
+      )
+    }
+
     var body: some View {
       let runningCount = model.runningVMCount
       let staleCount = model.vmSnapshot?.staleRunningCount ?? 0
@@ -61,14 +145,14 @@
                 .init(
                   value: .projects,
                   title: allWorkspaces.isEmpty
-                    ? model.L("全部", "All")
-                    : model.L("全部 \(allWorkspaces.count)", "All \(allWorkspaces.count)")
+                    ? model.L("项目", "Projects")
+                    : model.L("项目 \(allWorkspaces.count)", "Projects \(allWorkspaces.count)")
                 ),
                 .init(
                   value: .sandboxes,
                   title: runningCount > 0
-                    ? model.L("沙箱 \(runningCount)", "Sandboxes \(runningCount)")
-                    : model.L("沙箱", "Sandboxes")
+                    ? model.L("运行中 \(runningCount)", "Active \(runningCount)")
+                    : model.L("运行中", "Active")
                 ),
               ],
               horizontalPadding: 0,
@@ -85,7 +169,7 @@
                   Button {
                     Task { await model.pickAndAddWorkspace() }
                   } label: {
-                    NativeButtonLabel(model.L("添加", "Add"), symbol: .plus)
+                    NativeButtonLabel(model.L("添加项目", "Add Project"), symbol: .plus)
                   }
                   .buttonStyle(NativePrimaryButtonStyle())
                   .fixedSize(horizontal: true, vertical: false)
@@ -98,7 +182,7 @@
                       .font(.ui(.callout).monospacedDigit())
                       .foregroundStyle(NativePalette.textSecondary)
                       .contentTransition(reduceMotion ? .identity : .numericText())
-                      .help(model.L("沙箱内存合计", "Total sandbox memory"))
+                      .help(model.L("运行中 VM 内存合计", "Total active VM memory"))
                   }
 
                   Button(model.L("全部停止", "Stop All")) {
@@ -114,6 +198,8 @@
               switch model.workspacesTab {
               case .projects:
                 VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
+                  commandDeckStrip
+
                   if model.shouldDisplayReadinessCard {
                     NativeReadinessCard(model: model)
                       .transition(NativeMotion.popTransition(reduceMotion: reduceMotion, scale: 0.98))
@@ -124,9 +210,9 @@
                       icon: "arrow.triangle.2.circlepath",
                       tone: NativePalette.warning,
                       message: model.L(
-                        "\(staleCount) 个沙箱需重启生效",
+                        "\(staleCount) 个运行中 VM 需重启生效",
                         staleCount == 1
-                          ? "1 sandbox needs a restart" : "\(staleCount) sandboxes need a restart"
+                          ? "1 active VM needs a restart" : "\(staleCount) active VMs need a restart"
                       ),
                       actionTitle: model.L("查看", "View")
                     ) {
@@ -250,6 +336,8 @@
         Text(model.L("项目", "Project"))
           .padding(.leading, NativeStatusDot.size + 8)
           .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
+        Text(model.L("模式", "Mode"))
+          .frame(width: WorkspaceTableRow.modeWidth, alignment: .leading)
         Text("AI")
           .frame(width: WorkspaceTableRow.agentWidth, alignment: .leading)
         Text(model.L("账号与余量", "Account"))
@@ -272,8 +360,9 @@
   }
 
   private struct WorkspaceTableRow: View {
-    static let agentWidth: CGFloat = 104
-    static let accountWidth: CGFloat = 176
+    static let modeWidth: CGFloat = 112
+    static let agentWidth: CGFloat = 96
+    static let accountWidth: CGFloat = 164
     /// Start (86) + Shell (48) + two 28pt icon buttons + three 6pt gaps.
     static let actionsWidth: CGFloat = 208
 
@@ -331,7 +420,16 @@
       return "default"
     }
 
+    private var executionMode: ExecutionMode {
+      model.projectCache[workspace.path]?.settings.agent?.executionMode ?? .vm
+    }
+
+    private var localFenceMode: LocalNetworkFenceMode {
+      model.projectCache[workspace.path]?.settings.agent?.localNetworkFence ?? .strict
+    }
+
     private var extraMountCount: Int {
+      guard executionMode == .vm else { return 0 }
       let rawMounts = model.projectCache[workspace.path]?.settings.agent?.additionalMounts ?? []
       return rawMounts.reduce(into: 0) { count, entry in
         if !entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -364,6 +462,9 @@
         projectColumn(staleVM: activeStaleVM)
           .padding(.trailing, 16)
           .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
+
+        modeColumn
+          .frame(width: Self.modeWidth, alignment: .leading)
 
         agentColumn
           .frame(width: Self.agentWidth, alignment: .leading)
@@ -462,6 +563,109 @@
         NativeStatusDot(color: NativePalette.iconMuted, isHollow: true)
           .help(model.L("未运行", "Stopped"))
       }
+    }
+
+    private var modeColumn: some View {
+      let isLocal = executionMode == .local
+      let modeColor: Color = {
+        guard isLocal else { return NativePalette.info }
+        return localFenceMode == .off ? NativePalette.warning : NativePalette.accent
+      }()
+      let modeIcon: PhosphorSymbol = {
+        guard isLocal else { return .hardDrives }
+        switch localFenceMode {
+        case .strict: return .shieldCheck
+        case .proxyOnly: return .handPalm
+        case .off: return .globe
+        }
+      }()
+      let shortTitle: String = {
+        guard isLocal else { return model.L("隔离 VM", "VM") }
+        switch localFenceMode {
+        case .strict: return model.L("本地 · 标准", "Local · Std")
+        case .proxyOnly: return model.L("本地 · 极致", "Local · Max")
+        case .off: return model.L("本地 · 无围栏", "Local · Open")
+        }
+      }()
+
+      return NativeMenuButton(
+        compact: true,
+        borderlessAtRest: true,
+        bleed: .leading,
+        dialogTitle: model.L("运行模式", "Execution Mode"),
+        entries: buildModeMenuEntries
+      ) {
+        HStack(spacing: 4) {
+          PhosphorIcon(modeIcon, size: .sm)
+            .foregroundStyle(modeColor)
+          Text(shortTitle)
+            .font(.ui(.subheadline, .semibold))
+            .foregroundStyle(modeColor)
+            .lineLimit(1)
+        }
+      }
+      .help(
+        isLocal
+          ? model.L("本地极速：原生速度 + 网络围栏", "Local Fast: native speed + network fence")
+          : model.L("隔离 Linux VM：文件与网络全隔离", "Isolated Linux VM: full filesystem & network isolation")
+      )
+    }
+
+    @MainActor
+    private func buildModeMenuEntries() -> [NativeMenuEntry] {
+      let isLocal = executionMode == .local
+      return [
+        .header(model.L("本地极速", "Local Fast")),
+        .item(
+          model.L("标准围栏 · 放本机", "Standard · Localhost OK"),
+          checked: isLocal && localFenceMode == .strict,
+          systemImage: "checkmark.shield"
+        ) {
+          saveMode(.local, fence: .strict)
+        },
+        .item(
+          model.L("极致围栏 · 仅代理", "Max · Proxy Port Only"),
+          checked: isLocal && localFenceMode == .proxyOnly,
+          systemImage: "hand.raised"
+        ) {
+          saveMode(.local, fence: .proxyOnly)
+        },
+        .item(
+          model.L("无围栏 · 放局域网", "No Fence · Allow LAN"),
+          checked: isLocal && localFenceMode == .off,
+          systemImage: "globe"
+        ) {
+          saveMode(.local, fence: .off)
+        },
+        .divider,
+        .header(model.L("虚拟机隔离", "VM Isolation")),
+        .item(
+          model.L("隔离 VM", "Isolated VM"),
+          checked: !isLocal,
+          systemImage: "externaldrive"
+        ) {
+          saveMode(.vm, fence: nil)
+        },
+      ]
+    }
+
+    private func saveMode(_ mode: ExecutionMode, fence: LocalNetworkFenceMode?) {
+      var settings = model.loadProject(for: workspace.path)?.settings ?? ProjectSettings()
+      var agent = settings.agent ?? ProjectSettings.AgentSettings()
+      agent.executionMode = mode == .vm ? nil : mode
+      if let fence {
+        agent.localNetworkFence = fence == .strict ? nil : fence
+      } else if mode == .vm {
+        agent.localNetworkFence = nil
+      }
+      settings.agent = agent
+      model.saveProjectSettings(
+        settings,
+        workspacePath: workspace.path,
+        toastMessage: mode == .local
+          ? model.L("已切换为本地极速模式", "Switched to Local Fast mode")
+          : model.L("已切换为隔离 VM 模式", "Switched to Isolated VM mode")
+      )
     }
 
     private var agentColumn: some View {
@@ -563,7 +767,11 @@
           }
           .buttonStyle(NativeRowActionButtonStyle(fixedWidth: 86))
           .focusEffectDisabled()
-          .help(model.L("在沙箱中启动 \(shortAgentLabel)", "Start \(shortAgentLabel) in a sandbox"))
+          .help(
+            executionMode == .local
+              ? model.L("本地极速启动 \(shortAgentLabel)（Seatbelt 围栏）", "Start \(shortAgentLabel) locally with Seatbelt fence")
+              : model.L("在隔离 VM 中启动 \(shortAgentLabel)", "Start \(shortAgentLabel) in an isolated VM")
+          )
         }
 
         Button {
@@ -574,7 +782,11 @@
         }
         .buttonStyle(NativeRowActionButtonStyle(subtle: true, fixedWidth: 48))
         .focusEffectDisabled()
-        .help(model.L("打开沙箱终端", "Open a shell in the sandbox"))
+        .help(
+          executionMode == .local
+            ? model.L("打开带代理围栏的本地 Shell", "Open fenced local shell")
+            : model.L("打开沙箱终端", "Open a shell in the sandbox")
+        )
 
         Button {
           Task {

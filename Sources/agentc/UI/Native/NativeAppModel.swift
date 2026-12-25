@@ -42,6 +42,7 @@
 
   enum NativeMonitorTab: String, CaseIterable, Identifiable, Hashable {
     case usage
+    case live
     case feed
     case diagnostics
     var id: String { rawValue }
@@ -71,6 +72,7 @@
 
   enum NativePreferencesTab: String, CaseIterable, Identifiable, Hashable {
     case general
+    case appearance
     case images
     case about
     var id: String { rawValue }
@@ -125,6 +127,12 @@
     }
 
     var showsDockIcon: Bool = UIWindow.showsDockIcon
+    var appearanceMode: NativeAppearanceMode = NativeThemeStore.shared.current.appearance
+    var darkThemeID: String = NativeThemeStore.shared.current.dark.id
+    var lightThemeID: String = NativeThemeStore.shared.current.light.id
+    var themeRevision: Int = 0
+    var isInstallingLocalClaude: Bool = false
+    var localClaudeInstallRevision: Int = 0
 
     var isMainWindowVisible: Bool = true {
       didSet {
@@ -166,6 +174,9 @@
           }
           if route == .routing {
             refreshRoutingIfNeeded()
+          } else if route == .monitor && monitorTab == .live {
+            syncLiveFlowSnapshot()
+            refreshVMs()
           } else {
             stopLiveReplay()
           }
@@ -183,6 +194,12 @@
     var monitorTab: NativeMonitorTab = .usage {
       didSet {
         if oldValue != monitorTab {
+          if monitorTab == .live {
+            syncLiveFlowSnapshot()
+            refreshVMs()
+          } else if route == .monitor {
+            stopLiveReplay()
+          }
           syncPollingLifecycle()
         }
       }
@@ -402,6 +419,62 @@
         self.isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
       }
       self.isOnboardingCompleted = service.isOnboardingCompleted()
+      let themeState = NativeThemeStore.shared.current
+      self.appearanceMode = themeState.appearance
+      self.darkThemeID = themeState.dark.id
+      self.lightThemeID = themeState.light.id
+    }
+
+    func setAppearanceMode(_ mode: NativeAppearanceMode) {
+      appearanceMode = mode
+      NativeThemeStore.shared.update(appearance: mode)
+      applyLiveThemeRefresh()
+    }
+
+    func setDarkTheme(id: String) {
+      darkThemeID = id
+      NativeThemeStore.shared.update(darkThemeID: id)
+      applyLiveThemeRefresh()
+    }
+
+    func setLightTheme(id: String) {
+      lightThemeID = id
+      NativeThemeStore.shared.update(lightThemeID: id)
+      applyLiveThemeRefresh()
+    }
+
+    func syncThemeFromRex() {
+      guard let rex = NativeThemeStore.detectRexThemeSelection() else {
+        showToast(
+          L("未检测到 Rex 的内置主题配置", "No matching Rex theme preference found"),
+          isError: true
+        )
+        return
+      }
+      if let mode = rex.appearance { appearanceMode = mode }
+      if let dark = rex.darkThemeID { darkThemeID = dark }
+      if let light = rex.lightThemeID { lightThemeID = light }
+      NativeThemeStore.shared.update(
+        appearance: rex.appearance,
+        darkThemeID: rex.darkThemeID,
+        lightThemeID: rex.lightThemeID
+      )
+      applyLiveThemeRefresh()
+      let darkName = NativeThemeSpec.dark(id: darkThemeID).name
+      let lightName = NativeThemeSpec.light(id: lightThemeID).name
+      showToast(L("已同步 Rex 主题：\(darkName) / \(lightName)", "Synced Rex theme: \(darkName) / \(lightName)"))
+    }
+
+    private func applyLiveThemeRefresh() {
+      themeRevision &+= 1
+      if NSApp != nil {
+        NSApp.appearance = appearanceMode.nsAppearance
+        for window in NSApp.windows {
+          window.appearance = appearanceMode.nsAppearance
+          window.viewsNeedDisplay = true
+          window.contentView?.needsDisplay = true
+        }
+      }
     }
 
     func L(_ zh: String, _ en: String) -> String {
@@ -681,6 +754,12 @@
       {
         didAutoStartSetup = true
         await prepareSetup()
+      } else if !shouldDeferSetupForFirstRunProxy,
+        LocalSessionRunner.resolveHostBinary(named: "claude") == nil
+      {
+        Task { [weak self] in
+          await self?.installLocalNativeClaude(silentIfRunning: true)
+        }
       }
 
       isOnboardingCompleted = service.isOnboardingCompleted()
@@ -1610,6 +1689,49 @@
       isPreparingSetup = true
       self.setupStatus = await service.startSetupPrepare()
       startSetupPolling()
+      if LocalSessionRunner.resolveHostBinary(named: "claude") == nil {
+        Task { [weak self] in
+          await self?.installLocalNativeClaude(silentIfRunning: true)
+        }
+      }
+    }
+
+    func installLocalNativeClaude(silentIfRunning: Bool = false) async {
+      guard !isInstallingLocalClaude else { return }
+      isInstallingLocalClaude = true
+      defer {
+        isInstallingLocalClaude = false
+        localClaudeInstallRevision &+= 1
+      }
+      do {
+        var sidecar: ProxySidecar?
+        var httpProxyURL: String?
+        let vmProxyConfig = VMProxyStore.load()
+        if vmProxyConfig.enabled, !vmProxyConfig.nodes.isEmpty {
+          let started = try await ProxySidecar.start(
+            config: vmProxyConfig,
+            logLevel: "warning",
+            streamErrorsToTelemetry: false
+          )
+          sidecar = started
+          httpProxyURL = started.httpProxyURL
+        }
+        defer { sidecar?.stop() }
+
+        let installed = try await LocalSessionRunner.installNativeClaudeBinary(
+          httpProxyURL: httpProxyURL
+        )
+        showToast(
+          L(
+            "已安装原生 Claude Code \(installed.version)",
+            "Installed native Claude Code \(installed.version)"
+          )
+        )
+      } catch {
+        if !silentIfRunning {
+          showToast(error.localizedDescription, isError: true)
+        }
+      }
     }
 
     func dismissReadinessGuide(markCompleted: Bool = true) {
@@ -1977,21 +2099,25 @@
       return trimmedNew
     }
 
-    func launchProfileLoginTerminal(profileName: String, agentId: String) async {
+    func launchProfileLoginTerminal(
+      profileName: String,
+      agentId: String,
+      isolatedBrowser: Bool = false
+    ) async {
       do {
         let res = try await service.launchProfileLoginTerminal(
           profileName: profileName,
           agentId: agentId,
-          terminal: terminals?.selectedTerminal
+          terminal: terminals?.selectedTerminal,
+          isolatedBrowser: isolatedBrowser
         )
         if res.copyOnly {
           copyText(res.command, toastMessage: L("已复制命令", "Command copied"))
         } else {
           showToast(
-            L(
-              "请在终端里完成登录",
-              "Finish signing in in Terminal"
-            )
+            isolatedBrowser
+              ? L("已启动隔离浏览器认证 VM", "Isolated browser auth VM started")
+              : L("请在终端里的极简认证 VM 完成登录", "Finish signing in inside the Auth VM")
           )
         }
       } catch let err as UIServiceError {

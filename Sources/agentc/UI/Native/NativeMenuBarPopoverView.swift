@@ -156,6 +156,8 @@
       }
       .frame(width: 376)
       .background(NativePalette.canvas)
+      .preferredColorScheme(model.appearanceMode.preferredColorScheme)
+      .id(model.themeRevision)
       .environment(\.nativeIsChinese, model.isChinese)
       .onAppear {
         model.refreshMonitor()
@@ -1005,10 +1007,17 @@
         }
 
         VStack(alignment: .leading, spacing: 2) {
-          Text(ws.name)
-            .font(.ui(.callout, .medium))
-            .foregroundStyle(NativePalette.textPrimary)
-            .lineLimit(1)
+          HStack(spacing: 6) {
+            Text(ws.name)
+              .font(.ui(.callout, .medium))
+              .foregroundStyle(NativePalette.textPrimary)
+              .lineLimit(1)
+            let isLocal = model.projectCache[ws.path]?.settings.agent?.executionMode == .local
+            NativeBadge(
+              text: isLocal ? model.L("本地", "Local") : "VM",
+              color: isLocal ? NativePalette.accent : NativePalette.info
+            )
+          }
           Text(model.shortenPath(ws.path))
             .font(.ui(.footnote, mono: true))
             .foregroundStyle(NativePalette.textTertiary)

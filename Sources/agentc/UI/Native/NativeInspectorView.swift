@@ -137,7 +137,9 @@
 
         VStack(alignment: .leading, spacing: 16) {
           runtimeSection(ws: ws, proj: proj)
-          mountsSection(ws: ws, mounts: mounts)
+          if (proj?.settings.agent?.executionMode ?? .vm) == .vm {
+            mountsSection(ws: ws, mounts: mounts)
+          }
         }
         .padding(16)
 
@@ -178,9 +180,86 @@
       let agentId = resolvedAgentId(for: ws, proj: proj)
       let profileName = resolvedProfileName(for: ws, proj: proj)
       let fullImage = resolvedImageName(for: ws, proj: proj)
+      let execMode = proj?.settings.agent?.executionMode ?? .vm
+      let fenceMode = proj?.settings.agent?.localNetworkFence ?? .strict
       let flowCount = workspaceFlowCount(for: ws)
 
       return NativeSection {
+        dialogKVRow(model.L("运行模式", "Mode")) {
+          NativeMenuButton(
+            compact: true,
+            borderlessAtRest: true,
+            bleed: .trailing,
+            dialogTitle: model.L("运行模式", "Execution Mode"),
+            entries: {
+              [
+                .item(
+                  model.L("本地极速", "Local Fast"),
+                  checked: execMode == .local,
+                  systemImage: "checkmark.shield"
+                ) {
+                  saveExecutionMode(.local, workspacePath: ws.path)
+                },
+                .item(
+                  model.L("隔离 VM", "Isolated VM"),
+                  checked: execMode == .vm,
+                  systemImage: "externaldrive"
+                ) {
+                  saveExecutionMode(.vm, workspacePath: ws.path)
+                },
+              ]
+            }
+          ) {
+            NativeSelectorLabel(
+              execMode == .local
+                ? model.L("本地极速", "Local Fast")
+                : model.L("隔离 VM", "Isolated VM")
+            )
+          }
+        }
+
+        if execMode == .local {
+          NativeDivider()
+
+          dialogKVRow(model.L("网络围栏", "Network Fence")) {
+            NativeMenuButton(
+              compact: true,
+              borderlessAtRest: true,
+              bleed: .trailing,
+              dialogTitle: model.L("网络围栏", "Network Fence"),
+              entries: {
+                [
+                  .item(
+                    model.L("标准围栏 · 放本机", "Standard · Localhost OK"),
+                    checked: fenceMode == .strict,
+                    systemImage: "checkmark.shield"
+                  ) {
+                    saveLocalNetworkFence(.strict, workspacePath: ws.path)
+                  },
+                  .item(
+                    model.L("极致围栏 · 仅代理", "Max · Proxy Port Only"),
+                    checked: fenceMode == .proxyOnly,
+                    systemImage: "hand.raised"
+                  ) {
+                    saveLocalNetworkFence(.proxyOnly, workspacePath: ws.path)
+                  },
+                  .item(
+                    model.L("无围栏 · 放局域网", "No Fence · Allow LAN"),
+                    checked: fenceMode == .off,
+                    systemImage: "globe"
+                  ) {
+                    saveLocalNetworkFence(.off, workspacePath: ws.path)
+                  },
+                ]
+              }
+            ) {
+              NativeSelectorLabel(localFenceLabel(fenceMode))
+            }
+          }
+        }
+
+        NativeDivider()
+
         dialogKVRow(model.L("默认 AI", "Default AI")) {
           NativeMenuButton(
             compact: true,
@@ -215,23 +294,25 @@
           }
         }
 
-        NativeDivider()
+        if execMode == .vm {
+          NativeDivider()
 
-        dialogKVRow(model.L("镜像", "Image")) {
-          Text(compactImageLabel(fullImage))
-            .font(.ui(.body))
-            .monospacedDigit()
-            .foregroundStyle(NativePalette.textSecondary)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help(fullImage)
-        }
+          dialogKVRow(model.L("镜像", "Image")) {
+            Text(compactImageLabel(fullImage))
+              .font(.ui(.body))
+              .monospacedDigit()
+              .foregroundStyle(NativePalette.textSecondary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+              .help(fullImage)
+          }
 
-        NativeDivider()
+          NativeDivider()
 
-        DialogLinkRow(title: model.L("宿主机 MCP", "Host MCP"), value: hostBridgeSummary(for: proj)) {
-          closePanel()
-          model.openHostMCP(.overview, workspacePath: ws.path)
+          DialogLinkRow(title: model.L("宿主机 MCP", "Host MCP"), value: hostBridgeSummary(for: proj)) {
+            closePanel()
+            model.openHostMCP(.overview, workspacePath: ws.path)
+          }
         }
 
         NativeDivider()
@@ -574,6 +655,36 @@
       agent.configurations = envLayers + [agentId]
       settings.agent = agent
       model.saveProjectSettings(settings, workspacePath: workspacePath)
+    }
+
+    private func saveExecutionMode(_ mode: ExecutionMode, workspacePath: String) {
+      var settings = model.loadProject(for: workspacePath)?.settings ?? ProjectSettings()
+      var agent = settings.agent ?? ProjectSettings.AgentSettings()
+      agent.executionMode = (mode == .vm) ? nil : mode
+      settings.agent = agent
+      model.saveProjectSettings(
+        settings,
+        workspacePath: workspacePath,
+        toastMessage: mode == .local
+          ? model.L("已切到本地极速模式", "Switched to Local Fast mode")
+          : model.L("已切到完整 VM 模式", "Switched to Linux VM mode")
+      )
+    }
+
+    private func saveLocalNetworkFence(_ mode: LocalNetworkFenceMode, workspacePath: String) {
+      var settings = model.loadProject(for: workspacePath)?.settings ?? ProjectSettings()
+      var agent = settings.agent ?? ProjectSettings.AgentSettings()
+      agent.localNetworkFence = (mode == .strict) ? nil : mode
+      settings.agent = agent
+      model.saveProjectSettings(settings, workspacePath: workspacePath)
+    }
+
+    private func localFenceLabel(_ mode: LocalNetworkFenceMode) -> String {
+      switch mode {
+      case .strict: return model.L("标准", "Standard")
+      case .proxyOnly: return model.L("极致", "Max")
+      case .off: return model.L("无围栏", "Off")
+      }
     }
 
     private func removeMount(_ mount: String, workspacePath: String) {

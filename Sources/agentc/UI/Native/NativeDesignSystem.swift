@@ -11,67 +11,86 @@
     ) -> Color {
       Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let hex = isDark ? dark : light
-        let alpha = isDark ? darkAlpha : lightAlpha
-        let r = CGFloat((hex >> 16) & 0xFF) / 255.0
-        let g = CGFloat((hex >> 8) & 0xFF) / 255.0
-        let b = CGFloat(hex & 0xFF) / 255.0
-        return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+        return srgbColor(isDark ? dark : light, alpha: isDark ? darkAlpha : lightAlpha)
       })
     }
 
-    // MARK: Surfaces (neutrals tinted with the accent's blue, darkest to lightest in dark mode)
+    private static func themed(
+      _ keyPath: KeyPath<NativeThemeSpec, UInt32>,
+      lightAlpha: CGFloat = 1,
+      darkAlpha: CGFloat = 1
+    ) -> Color {
+      Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let spec = NativeThemeStore.shared.activeSpec(isDark: isDark)
+        return srgbColor(spec[keyPath: keyPath], alpha: isDark ? darkAlpha : lightAlpha)
+      })
+    }
 
-    static let sidebar = dynamic(light: 0xEEF1F7, dark: 0x151820)
-    static let canvas = dynamic(light: 0xF7F9FD, dark: 0x181B23)
-    static let surface = dynamic(light: 0xFFFFFF, dark: 0x20242E)
-    static let surfaceSubtle = dynamic(light: 0xEEF1F7, dark: 0x292E3A)
-    static let surfaceHover = dynamic(light: 0xE4E9F2, dark: 0x313745)
-    static let surfaceCode = dynamic(light: 0xF3F6FB, dark: 0x181B23)
-    static let sidebarSelection = dynamic(light: 0xFFFFFF, dark: 0x292E3A)
-    static let sidebarHover = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.05, darkAlpha: 0.06)
+    private static func srgbColor(_ hex: UInt32, alpha: CGFloat = 1) -> NSColor {
+      let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+      let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+      let b = CGFloat(hex & 0xFF) / 255.0
+      return NSColor(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
 
-    static let border = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.10, darkAlpha: 0.10)
-    static let borderStrong = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.19, darkAlpha: 0.19)
-    static let track = dynamic(light: 0x1C2540, dark: 0xDCE4FF, lightAlpha: 0.08, darkAlpha: 0.11)
+    /// Static sRGB swatch color for theme preview cards in Settings.
+    static func swatchColor(_ hex: UInt32, alpha: CGFloat = 1) -> Color {
+      Color(nsColor: srgbColor(hex, alpha: alpha))
+    }
 
-    // MARK: Text (each at least 4.5:1 on every surface above, in both appearances)
+    // MARK: Surfaces (driven live by Rex-style NativeThemeStore: Static Noir / Porcelain Morning default)
 
-    static let textPrimary = dynamic(light: 0x1A1F2B, dark: 0xECEEF3)
-    static let textSecondary = dynamic(light: 0x525866, dark: 0xB0B6C3)
-    static let textTertiary = dynamic(light: 0x626877, dark: 0x9BA1AF)
+    static let sidebar = themed(\.sidebar)
+    static let canvas = themed(\.canvas)
+    static let surface = themed(\.surface)
+    static let surfaceSubtle = themed(\.surfaceSubtle)
+    static let surfaceHover = themed(\.surfaceHover)
+    static let surfaceCode = themed(\.surfaceCode)
+    static let sidebarSelection = themed(\.sidebarSelection)
+    static let sidebarHover = themed(\.inkTint, lightAlpha: 0.05, darkAlpha: 0.06)
+
+    static let border = themed(\.inkTint, lightAlpha: 0.10, darkAlpha: 0.11)
+    static let borderStrong = themed(\.inkTint, lightAlpha: 0.20, darkAlpha: 0.20)
+    static let track = themed(\.inkTint, lightAlpha: 0.09, darkAlpha: 0.12)
+
+    // MARK: Text (each >= 4.5:1 WCAG AA on every surface above, across all 16 built-in themes)
+
+    static let textPrimary = themed(\.textPrimary)
+    static let textSecondary = themed(\.textSecondary)
+    static let textTertiary = themed(\.textTertiary)
     /// Carets, separators and other decoration. At least 3:1; never use it for words.
-    static let iconMuted = dynamic(light: 0x7C8394, dark: 0x7F8698)
+    static let iconMuted = themed(\.iconMuted)
 
-    // MARK: Accent (the only interactive colour)
+    // MARK: Accent (theme-defined signal color)
 
-    static let accent = dynamic(light: 0x3A5BC7, dark: 0x9EB1FF)
-    static let accentSubtle = dynamic(light: 0x3E63DD, dark: 0x9EB1FF, lightAlpha: 0.10, darkAlpha: 0.14)
-    static let accentBorder = dynamic(light: 0x3E63DD, dark: 0x9EB1FF, lightAlpha: 0.34, darkAlpha: 0.36)
-    static let accentSolid = dynamic(light: 0x3E63DD, dark: 0x3E63DD)
-    static let accentSolidHover = dynamic(light: 0x3358D4, dark: 0x3358D4)
+    static let accent = themed(\.accent)
+    static let accentSubtle = themed(\.accent, lightAlpha: 0.10, darkAlpha: 0.15)
+    static let accentBorder = themed(\.accent, lightAlpha: 0.34, darkAlpha: 0.38)
+    static let accentSolid = themed(\.accentSolid)
+    static let accentSolidHover = themed(\.accentSolidHover)
     static let onAccent = dynamic(light: 0xFFFFFF, dark: 0xFFFFFF)
 
-    // MARK: Status (reserved for state, always next to an icon or a word)
+    // MARK: Status (theme-derived ANSI semantic colors with WCAG AA floor)
 
-    static let success = dynamic(light: 0x1B7148, dark: 0x3DD68C)
-    static let successSubtle = dynamic(light: 0x1B7148, dark: 0x3DD68C, lightAlpha: 0.10, darkAlpha: 0.13)
-    static let warning = dynamic(light: 0x915100, dark: 0xF0B84B)
-    static let warningSubtle = dynamic(light: 0x915100, dark: 0xF0B84B, lightAlpha: 0.10, darkAlpha: 0.13)
-    static let danger = dynamic(light: 0xBF2A2F, dark: 0xFF9592)
-    static let dangerSubtle = dynamic(light: 0xBF2A2F, dark: 0xFF9592, lightAlpha: 0.10, darkAlpha: 0.13)
-    static let info = dynamic(light: 0x0D6C84, dark: 0x4CCCE6)
+    static let success = themed(\.success)
+    static let successSubtle = themed(\.success, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let warning = themed(\.warning)
+    static let warningSubtle = themed(\.warning, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let danger = themed(\.danger)
+    static let dangerSubtle = themed(\.danger, lightAlpha: 0.10, darkAlpha: 0.14)
+    static let info = themed(\.info)
 
     // MARK: Charts (marks only; the three hues stay apart under colour-vision deficiency)
 
-    static let chartPrimary = dynamic(light: 0x3E63DD, dark: 0x5F7BEE)
-    static let chartSecondary = dynamic(light: 0x0A95A8, dark: 0x1FAAB0)
-    static let chartTertiary = dynamic(light: 0xCC5A0A, dark: 0xDD6F22)
+    static let chartPrimary = themed(\.accent)
+    static let chartSecondary = themed(\.success)
+    static let chartTertiary = themed(\.info)
 
     // MARK: Brand marks
 
-    static let monogramBg = dynamic(light: 0x1A1F2B, dark: 0x292E3A)
-    static let monogramFg = dynamic(light: 0xFFFFFF, dark: 0xECEEF3)
+    static let monogramBg = themed(\.textPrimary)
+    static let monogramFg = themed(\.canvas)
     static let agentClaude = dynamic(light: 0xD46B48, dark: 0xE68565)
     static let agentCodex = dynamic(light: 0x158A6C, dark: 0x36C9A8)
     static let agentCopilot = dynamic(light: 0x5E63DF, dark: 0x898EF2)

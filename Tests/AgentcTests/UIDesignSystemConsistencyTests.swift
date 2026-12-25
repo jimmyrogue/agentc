@@ -165,6 +165,63 @@ struct UIDesignSystemConsistencyTests {
       #expect(button >= 4.5, "onAccent on accentSolid is \(button), below 4.5")
     }
 
+    @Test("All 16 built-in Rex theme presets meet WCAG AA contrast across every surface")
+    @MainActor
+    func allRexThemesMeetContrast() throws {
+      let saved = NativeThemeStore.shared.current
+      defer {
+        NativeThemeStore.shared.update(
+          appearance: saved.appearance,
+          darkThemeID: saved.dark.id,
+          lightThemeID: saved.light.id,
+          persist: false
+        )
+      }
+
+      for spec in NativeThemeSpec.darkThemes + NativeThemeSpec.lightThemes {
+        if spec.isDark {
+          NativeThemeStore.shared.update(darkThemeID: spec.id, persist: false)
+        } else {
+          NativeThemeStore.shared.update(lightThemeID: spec.id, persist: false)
+        }
+        let surfaces: [(String, Color)] = [
+          ("canvas", NativePalette.canvas),
+          ("surface", NativePalette.surface),
+          ("surfaceSubtle", NativePalette.surfaceSubtle),
+          ("sidebar", NativePalette.sidebar),
+        ]
+        let words: [(String, Color)] = [
+          ("textPrimary", NativePalette.textPrimary),
+          ("textSecondary", NativePalette.textSecondary),
+          ("textTertiary", NativePalette.textTertiary),
+          ("accent", NativePalette.accent),
+          ("success", NativePalette.success),
+          ("warning", NativePalette.warning),
+          ("danger", NativePalette.danger),
+          ("info", NativePalette.info),
+        ]
+        for (surfaceName, surface) in surfaces {
+          for (name, color) in words {
+            let ratio = try contrast(color, surface, isDark: spec.isDark)
+            #expect(
+              ratio >= 4.5,
+              "Theme '\(spec.id)': \(name) on \(surfaceName) is \(ratio), below 4.5"
+            )
+          }
+          let iconRatio = try contrast(NativePalette.iconMuted, surface, isDark: spec.isDark)
+          #expect(
+            iconRatio >= 3.0,
+            "Theme '\(spec.id)': iconMuted on \(surfaceName) is \(iconRatio), below 3.0"
+          )
+        }
+        let btnRatio = try contrast(NativePalette.onAccent, NativePalette.accentSolid, isDark: spec.isDark)
+        #expect(
+          btnRatio >= 4.5,
+          "Theme '\(spec.id)': onAccent on accentSolid is \(btnRatio), below 4.5"
+        )
+      }
+    }
+
     @MainActor
     private func contrast(_ lhs: Color, _ rhs: Color, isDark: Bool) throws -> Double {
       let a = try luminance(lhs, isDark: isDark)
