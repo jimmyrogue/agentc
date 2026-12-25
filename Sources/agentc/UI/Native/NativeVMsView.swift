@@ -22,8 +22,8 @@
       }
       .alert(
         model.L(
-          "停止全部 \(running.count) 个沙箱？",
-          running.count == 1 ? "Stop 1 sandbox?" : "Stop all \(running.count) sandboxes?"
+          "停止全部 \(running.count) 个运行中会话？",
+          running.count == 1 ? "Stop 1 active session?" : "Stop all \(running.count) active sessions?"
         ),
         isPresented: $model.confirmStopAllSandboxes
       ) {
@@ -35,7 +35,9 @@
         Text(model.L("运行中的任务会中断。", "Running tasks will be interrupted."))
       }
       .alert(
-        model.L("强制结束沙箱？", "Force kill sandbox?"),
+        pendingForceKillVM?.isLocalSession == true
+          ? model.L("强制结束本地会话？", "Force kill local session?")
+          : model.L("强制结束隔离 VM？", "Force kill isolated VM?"),
         isPresented: Binding(
           get: { pendingForceKillVM != nil },
           set: { if !$0 { pendingForceKillVM = nil } }
@@ -60,19 +62,45 @@
       running: [VMInstanceSnapshot],
       recent: [VMInstanceSnapshot]
     ) -> some View {
+      let runningLocal = running.filter(\.isLocalSession)
+      let runningIsolatedVMs = running.filter { !$0.isLocalSession }
+
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         if snapshot != nil {
-          NativeSection {
-            if running.isEmpty {
+          if running.isEmpty {
+            NativeSection {
               NativeEmptyState(
                 icon: "terminal",
-                title: model.L("没有运行中的沙箱", "No running sandboxes"),
+                title: model.L("没有运行中的会话", "No active sessions"),
                 subtitle: model.L("启动项目后会显示在这里。", "Start a project and it appears here.")
               )
-            } else {
-              ForEach(Array(running.enumerated()), id: \.element.sessionId) { idx, vm in
-                if idx > 0 { NativeDivider() }
-                runningVMRow(vm)
+            }
+          } else {
+            if !runningLocal.isEmpty {
+              NativeSection(
+                model.L(
+                  "本地极速会话 (\(runningLocal.count))",
+                  "Local Fast Sessions (\(runningLocal.count))"
+                )
+              ) {
+                ForEach(Array(runningLocal.enumerated()), id: \.element.sessionId) { idx, session in
+                  if idx > 0 { NativeDivider() }
+                  runningVMRow(session)
+                }
+              }
+            }
+
+            if !runningIsolatedVMs.isEmpty {
+              NativeSection(
+                model.L(
+                  "隔离 Linux VM (\(runningIsolatedVMs.count))",
+                  "Isolated Linux VMs (\(runningIsolatedVMs.count))"
+                )
+              ) {
+                ForEach(Array(runningIsolatedVMs.enumerated()), id: \.element.sessionId) { idx, vm in
+                  if idx > 0 { NativeDivider() }
+                  runningVMRow(vm)
+                }
               }
             }
           }
@@ -123,6 +151,11 @@
                   .font(.ui(.body, .semibold))
                   .foregroundStyle(NativePalette.textPrimary)
                   .lineLimit(1)
+
+                NativeBadge(
+                  text: sessionModeBadgeLabel(vm),
+                  color: vm.isLocalSession ? NativePalette.accent : NativePalette.textSecondary
+                )
 
                 NativeBadge(text: vm.profile, color: NativePalette.textSecondary)
 
@@ -192,13 +225,19 @@
             }
             .buttonStyle(NativeIconButtonStyle(destructive: true))
             .disabled(busy)
-            .help(model.L("停止沙箱", "Stop Sandbox"))
+            .help(
+              vm.isLocalSession
+                ? model.L("停止本地会话", "Stop Local Session")
+                : model.L("停止隔离 VM", "Stop Isolated VM")
+            )
 
             NativeMenuButton(
               compact: true,
               iconOnly: true,
               borderlessAtRest: true,
-              dialogTitle: model.L("沙箱操作", "Sandbox Actions"),
+              dialogTitle: vm.isLocalSession
+                ? model.L("会话操作", "Session Actions")
+                : model.L("VM 操作", "VM Actions"),
               entries: {
               [
                 .item(model.L("查看流量", "View Traffic"), systemImage: "point.3.connected.trianglepath.dotted") {
@@ -270,9 +309,13 @@
               help: vm.workspacePath
             )
             NativeDivider()
-            vmDetailKVRow(model.L("镜像", "Image"), compactImage, help: vm.image)
-            NativeDivider()
-            vmDetailKVRow(model.L("容器", "Container"), "\(vm.guestHostname) · \(vm.guestIP)")
+            vmDetailKVRow(model.L("运行模式", "Mode"), sessionModeDetailLabel(vm))
+            if !vm.isLocalSession {
+              NativeDivider()
+              vmDetailKVRow(model.L("镜像", "Image"), compactImage, help: vm.image)
+              NativeDivider()
+              vmDetailKVRow(model.L("容器", "Container"), "\(vm.guestHostname) · \(vm.guestIP)")
+            }
             NativeDivider()
             vmDetailKVRow(model.L("启动于", "Started"), Self.timeFormatter.string(from: vm.startedAt))
             NativeDivider()
@@ -377,6 +420,11 @@
           .foregroundStyle(NativePalette.textPrimary)
           .lineLimit(1)
 
+        NativeBadge(
+          text: vm.isLocalSession ? model.L("本地", "Local") : "VM",
+          color: vm.isLocalSession ? NativePalette.accent : NativePalette.textSecondary
+        )
+
         NativeBadge(text: vm.profile, color: NativePalette.textSecondary)
 
         if let err = vm.errorMessage, !err.isEmpty {
@@ -428,6 +476,34 @@
         return "\(code) · \(dur)"
       }
       return "\(model.L("已退出", "exited")) · \(dur)"
+    }
+
+    private func sessionModeBadgeLabel(_ vm: VMInstanceSnapshot) -> String {
+      guard vm.isLocalSession else {
+        return model.L("隔离 VM", "Isolated VM")
+      }
+      switch vm.localFenceModeRaw {
+      case "proxy-only":
+        return model.L("极致围栏", "Proxy-Only")
+      case "off":
+        return model.L("无围栏", "No Fence")
+      default:
+        return model.L("本地极速", "Local Fast")
+      }
+    }
+
+    private func sessionModeDetailLabel(_ vm: VMInstanceSnapshot) -> String {
+      guard vm.isLocalSession else {
+        return model.L("隔离 Linux VM", "Isolated Linux VM")
+      }
+      switch vm.localFenceModeRaw {
+      case "proxy-only":
+        return model.L("本地极速 · 极致围栏（仅代理）", "Local Fast · Proxy-Only Fence")
+      case "off":
+        return model.L("本地极速 · 无围栏", "Local Fast · Fence Off")
+      default:
+        return model.L("本地极速 · 标准围栏（放本机）", "Local Fast · Standard Fence")
+      }
     }
 
     private func staleShortLabel(_ reason: VMStaleReason) -> String {

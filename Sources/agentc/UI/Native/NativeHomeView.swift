@@ -131,7 +131,9 @@
 
     var body: some View {
       let runningCount = model.runningVMCount
-      let staleCount = model.vmSnapshot?.staleRunningCount ?? 0
+      let staleLocalCount = model.vmSnapshot?.staleLocalCount ?? 0
+      let staleVMCount = model.vmSnapshot?.staleVMCount ?? 0
+      let staleCount = staleLocalCount + staleVMCount
 
       ZStack(alignment: .top) {
         NativePalette.canvas
@@ -182,7 +184,7 @@
                       .font(.ui(.callout).monospacedDigit())
                       .foregroundStyle(NativePalette.textSecondary)
                       .contentTransition(reduceMotion ? .identity : .numericText())
-                      .help(model.L("运行中 VM 内存合计", "Total active VM memory"))
+                      .help(model.L("运行中会话内存合计", "Total active session memory"))
                   }
 
                   Button(model.L("全部停止", "Stop All")) {
@@ -206,14 +208,32 @@
                   }
 
                   if staleCount > 0 {
+                    let staleMessage: String = {
+                      if staleLocalCount > 0 && staleVMCount > 0 {
+                        return model.L(
+                          "\(staleLocalCount) 个本地会话、\(staleVMCount) 个隔离 VM 需重启生效",
+                          "\(staleLocalCount) local & \(staleVMCount) VM sessions need a restart"
+                        )
+                      } else if staleLocalCount > 0 {
+                        return model.L(
+                          "\(staleLocalCount) 个本地会话需重启生效",
+                          staleLocalCount == 1
+                            ? "1 local session needs a restart"
+                            : "\(staleLocalCount) local sessions need a restart"
+                        )
+                      } else {
+                        return model.L(
+                          "\(staleVMCount) 个隔离 VM 需重启生效",
+                          staleVMCount == 1
+                            ? "1 isolated VM needs a restart"
+                            : "\(staleVMCount) isolated VMs need a restart"
+                        )
+                      }
+                    }()
                     NativeCalloutBanner(
                       icon: "arrow.triangle.2.circlepath",
                       tone: NativePalette.warning,
-                      message: model.L(
-                        "\(staleCount) 个运行中 VM 需重启生效",
-                        staleCount == 1
-                          ? "1 active VM needs a restart" : "\(staleCount) active VMs need a restart"
-                      ),
+                      message: staleMessage,
                       actionTitle: model.L("查看", "View")
                     ) {
                       model.workspacesTab = .sandboxes
@@ -810,7 +830,11 @@
           }
           .buttonStyle(NativeIconButtonStyle(destructive: true))
           .focusEffectDisabled()
-          .help(model.L("停止沙箱", "Stop Sandbox"))
+          .help(
+            executionMode == .local
+              ? model.L("停止本地会话", "Stop Local Session")
+              : model.L("停止隔离 VM", "Stop Isolated VM")
+          )
         } else {
           Color.clear
             .frame(width: NativeMetrics.controlHeight, height: NativeMetrics.controlHeight)
@@ -1043,7 +1067,12 @@
         Button(role: .destructive) {
           model.stopWorkspaceSessions(workspacePath: workspace.path)
         } label: {
-          Label(model.L("停止沙箱", "Stop Sandbox"), systemImage: "power")
+          Label(
+            executionMode == .local
+              ? model.L("停止本地会话", "Stop Local Session")
+              : model.L("停止隔离 VM", "Stop Isolated VM"),
+            systemImage: "power"
+          )
         }
       }
 

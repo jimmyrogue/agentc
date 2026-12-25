@@ -2623,13 +2623,13 @@
     func stopWorkspaceSessions(workspacePath: String) {
       let count = service.stopSessions(workspacePath: workspacePath)
       if count > 0 {
-        showToast(L("正在停止 \(count) 个沙箱", "Sandboxes stopping: \(count)"))
+        showToast(L("正在停止 \(count) 个会话", "Stopping \(count) session(s)"))
         Task {
           try? await Task.sleep(for: .milliseconds(700))
           await refreshAll()
         }
       } else {
-        showToast(L("没有运行中的沙箱", "No sandbox is running"))
+        showToast(L("没有运行中的会话", "No active session"))
         Task { await refreshAll() }
       }
     }
@@ -2701,7 +2701,7 @@
     func stopAllVMs() {
       let count = service.stopSessions()
       if count > 0 {
-        showToast(L("正在停止 \(count) 个沙箱", "Sandboxes stopping: \(count)"))
+        showToast(L("正在停止 \(count) 个会话", "Stopping \(count) session(s)"))
         Task { [weak self] in
           try? await Task.sleep(for: .milliseconds(800))
           guard let self else { return }
@@ -2710,7 +2710,7 @@
           if self.route == .monitor { self.refreshMonitor() }
         }
       } else {
-        showToast(L("没有运行中的沙箱", "No sandbox is running"))
+        showToast(L("没有运行中的会话", "No active session"))
         refreshVMs()
       }
     }

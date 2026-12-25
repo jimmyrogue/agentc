@@ -61,6 +61,16 @@ struct VMInstanceSnapshot: Identifiable, Sendable, Equatable {
   let staleReason: VMStaleReason?
 
   var isRunning: Bool { status == .running }
+
+  var isLocalSession: Bool {
+    runtime.lowercased() == "local" || image.hasPrefix("local:")
+  }
+
+  /// Raw fence mode suffix (`strict`, `proxy-only`, `off`) when `isLocalSession` is true.
+  var localFenceModeRaw: String? {
+    guard image.hasPrefix("local:") else { return nil }
+    return String(image.dropFirst("local:".count))
+  }
 }
 
 struct VMRuntimeSnapshot: Sendable, Equatable {
@@ -70,6 +80,11 @@ struct VMRuntimeSnapshot: Sendable, Equatable {
   let staleRunningCount: Int
   let runtimeName: String
   let refreshedAt: Date
+
+  var runningLocalSessions: [VMInstanceSnapshot] { running.filter(\.isLocalSession) }
+  var runningVMs: [VMInstanceSnapshot] { running.filter { !$0.isLocalSession } }
+  var staleLocalCount: Int { running.filter { $0.isLocalSession && $0.staleReason != nil }.count }
+  var staleVMCount: Int { running.filter { !$0.isLocalSession && $0.staleReason != nil }.count }
 }
 
 enum VMRuntimeSnapshotBuilder {
@@ -127,10 +142,11 @@ enum VMRuntimeSnapshotBuilder {
         {
           staleReason = .workspaceProfileChanged
         } else {
+          let isLocal = rec.runtime.lowercased() == "local" || rec.image.hasPrefix("local:")
           staleReason = detectStaleReason(
             startedAt: rec.startedAt,
             appBinaryModifiedAt: appBinaryModifiedAt,
-            bootstrapModifiedAt: bootstrapModifiedAt,
+            bootstrapModifiedAt: isLocal ? nil : bootstrapModifiedAt,
             proxyConfigModifiedAt: proxyConfigModifiedAt
           )
         }
