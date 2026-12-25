@@ -316,20 +316,28 @@ struct HostMCPToolContext: Sendable {
 
   /// Executes a host binary directly via `Foundation.Process` (never `/bin/sh -c`),
   /// safely draining stdout and stderr concurrently to avoid pipe deadlocks and
-  /// enforcing a strict wall-clock timeout.
+  /// enforcing a strict wall-clock timeout. Cancelling the tool call stops the process like the
+  /// timeout does, and the output then says `timedOut`. Cleanup steps pass false for
+  /// `stopsWhenCancelled` so that they still run.
   func runHostProcess(
     executable: String,
     arguments: [String],
     cwd: String? = nil,
     timeoutSeconds: TimeInterval = 60,
     maxOutputBytes: Int = 512 * 1024,
-    extraEnvironment: [String: String] = [:]
+    extraEnvironment: [String: String] = [:],
+    stopsWhenCancelled: Bool = true
   ) throws -> HostProcessOutput {
     guard HostCommandResolver.isExecutableRegularFile(executable) else {
       throw HostMCPToolError.toolUnavailable("Executable not found: \(executable)")
     }
     guard !arguments.contains(where: { $0.contains("\0") }) else {
       throw HostMCPToolError.invalidArgument("Process arguments must not contain NUL bytes.")
+    }
+
+    if stopsWhenCancelled, Task.isCancelled {
+      return HostProcessOutput(
+        exitCode: -1, stdout: Data(), stderr: Data(), timedOut: true, truncated: false)
     }
 
     let effectiveCwd = cwd ?? workspacePath
@@ -435,12 +443,16 @@ struct HostMCPToolContext: Sendable {
     startDrain(fd: stderrFD, into: stderrBuf, label: "agentc.host-mcp.stderr")
 
     let deadline = DispatchTime.now() + .milliseconds(max(100, Int(timeoutSeconds * 1000)))
-    let waitResult = terminationSemaphore.wait(timeout: deadline)
     var timedOut = false
-    if waitResult == .timedOut {
+    while terminationSemaphore.wait(timeout: min(deadline, .now() + .milliseconds(100)))
+      == .timedOut
+    {
+      guard DispatchTime.now() >= deadline || (stopsWhenCancelled && Task.isCancelled) else {
+        continue
+      }
       timedOut = true
-      Self.terminateChildSafely(pid: childPID, process: process)
-      _ = terminationSemaphore.wait(timeout: .now() + .seconds(2))
+      Self.terminate(process, pid: childPID, exited: terminationSemaphore)
+      break
     }
 
     _ = drainGroup.wait(timeout: .now() + .seconds(3))
@@ -457,24 +469,20 @@ struct HostMCPToolContext: Sendable {
     )
   }
 
-  private static func terminateChildSafely(pid: pid_t, process: Process) {
+  /// Asks the process to exit, and kills it if it hasn't within two seconds. Git, for example,
+  /// needs a moment to remove its lock files.
+  private static func terminate(_ process: Process, pid: pid_t, exited: DispatchSemaphore) {
     guard pid > 1 else { return }
-    let selfPgid = getpgrp()
     let childPgid = getpgid(pid)
-    let canKillGroup = childPgid > 1 && childPgid == pid && childPgid != selfPgid
+    let canKillGroup = childPgid > 1 && childPgid == pid && childPgid != getpgrp()
     if canKillGroup {
       _ = kill(-childPgid, SIGTERM)
     } else {
       process.terminate()
     }
-    usleep(200_000)
-    if kill(pid, 0) == 0 {
-      if canKillGroup {
-        _ = kill(-childPgid, SIGKILL)
-      } else {
-        _ = kill(pid, SIGKILL)
-      }
-    }
+    if exited.wait(timeout: .now() + .seconds(2)) == .success { return }
+    _ = kill(canKillGroup ? -childPgid : pid, SIGKILL)
+    _ = exited.wait(timeout: .now() + .seconds(2))
   }
 }
 
@@ -939,7 +947,9 @@ final class HostMCPGateway: Sendable {
     do {
       rawResult = try await tool.handler(context, restoredArguments)
     } catch {
-      rawResult = .error(error.localizedDescription)
+      rawResult = .error(
+        isCancelled()
+          ? ToolTurns.cancelled.localizedDescription : error.localizedDescription)
     }
 
     // 5. Sanitize text output through PathNATRouter.
@@ -1116,13 +1126,7 @@ final class HostMCPGateway: Sendable {
       return policy?.lowercased() == "deny" ? .deny : .policyAllow
     }
 
-    if let cached = approvalState.withLock({ st -> HostMCPApprovalOutcome? in
-      if st.alwaysApprovedTools.contains(target.cacheKey) { return .always }
-      if st.sessionApprovedTools.contains(target.cacheKey) { return .session }
-      return nil
-    }) {
-      return cached
-    }
+    if let remembered = rememberedApproval(target) { return remembered }
 
     if let rawPolicy = settings.writeApprovalPolicy?
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1172,12 +1176,33 @@ final class HostMCPGateway: Sendable {
       destructive: destructive
     )
 
+    // One prompt at a time. The answer to the previous one may cover this call too.
+    return
+      (try? ToolTurns.take("approval:\(sessionId)", isCancelled: isCancelled) {
+        rememberedApproval(target)
+          ?? requestApproval(target: target, context: ctx, isCancelled: isCancelled)
+      }) ?? .deny
+  }
+
+  private func rememberedApproval(_ target: ApprovalTarget) -> HostMCPApprovalOutcome? {
+    approvalState.withLock { st in
+      if st.alwaysApprovedTools.contains(target.cacheKey) { return .always }
+      if st.sessionApprovedTools.contains(target.cacheKey) { return .session }
+      return nil
+    }
+  }
+
+  private func requestApproval(
+    target: ApprovalTarget,
+    context ctx: HostMCPApprovalContext,
+    isCancelled: @escaping @Sendable () -> Bool
+  ) -> HostMCPApprovalOutcome {
     let decision: HostBridgeApprovalDecision
     if let approvalHandler {
       decision = approvalHandler(ctx)
     } else {
-      let argList = arguments.keys.sorted().map { key in
-        let val = arguments[key]?.compactJSONString ?? "null"
+      let argList = ctx.arguments.keys.sorted().map { key in
+        let val = ctx.arguments[key]?.compactJSONString ?? "null"
         return "\(key)=\(LiveFlowHostExecInfo.truncateUTF8(val, maxBytes: 120))"
       }
       let req = HostBridgeApprovalRequest(
@@ -1187,7 +1212,7 @@ final class HostMCPGateway: Sendable {
         command: target.requestCommand,
         hostPath: Self.serverName,
         arguments: argList,
-        reason: summary,
+        reason: ctx.summary,
         createdAt: Date().timeIntervalSince1970,
         pid: getpid()
       )

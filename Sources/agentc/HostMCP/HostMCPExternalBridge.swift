@@ -610,8 +610,11 @@ private actor StdioMCPClient {
   ) async throws -> HostMCPToolResult {
     await acquireTurn()
     defer { releaseTurn() }
+    // The call may have been cancelled while it waited for its turn.
+    try Task.checkCancellation()
 
     try await ensureInitialized(timeoutSeconds: timeoutSeconds)
+    try Task.checkCancellation()
 
     let response = try await sendRequestLocked(
       method: "tools/call",
@@ -619,7 +622,8 @@ private actor StdioMCPClient {
         "name": .string(name),
         "arguments": .object(arguments),
       ],
-      timeoutSeconds: timeoutSeconds
+      timeoutSeconds: timeoutSeconds,
+      stopsWhenCancelled: true
     )
     if let err = response.error {
       return .error(err.message)
@@ -839,13 +843,15 @@ private actor StdioMCPClient {
   private func sendRequestLocked(
     method: String,
     params: JSONValue?,
-    timeoutSeconds: TimeInterval
+    timeoutSeconds: TimeInterval,
+    stopsWhenCancelled: Bool = false
   ) async throws -> JSONRPCResponse {
     guard let stdinPipe, let stdoutPipe else {
       throw HostMCPToolError.executionFailed("Upstream '\(namespace)' is not connected.")
     }
 
-    let reqID = JSONRPCID.int(nextRequestID)
+    let requestNumber = nextRequestID
+    let reqID = JSONRPCID.int(requestNumber)
     nextRequestID += 1
 
     let request = JSONRPCRequest(jsonrpc: "2.0", id: reqID, method: method, params: params)
@@ -857,33 +863,51 @@ private actor StdioMCPClient {
     let lc = lifecycle
     let serverName = namespace
 
+    let cancelled = CancelFlag()
+    let received: (response: JSONRPCResponse?, framing: MCPMessageFraming)
     do {
-      let (response, updatedFraming) = try await withCheckedThrowingContinuation {
-        (continuation: CheckedContinuation<(JSONRPCResponse, MCPMessageFraming), Error>) in
-        queue.async {
-          do {
-            try Self.writeAll(fd: writeFD, data: payload)
-            var localFraming = initialFraming
-            let resp = try Self.readResponse(
-              fd: readFD,
-              expectedID: reqID,
-              framing: &localFraming,
-              timeoutSeconds: timeoutSeconds,
-              lifecycle: lc,
-              serverName: serverName
-            )
-            continuation.resume(returning: (resp, localFraming))
-          } catch {
-            continuation.resume(throwing: error)
+      received = try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation {
+          (continuation: CheckedContinuation<(JSONRPCResponse?, MCPMessageFraming), Error>) in
+          queue.async {
+            do {
+              try Self.writeAll(fd: writeFD, data: payload)
+              var localFraming = initialFraming
+              let resp = try Self.readResponse(
+                fd: readFD,
+                expectedID: reqID,
+                framing: &localFraming,
+                timeoutSeconds: timeoutSeconds,
+                lifecycle: lc,
+                serverName: serverName,
+                isCancelled: { stopsWhenCancelled && cancelled.isSet }
+              )
+              continuation.resume(returning: (resp, localFraming))
+            } catch {
+              continuation.resume(throwing: error)
+            }
           }
         }
+      } onCancel: {
+        cancelled.set()
       }
-      self.framing = updatedFraming
-      return response
     } catch {
       resetProcessLocked()
       throw error
     }
+    framing = received.framing
+    if let response = received.response { return response }
+    // Keep the server running: it may hold a browser or another session. If it still answers
+    // this request, the next one skips that because the id is different.
+    try await sendNotificationLocked(
+      method: "notifications/cancelled", params: ["requestId": .int(requestNumber)])
+    throw CancellationError()
+  }
+
+  private final class CancelFlag: Sendable {
+    private let state = Mutex(false)
+    var isSet: Bool { state.withLock { $0 } }
+    func set() { state.withLock { $0 = true } }
   }
 
   private static func encodeNewlineJSON(_ request: JSONRPCRequest) throws -> Data {
@@ -921,14 +945,16 @@ private actor StdioMCPClient {
     }
   }
 
+  /// Returns nil when `isCancelled` says so before the response arrives.
   private static func readResponse(
     fd: Int32,
     expectedID: JSONRPCID,
     framing: inout MCPMessageFraming,
     timeoutSeconds: TimeInterval,
     lifecycle: ChildLifecycle,
-    serverName: String
-  ) throws -> JSONRPCResponse {
+    serverName: String,
+    isCancelled: () -> Bool
+  ) throws -> JSONRPCResponse? {
     let decoder = JSONDecoder()
     let deadline = Date().addingTimeInterval(timeoutSeconds)
     var rawBuf = [UInt8](repeating: 0, count: 16384)
@@ -953,6 +979,7 @@ private actor StdioMCPClient {
       if lifecycle.isShutDown {
         throw HostMCPToolError.executionFailed("Upstream '\(serverName)' was shut down.")
       }
+      if isCancelled() { return nil }
       let remainingSec = deadline.timeIntervalSinceNow
       if remainingSec <= 0 {
         throw HostMCPToolError.timedOut(
@@ -1126,8 +1153,11 @@ private actor HTTPMCPClient {
   ) async throws -> HostMCPToolResult {
     await acquireTurn()
     defer { releaseTurn() }
+    // The call may have been cancelled while it waited for its turn.
+    try Task.checkCancellation()
 
     try await ensureInitialized(timeoutSeconds: timeoutSeconds)
+    try Task.checkCancellation()
 
     let response = try await sendRequestLocked(
       method: "tools/call",

@@ -77,6 +77,22 @@ enum GitCapabilityPack {
     _ ctx: HostMCPToolContext, gh: String? = nil, _ arguments: [String], label: String,
     directory: String? = nil, timeoutSeconds: Int, saves: Saves, hooks: [String] = []
   ) throws -> (output: HostProcessOutput, note: String) {
+    let body = {
+      try runNow(
+        ctx, gh: gh, arguments, label: label, directory: directory,
+        timeoutSeconds: timeoutSeconds, saves: saves, hooks: hooks)
+    }
+    // Two commands that save the same files, such as two fetches, would find that the other
+    // changed the project. The rest must not take a turn, because they can run for long:
+    // `git push` may wait for the user, and `gh run watch` for a build.
+    guard gh == nil, saves != .nothing, arguments.first != "push" else { return try body() }
+    return try ToolTurns.take("git:\(ctx.workspacePath)", body)
+  }
+
+  private static func runNow(
+    _ ctx: HostMCPToolContext, gh: String?, _ arguments: [String], label: String,
+    directory: String?, timeoutSeconds: Int, saves: Saves, hooks: [String]
+  ) throws -> (output: HostProcessOutput, note: String) {
     try ProjectGitRepository.with(ctx, git: gitExecutable(ctx), directory: directory) {
       guard let repository = $0 else {
         guard let gh else { throw noRepository }
@@ -99,7 +115,8 @@ enum GitCapabilityPack {
           timeoutSeconds: TimeInterval(timeoutSeconds), ask: ctx.askUser)
         output =
           try plan.arguments.map {
-            try repository.run($0, timeoutSeconds: TimeInterval(timeoutSeconds))
+            try repository.run(
+              $0, timeoutSeconds: TimeInterval(timeoutSeconds), stopsWhenCancelled: true)
           } ?? plan.preview
         if output.exitCode == 0 {
           for (branch, upstream) in plan.upstreams {
@@ -112,7 +129,8 @@ enum GitCapabilityPack {
         }
       } else {
         output = try repository.run(
-          executable: gh, arguments, timeoutSeconds: TimeInterval(timeoutSeconds))
+          executable: gh, arguments, timeoutSeconds: TimeInterval(timeoutSeconds),
+          stopsWhenCancelled: true)
       }
       if saves == .historyAndWorkingTree, try repository.undoUnfinishedRebase() {
         notes.append(

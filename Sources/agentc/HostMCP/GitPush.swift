@@ -34,7 +34,8 @@ enum GitPush {
         "Name the remote, for example 'git push origin topic'.")
     }
     func git(_ arguments: [String]) throws -> HostProcessOutput {
-      let output = try repository.run(arguments, timeoutSeconds: timeoutSeconds)
+      let output = try repository.run(
+        arguments, timeoutSeconds: timeoutSeconds, stopsWhenCancelled: true)
       guard !output.timedOut else {
         throw HostMCPToolError.timedOut(
           command: "git \(arguments[0])", seconds: Int(timeoutSeconds))

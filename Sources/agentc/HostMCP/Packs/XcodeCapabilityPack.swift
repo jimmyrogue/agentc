@@ -741,16 +741,20 @@ enum XcodeCapabilityPack {
         cmdArgs.append("build")
 
         let xcodebuild = try xcodebuildExecutable(ctx)
+        // xcodebuild fails when another one uses the same derived data.
+        let turn = "xcodebuild:\(ctx.workspacePath):\(derivedDataKey)"
         if args["async"]?.boolValue == true {
-          let jobId = try jobManager.startJob(
-            executable: xcodebuild,
-            arguments: cmdArgs,
-            cwd: ctx.workspacePath,
-            environment: ctx.hostEnvironment,
-            scheme: scheme,
-            action: "build",
-            derivedDataKey: derivedDataKey
-          )
+          let jobId = try ToolTurns.take(turn) {
+            try jobManager.startJob(
+              executable: xcodebuild,
+              arguments: cmdArgs,
+              cwd: ctx.workspacePath,
+              environment: ctx.hostEnvironment,
+              scheme: scheme,
+              action: "build",
+              derivedDataKey: derivedDataKey
+            )
+          }
           let payload: JSONValue = [
             "job_id": .string(jobId),
             "status": "running",
@@ -760,10 +764,12 @@ enum XcodeCapabilityPack {
           return .text(payload.prettyJSONString, summary: "Started async xcode_build \(jobId)")
         }
 
-        try jobManager.prepareForSynchronousBuild(derivedDataKey: derivedDataKey)
-        let out = try ctx.runHostProcess(
-          executable: xcodebuild, arguments: cmdArgs, timeoutSeconds: 300,
-          maxOutputBytes: 1024 * 1024)
+        let out = try ToolTurns.take(turn) {
+          try jobManager.prepareForSynchronousBuild(derivedDataKey: derivedDataKey)
+          return try ctx.runHostProcess(
+            executable: xcodebuild, arguments: cmdArgs, timeoutSeconds: 300,
+            maxOutputBytes: 1024 * 1024)
+        }
         if out.timedOut {
           throw HostMCPToolError.timedOut(command: "xcodebuild build", seconds: 300)
         }
@@ -861,16 +867,20 @@ enum XcodeCapabilityPack {
         cmdArgs.append("test")
 
         let xcodebuild = try xcodebuildExecutable(ctx)
+        // xcodebuild fails when another one uses the same derived data.
+        let turn = "xcodebuild:\(ctx.workspacePath):\(derivedDataKey)"
         if args["async"]?.boolValue == true {
-          let jobId = try jobManager.startJob(
-            executable: xcodebuild,
-            arguments: cmdArgs,
-            cwd: ctx.workspacePath,
-            environment: ctx.hostEnvironment,
-            scheme: scheme,
-            action: "test",
-            derivedDataKey: derivedDataKey
-          )
+          let jobId = try ToolTurns.take(turn) {
+            try jobManager.startJob(
+              executable: xcodebuild,
+              arguments: cmdArgs,
+              cwd: ctx.workspacePath,
+              environment: ctx.hostEnvironment,
+              scheme: scheme,
+              action: "test",
+              derivedDataKey: derivedDataKey
+            )
+          }
           let payload: JSONValue = [
             "job_id": .string(jobId),
             "status": "running",
@@ -880,10 +890,12 @@ enum XcodeCapabilityPack {
           return .text(payload.prettyJSONString, summary: "Started async xcode_test \(jobId)")
         }
 
-        try jobManager.prepareForSynchronousBuild(derivedDataKey: derivedDataKey)
-        let out = try ctx.runHostProcess(
-          executable: xcodebuild, arguments: cmdArgs, timeoutSeconds: 300,
-          maxOutputBytes: 1024 * 1024)
+        let out = try ToolTurns.take(turn) {
+          try jobManager.prepareForSynchronousBuild(derivedDataKey: derivedDataKey)
+          return try ctx.runHostProcess(
+            executable: xcodebuild, arguments: cmdArgs, timeoutSeconds: 300,
+            maxOutputBytes: 1024 * 1024)
+        }
         if out.timedOut {
           throw HostMCPToolError.timedOut(command: "xcodebuild test", seconds: 300)
         }

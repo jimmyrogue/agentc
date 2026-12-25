@@ -28,26 +28,39 @@ final class MCPClient: Sendable {
     state.withLock { $0.canAsk = canAsk }
   }
 
-  /// Blocks until the user answers. Giving up counts as "no".
+  /// Blocks until the user answers. Giving up counts as "no". Only one question is open at a
+  /// time, so this first waits for the others.
   func ask(
     _ message: String, timeoutSeconds: TimeInterval = 600, isCancelled: () -> Bool = { false }
   ) -> Answer {
-    let id = state.withLock { state -> String? in
-      guard state.canAsk, state.waitingFor == nil else { return nil }
-      state.count += 1
-      let id = "question-\(state.count)"
-      state.waitingFor = id
-      state.answer = nil
-      state.outgoing.append([
-        "jsonrpc": "2.0", "id": .string(id), "method": "elicitation/create",
-        "params": [
-          "message": .string(message),
-          "requestedSchema": ["type": "object", "properties": [:]],
-        ],
-      ])
-      return id
+    var opened: String?
+    var hasWaited = false
+    while opened == nil {
+      let isBusy = state.withLock { state -> Bool in
+        guard state.canAsk else { return false }
+        guard state.waitingFor == nil else { return true }
+        state.count += 1
+        let id = "question-\(state.count)"
+        opened = id
+        state.waitingFor = id
+        state.answer = nil
+        state.outgoing.append([
+          "jsonrpc": "2.0", "id": .string(id), "method": "elicitation/create",
+          "params": [
+            "message": .string(message),
+            "requestedSchema": ["type": "object", "properties": [:]],
+          ],
+        ])
+        return false
+      }
+      if opened != nil { break }
+      // If the program went away meanwhile, nobody is left to answer.
+      guard isBusy else { return hasWaited ? .no : .unavailable }
+      if isCancelled() || Task.isCancelled { return .no }
+      hasWaited = true
+      usleep(50_000)
     }
-    guard let id else { return .unavailable }
+    guard let id = opened else { return .unavailable }
     let deadline = Date().addingTimeInterval(timeoutSeconds)
     while true {
       let answer = state.withLock { state -> Answer? in

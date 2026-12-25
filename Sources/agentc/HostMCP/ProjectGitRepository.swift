@@ -166,14 +166,16 @@ final class ProjectGitRepository {
   }
 
   /// Runs Git, or another tool that starts Git itself, against the private Git directory.
+  /// Only the command the agent asked for stops when the call is cancelled. The steps around it
+  /// always finish, so the project isn't left half updated.
   func run(
     executable: String? = nil, _ arguments: [String], timeoutSeconds: TimeInterval,
-    maxOutputBytes: Int = 512 * 1024
+    maxOutputBytes: Int = 512 * 1024, stopsWhenCancelled: Bool = false
   ) throws -> HostProcessOutput {
     let output = try context.runHostProcess(
       executable: executable ?? git, arguments: arguments, cwd: workingDirectory,
       timeoutSeconds: timeoutSeconds, maxOutputBytes: maxOutputBytes,
-      extraEnvironment: environment)
+      extraEnvironment: environment, stopsWhenCancelled: stopsWhenCancelled)
     return HostProcessOutput(
       exitCode: output.exitCode,
       stdout: hidingPrivatePath(output.stdout),
@@ -319,7 +321,7 @@ final class ProjectGitRepository {
     let output = try context.runHostProcess(
       executable: git, arguments: ["config", "--includes", "--show-scope", "-z", "--list"],
       cwd: privatePath, timeoutSeconds: 15, maxOutputBytes: 16 * 1024 * 1024,
-      extraEnvironment: ["GIT_DIR": gitDirectory.path])
+      extraEnvironment: ["GIT_DIR": gitDirectory.path], stopsWhenCancelled: false)
     guard output.exitCode == 0, !output.truncated else {
       throw HostMCPToolError.executionFailed(
         "The Git settings could not be read. \(output.stderrText)")
@@ -451,7 +453,8 @@ final class ProjectGitRepository {
       arguments: [
         "update-index", skipped ? "--assume-unchanged" : "--no-assume-unchanged", "--",
       ] + paths,
-      cwd: topLevel, timeoutSeconds: 60, extraEnvironment: environment)
+      cwd: topLevel, timeoutSeconds: 60, extraEnvironment: environment,
+      stopsWhenCancelled: false)
     guard output.exitCode == 0 else {
       throw HostMCPToolError.executionFailed(
         "The project's submodules could not be prepared. \(output.stderrText)")

@@ -454,8 +454,38 @@ enum HostMCPBridgeTransport {
     }
   }
 
+  /// Each running tool call blocks a thread, so there is a limit. Further calls wait.
+  static let maxRunningToolCalls = 16
+
+  /// A message with the parts that decide what to do with it.
+  private struct Incoming {
+    let message: MCPFramedMessage
+    let id: JSONValue?
+    let method: String?
+    /// The request that a "notifications/cancelled" message is about.
+    let cancelledID: JSONValue?
+
+    init(_ message: MCPFramedMessage) {
+      self.message = message
+      let object = (try? JSONDecoder().decode(JSONValue.self, from: message.payload))?.objectValue
+      id = object?["id"]
+      method = object?["method"]?.stringValue
+      cancelledID = object?["params"]?.objectValue?["requestId"]
+    }
+  }
+
+  private struct Call {
+    let id: JSONValue?
+    let method: String?
+    let style: MCPFramingStyle
+    let box: AsyncResultBox<JSONRPCResponse?>
+    let task: Task<Void, Never>
+    var isCancelled = false
+  }
+
   /// Runs a full MCP JSON-RPC session over a single `BridgeConnection` on the
-  /// broker's dedicated blocking IO worker thread.
+  /// broker's dedicated blocking IO worker thread. Requests run side by side, so a long
+  /// command doesn't hold up the next one, and replies may arrive in another order.
   static func serve(
     connection: BridgeConnection,
     gateway: HostMCPGateway,
@@ -463,8 +493,10 @@ enum HostMCPBridgeTransport {
   ) throws {
     var framing = MCPMessageFraming()
     let client = MCPClient()
-    // Messages that arrive while a tool is waiting for the user. Handled afterwards, in order.
-    var postponed: [MCPFramedMessage] = []
+    var waiting: [Incoming] = []
+    var running: [Call] = []
+    // How the agent's program frames its messages. Questions to it use the same way.
+    var style: MCPFramingStyle?
     var stdinCredit = false
     var stdinEnded = false
     var terminatedBySignal = false
@@ -508,7 +540,7 @@ enum HostMCPBridgeTransport {
       try flushOutput(waitUntilEmpty: true)
     }
 
-    func ingestFrames(_ frames: [BridgeFrame], activeTask: Task<Void, Never>? = nil) throws {
+    func ingestFrames(_ frames: [BridgeFrame]) throws {
       for frame in frames {
         switch frame.kind {
         case .stdin:
@@ -529,7 +561,6 @@ enum HostMCPBridgeTransport {
           if name == "INT" || name == "TERM" || name == "HUP" || name == "QUIT" {
             terminatedBySignal = true
             signalName = name
-            activeTask?.cancel()
           }
         default:
           throw BridgeError("Unexpected host bridge frame in MCP transport")
@@ -537,71 +568,76 @@ enum HostMCPBridgeTransport {
       }
     }
 
-    /// Whether `payload` tells us to stop working on `request`.
-    func cancels(_ payload: Data, _ request: Data) -> Bool {
-      let decoder = JSONDecoder()
-      guard let notice = try? decoder.decode(JSONRPCRequest.self, from: payload),
-        notice.method == "notifications/cancelled",
-        let id = notice.params?.objectValue?["requestId"],
-        let current = (try? decoder.decode(JSONValue.self, from: request))?.objectValue?["id"]
-      else { return false }
-      return id == current
+    /// Handles answers and cancellations right away and queues everything else.
+    func accept(_ messages: [MCPFramedMessage]) throws {
+      for message in messages {
+        style = message.style
+        if client.receive(message.payload) { continue }
+        let incoming = Incoming(message)
+        guard incoming.method == "notifications/cancelled" else {
+          waiting.append(incoming)
+          continue
+        }
+        guard let id = incoming.cancelledID else { continue }
+        waiting.removeAll { $0.id == id && $0.method != "initialize" }
+        for index in running.indices
+        where running[index].id == id && running[index].method != "initialize" {
+          running[index].isCancelled = true
+          running[index].task.cancel()
+        }
+      }
+      guard
+        waiting.reduce(0, { $0 + $1.message.payload.count }) <= MCPMessageFraming.maxMessageBytes
+      else { throw BridgeError("Too many MCP messages are waiting") }
     }
 
-    func dispatchMessage(_ message: MCPFramedMessage) throws {
-      let box = AsyncResultBox<JSONRPCResponse?>()
-      let task = Task(executorPreference: BlockingExecutor.shared) {
-        let response = await gateway.handlePayload(
-          message.payload, client: client, isCancelled: { isStopped() || Task.isCancelled })
-        box.complete(response)
+    /// Starts everything that can run now. Only tool calls count towards the limit, so the
+    /// connection keeps answering pings while many tools run.
+    func startWaiting() {
+      var later: [Incoming] = []
+      for incoming in waiting {
+        let isToolCall = incoming.method == "tools/call"
+        // What the program supports has to be known before anything else is handled.
+        if running.contains(where: { $0.method == "initialize" })
+          || (isToolCall
+            && running.count(where: { $0.method == "tools/call" }) >= maxRunningToolCalls)
+        {
+          later.append(incoming)
+          continue
+        }
+        let box = AsyncResultBox<JSONRPCResponse?>()
+        let payload = incoming.message.payload
+        let task = Task(executorPreference: BlockingExecutor.shared) {
+          let response = await gateway.handlePayload(
+            payload, client: client, isCancelled: { isStopped() || Task.isCancelled })
+          box.complete(response)
+        }
+        running.append(
+          Call(
+            id: incoming.id, method: incoming.method, style: incoming.message.style, box: box,
+            task: task))
       }
+      waiting = later
+    }
 
-      while !isStopped() && !terminatedBySignal {
-        // Nobody is left to answer. Without a question, the tool still finishes.
-        if stdinEnded { client.disconnected() }
-        for request in client.takeOutgoing() {
-          try sendStdout(try MCPMessageFraming.encode(request, style: message.style))
-        }
-        let state = box.snapshot()
-        if state.done {
-          if let outer = state.value, let response = outer {
-            let encoded = try MCPMessageFraming.encode(response, style: message.style)
-            try sendStdout(encoded)
-          }
-          return
-        }
-        var fds = [
-          pollfd(
-            fd: connection.fd,
-            events: Int16(POLLIN) | (connection.output.isEmpty ? 0 : Int16(POLLOUT)),
-            revents: 0)
-        ]
-        try BridgePOSIX.poll(&fds, milliseconds: 50)
-        if fds[0].revents & Int16(POLLOUT) != 0 {
-          try connection.flush()
-        }
-        if fds[0].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
-          do {
-            let frames = try connection.receive()
-            try ingestFrames(frames, activeTask: task)
-            for incoming in try framing.drainMessages() where !client.receive(incoming.payload) {
-              if cancels(incoming.payload, message.payload) {
-                task.cancel()
-              } else {
-                postponed.append(incoming)
-              }
-            }
-            guard
-              postponed.reduce(0, { $0 + $1.payload.count }) <= MCPMessageFraming.maxMessageBytes
-            else { throw BridgeError("Too many MCP messages while a tool is running") }
-            try grantStdinCreditIfNeeded()
-          } catch {
-            task.cancel()
-            throw error
-          }
-        }
+    /// Replies to finished calls. A cancelled call gets no reply, as MCP asks for.
+    func sendFinished() throws {
+      let finished = running.filter { $0.box.snapshot().done }
+      guard !finished.isEmpty else { return }
+      running.removeAll { call in finished.contains { $0.box === call.box } }
+      for call in finished where !call.isCancelled {
+        guard let outer = call.box.snapshot().value, let response = outer else { continue }
+        try sendStdout(try MCPMessageFraming.encode(response, style: call.style))
       }
-      task.cancel()
+    }
+
+    // However the session ends, commands must not be left running on the Mac.
+    defer {
+      for call in running { call.task.cancel() }
+      let deadline = Date().addingTimeInterval(3)
+      while running.contains(where: { !$0.box.snapshot().done }), Date() < deadline {
+        usleep(20_000)
+      }
     }
 
     // Begin by granting initial stdin credit so the guest starts forwarding JSON-RPC frames.
@@ -609,21 +645,18 @@ enum HostMCPBridgeTransport {
     try flushOutput(waitUntilEmpty: false)
 
     while !isStopped() && !terminatedBySignal {
-      postponed += try framing.drainMessages()
-      while !postponed.isEmpty {
-        try dispatchMessage(postponed.removeFirst())
-        if isStopped() || terminatedBySignal { break }
-      }
-      if isStopped() || terminatedBySignal { break }
-
+      try accept(try framing.drainMessages())
       if stdinEnded {
-        let trailing = try framing.drainOnEOF()
-        for message in trailing {
-          try dispatchMessage(message)
-          if isStopped() || terminatedBySignal { break }
-        }
-        break
+        try accept(try framing.drainOnEOF())
+        // Nobody is left to answer. Without a question, the tools still finish.
+        client.disconnected()
       }
+      startWaiting()
+      for request in client.takeOutgoing() {
+        if let style { try sendStdout(try MCPMessageFraming.encode(request, style: style)) }
+      }
+      try sendFinished()
+      if stdinEnded, running.isEmpty, waiting.isEmpty { break }
 
       try grantStdinCreditIfNeeded()
       var fds = [
@@ -632,18 +665,16 @@ enum HostMCPBridgeTransport {
           events: Int16(POLLIN) | (connection.output.isEmpty ? 0 : Int16(POLLOUT)),
           revents: 0)
       ]
-      try BridgePOSIX.poll(&fds, milliseconds: 100)
+      try BridgePOSIX.poll(&fds, milliseconds: running.isEmpty && waiting.isEmpty ? 100 : 20)
       if fds[0].revents & Int16(POLLOUT) != 0 {
         try connection.flush()
       }
       if fds[0].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
         do {
-          let frames = try connection.receive()
-          try ingestFrames(frames)
+          try ingestFrames(try connection.receive())
         } catch {
-          if stdinEnded { break }
           // Peer closed socket cleanly (common when MCP client exits).
-          if let bridgeErr = error as? BridgeError,
+          if running.isEmpty, let bridgeErr = error as? BridgeError,
             bridgeErr.description == "Host bridge disconnected"
           {
             return

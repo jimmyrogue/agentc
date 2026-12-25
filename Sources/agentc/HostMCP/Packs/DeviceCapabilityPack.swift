@@ -320,7 +320,7 @@ enum DeviceCapabilityPack {
             try? FileManager.default.removeItem(at: localFile)
             _ = try? ctx.runHostProcess(
               executable: hdc, arguments: ["-t", deviceId, "shell", "rm", "-f", remotePath],
-              timeoutSeconds: 10)
+              timeoutSeconds: 10, stopsWhenCancelled: false)
           }
           let cap = try ctx.runHostProcess(
             executable: hdc,
