@@ -391,6 +391,11 @@ private struct ClaudeUsageDTO: Decodable {
   let output_tokens: FlexibleInt?
   let cache_read_input_tokens: FlexibleInt?
   let cache_creation_input_tokens: FlexibleInt?
+  let cache_creation: ClaudeCacheCreationDTO?
+}
+
+private struct ClaudeCacheCreationDTO: Decodable {
+  let ephemeral_1h_input_tokens: FlexibleInt?
 }
 
 private struct ClaudeToolInputLiteDTO: Decodable {
@@ -405,6 +410,7 @@ private struct ClaudeBlockLiteDTO: Decodable {
   let thinking: String?
   let name: String?
   let input: ClaudeToolInputLiteDTO?
+  let tool_use_id: String?
   let is_error: Bool?
   let content: FlexibleErrorText?
 }
@@ -456,6 +462,8 @@ private struct CodexPayloadLiteDTO: Decodable {
   let model: String?
   let type: String?
   let name: String?
+  let call_id: String?
+  let output: FlexibleErrorText?
   let message: FlexibleErrorText?
   let reason: FlexibleErrorText?
   let info: CodexInfoDTO?
@@ -575,6 +583,8 @@ enum UITelemetry {
     let feedTitle: String?
     let feedDetail: String?
     var countsAsToolCall: Bool = true
+    var finishedAt: Date?
+    var failed: Bool = false
   }
 
   private struct ErrorSample: Sendable {
@@ -596,7 +606,8 @@ enum UITelemetry {
     var sessionCwd: String?
     var currentModel: String
     var seenMessageIds: Set<String>
-    var seenToolUseIds: Set<String> = []
+    /// Tool call id -> index in `tools`, to attach a result to its call.
+    var toolIndexByCallId: [String: Int] = [:]
     var usages: [UsageSample]
     var thinkings: [ThinkingSample]
     var tools: [ToolSample]
@@ -880,7 +891,7 @@ enum UITelemetry {
       if isAlive {
         status = "running"
         runningCount += 1
-      } else if (rec.exitCode ?? 0) != 0 || rec.errorMessage != nil {
+      } else if rec.failed {
         status = "error"
       } else {
         status = "exited"
@@ -918,23 +929,21 @@ enum UITelemetry {
       }
     }
 
-    for event in store.loadEvents(since: sinceDate, limit: 600) {
+    // Counted once the transcripts are read, which list most of the same calls.
+    var recordedMCPCalls: [TelemetryEvent] = []
+    for event in store.loadEvents(since: sinceDate) {
       if activeFilter != nil, let ws = event.workspacePath, !ws.isEmpty, !matchesWorkspace(ws) {
         continue
       }
       let wsName = event.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
       switch event.kind {
       case .mcp:
-        mcpCalls += 1
-        let h = localHour(for: event.timestamp)
-        hourlyMCPCalls[h] += 1
-        let key = event.toolName ?? event.method ?? event.title
-        var acc = mcpMap[key] ?? CounterAcc()
-        acc.count += 1
-        if !event.ok { acc.errorCount += 1 }
-        if acc.lastUsed == nil || event.timestamp > acc.lastUsed! { acc.lastUsed = event.timestamp }
-        acc.subtitle = event.durationMs.map { "\($0)ms · proxy" } ?? "proxy"
-        mcpMap[key] = acc
+        // Connections and protocol messages (`initialize`, `tools/list`) aren't tool calls.
+        if event.toolName != nil {
+          recordedMCPCalls.append(event)
+          continue
+        }
+        let key = event.method ?? event.title
         rawFeed.append(
           RawFeed(
             date: event.timestamp,
@@ -1067,6 +1076,8 @@ enum UITelemetry {
     var hourlyCost = Array(repeating: 0.0, count: 24)
     var hourlyRequests = Array(repeating: 0, count: 24)
 
+    var transcriptMCPCalls: [ToolSample] = []
+
     func mergeFileState(_ state: IncrementalTelemetryFileState, trackAssistantModels: Bool) {
       for u in state.usages {
         if let sinceDate, u.date < sinceDate { continue }
@@ -1116,12 +1127,13 @@ enum UITelemetry {
           hourlySkillCalls[localHour(for: t.date)] += 1
           var acc = skillMap[t.name] ?? CounterAcc()
           acc.count += 1
+          if t.failed { acc.errorCount += 1 }
           if acc.lastUsed == nil || t.date > acc.lastUsed! { acc.lastUsed = t.date }
           if let sub = t.subtitle { acc.subtitle = sub }
           skillMap[t.name] = acc
           if let fTitle = t.feedTitle {
             rawFeed.append(
-              RawFeed(date: t.date, kind: "skill", title: fTitle, detail: t.feedDetail, workspace: t.wsLabel, ok: true)
+              RawFeed(date: t.date, kind: "skill", title: fTitle, detail: t.feedDetail, workspace: t.wsLabel, ok: !t.failed)
             )
           }
 
@@ -1129,14 +1141,16 @@ enum UITelemetry {
           toolCalls += 1
           mcpCalls += 1
           hourlyMCPCalls[localHour(for: t.date)] += 1
+          transcriptMCPCalls.append(t)
           var acc = mcpMap[t.name] ?? CounterAcc()
           acc.count += 1
+          if t.failed { acc.errorCount += 1 }
           if acc.lastUsed == nil || t.date > acc.lastUsed! { acc.lastUsed = t.date }
           if let sub = t.subtitle { acc.subtitle = sub }
           mcpMap[t.name] = acc
           if let fTitle = t.feedTitle {
             rawFeed.append(
-              RawFeed(date: t.date, kind: "mcp", title: fTitle, detail: t.feedDetail, workspace: t.wsLabel, ok: true)
+              RawFeed(date: t.date, kind: "mcp", title: fTitle, detail: t.feedDetail, workspace: t.wsLabel, ok: !t.failed)
             )
           }
 
@@ -1144,6 +1158,7 @@ enum UITelemetry {
           toolCalls += 1
           var acc = toolMap[t.name] ?? CounterAcc()
           acc.count += 1
+          if t.failed { acc.errorCount += 1 }
           if acc.lastUsed == nil || t.date > acc.lastUsed! { acc.lastUsed = t.date }
           toolMap[t.name] = acc
         }
@@ -1179,6 +1194,48 @@ enum UITelemetry {
     for file in copilotFiles {
       let st = syncTranscriptTelemetry(file: file, kind: .copilot, decoder: decoder)
       mergeFileState(st, trackAssistantModels: false)
+    }
+
+    let transcriptMatches = matchMCPCalls(recordedMCPCalls, with: transcriptMCPCalls)
+    for (event, call) in zip(recordedMCPCalls, transcriptMatches) {
+      let key = call?.name ?? event.toolName ?? event.title
+      var acc = mcpMap[key] ?? CounterAcc()
+      if call == nil {
+        mcpCalls += 1
+        hourlyMCPCalls[localHour(for: event.timestamp)] += 1
+        acc.count += 1
+        if acc.lastUsed == nil || event.timestamp > acc.lastUsed! { acc.lastUsed = event.timestamp }
+        acc.subtitle = event.durationMs.map { "\($0)ms · proxy" } ?? "proxy"
+      }
+      // The transcript already reported this failure.
+      let isNewError = !event.ok && call?.failed != true
+      if isNewError { acc.errorCount += 1 }
+      mcpMap[key] = acc
+
+      let wsName = event.workspacePath.map { URL(fileURLWithPath: $0).lastPathComponent }
+      if call == nil {
+        rawFeed.append(
+          RawFeed(
+            date: event.timestamp,
+            kind: "mcp",
+            title: key,
+            detail: event.errorMessage ?? event.durationMs.map { "\($0)ms" } ?? event.detail,
+            workspace: wsName,
+            ok: event.ok
+          )
+        )
+      }
+      if isNewError {
+        rawErrors.append(
+          RawError(
+            date: event.timestamp,
+            source: "MCP",
+            workspace: wsName,
+            title: key,
+            detail: event.errorMessage ?? event.detail
+          )
+        )
+      }
     }
 
     let skills = skillMap.map { key, acc in
@@ -1355,6 +1412,55 @@ enum UITelemetry {
       )
     }
     return response
+  }
+
+  /// agentc records the MCP calls that pass through it, and agents list the same
+  /// calls in their transcripts. For each recorded call, returns the transcript
+  /// entry for it, or nil if there is none (an agent without a readable transcript).
+  private static func matchMCPCalls(
+    _ recorded: [TelemetryEvent], with transcript: [ToolSample]
+  ) -> [ToolSample?] {
+    // Recorded times are whole seconds, and the VM's clock can be slightly off.
+    let slack: TimeInterval = 5
+    // For a call without a result yet, or one that was interrupted.
+    let unfinishedLimit: TimeInterval = 600
+
+    var candidates: [String: [ToolSample]] = [:]
+    for call in transcript {
+      let tool = call.name.range(of: " · ").map { String(call.name[$0.upperBound...]) } ?? call.name
+      candidates[tool, default: []].append(call)
+    }
+
+    var result: [ToolSample?] = Array(repeating: nil, count: recorded.count)
+    for index in recorded.indices.sorted(by: { recorded[$0].timestamp < recorded[$1].timestamp }) {
+      let event = recorded[index]
+      guard let tool = event.toolName, let calls = candidates[tool] else { continue }
+      var best: (index: Int, distance: TimeInterval)?
+      for (i, call) in calls.enumerated() {
+        let end = call.finishedAt ?? call.date.addingTimeInterval(unfinishedLimit)
+        guard event.timestamp >= call.date.addingTimeInterval(-slack),
+          event.timestamp <= end.addingTimeInterval(slack),
+          mayBeSameWorkspace(hostPath: event.workspacePath, guestPath: call.cwd)
+        else { continue }
+        let distance = abs(event.timestamp.timeIntervalSince(call.finishedAt ?? call.date))
+        if best == nil || distance < best!.distance { best = (i, distance) }
+      }
+      if let best {
+        result[index] = calls[best.index]
+        candidates[tool]!.remove(at: best.index)
+      }
+    }
+    return result
+  }
+
+  /// False only when the guest folder clearly belongs to another project:
+  /// `~/code/app` is mounted as `/workspace/app-<hash>`.
+  private static func mayBeSameWorkspace(hostPath: String?, guestPath: String?) -> Bool {
+    guard let hostPath, let guestPath, guestPath.hasPrefix("/workspace/"),
+      let mount = guestPath.dropFirst("/workspace/".count).split(separator: "/").first
+    else { return true }
+    let name = URL(fileURLWithPath: hostPath).lastPathComponent
+    return mount == name || mount.hasPrefix(name + "-")
   }
 
   @inline(__always)
@@ -1610,7 +1716,8 @@ enum UITelemetry {
         let cRead = usage.cache_read_input_tokens?.value ?? 0
         let cWrite = usage.cache_creation_input_tokens?.value ?? 0
         let cost = estimateCost(
-          model: model, input: inp, output: out, cacheRead: cRead, cacheWrite: cWrite
+          model: model, input: inp, output: out, cacheRead: cRead, cacheWrite: cWrite,
+          cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens?.value ?? 0
         )
         state.usages.append(
           UsageSample(
@@ -1634,8 +1741,10 @@ enum UITelemetry {
       if blockType == "thinking", let text = block.thinking {
         turnThinkingChars += text.count
       } else if blockType == "tool_use", let name = block.name {
-        if let toolId = block.id, !toolId.isEmpty, !state.seenToolUseIds.insert(toolId).inserted {
-          continue
+        if let toolId = block.id, !toolId.isEmpty {
+          guard state.toolIndexByCallId[toolId] == nil else { continue }
+          // Every branch below appends exactly one sample.
+          state.toolIndexByCallId[toolId] = state.tools.count
         }
         if name == "Skill", let skillName = block.input?.skill, !skillName.isEmpty {
           state.tools.append(
@@ -1698,9 +1807,13 @@ enum UITelemetry {
             )
           )
         }
-      } else if blockType == "tool_result", block.is_error == true {
+      } else if blockType == "tool_result" {
+        let toolIndex = block.tool_use_id.flatMap { state.toolIndexByCallId[$0] }
+        if let toolIndex { state.tools[toolIndex].finishedAt = ts }
+        guard block.is_error == true else { continue }
         let errText = truncateSnippet(block.content?.text ?? "") ?? "Tool execution failed"
         if !isBenignMonitorNoise(errText) {
+          if let toolIndex { state.tools[toolIndex].failed = true }
           state.errors.append(
             ErrorSample(
               date: ts,
@@ -1783,7 +1896,17 @@ enum UITelemetry {
       }
     } else if topType == "response_item" {
       let itemType = payload.type ?? ""
-      if (itemType == "function_call" || itemType == "custom_tool_call"), let name = payload.name {
+      if itemType == "function_call_output" || itemType == "custom_tool_call_output" {
+        if let callId = payload.call_id, let toolIndex = state.toolIndexByCallId[callId] {
+          state.tools[toolIndex].finishedAt = ts
+          if let output = payload.output?.text, detectCodexFailure(output, decoder: decoder) != nil {
+            state.tools[toolIndex].failed = true
+          }
+        }
+      } else if (itemType == "function_call" || itemType == "custom_tool_call"), let name = payload.name {
+        if let callId = payload.call_id, !callId.isEmpty {
+          state.toolIndexByCallId[callId] = state.tools.count
+        }
         if name.hasPrefix("mcp__") {
           let formatted = formatMCPToolName(name)
           state.tools.append(
@@ -2198,8 +2321,19 @@ enum UITelemetry {
     return ("mcp", raw)
   }
 
+  /// Drops the warnings macOS prints when two frameworks contain the same class.
+  /// They come before a tool's real output and would fill the whole preview.
+  static func removingDuplicateClassWarnings(_ text: String) -> String {
+    guard text.contains("objc[") else { return text }
+    return text.replacingOccurrences(
+      of: #"objc\[\d+\]: Class \S+ is implemented in both [\s\S]*?must be removed or renamed\.\s*"#,
+      with: "",
+      options: .regularExpression
+    )
+  }
+
   private static func truncateSnippet(_ text: String) -> String? {
-    let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleaned = removingDuplicateClassWarnings(text).trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: "\n", with: " ")
     guard !cleaned.isEmpty else { return nil }
     if cleaned.count <= 180 { return cleaned }
@@ -2211,27 +2345,13 @@ enum UITelemetry {
     input: Int,
     output: Int,
     cacheRead: Int,
-    cacheWrite: Int
+    cacheWrite: Int,
+    cacheWrite1h: Int = 0
   ) -> Double {
-    let lower = model.lowercased()
-    let (inRate, outRate, cacheReadRate, cacheWriteRate): (Double, Double, Double, Double)
-    if lower.contains("opus") {
-      (inRate, outRate, cacheReadRate, cacheWriteRate) = (15.0, 75.0, 1.5, 18.75)
-    } else if lower.contains("haiku") {
-      (inRate, outRate, cacheReadRate, cacheWriteRate) = (0.8, 4.0, 0.08, 1.0)
-    } else if lower.contains("sonnet") || lower.contains("claude") {
-      (inRate, outRate, cacheReadRate, cacheWriteRate) = (3.0, 15.0, 0.3, 3.75)
-    } else if lower.contains("gpt-5") || lower.contains("o3") || lower.contains("codex") {
-      (inRate, outRate, cacheReadRate, cacheWriteRate) = (2.0, 8.0, 0.5, 2.0)
-    } else if lower.contains("gemini") {
-      (inRate, outRate, cacheReadRate, cacheWriteRate) = (1.25, 10.0, 0.31, 1.25)
-    } else {
-      (inRate, outRate, cacheReadRate, cacheWriteRate) = (2.5, 10.0, 0.25, 2.5)
-    }
-    return (Double(input) * inRate
-      + Double(output) * outRate
-      + Double(cacheRead) * cacheReadRate
-      + Double(cacheWrite) * cacheWriteRate) / 1_000_000.0
+    let oneHour = min(max(0, cacheWrite1h), cacheWrite)
+    return ModelPricing.rates(for: model, promptTokens: input + cacheRead + cacheWrite).cost(
+      input: input, output: output, cacheRead: cacheRead,
+      cacheWrite5m: cacheWrite - oneHour, cacheWrite1h: oneHour)
   }
 
   static func otelMarksURL(in telemetryDir: URL) -> URL {

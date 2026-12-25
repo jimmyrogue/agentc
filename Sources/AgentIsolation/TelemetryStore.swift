@@ -24,6 +24,17 @@ public struct TelemetrySessionRecord: Codable, Sendable, Equatable {
   public var endedAt: Date?
   public var exitCode: Int32?
   public var errorMessage: String?
+  /// True when agentc was asked to end the session (Stop, Restart, a closed
+  /// terminal). The VM is then killed, so its exit code says nothing about the
+  /// agent. Absent in records written by older versions.
+  public var stopRequested: Bool?
+
+  /// Whether the session ended on its own with an error. A requested stop is not
+  /// a failure; an exit code 137 nobody asked for still is.
+  public var failed: Bool {
+    guard stopRequested != true else { return false }
+    return (exitCode ?? 0) != 0 || errorMessage?.isEmpty == false
+  }
 
   public init(
     sessionId: String,
@@ -39,7 +50,8 @@ public struct TelemetrySessionRecord: Codable, Sendable, Equatable {
     startedAt: Date = Date(),
     endedAt: Date? = nil,
     exitCode: Int32? = nil,
-    errorMessage: String? = nil
+    errorMessage: String? = nil,
+    stopRequested: Bool? = nil
   ) {
     self.sessionId = sessionId
     self.pid = pid
@@ -55,6 +67,7 @@ public struct TelemetrySessionRecord: Codable, Sendable, Equatable {
     self.endedAt = endedAt
     self.exitCode = exitCode
     self.errorMessage = errorMessage
+    self.stopRequested = stopRequested
   }
 }
 
@@ -136,6 +149,16 @@ public final class TelemetryStore: Sendable {
   }
 
   private let lock = Mutex(())
+
+  /// Events already read from `events.jsonl`, so a poll only decodes new lines.
+  private struct EventCache {
+    var inode: UInt64
+    var offset: UInt64
+    /// The first bytes of the file, in case a new file reuses the inode.
+    var head: Data
+    var events: [TelemetryEvent]
+  }
+  private let eventCache = Mutex<EventCache?>(nil)
 
   public init(baseDirectory: URL) {
     self.baseDirectory = baseDirectory
@@ -304,7 +327,8 @@ public final class TelemetryStore: Sendable {
   public func recordSessionEnd(
     sessionId: String,
     exitCode: Int32,
-    errorMessage: String? = nil
+    errorMessage: String? = nil,
+    stopRequested: Bool = false
   ) {
     var updatedSession: TelemetrySessionRecord?
     lock.withLock { _ in
@@ -315,6 +339,7 @@ public final class TelemetryStore: Sendable {
       session.endedAt = Date()
       session.exitCode = exitCode
       session.errorMessage = errorMessage
+      session.stopRequested = stopRequested ? true : nil
       if let encoded = try? makeEncoder().encode(session) {
         try? encoded.write(to: file, options: .atomic)
       }
@@ -322,14 +347,14 @@ public final class TelemetryStore: Sendable {
     }
 
     if let session = updatedSession {
-      let ok = exitCode == 0 && errorMessage == nil
+      let ok = !session.failed
       recordEvent(
         TelemetryEvent(
           sessionId: session.sessionId,
           workspacePath: session.workspacePath,
           kind: ok ? .session : .error,
           title: ok
-            ? "Exited \(session.primaryAgent)"
+            ? "\(stopRequested ? "Stopped" : "Exited") \(session.primaryAgent)"
             : "Session failed (\(exitCode))",
           detail: errorMessage ?? session.workspaceName,
           ok: ok,
@@ -402,27 +427,62 @@ public final class TelemetryStore: Sendable {
     }
   }
 
-  public func loadEvents(since: Date? = nil, limit: Int = 500) -> [TelemetryEvent] {
+  /// Every stored event since `since`, newest first. The file's size limit is
+  /// what bounds the result: a count limit would let frequent DNS and network
+  /// events push everything else out of the requested period.
+  public func loadEvents(since: Date? = nil) -> [TelemetryEvent] {
     lock.withLock { _ in
-      guard let data = try? Data(contentsOf: eventsFileURL), !data.isEmpty else { return [] }
-      let text = String(decoding: data, as: UTF8.self)
-
-      let decoder = makeDecoder()
-      var events: [TelemetryEvent] = []
-      for line in text.split(separator: "\n", omittingEmptySubsequences: true).reversed() {
-        guard let lineData = line.data(using: .utf8),
-          let event = try? decoder.decode(TelemetryEvent.self, from: lineData)
-        else { continue }
-        if let since, event.timestamp < since {
-          break
-        }
-        events.append(event)
-        if events.count >= limit {
-          break
-        }
+      let events = eventCache.withLock { cache in
+        refreshEventCache(&cache)
+        return cache?.events ?? []
       }
-      return events
+      guard let since else { return events.reversed() }
+      return events.reversed().filter { $0.timestamp >= since }
     }
+  }
+
+  private func refreshEventCache(_ cache: inout EventCache?) {
+    guard let handle = try? FileHandle(forReadingFrom: eventsFileURL) else {
+      cache = nil
+      return
+    }
+    defer { try? handle.close() }
+
+    var info = stat()
+    guard fstat(handle.fileDescriptor, &info) == 0 else {
+      cache = nil
+      return
+    }
+    let inode = UInt64(info.st_ino)
+    let head = (try? handle.read(upToCount: 256)) ?? Data()
+
+    var current: EventCache
+    if let cache, cache.inode == inode, UInt64(info.st_size) >= cache.offset,
+      head.starts(with: cache.head)
+    {
+      current = cache
+    } else {
+      current = EventCache(inode: inode, offset: 0, head: Data(), events: [])
+    }
+    current.head = head
+
+    guard (try? handle.seek(toOffset: current.offset)) != nil,
+      let data = try? handle.readToEnd(),
+      // Another process may be halfway through a line; leave that for next time.
+      let lastNewline = data.lastIndex(of: 0x0A)
+    else {
+      cache = current
+      return
+    }
+    let complete = data[...lastNewline]
+    let decoder = makeDecoder()
+    for line in complete.split(separator: 0x0A) {
+      if let event = try? decoder.decode(TelemetryEvent.self, from: Data(line)) {
+        current.events.append(event)
+      }
+    }
+    current.offset += UInt64(complete.count)
+    cache = current
   }
 
   public func clearedAt() -> Date? {

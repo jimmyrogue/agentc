@@ -97,7 +97,7 @@ enum VMRuntimeSnapshotBuilder {
       let status: VMInstanceStatus
       if isAlive {
         status = .running
-      } else if (rec.exitCode ?? 0) != 0 || (rec.errorMessage?.isEmpty == false) {
+      } else if rec.failed {
         status = .error
       } else {
         status = .exited

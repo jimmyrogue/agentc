@@ -2,6 +2,7 @@ import AgentIsolation
 import ArgumentParser
 import Dispatch
 import HostBridge
+import Synchronization
 
 #if canImport(Darwin)
   import Darwin
@@ -566,6 +567,10 @@ enum SessionRunner {
     let effectiveHostMCPPort = context?.hostMCPPort ?? mcpProxy?.port
 
     let resolvedSocks5Proxy = socks5Proxy
+    let stopSignalReceived = Mutex(false)
+    // Stopping a session kills everything in the VM, so it always "fails" with 137.
+    // Remember that we were asked to, and don't report it as the agent's failure.
+    func stopRequested() -> Bool { stopSignalReceived.withLock { $0 } || Task.isCancelled }
     do {
       let exitCode: Int32
       if context == nil {
@@ -587,7 +592,10 @@ enum SessionRunner {
         let previous = numbers.map { signal($0, SIG_IGN) }
         let sources = numbers.map { number in
           let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-          source.setEventHandler { task.cancel() }
+          source.setEventHandler {
+            stopSignalReceived.withLock { $0 = true }
+            task.cancel()
+          }
           source.resume()
           return source
         }
@@ -608,13 +616,15 @@ enum SessionRunner {
           hostMCPPort: effectiveHostMCPPort, guestMCPPort: effectiveGuestMCPPort,
           hostOTelPort: effectiveHostOTelPort)
       }
-      TelemetryStore.shared.recordSessionEnd(sessionId: sessionId, exitCode: exitCode)
+      TelemetryStore.shared.recordSessionEnd(
+        sessionId: sessionId, exitCode: exitCode, stopRequested: stopRequested())
       return exitCode
     } catch {
       TelemetryStore.shared.recordSessionEnd(
         sessionId: sessionId,
         exitCode: 1,
-        errorMessage: error.localizedDescription
+        errorMessage: stopRequested() ? nil : error.localizedDescription,
+        stopRequested: stopRequested()
       )
       throw error
     }

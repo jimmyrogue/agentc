@@ -914,7 +914,7 @@ extension UITelemetry {
     let output: String?
   }
 
-  private static func detectCodexFailure(_ output: String, decoder: JSONDecoder) -> String? {
+  static func detectCodexFailure(_ output: String, decoder: JSONDecoder) -> String? {
     if let range = output.range(of: "Process exited with code ") {
       let rest = output[range.upperBound...]
       let digits = rest.prefix { $0.isNumber || $0 == "-" }
@@ -1270,12 +1270,12 @@ extension UITelemetry {
     guard let value else { return nil }
     switch value {
     case .string(let s):
-      let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmed = removingDuplicateClassWarnings(s).trimmingCharacters(in: .whitespacesAndNewlines)
       return trimmed.isEmpty ? nil : singleLinePreview(trimmed, maxChars: maxActionErrorChars)
     case .array(let arr):
       for item in arr {
         if let text = item.objectValue?["text"]?.stringValue {
-          let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+          let trimmed = removingDuplicateClassWarnings(text).trimmingCharacters(in: .whitespacesAndNewlines)
           if !trimmed.isEmpty {
             return singleLinePreview(trimmed, maxChars: maxActionErrorChars)
           }
