@@ -1677,6 +1677,9 @@
         if fence != .proxyOnly {
           parts.append("--local-network \(fence.rawValue)")
         }
+        if let privacy = currentAgent.localPrivacy, privacy != .standard {
+          parts.append("--local-privacy \(privacy.rawValue)")
+        }
       }
       let prof = currentAgent.profile?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
       if !prof.isEmpty && prof != "default" {
@@ -1699,84 +1702,59 @@
 
     var body: some View {
       let execMode = currentAgent.executionMode ?? .vm
+      let preset = NativeExecutionPreset.from(agent: currentAgent)
       let fenceMode = currentAgent.localNetworkFence ?? .proxyOnly
 
       VStack(alignment: .leading, spacing: NativeMetrics.sectionSpacing) {
         NativeSection {
           NativeSettingRow(
             model.L("运行模式", "Execution mode"),
-            subtitle: execMode == .local
-              ? model.L("原生磁盘/Xcode 速度 + Seatbelt 围栏", "Native disk & Xcode speed + Seatbelt fence")
-              : model.L("完整 Linux 容器隔离", "Full Linux container isolation")
+            subtitle: preset.subtitle(L: model.L)
           ) {
             NativeSegmentedControl(
               selection: Binding(
-                get: { execMode },
-                set: { newMode in
+                get: { preset },
+                set: { newPreset in
                   var s = currentSettings
                   var a = s.agent ?? ProjectSettings.AgentSettings()
-                  a.executionMode = newMode == .vm ? nil : newMode
-                  if newMode == .vm { a.localNetworkFence = nil }
+                  newPreset.apply(to: &a)
                   s.agent = a
                   model.saveProjectSettings(s)
                 }
               ),
               options: [
-                .init(value: ExecutionMode.local, title: model.L("本地极速", "Local Fast")),
-                .init(value: ExecutionMode.vm, title: model.L("隔离 VM", "Isolated VM")),
+                .init(value: NativeExecutionPreset.localSafe, title: model.L("本地安全", "Local Safe")),
+                .init(value: NativeExecutionPreset.localParanoid, title: model.L("本地极严", "Local Max")),
+                .init(value: NativeExecutionPreset.linuxVM, title: model.L("隔离 VM", "Linux VM")),
               ]
             )
           }
 
-          if execMode == .local {
+          if preset == .localSafe {
             NativeDivider()
 
             NativeSettingRow(
-              model.L("网络围栏", "Network fence"),
-              subtitle: model.L("拦截子进程直连外网，防宿主 IP 泄漏", "Blocks direct outbound IPs to prevent host IP leaks")
+              model.L("放行本机服务 (localhost)", "Allow localhost dev servers"),
+              subtitle: model.L(
+                "默认仅放行代理端口；开启后允许访问本地调试端口（如 localhost:3000）",
+                "Default locks to the proxy port only; enable to reach local dev servers (e.g. localhost:3000)"
+              )
             ) {
-              NativeSegmentedControl(
-                selection: Binding(
-                  get: { fenceMode },
-                  set: { newFence in
+              Toggle(
+                "",
+                isOn: Binding(
+                  get: { fenceMode == .strict },
+                  set: { allowLocalhost in
                     var s = currentSettings
                     var a = s.agent ?? ProjectSettings.AgentSettings()
-                    a.localNetworkFence = newFence == .proxyOnly ? nil : newFence
+                    a.localNetworkFence = allowLocalhost ? .strict : nil
                     s.agent = a
                     model.saveProjectSettings(s)
                   }
-                ),
-                options: [
-                  .init(value: LocalNetworkFenceMode.strict, title: model.L("标准", "Standard")),
-                  .init(value: LocalNetworkFenceMode.proxyOnly, title: model.L("极致", "Max")),
-                  .init(value: LocalNetworkFenceMode.off, title: model.L("无围栏", "Off")),
-                ]
+                )
               )
-            }
-
-            NativeDivider()
-
-            NativeSettingRow(
-              model.L("隐私加固", "Privacy hardening"),
-              subtitle: model.L("拦截硬件 UUID / 敏感目录 / 宿主机 Keychain 与 IPC 逃逸", "Blocks hardware UUID, ~/.ssh, host Keychain, and LaunchServices escapes")
-            ) {
-              NativeSegmentedControl(
-                selection: Binding(
-                  get: { currentAgent.localPrivacy ?? .standard },
-                  set: { newPrivacy in
-                    var s = currentSettings
-                    var a = s.agent ?? ProjectSettings.AgentSettings()
-                    a.localPrivacy = newPrivacy == .standard ? nil : newPrivacy
-                    s.agent = a
-                    model.saveProjectSettings(s)
-                  }
-                ),
-                options: [
-                  .init(value: LocalPrivacyMode.standard, title: model.L("标准", "Standard")),
-                  .init(value: LocalPrivacyMode.hardened, title: model.L("加固", "Hardened")),
-                  .init(value: LocalPrivacyMode.paranoid, title: model.L("偏执", "Paranoid")),
-                ]
-              )
+              .labelsHidden()
+              .nativeSwitchStyle()
             }
           }
 

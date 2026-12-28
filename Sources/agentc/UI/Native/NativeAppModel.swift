@@ -48,6 +48,76 @@
     var id: String { rawValue }
   }
 
+  /// Streamlined 3-choice execution preset used across Home, Inspector, and Project Settings
+  /// (replacing separate ExecutionMode × NetworkFence × PrivacyHardening matrices).
+  enum NativeExecutionPreset: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case localSafe
+    case localParanoid
+    case linuxVM
+    var id: String { rawValue }
+
+    static func from(agent: ProjectSettings.AgentSettings?) -> NativeExecutionPreset {
+      guard agent?.executionMode == .local else { return .linuxVM }
+      if agent?.localPrivacy == .paranoid { return .localParanoid }
+      return .localSafe
+    }
+
+    func apply(to agent: inout ProjectSettings.AgentSettings) {
+      switch self {
+      case .localSafe:
+        agent.executionMode = .local
+        if agent.localNetworkFence == .off {
+          agent.localNetworkFence = nil
+        }
+        agent.localPrivacy = .hardened
+      case .localParanoid:
+        agent.executionMode = .local
+        agent.localNetworkFence = nil
+        agent.localPrivacy = .paranoid
+      case .linuxVM:
+        agent.executionMode = nil
+        agent.localNetworkFence = nil
+        agent.localPrivacy = nil
+      }
+    }
+
+    func shortTitle(L: (String, String) -> String) -> String {
+      switch self {
+      case .localSafe: return L("本地安全", "Local Safe")
+      case .localParanoid: return L("本地极严", "Local Max")
+      case .linuxVM: return L("隔离 VM", "Linux VM")
+      }
+    }
+
+    func subtitle(L: (String, String) -> String) -> String {
+      switch self {
+      case .localSafe:
+        return L(
+          "原生磁盘与 Xcode 速度 · 锁代理防 DNS / 硬件 UUID / DeviceCheck 泄露",
+          "Native speed · proxy-only fence blocking DNS, hardware UUID, and DeviceCheck"
+        )
+      case .localParanoid:
+        return L(
+          "仅允许写工作区与当前 Profile，封死剪贴板与跨进程读取",
+          "Workspace-only writes with clipboard and cross-process isolation"
+        )
+      case .linuxVM:
+        return L(
+          "独立 Linux 虚机 + L2 透明代理，文件系统与硬件全隔离",
+          "Isolated Linux container with transparent L2 SOCKS5 networking"
+        )
+      }
+    }
+
+    func switchedToast(L: (String, String) -> String) -> String {
+      switch self {
+      case .localSafe: return L("已切换为本地安全模式", "Switched to Local Safe mode")
+      case .localParanoid: return L("已切换为本地极严模式", "Switched to Local Max mode")
+      case .linuxVM: return L("已切换为隔离 VM 模式", "Switched to Linux VM mode")
+      }
+    }
+  }
+
   enum NativeRoutingTab: String, CaseIterable, Identifiable, Hashable {
     case live
     case topology
@@ -316,6 +386,15 @@
     var vmSnapshot: VMRuntimeSnapshot?
     var stoppingSessionIDs: Set<String> = []
     var restartingSessionIDs: Set<String> = []
+    var macOSVMGolden: MacOSVMGoldenInfo?
+    var macOSVMProfiles: [MacOSVMProfileConfig] = []
+    var macOSVMActivePIDs: [String: Int32] = [:]
+    var macOSVMECIDPrefixes: [String: String] = [:]
+    var isSettingUpMacOSVM = false
+    var macOSVMSetupStatus: String?
+    var busyMacOSVMProfiles: Set<String> = []
+    var isolationReport: IsolationVerificationReport?
+    var isVerifyingIsolation = false
     var cliStatus: CLIInstallStatus?
     var launchAtLogin: LaunchAtLoginStatus?
     var detectedProxySources: [DetectedProxySource] = []
@@ -1747,6 +1826,233 @@
       } catch {
         if !silentIfRunning {
           showToast(error.localizedDescription, isError: true)
+        }
+      }
+    }
+
+    // MARK: - Tier 1–4 GUI Entrypoints (macOS Micro-VM, Isolated Desktop & Privacy Verifier)
+
+    var isClaudeDesktopInstalled: Bool {
+      FileManager.default.isExecutableFile(atPath: LocalDesktopRunner.defaultAppPath)
+    }
+
+    func refreshMacOSVMs() {
+      Task.detached(priority: .utility) { [weak self] in
+        let store = MacOSVMStore()
+        let golden = store.inspectGoldenImage()
+        let profiles = (try? store.listProfileVMs()) ?? []
+        let active = Dictionary(
+          uniqueKeysWithValues: store.activeRunningProfiles().map { ($0.profile, $0.pid) }
+        )
+        var ecids: [String: String] = [:]
+        for p in profiles {
+          ecids[p.profileName] = store.machineIdentifierPrefix(for: p.profileName)
+        }
+        await MainActor.run { [weak self] in
+          guard let self else { return }
+          self.macOSVMGolden = golden
+          self.macOSVMProfiles = profiles
+          self.macOSVMActivePIDs = active
+          self.macOSVMECIDPrefixes = ecids
+        }
+      }
+    }
+
+    func setupMacOSVMGoldenImage() {
+      guard !isSettingUpMacOSVM else { return }
+      #if os(macOS) && arch(arm64) && canImport(Virtualization)
+        isSettingUpMacOSVM = true
+        macOSVMSetupStatus = L("正在获取官方 macOS 恢复镜像…", "Fetching official macOS restore image…")
+        Task { [weak self] in
+          guard let self else { return }
+          defer {
+            self.isSettingUpMacOSVM = false
+            self.refreshMacOSVMs()
+          }
+          do {
+            let store = MacOSVMStore()
+            let meta = try await MacOSVMRuntime.installGoldenImage(
+              store: store,
+              diskSizeGiB: 64
+            ) { [weak self] fraction, message in
+              Task { @MainActor [weak self] in
+                if fraction > 0 {
+                  self?.macOSVMSetupStatus = "\(message) (\(Int((fraction * 100).rounded()))%)"
+                } else {
+                  self?.macOSVMSetupStatus = message
+                }
+              }
+            }
+            self.macOSVMSetupStatus = nil
+            self.showToast(
+              self.L(
+                "macOS \(meta.macOSVersion) 母盘已就绪",
+                "macOS \(meta.macOSVersion) golden image ready"
+              )
+            )
+          } catch {
+            self.macOSVMSetupStatus = nil
+            self.showToast(error.localizedDescription, isError: true)
+          }
+        }
+      #else
+        showToast(
+          L("原生 macOS 微虚机仅支持 Apple Silicon Mac", "Native macOS VMs require Apple Silicon"),
+          isError: true
+        )
+      #endif
+    }
+
+    func cloneMacOSVM(profileName: String) {
+      guard !busyMacOSVMProfiles.contains(profileName) else { return }
+      busyMacOSVMProfiles.insert(profileName)
+      Task.detached(priority: .userInitiated) { [weak self] in
+        let store = MacOSVMStore()
+        do {
+          let cfg = try store.createProfileVM(name: profileName)
+          let ecid = store.machineIdentifierPrefix(for: cfg.profileName)
+          await MainActor.run { [weak self] in
+            guard let self else { return }
+            self.busyMacOSVMProfiles.remove(profileName)
+            self.refreshMacOSVMs()
+            self.showToast(
+              self.L(
+                "已为 \(profileName) 克隆独立 Mac（ECID \(ecid)）",
+                "Cloned macOS VM for \(profileName) (ECID \(ecid))"
+              )
+            )
+          }
+        } catch {
+          await MainActor.run { [weak self] in
+            guard let self else { return }
+            self.busyMacOSVMProfiles.remove(profileName)
+            self.showToast(error.localizedDescription, isError: true)
+          }
+        }
+      }
+    }
+
+    func startMacOSVM(profileName: String) {
+      guard let exe = ExecutableLocation.url?.path else {
+        showToast(L("未找到 agentc 可执行文件", "Could not locate agentc executable"), isError: true)
+        return
+      }
+      var args = ["macos-vm", "start", profileName]
+      if let ws = workspaces?.workspaces.first?.path {
+        args += ["--workspace", ws]
+      }
+      do {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: exe)
+        proc.arguments = args
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        showToast(L("正在启动 \(profileName) 虚拟 Mac…", "Starting macOS VM for \(profileName)…"))
+        Task { [weak self] in
+          try? await Task.sleep(for: .seconds(1))
+          self?.refreshMacOSVMs()
+        }
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func suspendMacOSVM(profileName: String) {
+      let store = MacOSVMStore()
+      guard let pid = store.runningPID(for: profileName) else {
+        refreshMacOSVMs()
+        return
+      }
+      if Darwin.kill(pid, SIGUSR1) == 0 {
+        showToast(L("正在挂起并保存 \(profileName) 内存快照…", "Suspending and saving snapshot for \(profileName)…"))
+        Task { [weak self] in
+          try? await Task.sleep(for: .seconds(2))
+          self?.refreshMacOSVMs()
+        }
+      } else {
+        showToast(L("挂起信号发送失败", "Failed to send suspend signal"), isError: true)
+      }
+    }
+
+    func deleteMacOSVM(profileName: String) {
+      guard !busyMacOSVMProfiles.contains(profileName) else { return }
+      busyMacOSVMProfiles.insert(profileName)
+      Task.detached(priority: .userInitiated) { [weak self] in
+        let store = MacOSVMStore()
+        do {
+          try store.deleteProfileVM(name: profileName)
+          await MainActor.run { [weak self] in
+            guard let self else { return }
+            self.busyMacOSVMProfiles.remove(profileName)
+            self.refreshMacOSVMs()
+            self.showToast(self.L("已删除 \(profileName) 虚拟 Mac", "Deleted macOS VM '\(profileName)'"))
+          }
+        } catch {
+          await MainActor.run { [weak self] in
+            guard let self else { return }
+            self.busyMacOSVMProfiles.remove(profileName)
+            self.showToast(error.localizedDescription, isError: true)
+          }
+        }
+      }
+    }
+
+    func launchIsolatedDesktop(profileName: String) {
+      guard isClaudeDesktopInstalled else {
+        showToast(
+          L("未检测到 /Applications/Claude.app，请先安装 Claude Desktop", "/Applications/Claude.app not found"),
+          isError: true
+        )
+        return
+      }
+      guard let exe = ExecutableLocation.url?.path else {
+        showToast(L("未找到 agentc 可执行文件", "Could not locate agentc executable"), isError: true)
+        return
+      }
+      do {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: exe)
+        proc.arguments = ["desktop", "-p", profileName, "--local-privacy", "hardened"]
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        showToast(
+          L(
+            "已用 \(profileName) 账号在安全围栏内启动 Claude Desktop",
+            "Launched isolated Claude Desktop for '\(profileName)'"
+          )
+        )
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func runIsolationVerification(privacy: LocalPrivacyMode = .paranoid) {
+      guard !isVerifyingIsolation else { return }
+      isVerifyingIsolation = true
+      Task { [weak self] in
+        guard let self else { return }
+        defer { self.isVerifyingIsolation = false }
+        do {
+          let report = try await IsolationVerifier.run(privacy: privacy)
+          self.isolationReport = report
+          self.showToast(
+            report.allPassed
+              ? self.L(
+                "隐私自检通过：\(report.passedCount)/\(report.totalCount) 项内核与代理探针全部拦截",
+                "Isolation verified: \(report.passedCount)/\(report.totalCount) probes passed"
+              )
+              : self.L(
+                "隐私自检发现异常：\(report.passedCount)/\(report.totalCount) 通过",
+                "Isolation check: \(report.passedCount)/\(report.totalCount) passed"
+              ),
+            isError: !report.allPassed
+          )
+        } catch {
+          self.showToast(error.localizedDescription, isError: true)
         }
       }
     }

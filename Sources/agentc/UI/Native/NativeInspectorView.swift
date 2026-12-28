@@ -181,7 +181,7 @@
       let profileName = resolvedProfileName(for: ws, proj: proj)
       let fullImage = resolvedImageName(for: ws, proj: proj)
       let execMode = proj?.settings.agent?.executionMode ?? .vm
-      let fenceMode = proj?.settings.agent?.localNetworkFence ?? .proxyOnly
+      let preset = NativeExecutionPreset.from(agent: proj?.settings.agent)
       let flowCount = workspaceFlowCount(for: ws)
 
       return NativeSection {
@@ -194,67 +194,31 @@
             entries: {
               [
                 .item(
-                  model.L("本地极速", "Local Fast"),
-                  checked: execMode == .local,
+                  model.L("本地安全 · 原生满速 + 隐私加固", "Local Safe · Native + Hardened"),
+                  checked: preset == .localSafe,
                   systemImage: "checkmark.shield"
                 ) {
-                  saveExecutionMode(.local, workspacePath: ws.path)
+                  saveExecutionPreset(.localSafe, workspacePath: ws.path)
                 },
                 .item(
-                  model.L("隔离 VM", "Isolated VM"),
-                  checked: execMode == .vm,
+                  model.L("本地极严 · 仅写工作区 + 封剪贴板", "Local Max · Workspace-Only Writes"),
+                  checked: preset == .localParanoid,
+                  systemImage: "hand.raised"
+                ) {
+                  saveExecutionPreset(.localParanoid, workspacePath: ws.path)
+                },
+                .divider,
+                .item(
+                  model.L("隔离 VM · 独立 Linux 虚机", "Linux VM · Full Container Isolation"),
+                  checked: preset == .linuxVM,
                   systemImage: "externaldrive"
                 ) {
-                  saveExecutionMode(.vm, workspacePath: ws.path)
+                  saveExecutionPreset(.linuxVM, workspacePath: ws.path)
                 },
               ]
             }
           ) {
-            NativeSelectorLabel(
-              execMode == .local
-                ? model.L("本地极速", "Local Fast")
-                : model.L("隔离 VM", "Isolated VM")
-            )
-          }
-        }
-
-        if execMode == .local {
-          NativeDivider()
-
-          dialogKVRow(model.L("网络围栏", "Network Fence")) {
-            NativeMenuButton(
-              compact: true,
-              borderlessAtRest: true,
-              bleed: .trailing,
-              dialogTitle: model.L("网络围栏", "Network Fence"),
-              entries: {
-                [
-                  .item(
-                    model.L("标准围栏 · 放本机", "Standard · Localhost OK"),
-                    checked: fenceMode == .strict,
-                    systemImage: "checkmark.shield"
-                  ) {
-                    saveLocalNetworkFence(.strict, workspacePath: ws.path)
-                  },
-                  .item(
-                    model.L("极致围栏 · 仅代理", "Max · Proxy Port Only"),
-                    checked: fenceMode == .proxyOnly,
-                    systemImage: "hand.raised"
-                  ) {
-                    saveLocalNetworkFence(.proxyOnly, workspacePath: ws.path)
-                  },
-                  .item(
-                    model.L("无围栏 · 放局域网", "No Fence · Allow LAN"),
-                    checked: fenceMode == .off,
-                    systemImage: "globe"
-                  ) {
-                    saveLocalNetworkFence(.off, workspacePath: ws.path)
-                  },
-                ]
-              }
-            ) {
-              NativeSelectorLabel(localFenceLabel(fenceMode))
-            }
+            NativeSelectorLabel(preset.shortTitle(L: model.L))
           }
         }
 
@@ -657,34 +621,16 @@
       model.saveProjectSettings(settings, workspacePath: workspacePath)
     }
 
-    private func saveExecutionMode(_ mode: ExecutionMode, workspacePath: String) {
+    private func saveExecutionPreset(_ preset: NativeExecutionPreset, workspacePath: String) {
       var settings = model.loadProject(for: workspacePath)?.settings ?? ProjectSettings()
       var agent = settings.agent ?? ProjectSettings.AgentSettings()
-      agent.executionMode = (mode == .vm) ? nil : mode
+      preset.apply(to: &agent)
       settings.agent = agent
       model.saveProjectSettings(
         settings,
         workspacePath: workspacePath,
-        toastMessage: mode == .local
-          ? model.L("已切到本地极速模式", "Switched to Local Fast mode")
-          : model.L("已切到完整 VM 模式", "Switched to Linux VM mode")
+        toastMessage: preset.switchedToast(L: model.L)
       )
-    }
-
-    private func saveLocalNetworkFence(_ mode: LocalNetworkFenceMode, workspacePath: String) {
-      var settings = model.loadProject(for: workspacePath)?.settings ?? ProjectSettings()
-      var agent = settings.agent ?? ProjectSettings.AgentSettings()
-      agent.localNetworkFence = (mode == .proxyOnly) ? nil : mode
-      settings.agent = agent
-      model.saveProjectSettings(settings, workspacePath: workspacePath)
-    }
-
-    private func localFenceLabel(_ mode: LocalNetworkFenceMode) -> String {
-      switch mode {
-      case .strict: return model.L("标准", "Standard")
-      case .proxyOnly: return model.L("极致", "Max")
-      case .off: return model.L("无围栏", "Off")
-      }
     }
 
     private func removeMount(_ mount: String, workspacePath: String) {

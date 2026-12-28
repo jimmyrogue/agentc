@@ -1722,6 +1722,10 @@ final class UIService: Sendable {
         execArgs += ["--local-network", fence.rawValue]
         execCmd += " --local-network \(Self.shellQuoteIfNeeded(fence.rawValue))"
       }
+      if let privacy = projectSettings?.agent?.localPrivacy, privacy != .standard {
+        execArgs += ["--local-privacy", privacy.rawValue]
+        execCmd += " --local-privacy \(Self.shellQuoteIfNeeded(privacy.rawValue))"
+      }
     } else if !(projectSettings?.agent?.hostBinaries ?? []).isEmpty {
       execArgs.append("--allow-host-binaries")
       execCmd += " --allow-host-binaries"
@@ -3802,6 +3806,10 @@ final class UIService: Sendable {
         if let fence = agent.localNetworkFence {
           parts.append("--local-network")
           parts.append(fence.rawValue)
+        }
+        if let privacy = agent.localPrivacy, privacy != .standard {
+          parts.append("--local-privacy")
+          parts.append(privacy.rawValue)
         }
       }
       if let configs = agent.configurations, !configs.isEmpty, configs != ["claude"] {

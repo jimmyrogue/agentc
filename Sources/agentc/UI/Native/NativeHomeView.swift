@@ -440,6 +440,10 @@
       return "default"
     }
 
+    private var executionPreset: NativeExecutionPreset {
+      NativeExecutionPreset.from(agent: model.projectCache[workspace.path]?.settings.agent)
+    }
+
     private var executionMode: ExecutionMode {
       model.projectCache[workspace.path]?.settings.agent?.executionMode ?? .vm
     }
@@ -586,25 +590,26 @@
     }
 
     private var modeColumn: some View {
-      let isLocal = executionMode == .local
+      let preset = executionPreset
       let modeColor: Color = {
-        guard isLocal else { return NativePalette.info }
-        return localFenceMode == .off ? NativePalette.warning : NativePalette.accent
+        switch preset {
+        case .linuxVM: return NativePalette.info
+        case .localSafe: return localFenceMode == .off ? NativePalette.warning : NativePalette.accent
+        case .localParanoid: return NativePalette.accent
+        }
       }()
       let modeIcon: PhosphorSymbol = {
-        guard isLocal else { return .hardDrives }
-        switch localFenceMode {
-        case .strict: return .shieldCheck
-        case .proxyOnly: return .handPalm
-        case .off: return .globe
+        switch preset {
+        case .localSafe: return .shieldCheck
+        case .localParanoid: return .handPalm
+        case .linuxVM: return .hardDrives
         }
       }()
       let shortTitle: String = {
-        guard isLocal else { return model.L("隔离 VM", "VM") }
-        switch localFenceMode {
-        case .strict: return model.L("本地 · 标准", "Local · Std")
-        case .proxyOnly: return model.L("本地 · 极致", "Local · Max")
-        case .off: return model.L("本地 · 无围栏", "Local · Open")
+        switch preset {
+        case .localSafe: return model.L("本地安全", "Local Safe")
+        case .localParanoid: return model.L("本地极严", "Local Max")
+        case .linuxVM: return model.L("隔离 VM", "Linux VM")
         }
       }()
 
@@ -624,67 +629,47 @@
             .lineLimit(1)
         }
       }
-      .help(
-        isLocal
-          ? model.L("本地极速：原生速度 + 网络围栏", "Local Fast: native speed + network fence")
-          : model.L("隔离 Linux VM：文件与网络全隔离", "Isolated Linux VM: full filesystem & network isolation")
-      )
+      .help(preset.subtitle(L: model.L))
     }
 
     @MainActor
     private func buildModeMenuEntries() -> [NativeMenuEntry] {
-      let isLocal = executionMode == .local
+      let current = executionPreset
       return [
-        .header(model.L("本地极速", "Local Fast")),
         .item(
-          model.L("标准围栏 · 放本机", "Standard · Localhost OK"),
-          checked: isLocal && localFenceMode == .strict,
+          model.L("本地安全 · 原生满速 + 隐私加固", "Local Safe · Native + Hardened"),
+          checked: current == .localSafe,
           systemImage: "checkmark.shield"
         ) {
-          saveMode(.local, fence: .strict)
+          savePreset(.localSafe)
         },
         .item(
-          model.L("极致围栏 · 仅代理", "Max · Proxy Port Only"),
-          checked: isLocal && localFenceMode == .proxyOnly,
+          model.L("本地极严 · 仅写工作区 + 封剪贴板", "Local Max · Workspace-Only Writes"),
+          checked: current == .localParanoid,
           systemImage: "hand.raised"
         ) {
-          saveMode(.local, fence: .proxyOnly)
-        },
-        .item(
-          model.L("无围栏 · 放局域网", "No Fence · Allow LAN"),
-          checked: isLocal && localFenceMode == .off,
-          systemImage: "globe"
-        ) {
-          saveMode(.local, fence: .off)
+          savePreset(.localParanoid)
         },
         .divider,
-        .header(model.L("虚拟机隔离", "VM Isolation")),
         .item(
-          model.L("隔离 VM", "Isolated VM"),
-          checked: !isLocal,
+          model.L("隔离 VM · 独立 Linux 虚机", "Linux VM · Full Container Isolation"),
+          checked: current == .linuxVM,
           systemImage: "externaldrive"
         ) {
-          saveMode(.vm, fence: nil)
+          savePreset(.linuxVM)
         },
       ]
     }
 
-    private func saveMode(_ mode: ExecutionMode, fence: LocalNetworkFenceMode?) {
+    private func savePreset(_ preset: NativeExecutionPreset) {
       var settings = model.loadProject(for: workspace.path)?.settings ?? ProjectSettings()
       var agent = settings.agent ?? ProjectSettings.AgentSettings()
-      agent.executionMode = mode == .vm ? nil : mode
-      if let fence {
-        agent.localNetworkFence = fence == .proxyOnly ? nil : fence
-      } else if mode == .vm {
-        agent.localNetworkFence = nil
-      }
+      preset.apply(to: &agent)
       settings.agent = agent
       model.saveProjectSettings(
         settings,
         workspacePath: workspace.path,
-        toastMessage: mode == .local
-          ? model.L("已切换为本地极速模式", "Switched to Local Fast mode")
-          : model.L("已切换为隔离 VM 模式", "Switched to Isolated VM mode")
+        toastMessage: preset.switchedToast(L: model.L)
       )
     }
 
