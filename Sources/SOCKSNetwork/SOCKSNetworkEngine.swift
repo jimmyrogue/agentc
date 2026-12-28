@@ -335,6 +335,19 @@
     }
 
     private func process(_ bytes: [UInt8]) {
+      // Intercept stateless DHCPv4 requests (0.0.0.0 -> 255.255.255.255 or gatewayIP,
+      // UDP 68 -> 67) before Packet.inbound drops non-routable/broadcast frames.
+      if bytes.count >= 282,
+        Array(bytes[6..<12]) == identity.guestMAC,
+        let dhcp = Packet.parseDHCPv4Request(bytes),
+        dhcp.clientMAC == identity.guestMAC
+      {
+        if let reply = Packet.buildDHCPv4Response(request: dhcp, identity: identity) {
+          output.append(reply)
+          wakeups?.signal()
+        }
+        return
+      }
       let allowedMCPPort = hostMCPPort != nil ? (guestMCPPort ?? hostMCPPort) : nil
       let allowedOTelPort: UInt16? = hostOTelPort != nil ? 4318 : nil
       let forwardPortRange: ClosedRange<UInt16>? =
@@ -398,7 +411,7 @@
           }
           return
         }
-        guard dns.count < 32 else { return }
+        guard dns.count < 64 else { return }
         serial &+= 1
         let id = serial
         let task = Task { await self.resolve(query, id: id) }
@@ -816,7 +829,7 @@
       let tuple = datagram.tuple
       if udpFlows[tuple] == nil {
         guard udpUnavailableUntil.map({ clock.now >= $0 }) ?? true else { return }
-        guard udpFlows.count < 64 else { return }
+        guard udpFlows.count < 128 else { return }
         serial &+= 1
         let generation = serial
         let now = clock.now

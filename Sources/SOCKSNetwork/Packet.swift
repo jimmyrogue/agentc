@@ -350,4 +350,174 @@ enum Packet {
       ).response(payload, identity: identity)
     }
   }
+
+  // MARK: - Stateless DHCPv4 Responder (RFC 2131)
+
+  struct DHCPv4Request: Equatable, Sendable {
+    let transactionID: UInt32
+    let flags: UInt16
+    let clientMAC: [UInt8]
+    let messageType: UInt8
+    let requestedIP: UInt32?
+  }
+
+  /// Parses an Ethernet IPv4/UDP DHCPv4 DISCOVER (1) or REQUEST (3) frame
+  /// (client port 68 -> server port 67), including 0.0.0.0 -> 255.255.255.255
+  /// broadcasts used by unmodified macOS guests before acquiring a lease.
+  static func parseDHCPv4Request(_ ethernetFrame: [UInt8]) -> DHCPv4Request? {
+    // 14 (Ethernet) + 20 (IPv4) + 8 (UDP) + 236 (BOOTP fixed) + 4 (magic cookie) = 282 bytes min.
+    guard ethernetFrame.count >= 282, ethernetFrame.count <= 1514,
+      u16(ethernetFrame, 12) == 0x0800,
+      ethernetFrame[14] == 0x45,
+      ethernetFrame[22] > 0,
+      u16(ethernetFrame, 20) & 0xbfff == 0,
+      ethernetFrame[23] == 17,
+      checksum(ethernetFrame[14..<34]) == 0
+    else { return nil }
+
+    let totalLength = Int(u16(ethernetFrame, 16))
+    guard totalLength >= 268, totalLength <= 1500, ethernetFrame.count >= totalLength + 14 else {
+      return nil
+    }
+    let b = Array(ethernetFrame.prefix(totalLength + 14))
+
+    // UDP 68 -> 67, length matches IPv4 payload, checksum either omitted (0) or valid.
+    guard u16(b, 34) == 68, u16(b, 36) == 67,
+      Int(u16(b, 38)) == b.count - 34,
+      u16(b, 40) == 0 || transportChecksum(b) == 0
+    else { return nil }
+
+    // BOOTP header at offset 42: op=1 (BOOTREQUEST), htype=1 (Ethernet), hlen=6.
+    guard b[42] == 1, b[43] == 1, b[44] == 6 else { return nil }
+    // DHCP magic cookie at offset 42 + 236 = 278.
+    guard u32(b, 278) == 0x6382_5363 else { return nil }
+
+    let transactionID = u32(b, 46)
+    let flags = u16(b, 52)
+    let clientMAC = Array(b[70..<76])
+
+    var messageType: UInt8?
+    var requestedIP: UInt32?
+    var idx = 282
+    while idx < b.count {
+      let code = b[idx]
+      idx += 1
+      if code == 0 {
+        continue  // Pad option
+      }
+      if code == 255 {
+        break  // End option
+      }
+      guard idx < b.count else { return nil }
+      let len = Int(b[idx])
+      idx += 1
+      guard idx + len <= b.count else { return nil }
+      if code == 53, len == 1 {
+        messageType = b[idx]
+      } else if code == 50, len == 4 {
+        requestedIP = u32(b, idx)
+      }
+      idx += len
+    }
+
+    guard let messageType, messageType == 1 || messageType == 3 else { return nil }
+    return DHCPv4Request(
+      transactionID: transactionID,
+      flags: flags,
+      clientMAC: clientMAC,
+      messageType: messageType,
+      requestedIP: requestedIP
+    )
+  }
+
+  /// Builds a stateless DHCPv4 OFFER (2) for DISCOVER (1) or ACK (5) for REQUEST (3),
+  /// advertising the session's `identity.guestIP` on a `/24` with `identity.gatewayIP`
+  /// as both router and DNS server.
+  static func buildDHCPv4Response(
+    request: DHCPv4Request,
+    identity: SOCKSNetworkIdentity,
+    leaseSeconds: UInt32 = 86400
+  ) -> [UInt8]? {
+    guard request.clientMAC.count == 6, identity.isValid else { return nil }
+    let replyType: UInt8
+    switch request.messageType {
+    case 1: replyType = 2  // DISCOVER -> OFFER
+    case 3: replyType = 5  // REQUEST -> ACK
+    default: return nil
+    }
+
+    let broadcastFlag = (request.flags & 0x8000) != 0
+    let dstMAC: [UInt8] = broadcastFlag ? [0xff, 0xff, 0xff, 0xff, 0xff, 0xff] : request.clientMAC
+    let dstIP: UInt32 = (broadcastFlag || request.messageType == 1) ? 0xffff_ffff : identity.guestIP
+
+    var bootp = [UInt8](repeating: 0, count: 240)
+    bootp[0] = 2  // BOOTREPLY
+    bootp[1] = 1  // Ethernet
+    bootp[2] = 6  // MAC address length
+    bootp[3] = 0  // hops
+    put32(request.transactionID, &bootp, 4)
+    put16(request.flags, &bootp, 10)
+    put32(identity.guestIP, &bootp, 16)  // yiaddr
+    put32(identity.gatewayIP, &bootp, 20)  // siaddr
+    bootp.replaceSubrange(28..<34, with: request.clientMAC)  // chaddr
+    put32(0x6382_5363, &bootp, 236)  // DHCP magic cookie
+
+    func appendIPv4Option(_ code: UInt8, _ ip: UInt32, to bytes: inout [UInt8]) {
+      bytes.append(contentsOf: [
+        code, 4,
+        UInt8(truncatingIfNeeded: ip >> 24),
+        UInt8(truncatingIfNeeded: ip >> 16),
+        UInt8(truncatingIfNeeded: ip >> 8),
+        UInt8(truncatingIfNeeded: ip),
+      ])
+    }
+
+    var options: [UInt8] = []
+    options.reserveCapacity(64)
+    // Option 53: DHCP Message Type
+    options.append(contentsOf: [53, 1, replyType])
+    // Option 54: Server Identifier
+    appendIPv4Option(54, identity.gatewayIP, to: &options)
+    // Option 51: IP Address Lease Time
+    options.append(contentsOf: [
+      51, 4,
+      UInt8(truncatingIfNeeded: leaseSeconds >> 24),
+      UInt8(truncatingIfNeeded: leaseSeconds >> 16),
+      UInt8(truncatingIfNeeded: leaseSeconds >> 8),
+      UInt8(truncatingIfNeeded: leaseSeconds),
+    ])
+    // Option 1: Subnet Mask (255.255.255.0)
+    appendIPv4Option(1, 0xffff_ff00, to: &options)
+    // Option 3: Router
+    appendIPv4Option(3, identity.gatewayIP, to: &options)
+    // Option 6: DNS Server
+    appendIPv4Option(6, identity.gatewayIP, to: &options)
+    // Option 255: End
+    options.append(255)
+    // Pad options to standard 64-byte BOOTP minimum (300-byte BOOTP payload).
+    if options.count < 60 {
+      options.append(contentsOf: [UInt8](repeating: 0, count: 60 - options.count))
+    }
+
+    let payload = bootp + options
+    let ipTotalLength = 20 + 8 + payload.count
+    guard ipTotalLength <= 1500 else { return nil }
+
+    var frame = dstMAC + identity.gatewayMAC + [0x08, 0x00]
+    frame += [UInt8](repeating: 0, count: 28)
+    frame[14] = 0x45
+    put16(UInt16(ipTotalLength), &frame, 16)
+    frame[22] = 64
+    frame[23] = 17
+    put32(identity.gatewayIP, &frame, 26)
+    put32(dstIP, &frame, 30)
+    put16(checksum(frame[14..<34]), &frame, 24)
+    put16(67, &frame, 34)
+    put16(68, &frame, 36)
+    put16(UInt16(8 + payload.count), &frame, 38)
+    frame += payload
+    let udpSum = transportChecksum(frame)
+    put16(udpSum == 0 ? 0xffff : udpSum, &frame, 40)
+    return frame
+  }
 }

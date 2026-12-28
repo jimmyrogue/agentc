@@ -30,6 +30,7 @@ struct EnvironmentVariableOption: ExpressibleByArgument, Sendable, Equatable {
 extension MountPathScheme: ExpressibleByArgument {}
 extension ExecutionMode: ExpressibleByArgument {}
 extension LocalNetworkFenceMode: ExpressibleByArgument {}
+extension LocalPrivacyMode: ExpressibleByArgument {}
 
 struct SharedOptions: ParsableArguments {
   @OptionGroup var logging: LoggingOptions
@@ -63,6 +64,12 @@ struct SharedOptions: ParsableArguments {
     help: "Outbound network fence in --local mode: proxy-only (default), strict, or off."
   )
   var localNetwork: LocalNetworkFenceMode?
+
+  @Option(
+    name: .customLong("local-privacy"),
+    help: "Local mode privacy hardening: standard (default), hardened, or paranoid."
+  )
+  var localPrivacy: LocalPrivacyMode?
 
   @Option(name: .shortAndLong, help: "Profile name (stored at ~/.agentc/profiles/<name>/).")
   var profile: String?

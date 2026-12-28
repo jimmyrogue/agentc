@@ -31,6 +31,27 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
       #endif
     }
 
+    if rawArgs.count == 3, rawArgs[0] == LocalOAuthBrokerServer.browserShimFlag {
+      let status = LocalOAuthBrokerServer.runBrowserShimClient(
+        socketPath: rawArgs[1],
+        targetURL: rawArgs[2]
+      )
+      #if canImport(Darwin)
+        Darwin.exit(status)
+      #elseif canImport(Glibc)
+        Glibc.exit(status)
+      #elseif canImport(Musl)
+        Musl.exit(status)
+      #endif
+    }
+
+    #if os(macOS) && canImport(AppKit) && canImport(SwiftUI) && canImport(WebKit) && canImport(Network)
+      if rawArgs.first == InAppOAuthWebView.standaloneFlag {
+        let status = InAppOAuthWebView.runStandaloneOAuthCLI(arguments: Array(rawArgs.dropFirst()))
+        Darwin.exit(status)
+      }
+    #endif
+
     if rawArgs == ["--third-party-notices"] {
       print(ThirdPartyNotices.text)
       return
@@ -113,6 +134,9 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
     subcommands: [
       RunCommand.self,
       AuthCommand.self,
+      DesktopCommand.self,
+      VerifyIsolationCommand.self,
+      MacOSVMCommand.self,
       ACPCommand.self,
       ShellCommand.self,
       InitCommand.self,

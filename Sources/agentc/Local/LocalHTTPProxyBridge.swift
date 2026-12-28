@@ -57,7 +57,8 @@ final class LocalHTTPProxyBridge: Sendable {
     listenPort: UInt16 = 0,
     connectTimeout: TimeAmount = .seconds(10),
     telemetry: TelemetryContext? = nil,
-    allowPrivateTargets: Bool = false
+    allowPrivateTargets: Bool = false,
+    blockedDomains: Set<String> = []
   ) throws -> LocalHTTPProxyBridge {
     let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
     do {
@@ -70,7 +71,8 @@ final class LocalHTTPProxyBridge: Sendable {
               upstream: upstream,
               connectTimeout: connectTimeout,
               telemetry: telemetry,
-              allowPrivateTargets: allowPrivateTargets
+              allowPrivateTargets: allowPrivateTargets,
+              blockedDomains: blockedDomains
             )
           )
         }
@@ -236,6 +238,30 @@ final class LocalHTTPProxyBridge: Sendable {
     return [0x05, 0x01, 0x00, 0x03, UInt8(domainBytes.count)] + domainBytes + [portHi, portLo]
   }
 
+  /// Matches `rawHost` against a domain denylist (case-insensitive, trailing-dot stripped,
+  /// exact domain or subdomain suffix match — e.g. `"sentry.io"` matches `"o123.ingest.sentry.io"`).
+  static func isBlockedDomain(_ rawHost: String, blockedDomains: Set<String>) -> Bool {
+    guard !blockedDomains.isEmpty else { return false }
+    var host = stripIPv6Brackets(rawHost)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    while host.hasSuffix(".") {
+      host.removeLast()
+    }
+    guard !host.isEmpty else { return false }
+
+    for rawRule in blockedDomains {
+      var rule = rawRule.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      while rule.hasPrefix(".") { rule.removeFirst() }
+      while rule.hasSuffix(".") { rule.removeLast() }
+      guard !rule.isEmpty else { continue }
+      if host == rule || host.hasSuffix(".\(rule)") {
+        return true
+      }
+    }
+    return false
+  }
+
   /// Blocks loopback, link-local, RFC1918/ULA private LAN, CGNAT, fake-IP, multicast,
   /// and local mDNS hostnames so fenced processes cannot SSRF host loopback/LAN services
   /// through an external SOCKS5 proxy.
@@ -355,6 +381,7 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
   private let connectTimeout: TimeAmount
   private let telemetry: LocalHTTPProxyBridge.TelemetryContext?
   private let allowPrivateTargets: Bool
+  private let blockedDomains: Set<String>
   private var state: State = .readingHead
   private var headBuffer = ByteBuffer()
   private var pendingToUpstream: [ByteBuffer] = []
@@ -376,12 +403,14 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
     upstream: SOCKS5Proxy,
     connectTimeout: TimeAmount,
     telemetry: LocalHTTPProxyBridge.TelemetryContext? = nil,
-    allowPrivateTargets: Bool = false
+    allowPrivateTargets: Bool = false,
+    blockedDomains: Set<String> = []
   ) {
     self.upstream = upstream
     self.connectTimeout = connectTimeout
     self.telemetry = telemetry
     self.allowPrivateTargets = allowPrivateTargets
+    self.blockedDomains = blockedDomains
   }
 
   func channelRead(context: ChannelHandlerContext, data: NIOAny) {
@@ -569,6 +598,19 @@ private final class LocalHTTPFrontendHandler: ChannelInboundHandler, @unchecked 
         flowIsConnect = isConnectTunnel
         flowStartedAt = ContinuousClock.now
         emitFlowIfNeeded(phase: .failed, errorMessage: "Blocked private or loopback target host")
+      }
+      sendErrorAndClose(context: context, status: "403 Forbidden")
+      return
+    }
+
+    if LocalHTTPProxyBridge.isBlockedDomain(targetHost, blockedDomains: blockedDomains) {
+      if telemetry != nil {
+        flowID = "local-net-\(UUID().uuidString.prefix(12).lowercased())"
+        flowHost = targetHost
+        flowPort = targetPort
+        flowIsConnect = isConnectTunnel
+        flowStartedAt = ContinuousClock.now
+        emitFlowIfNeeded(phase: .failed, errorMessage: "Blocked domain policy")
       }
       sendErrorAndClose(context: context, status: "403 Forbidden")
       return

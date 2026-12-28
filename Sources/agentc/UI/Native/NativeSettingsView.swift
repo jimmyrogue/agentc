@@ -1753,6 +1753,31 @@
                 ]
               )
             }
+
+            NativeDivider()
+
+            NativeSettingRow(
+              model.L("隐私加固", "Privacy hardening"),
+              subtitle: model.L("拦截硬件 UUID / 敏感目录 / 宿主机 Keychain 与 IPC 逃逸", "Blocks hardware UUID, ~/.ssh, host Keychain, and LaunchServices escapes")
+            ) {
+              NativeSegmentedControl(
+                selection: Binding(
+                  get: { currentAgent.localPrivacy ?? .standard },
+                  set: { newPrivacy in
+                    var s = currentSettings
+                    var a = s.agent ?? ProjectSettings.AgentSettings()
+                    a.localPrivacy = newPrivacy == .standard ? nil : newPrivacy
+                    s.agent = a
+                    model.saveProjectSettings(s)
+                  }
+                ),
+                options: [
+                  .init(value: LocalPrivacyMode.standard, title: model.L("标准", "Standard")),
+                  .init(value: LocalPrivacyMode.hardened, title: model.L("加固", "Hardened")),
+                  .init(value: LocalPrivacyMode.paranoid, title: model.L("偏执", "Paranoid")),
+                ]
+              )
+            }
           }
 
           NativeDivider()

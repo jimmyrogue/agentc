@@ -1718,7 +1718,7 @@ final class UIService: Sendable {
     if projectSettings?.agent?.executionMode == .local {
       execArgs.append("--local")
       execCmd += " --local"
-      if let fence = projectSettings?.agent?.localNetworkFence, fence != .strict {
+      if let fence = projectSettings?.agent?.localNetworkFence, fence != .proxyOnly {
         execArgs += ["--local-network", fence.rawValue]
         execCmd += " --local-network \(Self.shellQuoteIfNeeded(fence.rawValue))"
       }
@@ -3017,9 +3017,9 @@ final class UIService: Sendable {
     let manager = ProfileManager(storageDirectory: config.profilesDir)
     do {
       try manager.delete(name: trimmed)
-      ProfileCredentialSync.deleteKeychainCredentials(
-        profileHomeDir: targetDir.appendingPathComponent("home", isDirectory: true)
-      )
+      let homeDir = targetDir.appendingPathComponent("home", isDirectory: true)
+      ProfileCredentialSync.deleteKeychainCredentials(profileHomeDir: homeDir)
+      ProfileKeychainStore.deleteProfileKeychain(profileDir: targetDir, profileHomeDir: homeDir)
       Self.invalidateProfileSizeCache(for: targetPath)
     } catch let error as ProfileManagerError {
       throw mapProfileError(error)

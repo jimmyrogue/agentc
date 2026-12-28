@@ -55,6 +55,48 @@ enum LocalSessionRunner {
     return proxyActive ? .proxyOnly : .off
   }
 
+  /// Resolves the Seatbelt privacy hardening mode: CLI `--local-privacy` → project settings → `.standard`.
+  static func resolvePrivacyMode(
+    options: SharedOptions,
+    projectSettings: ProjectSettings?
+  ) -> LocalPrivacyMode {
+    options.localPrivacy ?? projectSettings?.agent?.localPrivacy ?? .standard
+  }
+
+  /// Builds the Seatbelt privacy policy for a local CLI session.
+  ///
+  /// In `.standard` mode, returns `nil` (network fence only).
+  /// In `.hardened` mode, keeps host Keychain accessible only when no isolated per-profile
+  /// keychain exists at `<profileHomeDir>/Library/Keychains/login.keychain-db`, so existing
+  /// `ProfileCredentialSync` Keychain entries keep working seamlessly.
+  /// In `.paranoid` mode, host Keychain is always blocked.
+  static func buildPrivacyPolicy(
+    mode: LocalPrivacyMode,
+    profileDir: URL,
+    profileHomeDir: URL,
+    workspace: URL,
+    realHomePath: String = MigrationCheck.homeDir.path
+  ) -> SeatbeltNetworkFence.PrivacyPolicy? {
+    guard mode != .standard else { return nil }
+    let perProfileKeychainPath = ProfileKeychainStore.keychainURL(profileHomeDir: profileHomeDir).path
+    let legacyProfileKeychainPath = profileHomeDir
+      .appendingPathComponent("Library/Keychains/login.keychain-db").path
+    let hasPerProfileKeychain =
+      FileManager.default.fileExists(atPath: perProfileKeychainPath)
+      || FileManager.default.fileExists(atPath: legacyProfileKeychainPath)
+    let allowHostKeychain = (mode == .hardened) && !hasPerProfileKeychain
+    return SeatbeltNetworkFence.PrivacyPolicy(
+      level: mode,
+      realHomePath: realHomePath,
+      activeProfileDir: profileDir.path,
+      workspacePath: workspace.path,
+      desktopMode: false,
+      allowSSH: false,
+      allowHostKeychain: allowHostKeychain,
+      allowLaunchServices: false
+    )
+  }
+
   static func run(
     options: SharedOptions,
     configurationsPositional: String?,
@@ -392,11 +434,18 @@ enum LocalSessionRunner {
       otelAuthHeader: effectiveHostOTelAuthHeader
     )
 
-    // 6. Wrap with macOS Seatbelt pure network fence so no child process can leak direct IP.
+    // 6. Wrap with macOS Seatbelt network fence & privacy policy so no child process can leak direct IP or host identity.
     let fenceMode = resolveFenceMode(
       options: options,
       projectSettings: projectSettings,
       proxyActive: socks5Proxy != nil
+    )
+    let privacyMode = resolvePrivacyMode(options: options, projectSettings: projectSettings)
+    let privacyPolicy = buildPrivacyPolicy(
+      mode: privacyMode,
+      profileDir: profileDir,
+      profileHomeDir: profileHomeDir,
+      workspace: workspace
     )
     let extraLoopbackPorts: [UInt16] = effectiveHostOTelPort.map { [$0] } ?? []
     let (launchExecutable, launchArguments) = try SeatbeltNetworkFence.wrapCommand(
@@ -404,12 +453,13 @@ enum LocalSessionRunner {
       arguments: targetArguments,
       mode: fenceMode,
       proxyPort: httpProxyPort,
-      extraLoopbackPorts: extraLoopbackPorts
+      extraLoopbackPorts: extraLoopbackPorts,
+      privacy: privacyPolicy
     )
 
-    if fenceMode != .off {
+    if fenceMode != .off || privacyMode != .standard {
       logger.info(
-        "Launching local \(primaryAgent) with Seatbelt network fence (\(fenceMode.rawValue)) for profile '\(profileName)'"
+        "Launching local \(primaryAgent) with Seatbelt fence (network=\(fenceMode.rawValue), privacy=\(privacyMode.rawValue)) for profile '\(profileName)'"
       )
     } else {
       logger.info("Launching local \(primaryAgent) (network fence off) for profile '\(profileName)'")

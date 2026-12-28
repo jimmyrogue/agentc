@@ -26,6 +26,19 @@ public enum LocalNetworkFenceMode: String, Codable, Sendable, CaseIterable, Equa
   case off
 }
 
+/// Privacy hardening level applied on top of the Seatbelt network fence in local mode.
+public enum LocalPrivacyMode: String, Codable, Sendable, CaseIterable, Equatable {
+  /// Network + DNS fence only (keeps full host FS, Keychain, and LaunchServices open).
+  case standard
+  /// Hardened privacy: blocks hardware UUID/serial/MAC IOKit & SYS_gethostuuid reads,
+  /// masks sensitive host dirs (~/.ssh, ~/.aws, sibling profiles, login.keychain-db),
+  /// and blocks LaunchServices/nsurlsessiond/ShipIt IPC escapes while keeping dev tools working.
+  case hardened
+  /// Paranoid privacy: adds full IOKit/clipboard/process-info blocks and strict write confinement
+  /// to workspace, active profile, /tmp, and caches.
+  case paranoid
+}
+
 /// Project-level settings loaded from `.agentc/settings.json`.
 ///
 /// Place this file in your project root (or any ancestor directory) to set defaults
@@ -112,8 +125,10 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
     /// Execution mode: `.vm` (default isolated container) or `.local` (native macOS host
     /// with proxy sidecar, isolated profile dir, and Seatbelt pure network fence).
     public var executionMode: ExecutionMode?
-    /// Outbound network fence mode when `executionMode == .local` (default: `.strict`).
+    /// Outbound network fence mode when `executionMode == .local` (default: `.proxyOnly`).
     public var localNetworkFence: LocalNetworkFenceMode?
+    /// Local mode privacy hardening level (default: `.standard`).
+    public var localPrivacy: LocalPrivacyMode?
 
     public struct MCPProxySettings: Codable, Sendable, Equatable {
       /// Localhost HTTP MCP upstream URL on the host (e.g. "http://127.0.0.1:3425").
@@ -170,7 +185,8 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       acp: ACPSettings? = nil,
       translatorEnabled: Bool? = nil,
       executionMode: ExecutionMode? = nil,
-      localNetworkFence: LocalNetworkFenceMode? = nil
+      localNetworkFence: LocalNetworkFenceMode? = nil,
+      localPrivacy: LocalPrivacyMode? = nil
     ) {
       self.image = image
       self.hostname = hostname
@@ -203,6 +219,7 @@ public struct ProjectSettings: Codable, Sendable, Equatable {
       self.translatorEnabled = translatorEnabled
       self.executionMode = executionMode
       self.localNetworkFence = localNetworkFence
+      self.localPrivacy = localPrivacy
     }
   }
 
