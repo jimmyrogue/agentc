@@ -308,6 +308,58 @@
       return controller
     }
 
+    /// Runs a standalone AppKit event loop on the raw OS main thread (Thread 0, BEFORE
+    /// `dispatchMain()`) for `agentc macos-vm start <profile>`. Prepares the VM session
+    /// asynchronously while pumping AppKit events, then presents the VM window until
+    /// suspend or shutdown.
+    @MainActor
+    static func runStandaloneOnMainThread(options: MacOSVMLaunchOptions) throws {
+      let app = NSApplication.shared
+      app.setActivationPolicy(.regular)
+      app.applicationIconImage = UIWindow.makeAppIcon()
+      if app.mainMenu == nil {
+        app.mainMenu = buildMinimalMenu(appName: "agentc macOS VM")
+      }
+
+      @MainActor
+      final class LaunchState {
+        var controller: MacOSVMWindowController?
+        var startupError: (any Error)?
+      }
+      let launchState = LaunchState()
+
+      Task { @MainActor in
+        do {
+          let session = try await MacOSVMRuntime.prepareSession(options)
+          let controller = MacOSVMWindowController(session: session, stopAppOnClose: true)
+          launchState.controller = controller
+          controller.show(allowResume: options.allowResume)
+        } catch {
+          launchState.startupError = error
+          app.stop(nil)
+          if let wakeup = NSEvent.otherEvent(
+            with: .applicationDefined,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            subtype: 0,
+            data1: 0,
+            data2: 0
+          ) {
+            app.postEvent(wakeup, atStart: true)
+          }
+        }
+      }
+
+      app.run()
+      launchState.controller = nil
+      if let startupError = launchState.startupError {
+        throw startupError
+      }
+    }
+
     /// Runs a standalone AppKit event loop for `agentc macos-vm start <profile>`
     /// until the VM suspends or shuts down.
     @MainActor

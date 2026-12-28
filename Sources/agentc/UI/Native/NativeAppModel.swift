@@ -1947,8 +1947,25 @@
         proc.arguments = args
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
+        let errPipe = Pipe()
+        proc.standardError = errPipe
+        proc.terminationHandler = { [weak self] finished in
+          let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+          let errText = String(decoding: errData, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+          Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.refreshMacOSVMs()
+            if finished.terminationStatus != 0 {
+              let msg = errText.isEmpty
+                ? self.L("虚拟 Mac 退出异常（exit \(finished.terminationStatus)）", "macOS VM exited with status \(finished.terminationStatus)")
+                : errText.components(separatedBy: .newlines).last ?? errText
+              self.showToast(msg, isError: true)
+            }
+          }
+        }
         try proc.run()
+        try? errPipe.fileHandleForWriting.close()
         showToast(L("正在启动 \(profileName) 虚拟 Mac…", "Starting macOS VM for \(profileName)…"))
         Task { [weak self] in
           try? await Task.sleep(for: .seconds(1))

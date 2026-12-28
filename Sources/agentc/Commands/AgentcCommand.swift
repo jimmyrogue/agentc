@@ -82,6 +82,18 @@ struct AgentcCommand: AsyncParsableCommand, LoggedCommand {
           exit(withError: error)
         }
       }
+
+      #if arch(arm64) && canImport(Virtualization)
+        if let vmStartCommand = try? parseAsRoot() as? MacOSVMCommand.Start {
+          do {
+            try AgentcLogging.bootstrap(options: vmStartCommand.logging)
+            try vmStartCommand.runOnMainThread()
+            return
+          } catch {
+            exit(withError: error)
+          }
+        }
+      #endif
     #endif
 
     Task {

@@ -227,6 +227,30 @@ extension MacOSVMCommand {
     @Option(name: .customLong("store-dir"), help: "Custom macOS VM storage directory.")
     var storeDir: String?
 
+    #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(SwiftUI) && canImport(Virtualization)
+      /// Must execute on the raw OS main thread (Thread 0) before `dispatchMain()` because
+      /// AppKit (`NSApplication` / `NSMenu` / `VZVirtualMachineView`) asserts `pthread_main_np() != 0`.
+      func runOnMainThread() throws {
+        let store = MacOSVMCommand.resolveStore(explicit: storeDir)
+        let workspaceURL: URL? = workspace.flatMap { path in
+          let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+          guard !trimmed.isEmpty else { return nil }
+          return URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
+        }
+        let options = MacOSVMLaunchOptions(
+          profileName: profile,
+          workspaceURL: workspaceURL,
+          socks5ProxyURL: socks5Proxy,
+          socks5DNS: socks5Dns,
+          allowResume: !noResume,
+          store: store
+        )
+        try MainActor.assumeIsolated {
+          try MacOSVMWindow.runStandaloneOnMainThread(options: options)
+        }
+      }
+    #endif
+
     mutating func run() async throws {
       #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(SwiftUI) && canImport(Virtualization)
         let store = MacOSVMCommand.resolveStore(explicit: storeDir)
