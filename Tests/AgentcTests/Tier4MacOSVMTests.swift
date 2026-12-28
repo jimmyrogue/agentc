@@ -360,5 +360,25 @@ struct Tier4MacOSVMTests {
     #expect(FileManager.default.isExecutableFile(atPath: cmdPath))
     let shortPlan = MacOSVMKeystrokeMapper.plan(for: MacOSVMClipboardWire.guestToolsInstallCommand)
     #expect(shortPlan.skippedCount == 0)
+
+    #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(Virtualization)
+      // Verify readExact / writeAll handle O_NONBLOCK descriptors (like VZVirtioSocketConnection)
+      // without failing spuriously on EAGAIN.
+      var fds: [Int32] = [-1, -1]
+      #expect(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+      defer {
+        if fds[0] >= 0 { _ = Darwin.close(fds[0]) }
+        if fds[1] >= 0 { _ = Darwin.close(fds[1]) }
+      }
+      let curFlags = fcntl(fds[0], F_GETFL, 0)
+      _ = fcntl(fds[0], F_SETFL, curFlags | O_NONBLOCK)
+      let payload = Data("你好-O_NONBLOCK-OK".utf8)
+      let writerFD = fds[1]
+      DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(40)) {
+        _ = MacOSVMClipboardBridge.writeAll(fd: writerFD, data: payload)
+      }
+      let received = MacOSVMClipboardBridge.readExact(fd: fds[0], count: payload.count)
+      #expect(received == payload)
+    #endif
   }
 }

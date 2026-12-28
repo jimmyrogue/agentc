@@ -211,8 +211,10 @@ enum MacOSVMClipboardWire {
       ObjC.import("AppKit");
       ObjC.bindFunction("socket",["int",["int","int","int"]]);
       ObjC.bindFunction("connect",["int",["int","void *","int"]]);
+      ObjC.bindFunction("setsockopt",["int",["int","int","int","void *","int"]]);
       ObjC.bindFunction("close",["int",["int"]]);
       var A=$.NSData.alloc.initWithBase64EncodedStringOptions("\(addrB64)",0);
+      var ONE=$.NSData.alloc.initWithBase64EncodedStringOptions("AQAAAA==",0);
       var pb=$.NSPasteboard.generalPasteboard;
       var lc=pb.changeCount;
       function rd(fh,n){
@@ -233,8 +235,9 @@ enum MacOSVMClipboardWire {
       while(true){
         try{
           var fd=$.socket(40,1,0);
-          if(fd<0){delay(1);continue;}
-          if($.connect(fd,A.bytes,12)!==0){$.close(fd);delay(1);continue;}
+          if(fd<0){$.NSThread.sleepForTimeInterval(1);continue;}
+          $.setsockopt(fd,0xffff,0x1022,ONE.bytes,4);
+          if($.connect(fd,A.bytes,12)!==0){$.close(fd);$.NSThread.sleepForTimeInterval(1);continue;}
           var fh=$.NSFileHandle.alloc.initWithFileDescriptorCloseOnDealloc(fd,true);
           while(true){
             var msg={t:"poll"};
@@ -268,11 +271,13 @@ enum MacOSVMClipboardWire {
                 }
               }
             }
-            delay(0.3);
+            $.NSThread.sleepForTimeInterval(0.3);
           }
           try{fh.closeFile;}catch(e){}
-        }catch(e){}
-        delay(1);
+        }catch(e){
+          console.log("agentc-clipboard error:",String(e));
+        }
+        $.NSThread.sleepForTimeInterval(1);
       }
       """
   }
@@ -318,14 +323,20 @@ enum MacOSVMClipboardWire {
         </array>
         <key>RunAtLoad</key><true/>
         <key>KeepAlive</key><true/>
+        <key>StandardOutPath</key><string>/tmp/agentc-clipboard.log</string>
+        <key>StandardErrorPath</key><string>/tmp/agentc-clipboard.log</string>
       </dict>
       </plist>
       EOF
 
       launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
       launchctl bootstrap "gui/$(id -u)" "$PLIST"
+      sleep 1
       echo ""
       echo "✅ agentc-clipboard-ready: 剪贴板助手已安装并启动（支持中文/代码双向同步），可以关闭此窗口。"
+      if [ -s /tmp/agentc-clipboard.log ]; then
+        echo "日志: $(tail -n 3 /tmp/agentc-clipboard.log)"
+      fi
       """
     let cmdURL = directory.appendingPathComponent("install-clipboard.command")
     try Data(installer.utf8).write(to: cmdURL, options: .atomic)
@@ -523,6 +534,13 @@ enum MacOSVMClipboardWire {
         }
       }
 
+      // Virtualization.framework frequently delivers VZVirtioSocketConnection's
+      // fileDescriptor in O_NONBLOCK mode. Clear O_NONBLOCK and also handle
+      // EAGAIN/EWOULDBLOCK via poll() so blocking framed reads never spuriously abort.
+      let flags = fcntl(fd, F_GETFL, 0)
+      if flags >= 0, (flags & O_NONBLOCK) != 0 {
+        _ = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
+      }
       var one: Int32 = 1
       _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
 
@@ -569,7 +587,7 @@ enum MacOSVMClipboardWire {
       }
     }
 
-    private nonisolated static func readExact(fd: Int32, count: Int) -> Data? {
+    nonisolated static func readExact(fd: Int32, count: Int) -> Data? {
       guard count > 0 else { return Data() }
       var buffer = [UInt8](repeating: 0, count: count)
       var offset = 0
@@ -583,6 +601,12 @@ enum MacOSVMClipboardWire {
           return nil
         } else if errno == EINTR {
           continue
+        } else if errno == EAGAIN || errno == EWOULDBLOCK {
+          var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+          let rc = Darwin.poll(&pfd, 1, 5000)
+          if rc < 0 && errno != EINTR { return nil }
+          if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 { return nil }
+          continue
         } else {
           return nil
         }
@@ -590,7 +614,7 @@ enum MacOSVMClipboardWire {
       return Data(buffer)
     }
 
-    private nonisolated static func writeAll(fd: Int32, data: Data) -> Bool {
+    nonisolated static func writeAll(fd: Int32, data: Data) -> Bool {
       var offset = 0
       let total = data.count
       return data.withUnsafeBytes { ptr in
@@ -600,6 +624,12 @@ enum MacOSVMClipboardWire {
           if n > 0 {
             offset += n
           } else if n < 0 && errno == EINTR {
+            continue
+          } else if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            let rc = Darwin.poll(&pfd, 1, 5000)
+            if rc < 0 && errno != EINTR { return false }
+            if (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 { return false }
             continue
           } else {
             return false
