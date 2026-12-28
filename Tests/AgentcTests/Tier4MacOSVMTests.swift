@@ -303,4 +303,52 @@ struct Tier4MacOSVMTests {
     let rules = try #require(cfg["rules"] as? [String])
     #expect(rules.contains("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"))
   }
+
+  @Test("MacOSVMKeystrokeMapper maps ASCII/symbols cleanly and skips CJK cleanly")
+  func keystrokeMapperCoverage() {
+    let sample = "Ab1!@:-/\n\t"
+    let (strokes, skipped) = MacOSVMKeystrokeMapper.plan(for: sample)
+    #expect(skipped == 0)
+    #expect(strokes.count == sample.count)
+    #expect(strokes[0].shift == true)
+    #expect(strokes[1].shift == false)
+    #expect(strokes[3].shift == true)
+
+    let mixed = MacOSVMKeystrokeMapper.plan(for: "hi你好!")
+    #expect(mixed.strokes.count == 3)
+    #expect(mixed.skippedCount == 2)
+  }
+
+  @Test("MacOSVMClipboardWire encodes exact Darwin sockaddr_vm, UTF-8 frames, and pure-ASCII installer")
+  func clipboardWireProtocolAndInstaller() throws {
+    let sockaddr = MacOSVMClipboardWire.darwinSockaddrVMData(port: 59_001, cid: 2)
+    #expect(sockaddr.count == 12)
+    #expect(sockaddr.map { String(format: "%02x", $0) }.joined() == "0c28000079e6000002000000")
+
+    let utf8Sample = "你好 Claude Desktop 🚀\nline 2"
+    let reply = MacOSVMClipboardWire.HostReply(
+      t: "set",
+      b: Data(utf8Sample.utf8).base64EncodedString()
+    )
+    let frame = try MacOSVMClipboardWire.encodeFrame(reply)
+    let header = frame.prefix(8)
+    let bodyLen = try #require(MacOSVMClipboardWire.decodeLengthHeader(header))
+    #expect(bodyLen == frame.count - 8)
+    let decoded = try JSONDecoder().decode(
+      MacOSVMClipboardWire.HostReply.self,
+      from: frame.dropFirst(8)
+    )
+    #expect(decoded == reply)
+    let decodedB64 = try #require(decoded.b)
+    let decodedData = try #require(Data(base64Encoded: decodedB64))
+    let roundTrippedText = String(data: decodedData, encoding: .utf8)
+    #expect(roundTrippedText == utf8Sample)
+
+    // The one-line LaunchAgent installer MUST be 100% typable via HID keystrokes with 0 skipped chars.
+    let oneLiner = MacOSVMClipboardWire.guestInstallOneLiner()
+    let (strokes, skipped) = MacOSVMKeystrokeMapper.plan(for: oneLiner)
+    #expect(skipped == 0)
+    #expect(strokes.count == oneLiner.count)
+    #expect(oneLiner.contains("sb.lao.agentc.clipboard"))
+  }
 }

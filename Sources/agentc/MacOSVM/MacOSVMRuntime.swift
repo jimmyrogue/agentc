@@ -97,6 +97,7 @@
     let ecidPrefix: String
     /// Mapping of guest Finder folder name (`/Volumes/My Shared Files/<name>`) -> host URL.
     let sharedDirectories: [String: URL]
+    let clipboardBridge: MacOSVMClipboardBridge
 
     private(set) var state: MacOSVMRunState = .idle {
       didSet {
@@ -125,8 +126,10 @@
       self.proxyRouteLabel = proxyRouteLabel
       self.ecidPrefix = ecidPrefix
       self.sharedDirectories = sharedDirectories
+      self.clipboardBridge = MacOSVMClipboardBridge()
       super.init()
       self.virtualMachine.delegate = self
+      self.clipboardBridge.attach(to: virtualMachine)
     }
 
     /// Boots the macOS VM: if a macOS 14+ `state.vzvmsave` snapshot exists and
@@ -302,10 +305,11 @@
       }
     }
 
-    /// Idempotent teardown of `SOCKSNetworkHelper`, `ProxySidecar`, and PID lock.
+    /// Idempotent teardown of `SOCKSNetworkHelper`, `ProxySidecar`, clipboard bridge, and PID lock.
     func cleanupNetworkingAndLock() async {
       guard !resourcesReleased else { return }
       resourcesReleased = true
+      clipboardBridge.stop()
       await socksHelper.stopAsync()
       proxySidecar?.stop()
       store.releaseRuntimeLock(for: profile.profileName)
@@ -626,13 +630,14 @@
         config.directorySharingDevices = [fsDevice]
       }
 
-      // Keyboard, trackpad/mouse, entropy, and audio devices.
+      // Keyboard, trackpad/mouse, entropy, isolated vsock (clipboard), and audio devices.
       config.keyboards = [VZUSBKeyboardConfiguration()]
       config.pointingDevices = [
         VZMacTrackpadConfiguration(),
         VZUSBScreenCoordinatePointingDeviceConfiguration(),
       ]
       config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+      config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
 
       let soundDevice = VZVirtioSoundDeviceConfiguration()
       let outputStream = VZVirtioSoundDeviceOutputStreamConfiguration()

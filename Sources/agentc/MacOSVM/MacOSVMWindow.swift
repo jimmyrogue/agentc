@@ -1,5 +1,6 @@
 #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(SwiftUI) && canImport(Virtualization)
   import AppKit
+  import Carbon.HIToolbox
   import Darwin
   import Dispatch
   import Observation
@@ -11,12 +12,14 @@
   @MainActor
   struct MacOSVMDisplayView: NSViewRepresentable {
     let virtualMachine: VZVirtualMachine
+    var onViewReady: ((VZVirtualMachineView) -> Void)?
 
     func makeNSView(context: Context) -> VZVirtualMachineView {
       let view = VZVirtualMachineView()
       view.capturesSystemKeys = true
       view.automaticallyReconfiguresDisplay = true
       view.virtualMachine = virtualMachine
+      onViewReady?(view)
       return view
     }
 
@@ -26,6 +29,7 @@
       }
       nsView.capturesSystemKeys = true
       nsView.automaticallyReconfiguresDisplay = true
+      onViewReady?(nsView)
     }
   }
 
@@ -36,9 +40,18 @@
     let session: MacOSVMSession
     var runState: MacOSVMRunState
     var statusError: String?
+    var statusNotice: String?
     var isBusy: Bool = false
+    var isTypingClipboard: Bool = false
+    weak var vmView: VZVirtualMachineView?
 
     private let onWindowShouldClose: @MainActor () -> Void
+    private var noticeClearTask: Task<Void, Never>?
+    private var typingTask: Task<Void, Never>?
+
+    var clipboardBridge: MacOSVMClipboardBridge {
+      session.clipboardBridge
+    }
 
     init(
       session: MacOSVMSession,
@@ -55,8 +68,180 @@
         }
         if newState == .suspended || newState == .stopped {
           self.isBusy = false
+          self.typingTask?.cancel()
           self.onWindowShouldClose()
         }
+      }
+    }
+
+    func showNotice(_ text: String) {
+      statusNotice = text
+      noticeClearTask?.cancel()
+      noticeClearTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(4))
+        guard !Task.isCancelled else { return }
+        if self?.statusNotice == text {
+          self?.statusNotice = nil
+        }
+      }
+    }
+
+    /// Sends the host clipboard's ASCII text directly into the macOS guest as virtual
+    /// USB HID keystrokes (zero guest install required — works in password boxes too).
+    func typeHostClipboardASCII() {
+      guard !isTypingClipboard else { return }
+      guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+        showNotice("宿主机剪贴板为空")
+        return
+      }
+      let (strokes, skipped) = MacOSVMKeystrokeMapper.plan(for: text)
+      guard !strokes.isEmpty else {
+        showNotice("含纯中文/非英文字符，请用「剪贴板 → 推送/双向同步」")
+        return
+      }
+      typeKeystrokes(
+        strokes,
+        label: skipped > 0
+          ? "已键入 \(strokes.count) 个英文字符（跳过 \(skipped) 个中文字符，中文请用剪贴板同步）"
+          : "已键入 \(strokes.count) 个字符"
+      )
+    }
+
+    /// Types the one-line guest LaunchAgent installer into the focused Terminal window inside the VM.
+    func typeGuestClipboardInstaller() {
+      guard !isTypingClipboard else { return }
+      let cmd = MacOSVMClipboardWire.guestInstallOneLiner()
+      let (strokes, _) = MacOSVMKeystrokeMapper.plan(for: cmd)
+      typeKeystrokes(
+        strokes,
+        perKeyDelayMs: 3,
+        label: "已键入剪贴板助手安装命令，等待连接…"
+      )
+    }
+
+    func copyGuestInstallerCommand() {
+      let cmd = MacOSVMClipboardWire.guestInstallOneLiner().trimmingCharacters(in: .newlines)
+      let pb = NSPasteboard.general
+      pb.clearContents()
+      pb.setString(cmd, forType: .string)
+      showNotice("已复制安装命令到宿主机剪贴板")
+    }
+
+    func pushClipboardOverVsock() {
+      _ = clipboardBridge.pushHostClipboardOnce()
+      if let note = clipboardBridge.lastTransferNote {
+        showNotice(note)
+      }
+    }
+
+    func toggleAutoClipboardSync() {
+      let next = !clipboardBridge.autoSyncEnabled
+      clipboardBridge.setAutoSync(next)
+      showNotice(
+        next
+          ? (clipboardBridge.isGuestHelperConnected
+            ? "双向剪贴板同步已开启（支持中文 ⌘C / ⌘V）"
+            : "同步已开启，请先在虚拟 Mac 终端安装助手")
+          : "双向剪贴板同步已关闭（隐私隔离）"
+      )
+    }
+
+    private func typeKeystrokes(
+      _ strokes: [MacOSVMKeystroke],
+      perKeyDelayMs: UInt64 = 8,
+      label: String
+    ) {
+      guard let view = vmView, let window = view.window else {
+        showNotice("请先点击虚拟 Mac 画面聚焦光标")
+        return
+      }
+      isTypingClipboard = true
+      statusNotice = "正在键入 (\(strokes.count) 字符)…"
+      window.makeKeyAndOrderFront(nil)
+      window.makeFirstResponder(view)
+
+      typingTask?.cancel()
+      typingTask = Task { @MainActor [weak self, weak view, weak window] in
+        defer {
+          Task { @MainActor [weak self] in
+            self?.isTypingClipboard = false
+          }
+        }
+        // Brief pause so guest window focus settles before sending HID events.
+        try? await Task.sleep(for: .milliseconds(80))
+        var shiftHeld = false
+        defer {
+          if shiftHeld, let view, let window {
+            Self.postShiftFlags(down: false, to: view, windowNumber: window.windowNumber)
+          }
+        }
+
+        for stroke in strokes {
+          guard !Task.isCancelled, let view, let window else { return }
+          let winNum = window.windowNumber
+          if stroke.shift != shiftHeld {
+            Self.postShiftFlags(down: stroke.shift, to: view, windowNumber: winNum)
+            shiftHeld = stroke.shift
+            try? await Task.sleep(for: .milliseconds(2))
+          }
+          let ts = ProcessInfo.processInfo.systemUptime
+          let mods: NSEvent.ModifierFlags = stroke.shift ? [.shift] : []
+          if let down = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: mods,
+            timestamp: ts,
+            windowNumber: winNum,
+            context: nil,
+            characters: stroke.characters,
+            charactersIgnoringModifiers: stroke.unshifted,
+            isARepeat: false,
+            keyCode: stroke.keyCode
+          ) {
+            view.keyDown(with: down)
+          }
+          if let up = NSEvent.keyEvent(
+            with: .keyUp,
+            location: .zero,
+            modifierFlags: mods,
+            timestamp: ts + 0.002,
+            windowNumber: winNum,
+            context: nil,
+            characters: stroke.characters,
+            charactersIgnoringModifiers: stroke.unshifted,
+            isARepeat: false,
+            keyCode: stroke.keyCode
+          ) {
+            view.keyUp(with: up)
+          }
+          try? await Task.sleep(for: .milliseconds(Int64(perKeyDelayMs)))
+        }
+        if shiftHeld, let view, let window {
+          Self.postShiftFlags(down: false, to: view, windowNumber: window.windowNumber)
+          shiftHeld = false
+        }
+        self?.showNotice(label)
+      }
+    }
+
+    private static func postShiftFlags(
+      down: Bool,
+      to view: VZVirtualMachineView,
+      windowNumber: Int
+    ) {
+      if let ev = NSEvent.keyEvent(
+        with: .flagsChanged,
+        location: .zero,
+        modifierFlags: down ? [.shift] : [],
+        timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: windowNumber,
+        context: nil,
+        characters: "",
+        charactersIgnoringModifiers: "",
+        isARepeat: false,
+        keyCode: UInt16(kVK_Shift)
+      ) {
+        view.flagsChanged(with: ev)
       }
     }
 
@@ -104,7 +289,9 @@
       VStack(spacing: 0) {
         headerBar
         Divider()
-        MacOSVMDisplayView(virtualMachine: model.session.virtualMachine)
+        MacOSVMDisplayView(virtualMachine: model.session.virtualMachine) { view in
+          model.vmView = view
+        }
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .background(Color.black)
       }
@@ -145,9 +332,91 @@
             .font(.system(size: 11))
             .foregroundStyle(.red)
             .lineLimit(1)
+        } else if let notice = model.statusNotice, !notice.isEmpty {
+          Text(notice)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
 
         Spacer(minLength: 8)
+
+        Button {
+          model.typeHostClipboardASCII()
+        } label: {
+          Label(
+            model.isTypingClipboard ? "键入中…" : "键入剪贴板",
+            systemImage: "keyboard"
+          )
+          .font(.system(size: 11, weight: .medium))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(model.isBusy || model.isTypingClipboard || model.runState != .running)
+        .help("无需安装助手：将宿主机剪贴板中的英文/密码/网址直接输入到虚拟 Mac 当前光标位置")
+
+        Menu {
+          let connected = model.clipboardBridge.isGuestHelperConnected
+          let syncOn = model.clipboardBridge.autoSyncEnabled
+
+          Text(
+            connected
+              ? "剪贴板通道：已连接（支持中文/代码）"
+              : "剪贴板通道：未连接（需先在虚拟机终端安装一次助手）"
+          )
+
+          Divider()
+
+          Button {
+            model.pushClipboardOverVsock()
+          } label: {
+            Label("推送宿主机剪贴板到虚拟 Mac（支持中文）", systemImage: "arrow.down.doc")
+          }
+          .disabled(!connected)
+
+          Button {
+            model.toggleAutoClipboardSync()
+          } label: {
+            Label(
+              syncOn ? "关闭双向自动同步 (⌘C / ⌘V)" : "开启双向自动同步 (⌘C / ⌘V)",
+              systemImage: syncOn ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath"
+            )
+          }
+
+          Divider()
+
+          Button {
+            model.typeGuestClipboardInstaller()
+          } label: {
+            Label("安装助手：自动键入命令到虚拟 Mac 终端", systemImage: "terminal")
+          }
+          .disabled(model.isTypingClipboard)
+
+          Button {
+            model.copyGuestInstallerCommand()
+          } label: {
+            Label("复制安装命令到宿主机剪贴板", systemImage: "doc.on.doc")
+          }
+        } label: {
+          HStack(spacing: 4) {
+            Circle()
+              .fill(
+                model.clipboardBridge.isGuestHelperConnected
+                  ? (model.clipboardBridge.autoSyncEnabled ? Color.green : Color.blue)
+                  : Color.gray.opacity(0.6)
+              )
+              .frame(width: 6, height: 6)
+            Label(
+              model.clipboardBridge.autoSyncEnabled ? "剪贴板 · 同步开" : "剪贴板",
+              systemImage: "doc.on.clipboard"
+            )
+            .font(.system(size: 11, weight: .medium))
+          }
+        }
+        .menuStyle(.borderedButton)
+        .controlSize(.small)
+        .disabled(model.isBusy || model.runState != .running)
+        .help("基于隔离 vsock 总线的全中文剪贴板推送与双向同步（默认关闭以防偷读）")
 
         Button {
           model.suspendAndSave()
