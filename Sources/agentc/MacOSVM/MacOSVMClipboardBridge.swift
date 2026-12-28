@@ -1,6 +1,7 @@
+import Foundation
+
 #if os(macOS)
   import Carbon.HIToolbox
-  import Foundation
 #endif
 
 #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(Virtualization)

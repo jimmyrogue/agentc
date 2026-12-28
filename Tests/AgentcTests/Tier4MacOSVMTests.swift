@@ -307,17 +307,19 @@ struct Tier4MacOSVMTests {
 
   @Test("MacOSVMKeystrokeMapper maps ASCII/symbols cleanly and skips CJK cleanly")
   func keystrokeMapperCoverage() {
-    let sample = "Ab1!@:-/\n\t"
-    let (strokes, skipped) = MacOSVMKeystrokeMapper.plan(for: sample)
-    #expect(skipped == 0)
-    #expect(strokes.count == sample.count)
-    #expect(strokes[0].shift == true)
-    #expect(strokes[1].shift == false)
-    #expect(strokes[3].shift == true)
+    #if os(macOS)
+      let sample = "Ab1!@:-/\n\t"
+      let (strokes, skipped) = MacOSVMKeystrokeMapper.plan(for: sample)
+      #expect(skipped == 0)
+      #expect(strokes.count == sample.count)
+      #expect(strokes[0].shift == true)
+      #expect(strokes[1].shift == false)
+      #expect(strokes[3].shift == true)
 
-    let mixed = MacOSVMKeystrokeMapper.plan(for: "hi你好!")
-    #expect(mixed.strokes.count == 3)
-    #expect(mixed.skippedCount == 2)
+      let mixed = MacOSVMKeystrokeMapper.plan(for: "hi你好!")
+      #expect(mixed.strokes.count == 3)
+      #expect(mixed.skippedCount == 2)
+    #endif
   }
 
   @Test("MacOSVMClipboardWire encodes exact Darwin sockaddr_vm, UTF-8 frames, and pure-ASCII installer")
@@ -347,10 +349,12 @@ struct Tier4MacOSVMTests {
 
     // The one-line LaunchAgent installer MUST be 100% typable via HID keystrokes with 0 skipped chars.
     let oneLiner = MacOSVMClipboardWire.guestInstallOneLiner()
-    let (strokes, skipped) = MacOSVMKeystrokeMapper.plan(for: oneLiner)
-    #expect(skipped == 0)
-    #expect(strokes.count == oneLiner.count)
     #expect(oneLiner.contains("sb.lao.agentc.clipboard"))
+    #if os(macOS)
+      let (strokes, skipped) = MacOSVMKeystrokeMapper.plan(for: oneLiner)
+      #expect(skipped == 0)
+      #expect(strokes.count == oneLiner.count)
+    #endif
 
     // Read-only mounted guest tools directory produces native `.app` bundle + cleans up legacy files.
     let toolsRoot = try Self.makeTempDir()
@@ -362,8 +366,10 @@ struct Tier4MacOSVMTests {
     #expect(FileManager.default.fileExists(atPath: appURL.appendingPathComponent("Contents/Info.plist").path))
     #expect(FileManager.default.fileExists(atPath: appURL.appendingPathComponent("Contents/Resources/clipboard.js").path))
     #expect(FileManager.default.isExecutableFile(atPath: appURL.appendingPathComponent("Contents/MacOS/run").path))
-    let shortPlan = MacOSVMKeystrokeMapper.plan(for: MacOSVMClipboardWire.guestToolsInstallCommand)
-    #expect(shortPlan.skippedCount == 0)
+    #if os(macOS)
+      let shortPlan = MacOSVMKeystrokeMapper.plan(for: MacOSVMClipboardWire.guestToolsInstallCommand)
+      #expect(shortPlan.skippedCount == 0)
+    #endif
 
     // Template cloning copies disk via CoW, mints a distinct ECID, and blocks cloning a running VM.
     let storeRoot = try Self.makeTempDir()
