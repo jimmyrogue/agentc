@@ -302,7 +302,7 @@
             phosphor: .appWindow,
             isSelected: model.route == .macOSVMs,
             selectionNamespace: sidebarNamespace,
-            action: { selectRoute(.macOSVMs) { model.refreshMacOSVMs() } }
+            action: { selectRoute(.macOSVMs) { model.openMacOSVMs() } }
           ) {
             if macOSVMRunningCount > 0 {
               Text(model.L("\(macOSVMRunningCount)/2 运行", "\(macOSVMRunningCount)/2 live"))

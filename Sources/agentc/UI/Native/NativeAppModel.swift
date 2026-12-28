@@ -1843,6 +1843,11 @@
       FileManager.default.isExecutableFile(atPath: LocalDesktopRunner.defaultAppPath)
     }
 
+    func openMacOSVMs() {
+      route = .macOSVMs
+      refreshMacOSVMs()
+    }
+
     func refreshMacOSVMs() {
       Task.detached(priority: .utility) { [weak self] in
         let store = MacOSVMStore()
