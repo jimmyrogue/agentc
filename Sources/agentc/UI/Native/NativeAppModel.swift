@@ -1944,6 +1944,7 @@
 
     func cloneMacOSVM(
       profileName: String,
+      sourceProfileName: String? = nil,
       cpus: Int = 4,
       memoryGiB: Int = 8,
       displayWidth: Int = 1920,
@@ -1951,29 +1952,49 @@
       sharedDirectories: [String] = []
     ) {
       let cleanedName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let cleanedSource = sourceProfileName?.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !cleanedName.isEmpty, !busyMacOSVMProfiles.contains(cleanedName) else { return }
       busyMacOSVMProfiles.insert(cleanedName)
       Task.detached(priority: .userInitiated) { [weak self] in
         let store = MacOSVMStore()
         do {
-          let cfg = try store.createProfileVM(
-            name: cleanedName,
-            cpus: cpus,
-            memoryGiB: memoryGiB,
-            displayWidth: displayWidth,
-            displayHeight: displayHeight,
-            sharedDirectories: sharedDirectories
-          )
+          let cfg: MacOSVMProfileConfig
+          if let src = cleanedSource, !src.isEmpty {
+            cfg = try store.cloneProfileVM(
+              from: src,
+              to: cleanedName,
+              cpus: cpus,
+              memoryGiB: memoryGiB,
+              displayWidth: displayWidth,
+              displayHeight: displayHeight,
+              sharedDirectories: sharedDirectories
+            )
+          } else {
+            cfg = try store.createProfileVM(
+              name: cleanedName,
+              cpus: cpus,
+              memoryGiB: memoryGiB,
+              displayWidth: displayWidth,
+              displayHeight: displayHeight,
+              sharedDirectories: sharedDirectories
+            )
+          }
           let ecid = store.machineIdentifierPrefix(for: cfg.profileName)
           await MainActor.run { [weak self] in
             guard let self else { return }
             self.busyMacOSVMProfiles.remove(cleanedName)
             self.refreshMacOSVMs()
             self.showToast(
-              self.L(
-                "已为 \(cleanedName) 克隆独立 Mac（ECID \(ecid)）",
-                "Cloned macOS VM for \(cleanedName) (ECID \(ecid))"
-              )
+              cleanedSource.map { src in
+                self.L(
+                  "已从「\(src)」模板克隆 \(cleanedName)（全新 ECID \(ecid)）",
+                  "Cloned '\(cleanedName)' from '\(src)' (new ECID \(ecid))"
+                )
+              }
+                ?? self.L(
+                  "已为 \(cleanedName) 克隆独立 Mac（ECID \(ecid)）",
+                  "Cloned macOS VM for \(cleanedName) (ECID \(ecid))"
+                )
             )
           }
         } catch {

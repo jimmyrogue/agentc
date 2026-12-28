@@ -8,6 +8,7 @@
 
     @State private var configuringVM: MacOSVMProfileConfig?
     @State private var showCloneSheet = false
+    @State private var cloneSourceProfile: String?
     @State private var pendingDeleteProfile: String?
     @State private var pendingForceStopProfile: String?
 
@@ -56,8 +57,9 @@
         }
       }
       .sheet(isPresented: $showCloneSheet) {
-        MacOSVMCloneSheet(model: model) {
+        MacOSVMCloneSheet(model: model, initialSourceProfile: cloneSourceProfile) {
           showCloneSheet = false
+          cloneSourceProfile = nil
         }
       }
       .alert(
@@ -206,6 +208,7 @@
               }
 
               Button {
+                cloneSourceProfile = nil
                 showCloneSheet = true
               } label: {
                 HStack(spacing: 6) {
@@ -403,6 +406,12 @@
                   )
                   items.append(.divider)
                 }
+                items.append(
+                  .item(model.L("以此为模板克隆新账号", "Clone New VM from This"), systemImage: "plus.circle") {
+                    cloneSourceProfile = vm.profileName
+                    showCloneSheet = true
+                  }
+                )
                 items.append(
                   .item(model.L("在访达中显示磁盘", "Reveal Disk in Finder"), systemImage: "folder") {
                     model.revealMacOSVMInFinder(profileName: vm.profileName)
@@ -931,9 +940,11 @@
 
   private struct MacOSVMCloneSheet: View {
     @Bindable var model: NativeAppModel
+    var initialSourceProfile: String? = nil
     let onDismiss: () -> Void
 
     @State private var name: String = ""
+    @State private var sourceSelection: String = "__golden__"
     @State private var cpus: Int = 4
     @State private var memoryGiB: Int = 8
     @State private var selectedDirs: [String] = []
@@ -941,6 +952,10 @@
     private var availableProfiles: [String] {
       let existing = Set(model.macOSVMProfiles.map(\.profileName))
       return (model.profiles?.profiles.map(\.name) ?? ["default"]).filter { !existing.contains($0) }
+    }
+
+    private var templateVMs: [MacOSVMProfileConfig] {
+      model.macOSVMProfiles.filter { model.macOSVMActivePIDs[$0.profileName] == nil }
     }
 
     private var canCreate: Bool {
@@ -967,6 +982,44 @@
 
         ScrollView {
           VStack(alignment: .leading, spacing: 16) {
+            if !templateVMs.isEmpty {
+              NativeSection(model.L("克隆来源", "Clone Source")) {
+                VStack(alignment: .leading, spacing: 8) {
+                  HStack(spacing: 6) {
+                    NativeFilterChip(
+                      title: model.L("全新 macOS 母盘", "Clean Golden Image"),
+                      isSelected: sourceSelection == "__golden__"
+                    ) {
+                      sourceSelection = "__golden__"
+                    }
+                    ForEach(templateVMs, id: \.profileName) { vm in
+                      NativeFilterChip(
+                        title: model.L("模板：\(vm.profileName)", "Template: \(vm.profileName)"),
+                        isSelected: sourceSelection == vm.profileName
+                      ) {
+                        sourceSelection = vm.profileName
+                        cpus = vm.cpus
+                        memoryGiB = vm.memoryGiB
+                      }
+                    }
+                  }
+
+                  Text(
+                    sourceSelection == "__golden__"
+                      ? model.L("从纯净母盘克隆，首次开机需走 macOS 初始化向导", "Starts fresh from the golden macOS base image")
+                      : model.L(
+                        "保留「\(sourceSelection)」已装好的 Claude Desktop 与剪贴板助手，自动生成全新 ECID 硬件标识（仅需停机态克隆）",
+                        "Keeps installed apps & clipboard helper from '\(sourceSelection)' with a brand-new ECID"
+                      )
+                  )
+                  .font(.ui(.subheadline))
+                  .foregroundStyle(NativePalette.textSecondary)
+                }
+                .padding(.horizontal, NativeMetrics.rowPadH)
+                .padding(.vertical, 12)
+              }
+            }
+
             NativeSection(model.L("身份与名称", "Identity")) {
               VStack(alignment: .leading, spacing: 8) {
                 NativeTextField(
@@ -1083,6 +1136,7 @@
             Button(model.L("立即克隆", "Clone Now")) {
               model.cloneMacOSVM(
                 profileName: name,
+                sourceProfileName: sourceSelection == "__golden__" ? nil : sourceSelection,
                 cpus: cpus,
                 memoryGiB: memoryGiB,
                 sharedDirectories: selectedDirs
@@ -1095,9 +1149,16 @@
           }
         )
       }
-      .frame(width: 520, height: 500)
+      .frame(width: 540, height: 560)
       .background(NativePalette.canvas)
       .onAppear {
+        if let initialSourceProfile, !initialSourceProfile.isEmpty {
+          sourceSelection = initialSourceProfile
+          if let src = model.macOSVMProfiles.first(where: { $0.profileName == initialSourceProfile }) {
+            cpus = src.cpus
+            memoryGiB = src.memoryGiB
+          }
+        }
         if name.isEmpty, let first = availableProfiles.first {
           name = first
         }

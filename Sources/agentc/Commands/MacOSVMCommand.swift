@@ -112,6 +112,12 @@ extension MacOSVMCommand {
     @Argument(help: "Profile name for the cloned macOS VM.")
     var profile: String
 
+    @Option(
+      name: .long,
+      help: "Optional existing macOS VM profile to clone from instead of the clean golden image."
+    )
+    var from: String?
+
     @Option(name: .long, help: "Virtual CPU count (default: 4).")
     var cpus: Int = 4
 
@@ -130,16 +136,29 @@ extension MacOSVMCommand {
     mutating func run() async throws {
       #if os(macOS) && arch(arm64) && canImport(Virtualization)
         let store = MacOSVMCommand.resolveStore(explicit: storeDir)
-        let config = try store.createProfileVM(
-          name: profile,
-          cpus: cpus,
-          memoryGiB: memoryGB,
-          displayWidth: displayWidth,
-          displayHeight: displayHeight
-        )
+        let config: MacOSVMProfileConfig
+        if let source = from?.trimmingCharacters(in: .whitespacesAndNewlines), !source.isEmpty {
+          config = try store.cloneProfileVM(
+            from: source,
+            to: profile,
+            cpus: cpus,
+            memoryGiB: memoryGB,
+            displayWidth: displayWidth,
+            displayHeight: displayHeight
+          )
+        } else {
+          config = try store.createProfileVM(
+            name: profile,
+            cpus: cpus,
+            memoryGiB: memoryGB,
+            displayWidth: displayWidth,
+            displayHeight: displayHeight
+          )
+        }
         let ecid = store.machineIdentifierPrefix(for: config.profileName)
+        let sourceLabel = from.map { " from '\($0)'" } ?? ""
         print(
-          "Cloned macOS VM profile '\(config.profileName)' (\(config.cpus) CPU, \(config.memoryGiB) GiB RAM, ECID \(ecid))."
+          "Cloned macOS VM profile '\(config.profileName)'\(sourceLabel) (\(config.cpus) CPU, \(config.memoryGiB) GiB RAM, ECID \(ecid))."
         )
       #else
         MacOSVMCommand.printUnsupportedPlatformMessage()

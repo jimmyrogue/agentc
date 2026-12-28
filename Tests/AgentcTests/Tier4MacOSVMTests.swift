@@ -254,9 +254,10 @@ struct Tier4MacOSVMTests {
     #expect(setup.diskGB == 96)
 
     let clone = try MacOSVMCommand.Clone.parse([
-      "work-us", "--cpus", "6", "--memory-gb", "12",
+      "work-us", "--from", "base-us", "--cpus", "6", "--memory-gb", "12",
     ])
     #expect(clone.profile == "work-us")
+    #expect(clone.from == "base-us")
     #expect(clone.cpus == 6)
     #expect(clone.memoryGB == 12)
 
@@ -351,15 +352,39 @@ struct Tier4MacOSVMTests {
     #expect(strokes.count == oneLiner.count)
     #expect(oneLiner.contains("sb.lao.agentc.clipboard"))
 
-    // Read-only mounted guest tools directory produces executable installer + clipboard.js.
+    // Read-only mounted guest tools directory produces native `.app` bundle + cleans up legacy files.
     let toolsRoot = try Self.makeTempDir()
     defer { try? FileManager.default.removeItem(at: toolsRoot) }
+    try Data("old".utf8).write(to: toolsRoot.appendingPathComponent("install-clipboard.command"))
     try MacOSVMClipboardWire.materializeGuestTools(in: toolsRoot)
-    #expect(FileManager.default.fileExists(atPath: toolsRoot.appendingPathComponent("clipboard.js").path))
-    let cmdPath = toolsRoot.appendingPathComponent("install-clipboard.command").path
-    #expect(FileManager.default.isExecutableFile(atPath: cmdPath))
+    #expect(!FileManager.default.fileExists(atPath: toolsRoot.appendingPathComponent("install-clipboard.command").path))
+    let appURL = toolsRoot.appendingPathComponent(MacOSVMClipboardWire.guestInstallerAppName)
+    #expect(FileManager.default.fileExists(atPath: appURL.appendingPathComponent("Contents/Info.plist").path))
+    #expect(FileManager.default.fileExists(atPath: appURL.appendingPathComponent("Contents/Resources/clipboard.js").path))
+    #expect(FileManager.default.isExecutableFile(atPath: appURL.appendingPathComponent("Contents/MacOS/run").path))
     let shortPlan = MacOSVMKeystrokeMapper.plan(for: MacOSVMClipboardWire.guestToolsInstallCommand)
     #expect(shortPlan.skippedCount == 0)
+
+    // Template cloning copies disk via CoW, mints a distinct ECID, and blocks cloning a running VM.
+    let storeRoot = try Self.makeTempDir()
+    defer { try? FileManager.default.removeItem(at: storeRoot) }
+    let vmStore = MacOSVMStore(baseDirectory: storeRoot)
+    try Self.seedFakeGoldenImage(in: vmStore)
+    _ = try vmStore.createProfileVM(name: "tmpl-a", cpus: 4, memoryGiB: 8)
+    try Data("CUSTOM-CLAUDE-DESKTOP-INSTALLED".utf8).write(to: vmStore.profileDiskURL(for: "tmpl-a"))
+    try Data([1, 2]).write(to: vmStore.profileSavedStateURL(for: "tmpl-a"))
+
+    try vmStore.acquireRuntimeLock(for: "tmpl-a", pid: getpid())
+    #expect(throws: MacOSVMStoreError.sourceProfileRunning("tmpl-a")) {
+      try vmStore.cloneProfileVM(from: "tmpl-a", to: "tmpl-b")
+    }
+    vmStore.releaseRuntimeLock(for: "tmpl-a", pid: getpid())
+
+    let cloned = try vmStore.cloneProfileVM(from: "tmpl-a", to: "tmpl-b")
+    #expect(cloned.profileName == "tmpl-b")
+    #expect(cloned.hasSavedState == false)
+    #expect(try Data(contentsOf: vmStore.profileDiskURL(for: "tmpl-b")) == Data("CUSTOM-CLAUDE-DESKTOP-INSTALLED".utf8))
+    #expect(vmStore.machineIdentifierPrefix(for: "tmpl-a") != vmStore.machineIdentifierPrefix(for: "tmpl-b"))
 
     #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(Virtualization)
       // Verify readExact / writeAll handle O_NONBLOCK descriptors (like VZVirtioSocketConnection)

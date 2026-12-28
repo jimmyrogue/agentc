@@ -282,31 +282,85 @@ enum MacOSVMClipboardWire {
       """
   }
 
-  /// Short guest Terminal command invoking the read-only mounted installer
-  /// at `/Volumes/My Shared Files/agentc-tools/install-clipboard.command`.
-  static let guestToolsInstallCommand =
-    "sh \"/Volumes/My Shared Files/agentc-tools/install-clipboard.command\"\n"
+  /// Native double-clickable macOS `.app` installer bundle name inside
+  /// `/Volumes/My Shared Files/agentc-tools/` (ASCII filename avoids VirtioFS Unicode NFD/NFC issues).
+  static let guestInstallerAppName = "Enable Clipboard Sync.app"
 
-  /// Writes `clipboard.js` and a double-clickable `install-clipboard.command` into a
-  /// read-only host tools folder mounted in the macOS guest at
-  /// `/Volumes/My Shared Files/agentc-tools`.
+  /// Short guest Terminal command invoking the native installer script directly (fallback).
+  static let guestToolsInstallCommand =
+    "sh \"/Volumes/My Shared Files/agentc-tools/\(guestInstallerAppName)/Contents/MacOS/run\"\n"
+
+  /// Materializes a clean, native macOS `.app` bundle (`启用剪贴板同步.app`) inside
+  /// the read-only `agentc-tools` VirtioFS share (`/Volumes/My Shared Files/agentc-tools`).
+  /// Double-clicking it in Finder silently installs & starts the `vsock` clipboard LaunchAgent
+  /// with zero Terminal windows and displays a native macOS confirmation alert.
   static func materializeGuestTools(in directory: URL, port: UInt32 = defaultPort) throws {
     let fm = FileManager.default
     try fm.createDirectory(at: directory, withIntermediateDirectories: true)
 
-    let jsURL = directory.appendingPathComponent("clipboard.js")
+    // Remove legacy raw `.command` / loose `clipboard.js` files so Finder stays spotless.
+    for legacy in ["install-clipboard.command", "clipboard.js"] {
+      let legacyURL = directory.appendingPathComponent(legacy)
+      if fm.fileExists(atPath: legacyURL.path) {
+        try? fm.removeItem(at: legacyURL)
+      }
+    }
+
+    let appURL = directory.appendingPathComponent(guestInstallerAppName, isDirectory: true)
+    let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
+    let macosURL = contentsURL.appendingPathComponent("MacOS", isDirectory: true)
+    let resourcesURL = contentsURL.appendingPathComponent("Resources", isDirectory: true)
+    try fm.createDirectory(at: macosURL, withIntermediateDirectories: true)
+    try fm.createDirectory(at: resourcesURL, withIntermediateDirectories: true)
+
+    // Bundle the zero-dependency JXA vsock clipboard daemon inside Resources/.
+    let jsURL = resourcesURL.appendingPathComponent("clipboard.js")
     try Data(guestJXAScript(port: port).utf8).write(to: jsURL, options: .atomic)
 
-    let installer = """
+    // Reuse host agentc.app icon when available so the installer looks completely native in Finder.
+    let hostIconCandidates = [
+      URL(fileURLWithPath: "/Applications/agentc.app/Contents/Resources/AppIcon.icns"),
+      Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/AppIcon.icns"),
+    ]
+    let destIconURL = resourcesURL.appendingPathComponent("AppIcon.icns")
+    for candidate in hostIconCandidates where fm.fileExists(atPath: candidate.path) {
+      if fm.fileExists(atPath: destIconURL.path) {
+        try? fm.removeItem(at: destIconURL)
+      }
+      try? fm.copyItem(at: candidate, to: destIconURL)
+      break
+    }
+
+    let infoPlist = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+      <plist version="1.0">
+      <dict>
+        <key>CFBundleName</key><string>启用剪贴板同步</string>
+        <key>CFBundleDisplayName</key><string>启用剪贴板同步</string>
+        <key>CFBundleIdentifier</key><string>sb.lao.agentc.clipboard-installer</string>
+        <key>CFBundleVersion</key><string>1</string>
+        <key>CFBundleShortVersionString</key><string>1.0</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        <key>CFBundleExecutable</key><string>run</string>
+        <key>CFBundleIconFile</key><string>AppIcon</string>
+        <key>LSUIElement</key><true/>
+      </dict>
+      </plist>
+      """
+    try Data(infoPlist.utf8).write(
+      to: contentsURL.appendingPathComponent("Info.plist"), options: .atomic)
+
+    let launcher = """
       #!/bin/zsh
       set -e
-      SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+      APP_CONTENTS="$(cd "$(dirname "$0")/.." && pwd)"
       APP_DIR="$HOME/Library/Application Support/agentc"
       AGENTS_DIR="$HOME/Library/LaunchAgents"
       PLIST="$AGENTS_DIR/sb.lao.agentc.clipboard.plist"
 
       mkdir -p "$APP_DIR" "$AGENTS_DIR"
-      cp "$SCRIPT_DIR/clipboard.js" "$APP_DIR/clipboard.js"
+      cp "$APP_CONTENTS/Resources/clipboard.js" "$APP_DIR/clipboard.js"
 
       cat > "$PLIST" <<EOF
       <?xml version="1.0" encoding="UTF-8"?>
@@ -331,16 +385,12 @@ enum MacOSVMClipboardWire {
 
       launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
       launchctl bootstrap "gui/$(id -u)" "$PLIST"
-      sleep 1
-      echo ""
-      echo "✅ agentc-clipboard-ready: 剪贴板助手已安装并启动（支持中文/代码双向同步），可以关闭此窗口。"
-      if [ -s /tmp/agentc-clipboard.log ]; then
-        echo "日志: $(tail -n 3 /tmp/agentc-clipboard.log)"
-      fi
+
+      /usr/bin/osascript -e 'display alert "剪贴板同步已启用" message "已连接到宿主机 agentc 隔离通道，支持中文与代码无缝同步，后续每次开机将自动启用。" buttons {"好"} default button 1' >/dev/null 2>&1 || true
       """
-    let cmdURL = directory.appendingPathComponent("install-clipboard.command")
-    try Data(installer.utf8).write(to: cmdURL, options: .atomic)
-    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cmdURL.path)
+    let runURL = macosURL.appendingPathComponent("run")
+    try Data(launcher.utf8).write(to: runURL, options: .atomic)
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: runURL.path)
   }
 
   /// Self-contained macOS guest Terminal one-liner that installs `clipboard.js` and

@@ -292,6 +292,7 @@
   /// Suspend & Save Snapshot / Shutdown controls.
   struct MacOSVMContainerView: View {
     @Bindable var model: MacOSVMWindowModel
+    @State private var showClipboardPopover = false
 
     var body: some View {
       VStack(spacing: 0) {
@@ -363,50 +364,10 @@
         .disabled(model.isBusy || model.isTypingClipboard || model.runState != .running)
         .help("无需安装助手：将宿主机剪贴板中的英文/密码/网址直接输入到虚拟 Mac 当前光标位置")
 
-        Menu {
-          let connected = model.clipboardBridge.isGuestHelperConnected
-          let syncOn = model.clipboardBridge.autoSyncEnabled
-
-          Text(
-            connected
-              ? "剪贴板通道：已连接（支持中文/代码）"
-              : "剪贴板通道：未连接（需先在虚拟机终端安装一次助手）"
-          )
-
-          Divider()
-
-          Button {
-            model.pushClipboardOverVsock()
-          } label: {
-            Label("推送宿主机剪贴板到虚拟 Mac（支持中文）", systemImage: "arrow.down.doc")
-          }
-          .disabled(!connected)
-
-          Button {
-            model.toggleAutoClipboardSync()
-          } label: {
-            Label(
-              syncOn ? "关闭双向自动同步 (⌘C / ⌘V)" : "开启双向自动同步 (⌘C / ⌘V)",
-              systemImage: syncOn ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath"
-            )
-          }
-
-          Divider()
-
-          Button {
-            model.typeGuestClipboardInstaller()
-          } label: {
-            Label("安装助手：自动键入命令到虚拟 Mac 终端", systemImage: "terminal")
-          }
-          .disabled(model.isTypingClipboard)
-
-          Button {
-            model.copyGuestInstallerCommand()
-          } label: {
-            Label("复制安装命令到宿主机剪贴板", systemImage: "doc.on.doc")
-          }
+        Button {
+          showClipboardPopover.toggle()
         } label: {
-          HStack(spacing: 4) {
+          HStack(spacing: 5) {
             Circle()
               .fill(
                 model.clipboardBridge.isGuestHelperConnected
@@ -421,9 +382,12 @@
             .font(.system(size: 11, weight: .medium))
           }
         }
-        .menuStyle(.borderedButton)
+        .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(model.isBusy || model.runState != .running)
+        .popover(isPresented: $showClipboardPopover, arrowEdge: .bottom) {
+          MacOSVMClipboardPopoverView(model: model)
+        }
         .help("基于隔离 vsock 总线的全中文剪贴板推送与双向同步（默认关闭以防偷读）")
 
         Button {
@@ -498,6 +462,154 @@
       case .suspended: return .blue
       case .error: return .red
       case .idle, .stopped: return .gray
+      }
+    }
+  }
+
+  /// Native macOS popover card for the Tier 4 VM's isolated `vsock` clipboard bridge
+  /// and one-click Finder installer guide.
+  private struct MacOSVMClipboardPopoverView: View {
+    @Bindable var model: MacOSVMWindowModel
+
+    private var isConnected: Bool {
+      model.clipboardBridge.isGuestHelperConnected
+    }
+
+    var body: some View {
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 8) {
+          Image(systemName: "doc.on.clipboard.fill")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(isConnected ? .green : .secondary)
+
+          VStack(alignment: .leading, spacing: 1) {
+            Text("剪贴板桥接")
+              .font(.system(size: 13, weight: .semibold))
+            Text("经隔离 vsock 内存总线传输，不经过网络")
+              .font(.system(size: 11))
+              .foregroundStyle(.secondary)
+          }
+
+          Spacer()
+
+          Text(isConnected ? "已连接" : "待启用")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(isConnected ? .green : .secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(
+              (isConnected ? Color.green : Color.primary).opacity(0.12),
+              in: Capsule()
+            )
+        }
+
+        Divider()
+
+        if isConnected {
+          Button {
+            model.pushClipboardOverVsock()
+          } label: {
+            Label("推送当前剪贴板到虚拟 Mac（支持中文）", systemImage: "arrow.down.doc.fill")
+              .frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.regular)
+
+          Toggle(
+            isOn: Binding(
+              get: { model.clipboardBridge.autoSyncEnabled },
+              set: { next in
+                if next != model.clipboardBridge.autoSyncEnabled {
+                  model.toggleAutoClipboardSync()
+                }
+              }
+            )
+          ) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text("双向自动同步 (⌘C / ⌘V)")
+                .font(.system(size: 12, weight: .medium))
+              Text("默认关闭以防止虚拟机后台读取宿主机剪贴板")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            }
+          }
+          .toggleStyle(.switch)
+          .controlSize(.small)
+        } else {
+          VStack(alignment: .leading, spacing: 8) {
+            Text("首次启用全中文双向剪贴板（仅需 1 次，无需开终端）：")
+              .font(.system(size: 11, weight: .medium))
+
+            VStack(alignment: .leading, spacing: 6) {
+              stepRow("1", "在虚拟 Mac 打开访达 → 位置 → My Shared Files → agentc-tools")
+              stepRow("2", "双击「Enable Clipboard Sync.app（启用剪贴板同步）」，弹窗点「好」即可")
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+
+            HStack(spacing: 6) {
+              ProgressView()
+                .controlSize(.mini)
+              Text("等待助手连接，启用后这里会自动变绿…")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            }
+
+            Toggle(
+              isOn: Binding(
+                get: { model.clipboardBridge.autoSyncEnabled },
+                set: { next in
+                  if next != model.clipboardBridge.autoSyncEnabled {
+                    model.toggleAutoClipboardSync()
+                  }
+                }
+              )
+            ) {
+              Text("连接后自动开启双向同步 (⌘C / ⌘V)")
+                .font(.system(size: 11))
+            }
+            .toggleStyle(.checkbox)
+            .controlSize(.small)
+          }
+        }
+
+        if let note = model.clipboardBridge.lastTransferNote, !note.isEmpty {
+          Text(note)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+        }
+
+        Divider()
+
+        HStack {
+          Button {
+            model.typeHostClipboardASCII()
+          } label: {
+            Label("免安装：虚拟键盘键入英文/密码", systemImage: "keyboard")
+              .font(.system(size: 11))
+          }
+          .buttonStyle(.link)
+          .disabled(model.isTypingClipboard)
+
+          Spacer()
+        }
+      }
+      .padding(14)
+      .frame(width: 320)
+    }
+
+    private func stepRow(_ num: String, _ text: String) -> some View {
+      HStack(alignment: .top, spacing: 6) {
+        Text(num)
+          .font(.system(size: 10, weight: .bold))
+          .foregroundStyle(.white)
+          .frame(width: 16, height: 16)
+          .background(Color.accentColor, in: Circle())
+        Text(text)
+          .font(.system(size: 11))
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
   }

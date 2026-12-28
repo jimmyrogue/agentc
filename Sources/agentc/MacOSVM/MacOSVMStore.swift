@@ -139,6 +139,7 @@ enum MacOSVMStoreError: Error, LocalizedError, Sendable, Equatable {
   case goldenImageMissing(String)
   case profileAlreadyExists(String)
   case profileNotFound(String)
+  case sourceProfileRunning(String)
   case destinationAlreadyExists(String)
   case cloneFailed(String)
   case invalidHardwareModel
@@ -155,6 +156,8 @@ enum MacOSVMStoreError: Error, LocalizedError, Sendable, Equatable {
       return "macOS VM profile '\(name)' already exists."
     case .profileNotFound(let name):
       return "macOS VM profile '\(name)' does not exist. Run 'agentc macos-vm clone \(name)' first."
+    case .sourceProfileRunning(let name):
+      return "Cannot clone from '\(name)' while it is running. Suspend or shut down '\(name)' first so its disk is clean."
     case .destinationAlreadyExists(let path):
       return "Refusing to overwrite existing file at \(path)."
     case .cloneFailed(let detail):
@@ -453,6 +456,64 @@ struct MacOSVMStore: Sendable {
       return config
     } catch {
       try? fm.removeItem(at: dir)
+      throw error
+    }
+  }
+
+  /// Clones an already-configured macOS VM profile (e.g. one with Setup Assistant completed,
+  /// Claude Desktop installed, and Clipboard Sync enabled) via APFS CoW into a brand-new
+  /// profile with a fresh unique synthetic ECID (`VZMacMachineIdentifier`) and clean boot state.
+  @discardableResult
+  func cloneProfileVM(
+    from sourceRawName: String,
+    to targetRawName: String,
+    cpus: Int? = nil,
+    memoryGiB: Int? = nil,
+    displayWidth: Int? = nil,
+    displayHeight: Int? = nil,
+    sharedDirectories: [String]? = nil
+  ) throws -> MacOSVMProfileConfig {
+    let sourceName = try Self.validateProfileName(sourceRawName)
+    let targetName = try Self.validateProfileName(targetRawName)
+    let fm = FileManager.default
+
+    let sourceConfig = try loadProfileConfig(name: sourceName)
+    if runningPID(for: sourceName) != nil {
+      throw MacOSVMStoreError.sourceProfileRunning(sourceName)
+    }
+
+    let targetDir = profileDirectory(for: targetName)
+    guard !fm.fileExists(atPath: targetDir.path) else {
+      throw MacOSVMStoreError.profileAlreadyExists(targetName)
+    }
+
+    try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+    do {
+      try Self.cloneFileCoW(from: profileDiskURL(for: sourceName), to: profileDiskURL(for: targetName))
+      try Self.cloneFileCoW(
+        from: profileAuxiliaryURL(for: sourceName), to: profileAuxiliaryURL(for: targetName))
+
+      // Always mint a brand-new hardware ECID so the cloned VM is a distinct Mac identity.
+      let machineIDData = Self.generateUniqueMachineIdentifierData()
+      let machineIDURL = profileMachineIDURL(for: targetName)
+      try machineIDData.write(to: machineIDURL, options: .atomic)
+      try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: machineIDURL.path)
+
+      let config = MacOSVMProfileConfig(
+        profileName: targetName,
+        cpus: max(1, cpus ?? sourceConfig.cpus),
+        memoryGiB: max(2, memoryGiB ?? sourceConfig.memoryGiB),
+        diskSizeGiB: sourceConfig.diskSizeGiB,
+        displayWidth: max(800, displayWidth ?? sourceConfig.displayWidth),
+        displayHeight: max(600, displayHeight ?? sourceConfig.displayHeight),
+        pixelsPerInch: sourceConfig.pixelsPerInch,
+        hasSavedState: false,
+        sharedDirectories: sharedDirectories ?? sourceConfig.sharedDirectories
+      )
+      try saveProfileConfig(config)
+      return config
+    } catch {
+      try? fm.removeItem(at: targetDir)
       throw error
     }
   }
