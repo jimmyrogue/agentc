@@ -315,9 +315,16 @@ enum LocalDesktopRunner {
         ?? projectSettings?.agent?.locale.flatMap { try? OverseasPersona.validateLocale($0) }
         ?? (socks5Proxy != nil ? OverseasPersona.defaultLocale : nil)
 
+      // Seed macOS per-profile GlobalPreferences so native NSLocale/CFPreferences matches
+      // the overseas persona instead of leaking the host's AppleLocale / AppleLanguages.
+      seedGlobalPreferences(in: profileHomeDir, locale: effectiveLocale)
+
+      // Because HOME is already isolated to profileHomeDir, omit `--user-data-dir` so
+      // Electron uses its natural default `$HOME/Library/Application Support/Claude` path
+      // without triggering non-default user-data-dir telemetry flags.
       let appArguments = buildLaunchArguments(
         proxyPort: httpProxyPort,
-        userDataDir: userDataDir,
+        userDataDir: nil,
         locale: effectiveLocale,
         preserveAppSandbox: request.preserveAppSandbox,
         mockKeychain: request.mockKeychain,
@@ -420,9 +427,47 @@ enum LocalDesktopRunner {
     return normalized.isEmpty ? "en-US" : normalized
   }
 
+  static func appleLocaleIdentifier(from locale: String?) -> String {
+    guard let raw = locale?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return "en_US"
+    }
+    let withoutEncoding = raw.split(separator: ".", maxSplits: 1).first.map(String.init) ?? raw
+    let normalized = withoutEncoding.replacingOccurrences(of: "-", with: "_")
+    return normalized.isEmpty ? "en_US" : normalized
+  }
+
+  /// Writes `<profileHomeDir>/Library/Preferences/.GlobalPreferences.plist` with overseas
+  /// `AppleLanguages` and `AppleLocale` so macOS Foundation/AppKit `NSLocale.current` matches
+  /// the session's proxy region instead of falling back to the host Mac's locale/country.
+  @discardableResult
+  static func seedGlobalPreferences(in profileHomeDir: URL, locale: String?) -> URL? {
+    let prefsDir = profileHomeDir
+      .appendingPathComponent("Library", isDirectory: true)
+      .appendingPathComponent("Preferences", isDirectory: true)
+    let fm = FileManager.default
+    do {
+      try fm.createDirectory(at: prefsDir, withIntermediateDirectories: true)
+      try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: prefsDir.path)
+      let plistURL = prefsDir.appendingPathComponent(".GlobalPreferences.plist")
+      let lang = chromiumLanguage(from: locale)
+      let appleLocale = appleLocaleIdentifier(from: locale)
+      let dict: [String: Any] = [
+        "AppleLanguages": [lang],
+        "AppleLocale": appleLocale,
+      ]
+      let data = try PropertyListSerialization.data(
+        fromPropertyList: dict, format: .binary, options: 0
+      )
+      ProfileCredentialSync.writePrivateFile(data, to: plistURL)
+      return plistURL
+    } catch {
+      return nil
+    }
+  }
+
   static func buildLaunchArguments(
     proxyPort: UInt16?,
-    userDataDir: URL,
+    userDataDir: URL? = nil,
     locale: String?,
     preserveAppSandbox: Bool = false,
     mockKeychain: Bool = false,
@@ -434,10 +479,17 @@ enum LocalDesktopRunner {
       args.append("--proxy-bypass-list=<-loopback>")
       args.append("--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1")
     }
-    args.append("--user-data-dir=\(userDataDir.path)")
+    if let userDataDir {
+      args.append("--user-data-dir=\(userDataDir.path)")
+    }
     args.append("--disable-quic")
     args.append("--force-webrtc-ip-handling-policy=disable_non_proxied_udp")
-    args.append("--lang=\(chromiumLanguage(from: locale))")
+    let lang = chromiumLanguage(from: locale)
+    let appleLocale = appleLocaleIdentifier(from: locale)
+    args.append("--lang=\(lang)")
+    // Override macOS NSUserDefaults/NSLocale language and country at launch so native modules
+    // observe the overseas region rather than the host Mac's system country/language.
+    args.append(contentsOf: ["-AppleLanguages", "(\(lang))", "-AppleLocale", appleLocale])
     if !preserveAppSandbox {
       args.append("--no-sandbox")
     }

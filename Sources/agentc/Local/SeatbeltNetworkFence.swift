@@ -210,6 +210,8 @@ enum SeatbeltNetworkFence {
     rules.append(contentsOf: [
       ";; Privacy hardening: Mach IPC & daemon escape blocking",
       "(deny mach-lookup (global-name-prefix \"com.apple.nsurlsessiond\") (global-name \"com.apple.dnssd.service\") (global-name \"com.apple.ocspd\") (global-name \"com.apple.coreservices.uauseractivitypasteboardclient.xpc\") (global-name \"com.apple.xpc.loginitemregisterd\") (global-name \"com.apple.xpc.smd\") (global-name \"com.apple.ServiceManagement.daemons.modify\") (global-name \"com.apple.coreservices.appleevents\") (global-name \"com.apple.applescript\"))",
+      ";; Privacy hardening: block Apple DeviceCheck / App Attest / Secure Enclave attestation & host VPN enumeration",
+      "(deny mach-lookup (global-name \"com.apple.devicecheckd\") (global-name \"com.apple.appattestd\") (global-name \"com.apple.ctkd.token-client\") (global-name \"com.apple.CryptoTokenKit.setoken\") (global-name \"com.apple.nehelper\") (global-name \"com.apple.nesessionmanager\") (global-name \"com.apple.nesessionmanager.content-filter\"))",
       "(deny distributed-notification-post)",
       "(deny job-creation)",
     ])

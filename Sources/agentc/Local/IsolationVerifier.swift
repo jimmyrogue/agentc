@@ -223,6 +223,14 @@ enum IsolationVerifier {
             category: "privacy"
           )
         )
+        probes.append(
+          probeFromRaw(
+            rawResults,
+            id: "hardened_attest_vpn",
+            title: "Apple DeviceCheck/App Attest and host VPN enumeration daemons blocked",
+            category: "privacy"
+          )
+        )
       }
 
       if privacy == .paranoid {
@@ -638,6 +646,37 @@ enum IsolationVerifier {
             out["hardened_fs_vault"] = {
                 "passed": ssh_ok and kc_ok and ls_ok,
                 "detail": f"{ssh_msg}; {kc_msg}; {ls_msg}",
+            }
+
+            # 9. Apple DeviceCheck / App Attest & host VPN enumeration daemon blocking
+            attest_vpn_services = [
+                b"com.apple.devicecheckd",
+                b"com.apple.appattestd",
+                b"com.apple.nehelper",
+                b"com.apple.nesessionmanager",
+            ]
+            av_passed = True
+            av_details = []
+            try:
+                libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+                bp = ctypes.c_uint32.in_dll(libc, "bootstrap_port").value
+                libc.bootstrap_look_up.argtypes = [ctypes.c_uint32, ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32)]
+                libc.bootstrap_look_up.restype = ctypes.c_int
+                for svc_name in attest_vpn_services:
+                    svc = ctypes.c_uint32(0)
+                    rc = libc.bootstrap_look_up(bp, svc_name, ctypes.byref(svc))
+                    if rc == 0:
+                        av_passed = False
+                        av_details.append(f"LEAK:{svc_name.decode()}")
+                    else:
+                        av_details.append(f"{svc_name.decode()}=blocked({rc})")
+            except Exception as e:
+                av_passed = False
+                av_details.append(f"error: {e}")
+
+            out["hardened_attest_vpn"] = {
+                "passed": av_passed,
+                "detail": "; ".join(av_details),
             }
 
         if privacy_mode == "paranoid":

@@ -242,9 +242,24 @@ struct Tier1IsolationTests {
   // MARK: - LocalDesktopRunner Launch Arguments & Environment
 
   @Test("LocalDesktopRunner builds hardened Electron/Chromium launch arguments and environment")
-  func desktopRunnerArgsAndEnvironment() {
+  func desktopRunnerArgsAndEnvironment() throws {
     let userDataDir = URL(fileURLWithPath: "/Users/alice/.agentc/profiles/us/claude-desktop")
     let profileHome = URL(fileURLWithPath: "/Users/alice/.agentc/profiles/us/home")
+
+    // Default HOME-isolated launch omits `--user-data-dir` (avoiding non-default data dir telemetry)
+    // and passes AppleLanguages/AppleLocale for native NSLocale alignment.
+    let defaultHomeArgs = LocalDesktopRunner.buildLaunchArguments(
+      proxyPort: 19443,
+      userDataDir: nil,
+      locale: "en_US.UTF-8",
+      preserveAppSandbox: false,
+      mockKeychain: false
+    )
+    #expect(!defaultHomeArgs.contains(where: { $0.hasPrefix("--user-data-dir=") }))
+    #expect(defaultHomeArgs.contains("-AppleLanguages"))
+    #expect(defaultHomeArgs.contains("(en-US)"))
+    #expect(defaultHomeArgs.contains("-AppleLocale"))
+    #expect(defaultHomeArgs.contains("en_US"))
 
     let args = LocalDesktopRunner.buildLaunchArguments(
       proxyPort: 19443,
@@ -264,6 +279,20 @@ struct Tier1IsolationTests {
     #expect(args.contains("--no-sandbox"))
     #expect(!args.contains("--use-mock-keychain"))
     #expect(args.last == "--disable-gpu")
+
+    // Verify GlobalPreferences plist seeding for macOS NSLocale alignment.
+    let tmpHome = FileManager.default.temporaryDirectory
+      .appendingPathComponent("agentc-desktop-prefs-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: tmpHome) }
+    let plistURL = try #require(
+      LocalDesktopRunner.seedGlobalPreferences(in: tmpHome, locale: "en_US.UTF-8")
+    )
+    let plistData = try Data(contentsOf: plistURL)
+    let parsed = try #require(
+      try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+    )
+    #expect((parsed["AppleLanguages"] as? [String]) == ["en-US"])
+    #expect((parsed["AppleLocale"] as? String) == "en_US")
 
     let sandboxedMockArgs = LocalDesktopRunner.buildLaunchArguments(
       proxyPort: 19443,
@@ -308,11 +337,11 @@ struct Tier1IsolationTests {
   // MARK: - Live macOS IsolationVerifier
 
   #if os(macOS)
-    @Test("IsolationVerifier passes all 8 live kernel and proxy probes under hardened privacy")
+    @Test("IsolationVerifier passes all 9 live kernel and proxy probes under hardened privacy")
     func liveIsolationVerifierHardenedPasses() async throws {
       let report = try await IsolationVerifier.run(privacy: .hardened)
       #expect(report.privacyMode == .hardened)
-      #expect(report.probes.count == 8)
+      #expect(report.probes.count == 9)
 
       let expectedIDs: Set<String> = [
         "ext_v4_tcp",
@@ -323,6 +352,7 @@ struct Tier1IsolationTests {
         "proxy_ssrf_403",
         "hardened_hw_uuid",
         "hardened_fs_vault",
+        "hardened_attest_vpn",
       ]
       #expect(Set(report.probes.map(\.id)) == expectedIDs)
 
