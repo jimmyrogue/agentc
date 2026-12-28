@@ -74,7 +74,10 @@
   /// Options for launching a cloned Tier 4 macOS Micro-VM profile.
   struct MacOSVMLaunchOptions: Sendable {
     var profileName: String
-    var workspaceURL: URL?
+    /// Explicit host directories to auto-mount into `/Volumes/My Shared Files/<name>`.
+    /// When `nil`, falls back to the profile's persisted `sharedDirectories`.
+    /// When empty (`[]`), mounts nothing (pure filesystem isolation).
+    var sharedDirectories: [URL]?
     var socks5ProxyURL: String?
     var socks5DNS: String?
     var allowResume: Bool = true
@@ -92,7 +95,8 @@
     let proxySidecar: ProxySidecar?
     let proxyRouteLabel: String
     let ecidPrefix: String
-    let workspaceURL: URL?
+    /// Mapping of guest Finder folder name (`/Volumes/My Shared Files/<name>`) -> host URL.
+    let sharedDirectories: [String: URL]
 
     private(set) var state: MacOSVMRunState = .idle {
       didSet {
@@ -111,7 +115,7 @@
       proxySidecar: ProxySidecar?,
       proxyRouteLabel: String,
       ecidPrefix: String,
-      workspaceURL: URL?
+      sharedDirectories: [String: URL]
     ) {
       self.store = store
       self.profile = profile
@@ -120,7 +124,7 @@
       self.proxySidecar = proxySidecar
       self.proxyRouteLabel = proxyRouteLabel
       self.ecidPrefix = ecidPrefix
-      self.workspaceURL = workspaceURL
+      self.sharedDirectories = sharedDirectories
       super.init()
       self.virtualMachine.delegate = self
     }
@@ -536,11 +540,12 @@
     /// - Metal GPU display (`VZMacGraphicsDeviceConfiguration`)
     /// - SOLE zero-NAT network interface backed by `SOCKSNetworkHelper` +
     ///   `VZFileHandleNetworkDeviceAttachment` (DHCPv4 + lwIP -> `ProxySidecar`)
-    /// - Optional VirtioFS share (`tag: "workspace"`) mounting ONLY `workspaceURL`
+    /// - Optional VirtioFS automount share (`macOSGuestAutomountTag`) mounting ONLY
+    ///   the explicitly selected folders at `/Volumes/My Shared Files/<name>`
     static func buildConfiguration(
       store: MacOSVMStore,
       profile: MacOSVMProfileConfig,
-      workspaceURL: URL?,
+      sharedDirectories: [String: URL],
       socksHelper: SOCKSNetworkHelper
     ) throws -> VZVirtualMachineConfiguration {
       let hardwareModel = try store.loadHardwareModel()
@@ -609,11 +614,15 @@
       }
       config.networkDevices = [networkDevice]
 
-      // Optional VirtioFS workspace sharing (ONLY the explicitly selected folder).
-      if let workspaceURL {
-        let sharedDir = VZSharedDirectory(url: workspaceURL, readOnly: false)
-        let fsDevice = VZVirtioFileSystemDeviceConfiguration(tag: "workspace")
-        fsDevice.share = VZSingleDirectoryShare(directory: sharedDir)
+      // Optional VirtioFS automount sharing (ONLY the explicitly selected folders).
+      // macOS guests automatically mount `macOSGuestAutomountTag` in Finder at
+      // `/Volumes/My Shared Files/<folderName>` with zero terminal commands.
+      if !sharedDirectories.isEmpty {
+        let shares = sharedDirectories.mapValues { VZSharedDirectory(url: $0, readOnly: false) }
+        let fsDevice = VZVirtioFileSystemDeviceConfiguration(
+          tag: VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag
+        )
+        fsDevice.share = VZMultipleDirectoryShare(directories: shares)
         config.directorySharingDevices = [fsDevice]
       }
 
@@ -661,6 +670,24 @@
         gatewayMAC: profileIdentity.gatewayMAC
       )
 
+      let effectiveDirectoryURLs: [URL] = {
+        let rawURLs: [URL]
+        if let explicit = options.sharedDirectories {
+          rawURLs = explicit
+        } else {
+          rawURLs = profile.sharedDirectories.map {
+            URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
+          }
+        }
+        let fm = FileManager.default
+        return rawURLs.filter { url in
+          var isDir: ObjCBool = false
+          return fm.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+        }
+      }()
+      let sharedDirMap = MacOSVMStore.buildVirtioFSDirectoryMap(for: effectiveDirectoryURLs)
+      let telemetryWorkspacePath = effectiveDirectoryURLs.first?.path ?? profileDir.path
+
       let sessionId = UUID().uuidString
       var proxySidecar: ProxySidecar?
       var activeProxy: SOCKS5Proxy?
@@ -674,7 +701,7 @@
           dns: dns,
           routeLabel: explicitURL,
           sessionId: sessionId,
-          workspacePath: options.workspaceURL?.path ?? profileDir.path
+          workspacePath: telemetryWorkspacePath
         )
         activeProxy = parsed
         routeLabel = "\(parsed.host):\(parsed.port)"
@@ -685,13 +712,14 @@
             config: vmProxyConfig,
             logLevel: "warning",
             sessionId: sessionId,
-            workspacePath: options.workspaceURL?.path ?? profileDir.path,
-            streamErrorsToTelemetry: true
+            workspacePath: telemetryWorkspacePath,
+            streamErrorsToTelemetry: true,
+            blockQUIC: true
           )
           proxySidecar = sidecar
           activeProxy = sidecar.socks5Proxy.withTelemetry(
             sessionId: sessionId,
-            workspacePath: options.workspaceURL?.path ?? profileDir.path
+            workspacePath: telemetryWorkspacePath
           )
           routeLabel = sidecar.selectedNodeName
         }
@@ -718,7 +746,7 @@
         let configuration = try buildConfiguration(
           store: store,
           profile: profile,
-          workspaceURL: options.workspaceURL,
+          sharedDirectories: sharedDirMap,
           socksHelper: socksHelper
         )
         let vm = VZVirtualMachine(configuration: configuration)
@@ -731,7 +759,7 @@
           proxySidecar: proxySidecar,
           proxyRouteLabel: routeLabel.isEmpty ? "\(socks5Proxy.host):\(socks5Proxy.port)" : routeLabel,
           ecidPrefix: ecidPrefix,
-          workspaceURL: options.workspaceURL
+          sharedDirectories: sharedDirMap
         )
       } catch {
         await socksHelper.stopAsync()

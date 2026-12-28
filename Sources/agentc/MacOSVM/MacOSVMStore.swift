@@ -78,6 +78,21 @@ struct MacOSVMProfileConfig: Codable, Sendable, Equatable {
   var pixelsPerInch: Int
   var createdAt: String
   var hasSavedState: Bool
+  /// Host directory paths auto-mounted into the macOS guest at `/Volumes/My Shared Files/<name>`.
+  var sharedDirectories: [String]
+
+  enum CodingKeys: String, CodingKey {
+    case profileName
+    case cpus
+    case memoryGiB
+    case diskSizeGiB
+    case displayWidth
+    case displayHeight
+    case pixelsPerInch
+    case createdAt
+    case hasSavedState
+    case sharedDirectories
+  }
 
   init(
     profileName: String,
@@ -88,7 +103,8 @@ struct MacOSVMProfileConfig: Codable, Sendable, Equatable {
     displayHeight: Int = 1200,
     pixelsPerInch: Int = 144,
     createdAt: String = ISO8601DateFormatter().string(from: Date()),
-    hasSavedState: Bool = false
+    hasSavedState: Bool = false,
+    sharedDirectories: [String] = []
   ) {
     self.profileName = profileName
     self.cpus = cpus
@@ -99,6 +115,21 @@ struct MacOSVMProfileConfig: Codable, Sendable, Equatable {
     self.pixelsPerInch = pixelsPerInch
     self.createdAt = createdAt
     self.hasSavedState = hasSavedState
+    self.sharedDirectories = sharedDirectories
+  }
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    self.profileName = try container.decode(String.self, forKey: .profileName)
+    self.cpus = try container.decode(Int.self, forKey: .cpus)
+    self.memoryGiB = try container.decode(Int.self, forKey: .memoryGiB)
+    self.diskSizeGiB = try container.decode(Int.self, forKey: .diskSizeGiB)
+    self.displayWidth = try container.decode(Int.self, forKey: .displayWidth)
+    self.displayHeight = try container.decode(Int.self, forKey: .displayHeight)
+    self.pixelsPerInch = try container.decode(Int.self, forKey: .pixelsPerInch)
+    self.createdAt = try container.decode(String.self, forKey: .createdAt)
+    self.hasSavedState = try container.decodeIfPresent(Bool.self, forKey: .hasSavedState) ?? false
+    self.sharedDirectories = try container.decodeIfPresent([String].self, forKey: .sharedDirectories) ?? []
   }
 }
 
@@ -323,6 +354,32 @@ struct MacOSVMStore: Sendable {
 
   // MARK: - Profile VM Operations
 
+  /// Normalizes host directories into unique Finder mount names for
+  /// `VZMultipleDirectoryShare` under `/Volumes/My Shared Files/<name>`.
+  static func buildVirtioFSDirectoryMap(for urls: [URL]) -> [String: URL] {
+    var seenPaths = Set<String>()
+    var usedNames = Set<String>()
+    var mapping: [String: URL] = [:]
+
+    for rawURL in urls {
+      let standardized = rawURL.standardizedFileURL
+      guard seenPaths.insert(standardized.path).inserted else { continue }
+      let rawName = standardized.lastPathComponent
+        .replacingOccurrences(of: "/", with: "-")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let baseName = (rawName.isEmpty || rawName == "." || rawName == "..") ? "workspace" : rawName
+      var candidate = baseName
+      var suffix = 2
+      while usedNames.contains(candidate.lowercased()) {
+        candidate = "\(baseName)-\(suffix)"
+        suffix += 1
+      }
+      usedNames.insert(candidate.lowercased())
+      mapping[candidate] = standardized
+    }
+    return mapping
+  }
+
   /// Clones the golden macOS disk and auxiliary storage via APFS CoW into a new
   /// per-profile VM directory and generates a brand-new unique synthetic hardware
   /// ECID (`VZMacMachineIdentifier`) persisted to `machine-id.bin`.
@@ -333,7 +390,8 @@ struct MacOSVMStore: Sendable {
     memoryGiB: Int = 8,
     displayWidth: Int = 1920,
     displayHeight: Int = 1200,
-    pixelsPerInch: Int = 144
+    pixelsPerInch: Int = 144,
+    sharedDirectories: [String] = []
   ) throws -> MacOSVMProfileConfig {
     let name = try Self.validateProfileName(rawName)
     let fm = FileManager.default
@@ -382,7 +440,8 @@ struct MacOSVMStore: Sendable {
         displayWidth: max(800, displayWidth),
         displayHeight: max(600, displayHeight),
         pixelsPerInch: max(72, pixelsPerInch),
-        hasSavedState: false
+        hasSavedState: false,
+        sharedDirectories: sharedDirectories
       )
       try saveProfileConfig(config)
       return config

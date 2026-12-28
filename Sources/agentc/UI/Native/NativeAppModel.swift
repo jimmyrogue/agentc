@@ -10,6 +10,7 @@
   enum NativeRoute: String, CaseIterable, Identifiable, Hashable {
     case workspaces
     case sandboxes
+    case macOSVMs
     case agents
     case hostMCP
     case translator
@@ -231,6 +232,9 @@
           if route == .workspaces {
             refreshVMs()
           }
+          if route == .macOSVMs {
+            refreshMacOSVMs()
+          }
           if route == .agents {
             refreshResourcesIfStale()
           }
@@ -392,6 +396,7 @@
     var macOSVMECIDPrefixes: [String: String] = [:]
     var isSettingUpMacOSVM = false
     var macOSVMSetupStatus: String?
+    var macOSVMSetupProgress: Double = 0
     var busyMacOSVMProfiles: Set<String> = []
     var isolationReport: IsolationVerificationReport?
     var isVerifyingIsolation = false
@@ -1146,6 +1151,8 @@
     func refreshCurrentPage() async {
       await refreshAll()
       switch route {
+      case .macOSVMs:
+        refreshMacOSVMs()
       case .agents:
         async let versions: Void = fetchLatestAgentVersions(force: true)
         async let quotas: Void = refreshBoundProfileQuotas(force: true)
@@ -1858,24 +1865,30 @@
       }
     }
 
-    func setupMacOSVMGoldenImage() {
+    func setupMacOSVMGoldenImage(ipswPath: String? = nil) {
       guard !isSettingUpMacOSVM else { return }
       #if os(macOS) && arch(arm64) && canImport(Virtualization)
         isSettingUpMacOSVM = true
-        macOSVMSetupStatus = L("正在获取官方 macOS 恢复镜像…", "Fetching official macOS restore image…")
+        macOSVMSetupProgress = 0
+        macOSVMSetupStatus = ipswPath == nil
+          ? L("正在获取官方 macOS 恢复镜像…", "Fetching official macOS restore image…")
+          : L("正在加载本地 IPSW 镜像…", "Loading local IPSW restore image…")
         Task { [weak self] in
           guard let self else { return }
           defer {
             self.isSettingUpMacOSVM = false
+            self.macOSVMSetupProgress = 0
             self.refreshMacOSVMs()
           }
           do {
             let store = MacOSVMStore()
             let meta = try await MacOSVMRuntime.installGoldenImage(
               store: store,
+              ipswPath: ipswPath,
               diskSizeGiB: 64
             ) { [weak self] fraction, message in
               Task { @MainActor [weak self] in
+                self?.macOSVMSetupProgress = min(max(fraction, 0), 1)
                 if fraction > 0 {
                   self?.macOSVMSetupStatus = "\(message) (\(Int((fraction * 100).rounded()))%)"
                 } else {
@@ -1903,43 +1916,110 @@
       #endif
     }
 
-    func cloneMacOSVM(profileName: String) {
-      guard !busyMacOSVMProfiles.contains(profileName) else { return }
-      busyMacOSVMProfiles.insert(profileName)
+    func pickAndInstallLocalIPSW() {
+      let panel = NSOpenPanel()
+      panel.title = L("选择本地 macOS .ipsw 恢复镜像", "Select Local macOS .ipsw Restore Image")
+      panel.canChooseFiles = true
+      panel.canChooseDirectories = false
+      panel.allowsMultipleSelection = false
+      panel.allowedFileTypes = ["ipsw"]
+      guard panel.runModal() == .OK, let url = panel.url else { return }
+      setupMacOSVMGoldenImage(ipswPath: url.path)
+    }
+
+    func pickHostFolderForMacOSVM() -> String? {
+      let panel = NSOpenPanel()
+      panel.title = L("选择要自动挂载到虚拟 Mac 的文件夹", "Choose Folder to Auto-Mount in macOS VM")
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.allowsMultipleSelection = false
+      guard panel.runModal() == .OK, let url = panel.url else { return nil }
+      return url.standardizedFileURL.path
+    }
+
+    func cloneMacOSVM(
+      profileName: String,
+      cpus: Int = 4,
+      memoryGiB: Int = 8,
+      displayWidth: Int = 1920,
+      displayHeight: Int = 1200,
+      sharedDirectories: [String] = []
+    ) {
+      let cleanedName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !cleanedName.isEmpty, !busyMacOSVMProfiles.contains(cleanedName) else { return }
+      busyMacOSVMProfiles.insert(cleanedName)
       Task.detached(priority: .userInitiated) { [weak self] in
         let store = MacOSVMStore()
         do {
-          let cfg = try store.createProfileVM(name: profileName)
+          let cfg = try store.createProfileVM(
+            name: cleanedName,
+            cpus: cpus,
+            memoryGiB: memoryGiB,
+            displayWidth: displayWidth,
+            displayHeight: displayHeight,
+            sharedDirectories: sharedDirectories
+          )
           let ecid = store.machineIdentifierPrefix(for: cfg.profileName)
           await MainActor.run { [weak self] in
             guard let self else { return }
-            self.busyMacOSVMProfiles.remove(profileName)
+            self.busyMacOSVMProfiles.remove(cleanedName)
             self.refreshMacOSVMs()
             self.showToast(
               self.L(
-                "已为 \(profileName) 克隆独立 Mac（ECID \(ecid)）",
-                "Cloned macOS VM for \(profileName) (ECID \(ecid))"
+                "已为 \(cleanedName) 克隆独立 Mac（ECID \(ecid)）",
+                "Cloned macOS VM for \(cleanedName) (ECID \(ecid))"
               )
             )
           }
         } catch {
           await MainActor.run { [weak self] in
             guard let self else { return }
-            self.busyMacOSVMProfiles.remove(profileName)
+            self.busyMacOSVMProfiles.remove(cleanedName)
             self.showToast(error.localizedDescription, isError: true)
           }
         }
       }
     }
 
-    func startMacOSVM(profileName: String) {
+    func updateMacOSVMConfig(_ updated: MacOSVMProfileConfig) {
+      let store = MacOSVMStore()
+      do {
+        let previous = try? store.loadProfileConfig(name: updated.profileName)
+        let hardwareOrMountsChanged =
+          previous?.cpus != updated.cpus
+          || previous?.memoryGiB != updated.memoryGiB
+          || previous?.displayWidth != updated.displayWidth
+          || previous?.displayHeight != updated.displayHeight
+          || previous?.sharedDirectories != updated.sharedDirectories
+        var clearedSnapshot = false
+        if hardwareOrMountsChanged && store.hasSavedState(name: updated.profileName) {
+          try store.removeSavedState(name: updated.profileName)
+          clearedSnapshot = true
+        }
+        var toSave = updated
+        if clearedSnapshot {
+          toSave.hasSavedState = false
+        }
+        try store.saveProfileConfig(toSave)
+        refreshMacOSVMs()
+        showToast(
+          clearedSnapshot
+            ? L("已保存配置（因硬件或挂载变更，已清理旧快照）", "Saved config (cleared snapshot after hardware/mount change)")
+            : L("已保存虚拟 Mac 配置", "Saved macOS VM settings")
+        )
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func startMacOSVM(profileName: String, coldBoot: Bool = false) {
       guard let exe = ExecutableLocation.url?.path else {
         showToast(L("未找到 agentc 可执行文件", "Could not locate agentc executable"), isError: true)
         return
       }
       var args = ["macos-vm", "start", profileName]
-      if let ws = workspaces?.workspaces.first?.path {
-        args += ["--workspace", ws]
+      if coldBoot {
+        args.append("--no-resume")
       }
       do {
         let proc = Process()
@@ -1966,13 +2046,31 @@
         }
         try proc.run()
         try? errPipe.fileHandleForWriting.close()
-        showToast(L("正在启动 \(profileName) 虚拟 Mac…", "Starting macOS VM for \(profileName)…"))
+        showToast(
+          coldBoot
+            ? L("正在冷启动 \(profileName) 虚拟 Mac…", "Cold booting macOS VM '\(profileName)'…")
+            : L("正在启动 \(profileName) 虚拟 Mac…", "Starting macOS VM for \(profileName)…")
+        )
         Task { [weak self] in
           try? await Task.sleep(for: .seconds(1))
           self?.refreshMacOSVMs()
         }
       } catch {
         showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func focusMacOSVM(profileName: String) {
+      let store = MacOSVMStore()
+      guard let pid = macOSVMActivePIDs[profileName] ?? store.runningPID(for: profileName) else {
+        refreshMacOSVMs()
+        showToast(L("该虚拟 Mac 未在运行", "This macOS VM is not running"), isError: true)
+        return
+      }
+      if let runningApp = NSRunningApplication(processIdentifier: pid) {
+        runningApp.activate(options: [.activateAllWindows])
+      } else {
+        showToast(L("无法聚焦虚拟 Mac 窗口", "Could not focus macOS VM window"), isError: true)
       }
     }
 
@@ -1990,6 +2088,44 @@
         }
       } else {
         showToast(L("挂起信号发送失败", "Failed to send suspend signal"), isError: true)
+      }
+    }
+
+    func forceStopMacOSVM(profileName: String) {
+      let store = MacOSVMStore()
+      guard let pid = store.runningPID(for: profileName) else {
+        refreshMacOSVMs()
+        return
+      }
+      if Darwin.kill(pid, SIGTERM) == 0 {
+        showToast(L("正在强制关闭 \(profileName) 虚拟 Mac…", "Force stopping macOS VM '\(profileName)'…"))
+        Task { [weak self] in
+          try? await Task.sleep(for: .seconds(2))
+          self?.refreshMacOSVMs()
+        }
+      } else {
+        showToast(L("关闭信号发送失败", "Failed to send stop signal"), isError: true)
+      }
+    }
+
+    func discardMacOSVMSnapshot(profileName: String) {
+      let store = MacOSVMStore()
+      do {
+        try store.removeSavedState(name: profileName)
+        refreshMacOSVMs()
+        showToast(L("已清除 \(profileName) 的内存快照", "Discarded snapshot for '\(profileName)'"))
+      } catch {
+        showToast(error.localizedDescription, isError: true)
+      }
+    }
+
+    func revealMacOSVMInFinder(profileName: String? = nil) {
+      let store = MacOSVMStore()
+      let url = profileName.map { store.profileDirectory(for: $0) } ?? store.goldenDirectory
+      if FileManager.default.fileExists(atPath: url.path) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+      } else {
+        NSWorkspace.shared.open(store.baseDirectory)
       }
     }
 

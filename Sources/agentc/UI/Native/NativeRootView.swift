@@ -84,6 +84,8 @@
       switch model.route {
       case .workspaces, .sandboxes:
         return model.L("工作台", "Projects")
+      case .macOSVMs:
+        return model.L("虚拟 Mac", "macOS VMs")
       case .agents:
         return model.L("账号与认证", "Accounts")
       case .hostMCP, .translator:
@@ -267,6 +269,8 @@
     private var sidebarPane: some View {
       let workspaceCount = model.workspaces?.workspaces.count ?? 0
       let runningCount = model.runningVMCount
+      let macOSVMCount = model.macOSVMProfiles.count
+      let macOSVMRunningCount = model.macOSVMActivePIDs.count
       let profileCount = model.profiles?.profiles.count ?? 0
       let activeFlows = model.liveFlowSnapshot.activeCount
       let proxyEnabled = isProxyActive
@@ -274,8 +278,8 @@
       let seatbeltReady = FileManager.default.isExecutableFile(atPath: SeatbeltNetworkFence.sandboxExecPath)
 
       return VStack(spacing: 0) {
-        // Focused 4-pillar sidebar built around Local Fast Mode + Minimal Auth VM.
-        // Not a scroll view: four rows always fit and keep macOS 15 titlebar hit-testing exact.
+        // Focused sidebar built around Local Fast Mode, Native macOS VMs, and Network Shield.
+        // Not a scroll view: six compact rows always fit and keep macOS 15 titlebar hit-testing exact.
         VStack(alignment: .leading, spacing: 4) {
           NativeSidebarRow(
             title: model.L("工作台", "Projects"),
@@ -290,6 +294,22 @@
                 .contentTransition(reduceMotion ? .identity : .numericText())
             } else if workspaceCount > 0 {
               Text("\(workspaceCount)")
+            }
+          }
+
+          NativeSidebarRow(
+            title: model.L("虚拟 Mac", "macOS VMs"),
+            phosphor: .appWindow,
+            isSelected: model.route == .macOSVMs,
+            selectionNamespace: sidebarNamespace,
+            action: { selectRoute(.macOSVMs) { model.refreshMacOSVMs() } }
+          ) {
+            if macOSVMRunningCount > 0 {
+              Text(model.L("\(macOSVMRunningCount)/2 运行", "\(macOSVMRunningCount)/2 live"))
+                .foregroundStyle(NativePalette.success)
+                .contentTransition(reduceMotion ? .identity : .numericText())
+            } else if macOSVMCount > 0 {
+              Text("\(macOSVMCount)")
             }
           }
 
@@ -463,6 +483,8 @@
       switch model.route {
       case .workspaces, .sandboxes:
         NativeHomeView(model: model)
+      case .macOSVMs:
+        NativeMacOSVMView(model: model)
       case .routing:
         NativeRoutingView(model: model)
       case .monitor:

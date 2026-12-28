@@ -1212,7 +1212,8 @@ final class ProxySidecar: Sendable {
     finalExitName: String,
     logLevel: String,
     useDoH: Bool,
-    usePrimaryDNSFallback: Bool
+    usePrimaryDNSFallback: Bool,
+    blockQUIC: Bool = false
   ) -> [String: Any] {
     var config: [String: Any] = [
       // mixed-port serves both HTTP CONNECT (required by Bun/Claude Code) and SOCKS5
@@ -1238,6 +1239,8 @@ final class ProxySidecar: Sendable {
       ]
       : []
 
+    let quicBlockRules: [String] = blockQUIC ? ["AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"] : []
+
     if useDoH, let dnsPort {
       var dnsConfig: [String: Any] = [
         "enable": true,
@@ -1262,11 +1265,12 @@ final class ProxySidecar: Sendable {
       config["dns"] = dnsConfig
       config["rules"] =
         ["AND,((IP-CIDR,127.0.0.1/32,no-resolve),(DST-PORT,\(dnsPort))),DIRECT"]
+        + quicBlockRules
         + paymentGatewayRules
         + ["MATCH,\(finalExitName)"]
     } else {
       let prefixRules: [String] = usePrimaryDNSFallback ? ["DST-PORT,53,\(primaryName)"] : []
-      config["rules"] = prefixRules + paymentGatewayRules + ["MATCH,\(finalExitName)"]
+      config["rules"] = prefixRules + quicBlockRules + paymentGatewayRules + ["MATCH,\(finalExitName)"]
     }
     return config
   }
@@ -1286,7 +1290,8 @@ final class ProxySidecar: Sendable {
     sessionId: String? = nil,
     workspacePath: String? = nil,
     streamErrorsToTelemetry: Bool = false,
-    forcePrimaryDNS: Bool = false
+    forcePrimaryDNS: Bool = false,
+    blockQUIC: Bool = false
   ) async throws -> ProxySidecar {
     cleanupOrphanedSidecars()
     guard let mihomoBin = VMProxyStore.resolveMihomoBinary() else {
@@ -1372,7 +1377,8 @@ final class ProxySidecar: Sendable {
       finalExitName: finalExitName,
       logLevel: logLevel,
       useDoH: effectiveUseDoH,
-      usePrimaryDNSFallback: usePrimaryDNSFallback
+      usePrimaryDNSFallback: usePrimaryDNSFallback,
+      blockQUIC: blockQUIC
     )
 
     let configFile = workDir.appendingPathComponent("config.yaml")

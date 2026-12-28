@@ -34,6 +34,7 @@
       let screens: [(name: String, prepare: () -> Void)] = [
         ("01-projects", { model.route = .workspaces; model.workspacesTab = .projects }),
         ("02-sandboxes", { model.route = .workspaces; model.workspacesTab = .sandboxes }),
+        ("02b-macos-vms", { model.route = .macOSVMs }),
         ("03-accounts", { model.route = .agents }),
         ("04-host-mcp", { model.route = .hostMCP; model.hostMCPTab = .overview }),
         ("05-host-mcp-traces", { model.route = .hostMCP; model.hostMCPTab = .traces }),

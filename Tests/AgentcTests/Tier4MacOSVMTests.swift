@@ -165,11 +165,29 @@ struct Tier4MacOSVMTests {
       displayHeight: 1600,
       pixelsPerInch: 220,
       createdAt: "2026-04-01T12:00:00Z",
-      hasSavedState: true
+      hasSavedState: true,
+      sharedDirectories: ["/tmp/proj-a", "/tmp/proj-b"]
     )
     let encoded = try JSONEncoder().encode(original)
     let decoded = try JSONDecoder().decode(MacOSVMProfileConfig.self, from: encoded)
     #expect(decoded == original)
+
+    // Backward compatibility: legacy config.json without sharedDirectories decodes to [].
+    let legacyJSON = """
+      {"profileName":"legacy","cpus":4,"memoryGiB":8,"diskSizeGiB":64,"displayWidth":1920,"displayHeight":1200,"pixelsPerInch":144,"createdAt":"2026-01-01T00:00:00Z","hasSavedState":false}
+      """
+    let legacyDecoded = try JSONDecoder().decode(MacOSVMProfileConfig.self, from: Data(legacyJSON.utf8))
+    #expect(legacyDecoded.sharedDirectories.isEmpty)
+
+    // VirtioFS Finder automount name deduplication & collision handling.
+    let dirMap = MacOSVMStore.buildVirtioFSDirectoryMap(for: [
+      URL(fileURLWithPath: "/tmp/a/agentc"),
+      URL(fileURLWithPath: "/tmp/b/agentc"),
+      URL(fileURLWithPath: "/tmp/a/agentc"),
+    ])
+    #expect(dirMap.count == 2)
+    #expect(dirMap["agentc"]?.path == "/tmp/a/agentc")
+    #expect(dirMap["agentc-2"]?.path == "/tmp/b/agentc")
 
     let root = try Self.makeTempDir()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -248,13 +266,18 @@ struct Tier4MacOSVMTests {
     let start = try MacOSVMCommand.Start.parse([
       "work-us",
       "--workspace", "/tmp/project",
+      "--workspace", "/tmp/other",
       "--socks5-proxy", "socks5://127.0.0.1:1080",
       "--no-resume",
     ])
     #expect(start.profile == "work-us")
-    #expect(start.workspace == "/tmp/project")
+    #expect(start.workspace == ["/tmp/project", "/tmp/other"])
+    #expect(start.noWorkspace == false)
     #expect(start.socks5Proxy == "socks5://127.0.0.1:1080")
     #expect(start.noResume == true)
+
+    let isolatedStart = try MacOSVMCommand.Start.parse(["work-us", "--no-workspace"])
+    #expect(isolatedStart.noWorkspace == true)
 
     let suspend = try MacOSVMCommand.Suspend.parse(["work-us"])
     #expect(suspend.profile == "work-us")
@@ -262,5 +285,22 @@ struct Tier4MacOSVMTests {
     let del = try MacOSVMCommand.Delete.parse(["work-us", "--force"])
     #expect(del.profile == "work-us")
     #expect(del.force == true)
+  }
+
+  @Test("ProxySidecar blockQUIC injects UDP 443 REJECT rule for macOS VM stability")
+  func mihomoBlockQUICRule() throws {
+    let cfg = ProxySidecar.buildMihomoConfig(
+      socksPort: 10808,
+      dnsPort: 10853,
+      proxies: [["name": "__agentc_exit__", "type": "socks5", "server": "127.0.0.1", "port": 1080]],
+      primaryName: "__agentc_exit__",
+      finalExitName: "__agentc_exit__",
+      logLevel: "warning",
+      useDoH: true,
+      usePrimaryDNSFallback: false,
+      blockQUIC: true
+    )
+    let rules = try #require(cfg["rules"] as? [String])
+    #expect(rules.contains("AND,((NETWORK,UDP),(DST-PORT,443)),REJECT"))
   }
 }

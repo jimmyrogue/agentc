@@ -83,6 +83,15 @@
         statusError = error.localizedDescription
       }
     }
+
+    func forceStop() {
+      guard !isBusy else { return }
+      isBusy = true
+      statusError = nil
+      Task { @MainActor in
+        await session.forceStop()
+      }
+    }
   }
 
   /// Native SwiftUI window content wrapping the macOS guest display with a
@@ -129,6 +138,8 @@
           .padding(.vertical, 3)
           .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
 
+        sharedFoldersPill
+
         if let error = model.statusError, !error.isEmpty {
           Text(error)
             .font(.system(size: 11))
@@ -149,20 +160,58 @@
         .disabled(model.isBusy || model.runState != .running)
         .help("Save VM state to disk (~1-2s instant resume next time) and free RAM + 2-VM slot")
 
-        Button {
-          model.requestShutdown()
+        Menu {
+          Button {
+            model.requestShutdown()
+          } label: {
+            Label("Clean Shutdown", systemImage: "power")
+          }
+          Divider()
+          Button(role: .destructive) {
+            model.forceStop()
+          } label: {
+            Label("Force Power Off", systemImage: "bolt.slash")
+          }
         } label: {
-          Label("Shutdown", systemImage: "power")
+          Label("Power", systemImage: "power")
             .font(.system(size: 11, weight: .medium))
         }
-        .buttonStyle(.bordered)
+        .menuStyle(.borderedButton)
         .controlSize(.small)
         .disabled(model.isBusy || model.runState != .running)
-        .help("Request clean macOS guest shutdown")
+        .help("Shutdown or force power off the macOS guest")
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 7)
       .background(.bar)
+    }
+
+    private var sharedFoldersPill: some View {
+      let names = model.session.sharedDirectories.keys.sorted()
+      let label: String = {
+        if names.isEmpty { return "No Shared Folders" }
+        if names.count == 1 { return "My Shared Files: \(names[0])" }
+        return "My Shared Files: \(names.count) folders"
+      }()
+      let tooltip: String = {
+        if names.isEmpty {
+          return "Pure isolation: no host directories are mounted in this VM."
+        }
+        return names
+          .map { name in
+            let hostPath = model.session.sharedDirectories[name]?.path ?? ""
+            return "/Volumes/My Shared Files/\(name)  ←  \(hostPath)"
+          }
+          .joined(separator: "\n")
+      }()
+      return Label(label, systemImage: names.isEmpty ? "lock.shield" : "folder")
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
+        .help(tooltip)
     }
 
     private var stateColor: Color {
@@ -184,6 +233,7 @@
     private var window: NSWindow?
     private var model: MacOSVMWindowModel?
     private var suspendSignalSource: (any DispatchSourceSignal)?
+    private var terminateSignalSource: (any DispatchSourceSignal)?
     private var isClosing = false
 
     init(session: MacOSVMSession, stopAppOnClose: Bool) {
@@ -231,8 +281,8 @@
       }
     }
 
-    /// Handles `SIGUSR1` from `agentc macos-vm suspend <profile>` so an external
-    /// CLI invocation can cleanly snapshot-suspend a running VM window.
+    /// Handles `SIGUSR1` (snapshot-suspend) and `SIGTERM` (force power off)
+    /// so external CLI or GUI actions can control a running VM window cleanly.
     private func installSuspendSignalHandler() {
       Darwin.signal(SIGUSR1, SIG_IGN)
       let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
@@ -243,6 +293,16 @@
       }
       source.resume()
       suspendSignalSource = source
+
+      Darwin.signal(SIGTERM, SIG_IGN)
+      let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+      termSource.setEventHandler { [weak self] in
+        MainActor.assumeIsolated {
+          self?.model?.forceStop()
+        }
+      }
+      termSource.resume()
+      terminateSignalSource = termSource
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -264,6 +324,8 @@
     func windowWillClose(_ notification: Notification) {
       suspendSignalSource?.cancel()
       suspendSignalSource = nil
+      terminateSignalSource?.cancel()
+      terminateSignalSource = nil
       if stopAppOnClose {
         NSApplication.shared.stop(nil)
         // Post a dummy event to wake up NSApplication's run loop immediately.
@@ -289,6 +351,8 @@
       isClosing = true
       suspendSignalSource?.cancel()
       suspendSignalSource = nil
+      terminateSignalSource?.cancel()
+      terminateSignalSource = nil
       window?.close()
     }
   }

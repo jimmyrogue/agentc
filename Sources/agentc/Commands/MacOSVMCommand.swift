@@ -212,8 +212,17 @@ extension MacOSVMCommand {
     @Argument(help: "Profile name of the cloned macOS VM to start.")
     var profile: String
 
-    @Option(name: .shortAndLong, help: "Optional host workspace directory to share via VirtioFS (tag: workspace).")
-    var workspace: String?
+    @Option(
+      name: .shortAndLong,
+      help: "Host workspace directory to auto-mount in Finder (/Volumes/My Shared Files/<name>). Repeat for multiple."
+    )
+    var workspace: [String] = []
+
+    @Flag(
+      name: .customLong("no-workspace"),
+      help: "Start with zero shared host directories (overrides saved profile mounts)."
+    )
+    var noWorkspace: Bool = false
 
     @Option(name: .customLong("socks5-proxy"), help: "Explicit socks5://HOST:PORT proxy override.")
     var socks5Proxy: String?
@@ -227,19 +236,25 @@ extension MacOSVMCommand {
     @Option(name: .customLong("store-dir"), help: "Custom macOS VM storage directory.")
     var storeDir: String?
 
+    private func resolveSharedDirectoriesOverride() -> [URL]? {
+      if noWorkspace {
+        return []
+      }
+      let cleaned = workspace
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+      guard !cleaned.isEmpty else { return nil }
+      return cleaned.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }
+    }
+
     #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(SwiftUI) && canImport(Virtualization)
       /// Must execute on the raw OS main thread (Thread 0) before `dispatchMain()` because
       /// AppKit (`NSApplication` / `NSMenu` / `VZVirtualMachineView`) asserts `pthread_main_np() != 0`.
       func runOnMainThread() throws {
         let store = MacOSVMCommand.resolveStore(explicit: storeDir)
-        let workspaceURL: URL? = workspace.flatMap { path in
-          let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !trimmed.isEmpty else { return nil }
-          return URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
-        }
         let options = MacOSVMLaunchOptions(
           profileName: profile,
-          workspaceURL: workspaceURL,
+          sharedDirectories: resolveSharedDirectoriesOverride(),
           socks5ProxyURL: socks5Proxy,
           socks5DNS: socks5Dns,
           allowResume: !noResume,
@@ -254,14 +269,9 @@ extension MacOSVMCommand {
     mutating func run() async throws {
       #if os(macOS) && arch(arm64) && canImport(AppKit) && canImport(SwiftUI) && canImport(Virtualization)
         let store = MacOSVMCommand.resolveStore(explicit: storeDir)
-        let workspaceURL: URL? = workspace.flatMap { path in
-          let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-          guard !trimmed.isEmpty else { return nil }
-          return URL(fileURLWithPath: trimmed, isDirectory: true).standardizedFileURL
-        }
         let options = MacOSVMLaunchOptions(
           profileName: profile,
-          workspaceURL: workspaceURL,
+          sharedDirectories: resolveSharedDirectoriesOverride(),
           socks5ProxyURL: socks5Proxy,
           socks5DNS: socks5Dns,
           allowResume: !noResume,
