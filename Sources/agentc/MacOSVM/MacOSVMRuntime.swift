@@ -618,11 +618,16 @@
       }
       config.networkDevices = [networkDevice]
 
-      // Optional VirtioFS automount sharing (ONLY the explicitly selected folders).
-      // macOS guests automatically mount `macOSGuestAutomountTag` in Finder at
-      // `/Volumes/My Shared Files/<folderName>` with zero terminal commands.
-      if !sharedDirectories.isEmpty {
-        let shares = sharedDirectories.mapValues { VZSharedDirectory(url: $0, readOnly: false) }
+      // VirtioFS automount sharing (`macOSGuestAutomountTag`):
+      // - User-selected host project folders (read-write)
+      // - Read-only `agentc-tools` folder containing the zero-dependency clipboard helper installer
+      var shares = sharedDirectories.mapValues { VZSharedDirectory(url: $0, readOnly: false) }
+      if FileManager.default.fileExists(atPath: store.guestToolsDirectory.path),
+        shares["agentc-tools"] == nil
+      {
+        shares["agentc-tools"] = VZSharedDirectory(url: store.guestToolsDirectory, readOnly: true)
+      }
+      if !shares.isEmpty {
         let fsDevice = VZVirtioFileSystemDeviceConfiguration(
           tag: VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag
         )
@@ -748,6 +753,7 @@
       }
 
       do {
+        try? MacOSVMClipboardWire.materializeGuestTools(in: store.guestToolsDirectory)
         let configuration = try buildConfiguration(
           store: store,
           profile: profile,

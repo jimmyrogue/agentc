@@ -350,5 +350,15 @@ struct Tier4MacOSVMTests {
     #expect(skipped == 0)
     #expect(strokes.count == oneLiner.count)
     #expect(oneLiner.contains("sb.lao.agentc.clipboard"))
+
+    // Read-only mounted guest tools directory produces executable installer + clipboard.js.
+    let toolsRoot = try Self.makeTempDir()
+    defer { try? FileManager.default.removeItem(at: toolsRoot) }
+    try MacOSVMClipboardWire.materializeGuestTools(in: toolsRoot)
+    #expect(FileManager.default.fileExists(atPath: toolsRoot.appendingPathComponent("clipboard.js").path))
+    let cmdPath = toolsRoot.appendingPathComponent("install-clipboard.command").path
+    #expect(FileManager.default.isExecutableFile(atPath: cmdPath))
+    let shortPlan = MacOSVMKeystrokeMapper.plan(for: MacOSVMClipboardWire.guestToolsInstallCommand)
+    #expect(shortPlan.skippedCount == 0)
   }
 }

@@ -107,20 +107,20 @@
       )
     }
 
-    /// Types the one-line guest LaunchAgent installer into the focused Terminal window inside the VM.
+    /// Types the short guest LaunchAgent installer command into the focused Terminal window.
     func typeGuestClipboardInstaller() {
       guard !isTypingClipboard else { return }
-      let cmd = MacOSVMClipboardWire.guestInstallOneLiner()
+      let cmd = MacOSVMClipboardWire.guestToolsInstallCommand
       let (strokes, _) = MacOSVMKeystrokeMapper.plan(for: cmd)
       typeKeystrokes(
         strokes,
-        perKeyDelayMs: 3,
-        label: "已键入剪贴板助手安装命令，等待连接…"
+        perKeyDelayMs: 12,
+        label: "已键入安装命令（也可直接在访达 My Shared Files/agentc-tools 双击安装）"
       )
     }
 
     func copyGuestInstallerCommand() {
-      let cmd = MacOSVMClipboardWire.guestInstallOneLiner().trimmingCharacters(in: .newlines)
+      let cmd = MacOSVMClipboardWire.guestToolsInstallCommand.trimmingCharacters(in: .newlines)
       let pb = NSPasteboard.general
       pb.clearContents()
       pb.setString(cmd, forType: .string)
@@ -146,9 +146,15 @@
       )
     }
 
+    /// macOS `VZVirtualMachineView` checks `NX_DEVICELSHIFTKEYMASK` (0x02) together with
+    /// `NSEvent.ModifierFlags.shift` (0x20000) to emit USB HID Left-Shift (Usage 0xE1) to the guest.
+    private static let leftShiftFlags = NSEvent.ModifierFlags(
+      rawValue: NSEvent.ModifierFlags.shift.rawValue | 0x0000_0002
+    )
+
     private func typeKeystrokes(
       _ strokes: [MacOSVMKeystroke],
-      perKeyDelayMs: UInt64 = 8,
+      perKeyDelayMs: UInt64 = 12,
       label: String
     ) {
       guard let view = vmView, let window = view.window else {
@@ -168,7 +174,7 @@
           }
         }
         // Brief pause so guest window focus settles before sending HID events.
-        try? await Task.sleep(for: .milliseconds(80))
+        try? await Task.sleep(for: .milliseconds(100))
         var shiftHeld = false
         defer {
           if shiftHeld, let view, let window {
@@ -182,10 +188,10 @@
           if stroke.shift != shiftHeld {
             Self.postShiftFlags(down: stroke.shift, to: view, windowNumber: winNum)
             shiftHeld = stroke.shift
-            try? await Task.sleep(for: .milliseconds(2))
+            try? await Task.sleep(for: .milliseconds(16))
           }
           let ts = ProcessInfo.processInfo.systemUptime
-          let mods: NSEvent.ModifierFlags = stroke.shift ? [.shift] : []
+          let mods: NSEvent.ModifierFlags = stroke.shift ? Self.leftShiftFlags : []
           if let down = NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -200,11 +206,12 @@
           ) {
             view.keyDown(with: down)
           }
+          try? await Task.sleep(for: .milliseconds(5))
           if let up = NSEvent.keyEvent(
             with: .keyUp,
             location: .zero,
             modifierFlags: mods,
-            timestamp: ts + 0.002,
+            timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: winNum,
             context: nil,
             characters: stroke.characters,
@@ -217,6 +224,7 @@
           try? await Task.sleep(for: .milliseconds(Int64(perKeyDelayMs)))
         }
         if shiftHeld, let view, let window {
+          try? await Task.sleep(for: .milliseconds(12))
           Self.postShiftFlags(down: false, to: view, windowNumber: window.windowNumber)
           shiftHeld = false
         }
@@ -232,7 +240,7 @@
       if let ev = NSEvent.keyEvent(
         with: .flagsChanged,
         location: .zero,
-        modifierFlags: down ? [.shift] : [],
+        modifierFlags: down ? Self.leftShiftFlags : [],
         timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: windowNumber,
         context: nil,

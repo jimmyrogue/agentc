@@ -277,6 +277,61 @@ enum MacOSVMClipboardWire {
       """
   }
 
+  /// Short guest Terminal command invoking the read-only mounted installer
+  /// at `/Volumes/My Shared Files/agentc-tools/install-clipboard.command`.
+  static let guestToolsInstallCommand =
+    "sh \"/Volumes/My Shared Files/agentc-tools/install-clipboard.command\"\n"
+
+  /// Writes `clipboard.js` and a double-clickable `install-clipboard.command` into a
+  /// read-only host tools folder mounted in the macOS guest at
+  /// `/Volumes/My Shared Files/agentc-tools`.
+  static func materializeGuestTools(in directory: URL, port: UInt32 = defaultPort) throws {
+    let fm = FileManager.default
+    try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+
+    let jsURL = directory.appendingPathComponent("clipboard.js")
+    try Data(guestJXAScript(port: port).utf8).write(to: jsURL, options: .atomic)
+
+    let installer = """
+      #!/bin/zsh
+      set -e
+      SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+      APP_DIR="$HOME/Library/Application Support/agentc"
+      AGENTS_DIR="$HOME/Library/LaunchAgents"
+      PLIST="$AGENTS_DIR/sb.lao.agentc.clipboard.plist"
+
+      mkdir -p "$APP_DIR" "$AGENTS_DIR"
+      cp "$SCRIPT_DIR/clipboard.js" "$APP_DIR/clipboard.js"
+
+      cat > "$PLIST" <<EOF
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+      <plist version="1.0">
+      <dict>
+        <key>Label</key><string>sb.lao.agentc.clipboard</string>
+        <key>ProgramArguments</key>
+        <array>
+          <string>/usr/bin/osascript</string>
+          <string>-l</string>
+          <string>JavaScript</string>
+          <string>$APP_DIR/clipboard.js</string>
+        </array>
+        <key>RunAtLoad</key><true/>
+        <key>KeepAlive</key><true/>
+      </dict>
+      </plist>
+      EOF
+
+      launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+      launchctl bootstrap "gui/$(id -u)" "$PLIST"
+      echo ""
+      echo "✅ agentc-clipboard-ready: 剪贴板助手已安装并启动（支持中文/代码双向同步），可以关闭此窗口。"
+      """
+    let cmdURL = directory.appendingPathComponent("install-clipboard.command")
+    try Data(installer.utf8).write(to: cmdURL, options: .atomic)
+    try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cmdURL.path)
+  }
+
   /// Self-contained macOS guest Terminal one-liner that installs `clipboard.js` and
   /// registers a user `LaunchAgent` so clipboard sync auto-starts on every login.
   static func guestInstallOneLiner(port: UInt32 = defaultPort) -> String {

@@ -226,6 +226,12 @@ struct MacOSVMStore: Sendable {
     goldenDirectory.appendingPathComponent("metadata.json")
   }
 
+  /// Read-only guest tools directory mounted at `/Volumes/My Shared Files/agentc-tools`
+  /// containing the zero-dependency clipboard sync helper and double-clickable installer.
+  var guestToolsDirectory: URL {
+    baseDirectory.appendingPathComponent("tools", isDirectory: true)
+  }
+
   // MARK: - Profile VM Paths
 
   var profilesDirectory: URL {
